@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SIGNAL_NEU
+from .logik import AUFGABE_STATUS_TEXT
 from .sensor import geraet
 
 ERLEDIGTE_TAGE = 30  # so lange bleiben abgehakte Aufgaben in der Liste sichtbar
@@ -58,6 +59,10 @@ class ZuTunListe(TodoListEntity):
                 continue
             beschreibung = a["dok_titel"] + (f" – {a['dok_absender']}" if a.get("dok_absender") else "")
             beschreibung += " · " + ("muss" if a.get("stufe") == "muss" else "sollte")
+            if a.get("status") in ("zu_pruefen", "zu_klaeren", "wartet"):
+                beschreibung += " · " + AUFGABE_STATUS_TEXT[a["status"]]
+            if a.get("notiz"):
+                beschreibung += f"\n{a['notiz']}"
             eintrag = TodoItem(
                 uid=f"{a['dok']}:{a['id']}", summary=a["text"],
                 status=TodoItemStatus.COMPLETED if a.get("erledigt") else TodoItemStatus.NEEDS_ACTION,

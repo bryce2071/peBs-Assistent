@@ -129,6 +129,34 @@
         "vorschlag": "Suggest – on request",
         "automatisch": "Automatic"
       }
+    },
+    "aufgabe_status": {
+      "options": {
+        "offen": "open",
+        "zu_pruefen": "to check",
+        "zu_klaeren": "to clarify",
+        "wartet": "waiting for a reply",
+        "erledigt": "done"
+      }
+    },
+    "auftrag_wann": {
+      "options": {
+        "sofort": "Now",
+        "stunden": "In … hours",
+        "mittag": "Today at noon",
+        "abend": "This evening",
+        "morgen": "Tomorrow morning",
+        "lauf": "With the next scheduled run"
+      }
+    },
+    "auftrag_aktion": {
+      "options": {
+        "neu": "New request",
+        "abbrechen": "Cancel",
+        "entfernen": "Remove",
+        "gelesen": "Mark as read",
+        "uebernehmen": "Apply suggestion"
+      }
     }
   },
   "entity": {
@@ -224,6 +252,14 @@
         "bis": {
           "name": "Due",
           "description": "New due date."
+        },
+        "status": {
+          "name": "State",
+          "description": "open, to check, to clarify, waiting for a reply or done."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Short note on the task."
         }
       }
     },
@@ -356,6 +392,156 @@
     "sofort_test": {
       "name": "Test immediate start",
       "description": "Fires the scheduled task once (it ends at once if nothing is pending)."
+    },
+    "auftrag": {
+      "name": "Ask Claude",
+      "description": "Send a question or instruction about a document to the Claude task – now, later or with the next run; cancel or remove existing requests or apply a suggestion.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "ID d… (for a new request)."
+        },
+        "text": {
+          "name": "Question or instruction",
+          "description": "e.g. Search the bank statements for the payment of this invoice."
+        },
+        "wann": {
+          "name": "When",
+          "description": "sofort, stunden, mittag, abend, morgen or lauf."
+        },
+        "stunden": {
+          "name": "Hours",
+          "description": "For “In … hours”: 1–48."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "neu (default), abbrechen, entfernen, gelesen or uebernehmen."
+        },
+        "auftrag": {
+          "name": "Request",
+          "description": "ID q… of an existing request."
+        },
+        "vorschlag": {
+          "name": "Suggestion",
+          "description": "Number of the suggestion (from 0) to apply."
+        }
+      }
+    },
+    "offene_auftraege": {
+      "name": "Open requests",
+      "description": "For the Claude task: due requests with the document they are about.",
+      "fields": {
+        "max": {
+          "name": "At most",
+          "description": "Requests per call (1–5)."
+        }
+      }
+    },
+    "auftrag_speichern": {
+      "name": "Save answer",
+      "description": "For the Claude task: save the answer to a request – with suggestions for the tasks and sources.",
+      "fields": {
+        "auftrag": {
+          "name": "Request",
+          "description": "ID q…"
+        },
+        "antwort": {
+          "name": "Answer",
+          "description": "Short, result first."
+        },
+        "vorschlaege": {
+          "name": "Suggestions",
+          "description": "List with aufgabe, status and notiz."
+        },
+        "quellen": {
+          "name": "Sources",
+          "description": "List with paperless_id and titel."
+        }
+      }
+    },
+    "paperless_suchen": {
+      "name": "Search Paperless",
+      "description": "For the Claude task: search documents in Paperless or read one (read only, without IBANs and long numbers).",
+      "fields": {
+        "text": {
+          "name": "Search text",
+          "description": "Full-text search: words, “phrase”, OR."
+        },
+        "dokumenttyp": {
+          "name": "Document type",
+          "description": "Name as in Paperless."
+        },
+        "korrespondent": {
+          "name": "Correspondent",
+          "description": "Name as in Paperless."
+        },
+        "tag": {
+          "name": "Tag",
+          "description": "Name as in Paperless."
+        },
+        "von": {
+          "name": "From",
+          "description": "Created on or after."
+        },
+        "bis": {
+          "name": "Until",
+          "description": "Created on or before."
+        },
+        "max": {
+          "name": "At most",
+          "description": "Hits (1–10)."
+        },
+        "dokument": {
+          "name": "Read document",
+          "description": "Paperless ID of a hit – returns the full text."
+        }
+      }
+    },
+    "kontoauszug_suchen": {
+      "name": "Search bank statements",
+      "description": "For the Claude task: search transactions in peBs Kontoauszüge (read only, without IBANs and long numbers).",
+      "fields": {
+        "suche": {
+          "name": "Search",
+          "description": "Words in counterparty, purpose, category or amount (e.g. 30,00); exclude with a minus."
+        },
+        "richtung": {
+          "name": "Direction",
+          "description": "ein = credits, aus = debits."
+        },
+        "von": {
+          "name": "From",
+          "description": "From this day."
+        },
+        "bis": {
+          "name": "Until",
+          "description": "Until this day."
+        },
+        "min": {
+          "name": "Amount from",
+          "description": "Minimum amount without sign."
+        },
+        "max": {
+          "name": "Amount up to",
+          "description": "Maximum amount without sign."
+        },
+        "konto": {
+          "name": "Account",
+          "description": "Name of the account."
+        },
+        "kategorie": {
+          "name": "Category",
+          "description": "Main category or main/sub."
+        },
+        "anzahl": {
+          "name": "Count",
+          "description": "Transactions per call (1–50)."
+        }
+      }
+    },
+    "zahlungen_abgleichen": {
+      "name": "Match payments",
+      "description": "Match open payment tasks with the debits in peBs Kontoauszüge and tick off the ones found unambiguously."
     }
   }
 }

@@ -129,6 +129,34 @@
         "vorschlag": "Vorschlag – auf Knopfdruck",
         "automatisch": "Automatisch"
       }
+    },
+    "aufgabe_status": {
+      "options": {
+        "offen": "offen",
+        "zu_pruefen": "zu prüfen",
+        "zu_klaeren": "zu klären",
+        "wartet": "wartet auf Antwort",
+        "erledigt": "erledigt"
+      }
+    },
+    "auftrag_wann": {
+      "options": {
+        "sofort": "Sofort",
+        "stunden": "In … Stunden",
+        "mittag": "Heute Mittag",
+        "abend": "Heute Abend",
+        "morgen": "Morgen früh",
+        "lauf": "Mit dem nächsten geplanten Lauf"
+      }
+    },
+    "auftrag_aktion": {
+      "options": {
+        "neu": "Neue Rückfrage",
+        "abbrechen": "Abbrechen",
+        "entfernen": "Entfernen",
+        "gelesen": "Als gelesen markieren",
+        "uebernehmen": "Vorschlag übernehmen"
+      }
     }
   },
   "entity": {
@@ -224,6 +252,14 @@
         "bis": {
           "name": "Frist",
           "description": "Neue Frist."
+        },
+        "status": {
+          "name": "Zustand",
+          "description": "offen, zu prüfen, zu klären, wartet auf Antwort oder erledigt."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Kurze Notiz zur Aufgabe."
         }
       }
     },
@@ -356,6 +392,156 @@
     "sofort_test": {
       "name": "Sofort-Start testen",
       "description": "Startet die geplante Aufgabe einmal (sie endet sofort, wenn nichts offen ist)."
+    },
+    "auftrag": {
+      "name": "Rückfrage an Claude",
+      "description": "Frage oder Auftrag zu einem Dokument an die Claude-Aufgabe stellen – sofort, später oder mit dem nächsten Lauf; vorhandene Rückfragen abbrechen, entfernen oder einen Vorschlag daraus übernehmen.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d… (bei einer neuen Rückfrage)."
+        },
+        "text": {
+          "name": "Frage oder Auftrag",
+          "description": "z. B. Such in den Kontoauszügen, ob die Rechnung bezahlt ist."
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "sofort, stunden, mittag, abend, morgen oder lauf."
+        },
+        "stunden": {
+          "name": "Stunden",
+          "description": "Bei „In … Stunden“: 1–48."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "neu (Standard), abbrechen, entfernen, gelesen oder uebernehmen."
+        },
+        "auftrag": {
+          "name": "Rückfrage",
+          "description": "Kennung q… einer vorhandenen Rückfrage."
+        },
+        "vorschlag": {
+          "name": "Vorschlag",
+          "description": "Nummer des Vorschlags (ab 0) beim Übernehmen."
+        }
+      }
+    },
+    "offene_auftraege": {
+      "name": "Offene Rückfragen",
+      "description": "Für die Claude-Aufgabe: fällige Rückfragen mit dem Dokument, um das es geht.",
+      "fields": {
+        "max": {
+          "name": "Höchstens",
+          "description": "Rückfragen je Abruf (1–5)."
+        }
+      }
+    },
+    "auftrag_speichern": {
+      "name": "Antwort speichern",
+      "description": "Für die Claude-Aufgabe: Antwort auf eine Rückfrage speichern – mit Vorschlägen für die Aufgaben und Quellen.",
+      "fields": {
+        "auftrag": {
+          "name": "Rückfrage",
+          "description": "Kennung q…"
+        },
+        "antwort": {
+          "name": "Antwort",
+          "description": "Kurz, das Ergebnis zuerst."
+        },
+        "vorschlaege": {
+          "name": "Vorschläge",
+          "description": "Liste mit aufgabe, status und notiz."
+        },
+        "quellen": {
+          "name": "Quellen",
+          "description": "Liste mit paperless_id und titel."
+        }
+      }
+    },
+    "paperless_suchen": {
+      "name": "In Paperless suchen",
+      "description": "Für die Claude-Aufgabe: Dokumente in Paperless suchen oder eines lesen (nur lesen, ohne IBAN und lange Nummern).",
+      "fields": {
+        "text": {
+          "name": "Suchtext",
+          "description": "Volltextsuche: Wörter, „Phrase“, OR."
+        },
+        "dokumenttyp": {
+          "name": "Dokumenttyp",
+          "description": "Name wie in Paperless, z. B. Kontoauszug."
+        },
+        "korrespondent": {
+          "name": "Korrespondent",
+          "description": "Name wie in Paperless."
+        },
+        "tag": {
+          "name": "Tag",
+          "description": "Name wie in Paperless."
+        },
+        "von": {
+          "name": "Von",
+          "description": "Ausstellungsdatum ab."
+        },
+        "bis": {
+          "name": "Bis",
+          "description": "Ausstellungsdatum bis."
+        },
+        "max": {
+          "name": "Höchstens",
+          "description": "Treffer (1–10)."
+        },
+        "dokument": {
+          "name": "Dokument lesen",
+          "description": "Paperless-Kennung eines Treffers – liefert den ganzen Text."
+        }
+      }
+    },
+    "kontoauszug_suchen": {
+      "name": "In Kontoauszügen suchen",
+      "description": "Für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen, ohne IBAN und lange Nummern).",
+      "fields": {
+        "suche": {
+          "name": "Suche",
+          "description": "Wörter in Gegenpartei, Verwendungszweck, Kategorie oder Betrag (z. B. 30,00); mit Minus ausschließen."
+        },
+        "richtung": {
+          "name": "Richtung",
+          "description": "ein = Gutschriften, aus = Abbuchungen."
+        },
+        "von": {
+          "name": "Von",
+          "description": "Ab diesem Tag."
+        },
+        "bis": {
+          "name": "Bis",
+          "description": "Bis zu diesem Tag."
+        },
+        "min": {
+          "name": "Betrag ab",
+          "description": "Mindestbetrag ohne Vorzeichen."
+        },
+        "max": {
+          "name": "Betrag bis",
+          "description": "Höchstbetrag ohne Vorzeichen."
+        },
+        "konto": {
+          "name": "Konto",
+          "description": "Name des Kontos."
+        },
+        "kategorie": {
+          "name": "Kategorie",
+          "description": "Hauptkategorie oder Haupt/Unter."
+        },
+        "anzahl": {
+          "name": "Anzahl",
+          "description": "Buchungen je Abruf (1–50)."
+        }
+      }
+    },
+    "zahlungen_abgleichen": {
+      "name": "Zahlungen abgleichen",
+      "description": "Offene Zahlungsaufgaben mit den Abbuchungen in peBs Kontoauszüge abgleichen und eindeutig gefundene als erledigt abhaken."
     }
   }
 }

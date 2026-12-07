@@ -101,4 +101,6 @@ class InArbeitSensor(_Basis):
             "dokumente": z["dokumente"], "letzte_auswertung": lauf.get("zeit"), "letzte_auswertung_text":
             lauf.get("text"), "sofort_start": sofort["aktiv"], "sofort_fehler": sofort["fehler"],
             "naechste_frist": frist, "einsortieren": self._kern.einsortieren, "version": VERSION,
+            "rueckfragen": z["rueckfragen"], "antworten_neu": z["antworten_neu"],
+            "naechster_lauf": self._kern.naechster_lauf_iso() or None,
         }

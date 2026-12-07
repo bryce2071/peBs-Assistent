@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.1.5"
+VERSION = "1.2.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -109,5 +109,27 @@ DIENST_SCHLUESSEL_VORBEREITEN = "schluessel_vorbereiten"
 DIENST_SCHLUESSEL_SETZEN = "schluessel_setzen"
 DIENST_SOFORT_TEST = "sofort_test"
 DIENST_IMPORTIEREN = "datei_importieren"
+DIENST_AUFTRAG = "auftrag"  # Karte: Rückfrage an Claude anlegen, abbrechen, Vorschlag übernehmen …
+DIENST_OFFENE_AUFTRAEGE = "offene_auftraege"  # Claude-Aufgabe: fällige Rückfragen mit Dokument
+DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort speichern
+DIENST_PAPERLESS_SUCHEN = "paperless_suchen"  # Claude-Aufgabe: in Paperless suchen (nur lesen)
+DIENST_KONTOAUSZUG_SUCHEN = "kontoauszug_suchen"  # Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen
+DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # offene Zahlungen mit peBs Kontoauszüge abgleichen
 NUR_ADMIN = (DIENST_IMPORTIEREN,)  # immer nur für Administratoren
-NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN)
+NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
+               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN)
+
+# peBs Kontoauszüge (eigene Integration): Buchungen suchen, Notiz an einer Buchung, Meldung nach jedem Import
+KONTOAUSZUEGE_DOMAIN = "pebs_kontoauszuege"
+KONTOAUSZUEGE_EREIGNIS = "pebs_kontoauszuege_import"
+ABGLEICH_PAUSE_S = 15  # nach einem Import oder einer Auswertung kurz sammeln, dann abgleichen
+ABGLEICH_ALLE_S = 6 * 3600  # spätestens so oft abgleichen
+
+# Rückfragen an Claude (Aufträge je Dokument)
+AUFTRAG_UHRZEITEN = {"mittag": "12:00", "abend": "18:00", "morgen": "07:00"}  # heute Mittag, heute Abend, morgen früh
+AUFTRAG_STUNDEN = (1, 2, 3, 6, 12)  # Auswahl „in … Stunden“ in der Karte (der Dienst nimmt 1–48)
+AUFTRAG_LAEUFT_S = 60 * 60  # so lange gilt eine abgeholte Rückfrage als in Arbeit; danach ist sie wieder fällig
+MAX_AUFTRAG_VERSUCHE = 3  # so oft wird eine Rückfrage abgeholt, danach gilt sie als gescheitert
+MAX_SOFORT_JE_AUFTRAG = 2  # Sofort-Starts je Rückfrage, danach wartet sie auf den nächsten geplanten Lauf
+MAX_AUFTRAEGE_JE_DOKUMENT = 20
+PAPERLESS_SUCHE_MAX = 10  # Treffer je Suche

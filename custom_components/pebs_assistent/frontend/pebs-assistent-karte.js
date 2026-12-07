@@ -5,7 +5,7 @@
  * Änderungen über die Dienste der Integration.
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
  */
-const VERSION = "1.1.5";
+const VERSION = "1.2.0";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -18,6 +18,9 @@ const FILTER = [
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", fehler: "mdi:alert-circle-outline" };
 const statusIcon = (d) => (d.status === "paperless" && d.paperless_stand === "wartet" ? "mdi:tray-full" : STATUS_ICON[d.status] || "mdi:circle-small");
+const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"]];
+const STATUS_NAME = Object.fromEntries(AUFGABE_STATUS);
+const euro = (x) => `${Number(x || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const EINSORTIEREN = [
   ["aus", "Aus", "Alles bleibt im Import-Ordner – deine übrigen Ordner werden nicht angesehen."],
   ["vorschlag", "Vorschlag", "Die Auswertung schlägt einen Ordner vor, du legst per Knopf ab."],
@@ -75,6 +78,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._fortschritt = [];
     this._signiert = new Map();
     this._erledigtAuf = false;
+    this._aufAufgabe = null; // in „Zu tun“ aufgeklappte Aufgabe (Dokument:Aufgabe)
+    this._entwurf = {}; // angefangene Rückfragen je Dokument {text, wann}
+    this._neuGezeigt = new Set(); // Antworten, die beim Öffnen neu waren (bleiben bis zum Schließen markiert)
     this._d = null;
     this._fehler = null;
   }
@@ -192,6 +198,9 @@ class PebsAssistentKarte extends HTMLElement {
       const teile = [];
       teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen` : "nichts zu tun");
       if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
+      if (z.antworten_neu) teile.push(`<span class="gruen">${z.antworten_neu} ${z.antworten_neu === 1 ? "neue Antwort" : "neue Antworten"} von Claude</span>`);
+      if (z.rueckfragen) teile.push(`${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen`);
+      if (this._d.einstellungen?.naechster_lauf) teile.push(`nächster Lauf ${zeit(this._d.einstellungen.naechster_lauf)}`);
       const uebertragung = (z.in_arbeit || 0) - (z.bei_paperless || 0);
       if (uebertragung > 0) teile.push(`${uebertragung} in Übertragung`);
       if (z.bei_paperless) teile.push(`${z.bei_paperless} bei Paperless`);
@@ -254,19 +263,27 @@ class PebsAssistentKarte extends HTMLElement {
 
   _aufgabeHtml(a, d, mitDok = true) {
     const fk = fristKlasse(a.bis);
+    const st = a.status || (a.erledigt ? "erledigt" : "offen");
+    const schluessel = `${d.id}:${a.id}`;
+    const auf = mitDok && this._aufAufgabe === schluessel;
+    const wahl = AUFGABE_STATUS.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("");
     return `
-      <div class="aufgabe ${a.erledigt ? "erledigt" : ""}">
+      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${auf ? "auf" : ""}">
         <button class="haken ${a.erledigt ? "an" : ""}" data-aktion="haken" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${a.erledigt ? "0" : "1"}" title="${a.erledigt ? "wieder öffnen" : "erledigt"}"><ha-icon icon="${a.erledigt ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
         <div class="a-text">
           <div>${esc(a.text)}</div>
+          ${a.notiz ? `<div class="a-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon><span>${esc(a.notiz)}</span></div>` : ""}
           <div class="chips">
             <span class="chip ${a.stufe === "muss" ? "muss" : "sollte"}">${a.stufe === "muss" ? "muss" : "sollte"}</span>
             ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
             ${a.erledigt ? `<span class="chip">erledigt ${esc(zeit(a.erledigt))}</span>` : ""}
-            ${mitDok ? `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>` : ""}
+            ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>` : ""}
+            <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" title="Zustand ändern">${wahl}</select>
           </div>
         </div>
-      </div>`;
+        ${mitDok ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
+      </div>
+      ${auf ? `<div class="einbettung">${this._dokHtml(d, schluessel)}</div>` : ""}`;
   }
 
   _zuTunHtml() {
@@ -322,24 +339,79 @@ class PebsAssistentKarte extends HTMLElement {
     return html;
   }
 
-  _dokHtml(d) {
+  /* einbettung: Schlüssel der Aufgabe, unter der das Dokument in „Zu tun“ aufgeklappt ist (dann immer offen). */
+  _dokHtml(d, einbettung = null) {
     const a = d.auswertung || {};
-    const auf = this._offen === d.id;
+    const auf = einbettung ? true : this._offen === d.id;
+    const klick = einbettung ? `data-aktion="aufgabe-auf" data-key="${esc(einbettung)}" data-dok="${esc(d.id)}"` : `data-aktion="dok" data-dok="${esc(d.id)}"`;
     const zeile2 = [a.absender, a.datum ? datum(a.datum) : "", a.art, a.fuer ? `für ${a.fuer}` : ""].filter(Boolean).map(esc).join(" · ") || `${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}`;
     const vorschau = d.paperless_ok ? this._signiert.get(`v:${d.id}`)?.pfad : "";
+    const auftraege = d.auftraege || [];
+    const neu = auftraege.some((x) => x.status === "beantwortet" && !x.gelesen);
+    const laeuft = auftraege.some((x) => ["geplant", "faellig", "laeuft"].includes(x.status));
     return `
       <div class="dok ${auf ? "auf" : ""}" data-id="${esc(d.id)}">
-        <button class="d-kopf" data-aktion="dok" data-dok="${esc(d.id)}">
+        <button class="d-kopf" ${klick}>
           <div class="d-bild">${vorschau ? `<img src="${esc(vorschau)}" alt="" loading="lazy">` : `<ha-icon icon="mdi:file-document-outline"></ha-icon>`}</div>
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${d.status !== "ausgewertet" && d.status !== "abgelegt" ? this._statusChip(d) : ""}${this._handlungChip(d)}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
+            <div class="chips">${d.status !== "ausgewertet" && d.status !== "abgelegt" ? this._statusChip(d) : ""}${this._handlungChip(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort</span>` : laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
         ${auf ? this._detailHtml(d) : ""}
       </div>`;
+  }
+
+  _wannOptionen() {
+    const e = this._d?.einstellungen || {};
+    const uhr = { mittag: "12:00", abend: "18:00", morgen: "07:00", ...(e.auftrag_uhrzeiten || {}) };
+    const jetzt = new Date();
+    const hm = `${String(jetzt.getHours()).padStart(2, "0")}:${String(jetzt.getMinutes()).padStart(2, "0")}`;
+    const opt = [["sofort", this._d?.sofort?.aktiv ? "Sofort" : "Sofort (ohne Token: beim nächsten Lauf)"]];
+    for (const n of e.auftrag_stunden || [1, 2, 3, 6, 12]) opt.push([`stunden:${n}`, n === 1 ? "In 1 Stunde" : `In ${n} Stunden`]);
+    if (hm < uhr.mittag) opt.push(["mittag", `Heute Mittag (${uhr.mittag})`]);
+    if (hm < uhr.abend) opt.push(["abend", `Heute Abend (${uhr.abend})`]);
+    opt.push(["morgen", `${hm < uhr.morgen ? "Heute" : "Morgen"} früh (${uhr.morgen})`]);
+    opt.push(["lauf", `Mit dem nächsten Lauf${e.naechster_lauf ? ` (${zeit(e.naechster_lauf)})` : ""}`]);
+    return opt;
+  }
+
+  _auftragHtml(x) {
+    const e = this._d.einstellungen || {};
+    const lauf = `beim nächsten Lauf${e.naechster_lauf ? ` (${zeit(e.naechster_lauf)})` : ""}`;
+    const stand = {
+      geplant: `geplant für ${zeit(x.faellig)}`,
+      faellig: x.wann === "lauf" || !this._d.sofort?.aktiv ? lauf : "Claude wird gestartet …",
+      laeuft: `Claude arbeitet daran (seit ${zeit(x.gestartet)})`,
+      beantwortet: `beantwortet ${zeit(x.beantwortet)}`,
+      abgebrochen: "abgebrochen",
+      fehler: x.fehler || "nicht beantwortet",
+    }[x.status] || x.status;
+    const offen = ["geplant", "faellig", "laeuft"].includes(x.status);
+    const neu = x.status === "beantwortet" && (!x.gelesen || this._neuGezeigt.has(x.id));
+    let html = `<div class="auftrag ${neu ? "neu" : ""}"><div class="q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div>${esc(x.text).replace(/\n/g, "<br>")}</div><div class="klein">${esc(stand)}</div></div></div>`;
+    if (x.antwort) {
+      const pl = e.paperless_url;
+      const quellen = (x.quellen || []).map((q) => (pl ? `<a href="${esc(pl)}/documents/${Number(q.paperless_id)}/details" target="_blank" rel="noopener">${esc(q.titel || `Paperless #${q.paperless_id}`)}</a>` : esc(q.titel || `Paperless #${q.paperless_id}`))).join(" · ");
+      const vorschlaege = (x.vorschlaege || []).map((v, i) => `<div class="vorschlag"><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon><div><div>„${esc(v.aufgabe_text)}“ → <b>${esc(STATUS_NAME[v.status] || v.status)}</b>${v.notiz ? ` – ${esc(v.notiz)}` : ""}</div>${v.uebernommen ? `<div class="klein gruen">übernommen ${esc(zeit(v.uebernommen))}</div>` : `<button class="knopf klein" data-aktion="uebernehmen" data-auftrag="${esc(x.id)}" data-nr="${i}"><ha-icon icon="mdi:check"></ha-icon>Übernehmen</button>`}</div></div>`).join("");
+      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vorschlaege}</div></div>`;
+    }
+    html += `<div class="knoepfe"><button class="knopf klein flach ${offen ? "" : "rot"}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
+    return html;
+  }
+
+  _rueckfrageHtml(d) {
+    const entwurf = this._entwurf[d.id] || {};
+    const opt = this._wannOptionen();
+    const wahl = opt.some(([k]) => k === entwurf.wann) ? entwurf.wann : "sofort";
+    let html = `<h4><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfrage an Claude</h4>`;
+    html += (d.auftraege || []).map((x) => this._auftragHtml(x)).join("");
+    html += `<textarea class="feld" name="frage" data-dok="${esc(d.id)}" rows="2" placeholder="Frage oder Auftrag, z. B. „Such in den Kontoauszügen, ob das bezahlt ist.“">${esc(entwurf.text || "")}</textarea>
+      <div class="frage-zeile"><select class="feld" name="wann" data-dok="${esc(d.id)}">${opt.map(([k, n]) => `<option value="${k}" ${k === wahl ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <button class="knopf klein" data-aktion="fragen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:send"></ha-icon>Senden</button></div>`;
+    return html;
   }
 
   _detailHtml(d) {
@@ -363,6 +435,8 @@ class PebsAssistentKarte extends HTMLElement {
       if ((a.eckdaten || []).length) html += `<table class="eck">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
       if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
+      if (d.zahlung) html += `<div class="hinweis-box gut"><ha-icon icon="mdi:bank-check"></ha-icon><div><b>Bezahlt am ${esc(datum(d.zahlung.datum))}</b><div>${esc(d.zahlung.gegenpartei)}, ${esc(euro(d.zahlung.betrag))} – automatisch in peBs Kontoauszüge gefunden${d.zahlung.grund ? ` (${esc(d.zahlung.grund)})` : ""}${d.zahlung.im_kontoauszug ? ", dort an der Buchung vermerkt" : ""}.</div></div></div>`;
+      html += this._rueckfrageHtml(d);
     }
     // Ablage in Drive
     if (d.drive_pfad || d.drive_aus === false) {
@@ -407,7 +481,7 @@ class PebsAssistentKarte extends HTMLElement {
       <h4><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
       <div class="kacheln">
         <div class="kachel"><div class="k-titel">Sofort nach dem Hochladen</div><div class="k-wert ${s.aktiv ? "gruen" : ""}">${s.aktiv ? "an" : "aus"}</div><div class="k-unter">${s.token ? `Token seit ${esc(datum(s.token_seit))}` : "kein Token"}${s.url ? "" : " · keine Aufgabe"}</div></div>
-        <div class="kachel"><div class="k-titel">Geplante Läufe</div><div class="k-wert">${esc((e.plan || []).join(" · ") || "–")}</div><div class="k-unter">täglich</div></div>
+        <div class="kachel"><div class="k-titel">Geplante Läufe</div><div class="k-wert">${esc((e.plan || []).join(" · ") || "–")}</div><div class="k-unter">täglich${e.naechster_lauf ? ` · nächster ${esc(zeit(e.naechster_lauf))}` : ""}</div></div>
         <div class="kachel"><div class="k-titel">Letzte Auswertung</div><div class="k-wert klein-wert">${esc(zeit(l.zeit))}</div><div class="k-unter">${esc(l.text || "")}${l.fehler ? ` · <span class="rot">${esc(l.fehler)}</span>` : ""}</div></div>
       </div>
       ${s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(s.fehler)}<div class="klein">${esc(zeit(s.fehler_stand))}</div></div></div>` : ""}
@@ -426,6 +500,11 @@ class PebsAssistentKarte extends HTMLElement {
         ${s.aktiv ? `<button class="knopf klein flach" data-aktion="test"><ha-icon icon="mdi:play-outline"></ha-icon>Testen</button>` : ""}
         ${s.token ? `<button class="knopf klein flach rot" data-aktion="token-weg">Token entfernen</button>` : ""}</div>
       </details>
+
+      <h4><ha-icon icon="mdi:bank-check"></ha-icon> Zahlungen (peBs Kontoauszüge)</h4>
+      ${e.kontoauszuege ? `<div class="klein">Nach jedem Import in peBs Kontoauszüge und nach jeder Auswertung werden offene Zahlungsaufgaben mit den Abbuchungen abgeglichen. Passt genau eine (Betrag auf den Cent und Rechnungsnummer oder Empfänger), wird die Aufgabe abgehakt und die Buchung dort als zugeordnet notiert.</div>
+      ${this._d.abgleich?.zeit ? `<div class="klein">Zuletzt ${esc(zeit(this._d.abgleich.zeit))}: ${esc(this._d.abgleich.text || "")}</div>` : ""}
+      <div class="knoepfe"><button class="knopf klein flach" data-aktion="abgleichen"><ha-icon icon="mdi:bank-transfer"></ha-icon>Jetzt abgleichen</button></div>` : `<div class="klein">peBs Kontoauszüge ist nicht eingerichtet – ohne die Integration werden Zahlungen nicht automatisch erkannt.</div>`}
 
       <h4><ha-icon icon="mdi:lan-connect"></ha-icon> Verbindungen</h4>
       <div class="knoepfe"><button class="knopf klein flach" data-aktion="pruefen"><ha-icon icon="mdi:check-network-outline"></ha-icon>Paperless und Drive prüfen</button></div>
@@ -464,13 +543,22 @@ class PebsAssistentKarte extends HTMLElement {
     });
     const umb = r.querySelector("input[name=umbenennen]");
     if (umb) umb.addEventListener("change", async () => { await this._dienst("einstellungen", { umbenennen: umb.checked }, false); this._ladenBald(); });
-    r.querySelectorAll("input").forEach((el) => el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); }));
-    if (this._tab === "dokumente") this._vorschauenSignieren();
+    r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
+      const r2 = await this._dienst("aufgabe", { id: el.dataset.dok, aufgabe: el.dataset.aufgabe, status: el.value });
+      if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      el.blur();
+      this._ladenBald();
+    }));
+    r.querySelectorAll("textarea[name=frage]").forEach((el) => el.addEventListener("input", () => { (this._entwurf[el.dataset.dok] ||= {}).text = el.value; }));
+    r.querySelectorAll("select[name=wann]").forEach((el) => el.addEventListener("change", () => { (this._entwurf[el.dataset.dok] ||= {}).wann = el.value; }));
+    r.querySelectorAll("input, textarea, select").forEach((el) => el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); }));
+    if (this._tab === "dokumente" || (this._tab === "zu_tun" && this._aufAufgabe)) this._vorschauenSignieren();
   }
 
   async _vorschauenSignieren() {
     const jetzt = Date.now();
-    const offen = this._gefiltert().slice(0, 40).filter((d) => d.paperless_ok && !(this._signiert.get(`v:${d.id}`)?.bis > jetzt));
+    const auswahl = this._tab === "zu_tun" ? this._dokumente().filter((d) => this._aufAufgabe?.startsWith(`${d.id}:`)) : this._gefiltert().slice(0, 40);
+    const offen = auswahl.filter((d) => d.paperless_ok && !(this._signiert.get(`v:${d.id}`)?.bis > jetzt));
     if (!offen.length) return;
     await Promise.all(offen.map(async (d) => {
       try {
@@ -554,6 +642,17 @@ class PebsAssistentKarte extends HTMLElement {
     this._ladenBald();
   }
 
+  /* Neue Antworten als gelesen melden – in der Karte bleiben sie markiert, bis das Dokument wieder zu ist. */
+  _antwortenGelesen(dokId) {
+    const d = this._dokumente().find((x) => x.id === dokId);
+    for (const x of d?.auftraege || []) {
+      if (x.status === "beantwortet" && !x.gelesen) {
+        this._neuGezeigt.add(x.id);
+        this._dienst("auftrag", { auftrag: x.id, aktion: "gelesen" }, false);
+      }
+    }
+  }
+
   async _oeffnen(id) {
     try {
       const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${id}`, expires: 300 });
@@ -590,7 +689,37 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "laden") { this._laden(); return; }
     if (a === "filter") { this._filter = el.dataset.wert; this._render(); return; }
     if (a === "suche-leer") { this._suche = ""; this._render(); return; }
-    if (a === "dok") { this._offen = this._offen === dok ? null : dok; this._entfernenFrage = null; this._render(); return; }
+    if (a === "dok") { this._offen = this._offen === dok ? null : dok; this._entfernenFrage = null; if (this._offen) this._antwortenGelesen(dok); this._render(); return; }
+    if (a === "aufgabe-auf") { const k = el.dataset.key; this._aufAufgabe = this._aufAufgabe === k ? null : k; this._entfernenFrage = null; if (this._aufAufgabe) this._antwortenGelesen(dok); this._render(); return; }
+    if (a === "fragen") {
+      const text = (this.shadowRoot.querySelector(`textarea[name=frage][data-dok="${dok}"]`)?.value || "").trim();
+      const wahl = this.shadowRoot.querySelector(`select[name=wann][data-dok="${dok}"]`)?.value || "sofort";
+      if (!text) { this._meldung("Bitte eine Frage oder einen Auftrag eingeben.", true); return; }
+      const [wann, stunden] = wahl.split(":");
+      el.disabled = true;
+      const r = await this._dienst("auftrag", { id: dok, text, wann, ...(stunden ? { stunden: Number(stunden) } : {}) });
+      el.disabled = false;
+      if (r?.ok) { delete this._entwurf[dok]; this._meldung(r.hinweis || "Gesendet."); }
+      else if (r) this._meldung(r.fehler || "Nicht gesendet.", true);
+      this._ladenBald();
+      return;
+    }
+    if (["auftrag-abbrechen", "auftrag-entfernen", "uebernehmen"].includes(a)) {
+      const aktion = { "auftrag-abbrechen": "abbrechen", "auftrag-entfernen": "entfernen", uebernehmen: "uebernehmen" }[a];
+      const r = await this._dienst("auftrag", { auftrag: el.dataset.auftrag, aktion, ...(a === "uebernehmen" ? { vorschlag: Number(el.dataset.nr) } : {}) });
+      if (r && !r.ok) this._meldung(r.fehler || "Nicht gespeichert.", true);
+      else if (a === "uebernehmen") this._meldung("Übernommen.");
+      this._ladenBald();
+      return;
+    }
+    if (a === "abgleichen") {
+      el.disabled = true;
+      const r = await this._dienst("zahlungen_abgleichen");
+      if (r?.ok) this._meldung(`Abgleich: ${r.text}.`);
+      else if (r) this._meldung(r.fehler || "Abgleich nicht möglich.", true);
+      this._ladenBald();
+      return;
+    }
     if (a === "zeige") { this._tab = "dokumente"; this._filter = "alle"; this._suche = ""; this._offen = dok; this._render(); this.shadowRoot.querySelector(`.dok[data-id="${dok}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
     if (a === "erledigt-auf") { this._erledigtAuf = !this._erledigtAuf; this._render(); return; }
     if (a === "hoch") { const i = Number(el.dataset.nr); [this._stapel[i - 1], this._stapel[i]] = [this._stapel[i], this._stapel[i - 1]]; this._render(); return; }
@@ -760,6 +889,25 @@ class PebsAssistentKarte extends HTMLElement {
       details.token { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; margin: 8px 0; } details.token summary { cursor: pointer; font-size: 13px; }
       ol.klein, ul.klein-liste { padding-left: 18px; margin: 6px 0; font-size: 12px; } ul.klein-liste { color: var(--ink); }
       .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }
+      .aufgabe.auf { border-bottom-color: transparent; } .pfeil-a { align-self: center; }
+      .einbettung { margin: 0 0 8px 32px; } .einbettung .dok { border-color: color-mix(in srgb, var(--akzent) 50%, var(--rand)); }
+      .a-notiz { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--ink2); margin-top: 2px; } .a-notiz ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .st-wahl { border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 11px; padding: 0 4px; height: 20px; cursor: pointer; }
+      .st-wahl option { color: initial; }
+      .st-wahl.st-zu_pruefen { color: var(--gelb); border-color: color-mix(in srgb, var(--gelb) 60%, transparent); font-weight: 600; }
+      .st-wahl.st-zu_klaeren { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 60%, transparent); font-weight: 600; }
+      .st-wahl.st-wartet { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
+      .st-wahl.st-erledigt { color: var(--gruen); }
+      .chip.neu-antwort { color: var(--gruen); border-color: var(--gruen); font-weight: 600; }
+      .auftrag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; margin: 6px 0; font-size: 13px; } .auftrag.neu { border-color: var(--gruen); }
+      .auftrag .q, .a-antwort, .vorschlag { display: flex; gap: 8px; align-items: flex-start; }
+      .auftrag ha-icon { --mdc-icon-size: 18px; color: var(--ink2); flex: none; margin-top: 1px; } .auftrag .knopf ha-icon { color: inherit; margin: 0; }
+      .a-antwort { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--rand); } .a-antwort > ha-icon { color: var(--akzent); }
+      .antwort-text { line-height: 1.45; }
+      .vorschlag { margin-top: 6px; background: var(--wash); border-radius: 8px; padding: 6px 8px; } .vorschlag > ha-icon { color: var(--orange); } .vorschlag .knopf { margin-top: 4px; }
+      .auftrag .knoepfe { margin: 4px 0 0; }
+      textarea.feld { resize: vertical; min-height: 44px; }
+      .frage-zeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .frage-zeile select { flex: 1; min-width: 180px; }
     `;
   }
 }

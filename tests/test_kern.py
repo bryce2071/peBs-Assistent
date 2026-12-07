@@ -447,3 +447,263 @@ async def test_schon_in_paperless_wird_nicht_doppelt_gesendet(hass, paperless, w
     assert d["paperless_id"] == 77 and d["duplikat"] and d["status"] == "wartet" and paperless.gesendet == []
     assert d["schritte"]["paperless"]["gefunden_ueber"] == "pruefsumme"
     assert d["drive_pfad"] in webdav.dateien  # in Drive trotzdem abgelegt
+
+
+# ---------------------------------------------------------------- Rückfragen an Claude, Aufgaben-Zustände
+
+
+async def ausgewertet(hass, kern, name="Rechnung.pdf", auswertung=None, inhalt=None):
+    """Dokument hochladen und auswerten lassen; liefert das gespeicherte Dokument."""
+    erg = await hochladen(kern, name, inhalt=inhalt or PDF + name.encode())
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=auswertung or AUSWERTUNG)
+    assert antwort["ok"], antwort
+    return dok(kern, erg)
+
+
+async def token_setzen(hass):
+    schluessel = await dienst(hass, "schluessel_vorbereiten")
+    block = base64.b64decode(schluessel["schluessel"])
+    wert = base64.b64encode(bytes(a ^ b for a, b in zip(TOKEN.encode(), block, strict=False))).decode()
+    assert (await dienst(hass, "schluessel_setzen", id=schluessel["id"], wert=wert, adresse=ROUTINE))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_rueckfrage_sofort_mit_antwort_und_vorschlag(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)
+    await token_setzen(hass)
+    await hass.spaeter_ausloesen()
+    ha_attrappe.SITZUNG.aufrufe.clear()
+    await dienst(hass, "lauf", text="fertig")  # der Lauf für das Dokument ist gemeldet
+
+    antwort = await dienst(hass, "auftrag", id=d["id"], text="Such in den Kontoauszügen, ob das bezahlt ist.",
+                           wann="sofort")
+    assert antwort["ok"] and "gleich" in antwort["hinweis"]
+    kennung = antwort["auftrag"]
+    assert await hass.spaeter_ausloesen() >= 1
+    assert f"assistent-auftraege ids={kennung}" in ha_attrappe.SITZUNG.aufrufe[-1]["data"]
+
+    offen = await dienst(hass, "offene_dokumente")
+    assert offen["anzahl_offen"] == 0 and offen["auftraege_offen"] == 1
+    fragen = await dienst(hass, "offene_auftraege")
+    assert fragen["anzahl_offen"] == 1 and fragen["paperless"]["dokumenttypen"] == ["Bescheid", "Rechnung"]
+    eintrag = fragen["auftraege"][0]
+    assert eintrag["auftrag"] == kennung and "zahlbar bis 20.12.2026" in eintrag["dokument"]["text"]
+    aufgaben = eintrag["dokument"]["aufgaben"]
+    assert aufgaben[0]["status"] == "offen" and aufgaben[0]["text"].startswith("123,45")
+    assert d["auftraege"][0]["status"] == "laeuft"
+    assert (await dienst(hass, "offene_auftraege"))["anzahl_offen"] == 0  # in Arbeit
+
+    falsch = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="x",
+                          vorschlaege=[{"aufgabe": "gibtsnicht", "status": "erledigt"}])
+    assert not falsch["ok"] and "unbekannte Aufgabe" in falsch["fehler"]
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung,
+                       antwort="Bezahlt am 28.09.2026 (Konto DE89 3704 0044 0532 0130 00).",
+                       vorschlaege=[{"aufgabe": aufgaben[0]["id"], "status": "erledigt",
+                                     "notiz": "Zahlung am 28.09.2026 gefunden"}],
+                       quellen=[{"paperless_id": 512, "titel": "Kontoauszug September 2026"}])
+    assert gut["ok"], gut
+    a = d["auftraege"][0]
+    assert a["status"] == "beantwortet" and "[IBAN]" in a["antwort"] and "DE89" not in a["antwort"]
+    assert kern.zaehler()["antworten_neu"] == 1 and kern.zaehler()["rueckfragen"] == 0
+
+    assert (await dienst(hass, "auftrag", auftrag=kennung, aktion="uebernehmen", vorschlag=0))["ok"]
+    erste = d["aufgaben"][0]
+    assert erste["erledigt"] and erste["status"] == "erledigt" and erste["notiz"] == "Zahlung am 28.09.2026 gefunden"
+    assert a["vorschlaege"][0]["uebernommen"] and a["gelesen"]
+    assert kern.zaehler()["antworten_neu"] == 0
+    assert (await dienst(hass, "auftrag", auftrag=kennung, aktion="entfernen"))["ok"] and d["auftraege"] == []
+
+
+@pytest.mark.asyncio
+async def test_rueckfrage_zeitpunkte_ohne_token(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)  # Uhr: 07.12.2026 12:00
+    vorbei = await dienst(hass, "auftrag", id=d["id"], text="Frage", wann="mittag")
+    assert not vorbei["ok"] and "vorbei" in vorbei["fehler"]
+    abend = await dienst(hass, "auftrag", id=d["id"], text="Am Abend prüfen", wann="abend")
+    assert abend["ok"] and "Ohne Token" in abend["hinweis"] and "frühestens heute 18:00" in abend["hinweis"]
+    lauf = await dienst(hass, "auftrag", id=d["id"], text="Mit dem Lauf", wann="lauf")
+    assert lauf["ok"] and "nächsten geplanten Lauf (heute 19:33)" in lauf["hinweis"]
+    assert not (await dienst(hass, "auftrag", id=d["id"], text="", wann="sofort"))["ok"]
+    assert not (await dienst(hass, "auftrag", id=d["id"], text="x", wann="stunden", stunden=99))["ok"]
+    assert kern.ergebnis()["einstellungen"]["naechster_lauf"].startswith("2026-12-07T19:33")
+
+    fragen = await dienst(hass, "offene_auftraege")
+    assert [x["frage"] for x in fragen["auftraege"]] == ["Mit dem Lauf"]  # der Abend ist noch nicht dran
+    ha_attrappe.UHR.vor(hours=6, minutes=1)
+    fragen = await dienst(hass, "offene_auftraege")
+    assert [x["frage"] for x in fragen["auftraege"]] == ["Am Abend prüfen"]
+    assert ha_attrappe.SITZUNG.aufrufe == []  # ohne Token wird nichts gestartet
+
+    # nicht beantwortet: nach einer Stunde wieder fällig, nach drei Versuchen gescheitert
+    a = next(x for x in d["auftraege"] if x["text"] == "Am Abend prüfen")
+    for _ in range(2):
+        ha_attrappe.UHR.vor(minutes=61)
+        await kern._takt()  # noqa: SLF001
+        assert a["status"] == "faellig"
+        await dienst(hass, "offene_auftraege")
+    ha_attrappe.UHR.vor(minutes=61)
+    await kern._takt()  # noqa: SLF001
+    assert a["status"] == "fehler" and a["versuche"] == 3
+
+
+@pytest.mark.asyncio
+async def test_rueckfrage_zur_geplanten_zeit_mit_token(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)
+    await token_setzen(hass)
+    await hass.spaeter_ausloesen()
+    await dienst(hass, "lauf", text="fertig")
+    await hass.spaeter_ausloesen()
+    ha_attrappe.SITZUNG.aufrufe.clear()
+    assert (await dienst(hass, "auftrag", id=d["id"], text="In zwei Stunden", wann="stunden", stunden=2))["ok"]
+    await kern._takt()  # noqa: SLF001
+    await hass.spaeter_ausloesen()
+    assert ha_attrappe.SITZUNG.aufrufe == []  # noch nicht dran
+    ha_attrappe.UHR.vor(hours=2, minutes=1)
+    await kern._takt()  # noqa: SLF001
+    await hass.spaeter_ausloesen()
+    assert "assistent-auftraege" in ha_attrappe.SITZUNG.aufrufe[-1]["data"]
+
+
+@pytest.mark.asyncio
+async def test_aufgaben_zustaende(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)
+    a1 = d["aufgaben"][0]
+    erg = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a1["id"], status="zu klären", notiz="Bei der Bank fragen")
+    assert erg["ok"] and erg["status"] == "zu_klaeren" and a1["notiz"] == "Bei der Bank fragen"
+    assert not (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a1["id"], status="vielleicht"))["ok"]
+    liste = hass.entitaeten["todo.pebs_assistent_zu_tun"]
+    item = next(i for i in liste.todo_items if i.uid.endswith(a1["id"]))
+    assert "zu klären" in item.description and "Bei der Bank fragen" in item.description
+    item.summary = "Umbenannt"
+    await liste.async_update_todo_item(item)  # Umbenennen in der To-do-Liste lässt den Zustand stehen
+    assert a1["status"] == "zu_klaeren" and not a1["erledigt"] and a1["text"] == "Umbenannt"
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a1["id"], erledigt=True)
+    assert a1["status"] == "erledigt" and a1["erledigt"]
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a1["id"], erledigt=False)
+    assert a1["status"] == "offen" and not a1["erledigt"]
+    # Neu auswerten behält Zustand und Notiz
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=d["aufgaben"][1]["id"], status="wartet", notiz="Antwort fehlt")
+    await dienst(hass, "neu_auswerten", id=d["id"])
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG)
+    zweite = d["aufgaben"][1]
+    assert zweite["status"] == "wartet" and zweite["notiz"] == "Antwort fehlt"
+
+
+@pytest.mark.asyncio
+async def test_paperless_suchen(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.namen_daten["document_types"]["Kontoauszug"] = 9
+    paperless.dokumente[512] = {"id": 512, "title": "Kontoauszug September 2026", "document_type": 9,
+                                "created": "2026-09-30", "tags": [],
+                                "content": "28.09.2026 Lastschrift Stadtwerke Musterstadt Rechnung 4711 -123,45\n"
+                                           "Gegenkonto DE89 3704 0044 0532 0130 00"}
+    paperless.dokumente[300] = {"id": 300, "title": "Kontoauszug Januar 2026", "document_type": 9,
+                                "created": "2026-01-31", "content": "Rechnung 4711 alt"}
+    erg = await dienst(hass, "paperless_suchen", text="4711", dokumenttyp="kontoauszug", von="2026-09-01",
+                       bis="2026-12-31", max=3)
+    assert erg["ok"] and erg["anzahl"] == 1, erg
+    treffer = erg["treffer"][0]
+    assert treffer["paperless_id"] == 512 and treffer["dokumenttyp"] == "Kontoauszug" and treffer["datum"] == "2026-09-30"
+    assert any("4711" in x for x in treffer["auszuege"]) and "DE89" not in str(treffer)
+    aufruf = paperless.suchen_aufrufe[-1]
+    assert aufruf["filter"]["document_type__id"] == 9 and aufruf["filter"]["created__gte"] == "2026-09-01"
+    assert aufruf["filter"]["created__lt"] == "2027-01-01"
+    falsch = await dienst(hass, "paperless_suchen", text="x", dokumenttyp="Gibtsnicht")
+    assert not falsch["ok"] and "Kontoauszug" in falsch["fehler"]
+    ganz = await dienst(hass, "paperless_suchen", dokument=512)
+    assert ganz["ok"] and "[IBAN]" in ganz["dokument"]["text"] and "Lastschrift" in ganz["dokument"]["text"]
+    assert not (await dienst(hass, "paperless_suchen"))["ok"]
+
+
+# ---------------------------------------------------------------- Zahlungsabgleich mit peBs Kontoauszüge
+
+
+class FakeKontoauszuege:
+    """peBs Kontoauszüge im Speicher: Dienste buchungen (suchen) und buchung (Notiz setzen)."""
+
+    def __init__(self, hass, buchungen):
+        self.buchungen = buchungen
+        self.notizen: list[dict] = []
+        self.suchen: list[dict] = []
+        hass.services.async_register("pebs_kontoauszuege", "buchungen", self._buchungen)
+        hass.services.async_register("pebs_kontoauszuege", "buchung", self._buchung)
+
+    async def _buchungen(self, call):
+        f = call.data
+        self.suchen.append(dict(f))
+        aus = [b for b in self.buchungen
+               if (f.get("richtung") != "aus" or b["betrag"] < 0)
+               and (f.get("min") is None or abs(b["betrag"]) >= f["min"])
+               and (f.get("max") is None or abs(b["betrag"]) <= f["max"])
+               and (not f.get("von") or b["datum"] >= f["von"]) and (not f.get("bis") or b["datum"] <= f["bis"])
+               and (not f.get("suche") or all(w in f"{b['gegenpartei']} {b['zweck']}".lower()
+                                              for w in f["suche"].lower().split()))]
+        return {"anzahl": len(aus), "von": None, "bis": None, "buchungen": [dict(b) for b in aus]}
+
+    async def _buchung(self, call):
+        self.notizen.append(dict(call.data))
+        return {"buchung": call.data["id"]}
+
+
+def buchung(nr, datum, betrag, gegenpartei, zweck, notiz=""):
+    return {"id": f"fg:{nr}", "datum": datum, "konto": "Girokonto", "betrag": betrag, "gegenpartei": gegenpartei,
+            "zweck": zweck, "kategorie": "Wohnen", "unterkategorie": "Strom", "notiz": notiz, "umbuchung": False}
+
+
+@pytest.mark.asyncio
+async def test_zahlungsabgleich_nach_import(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [
+        buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember"),
+        buchung(2, "2026-12-05", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711 Kunde 99", notiz="Strom"),
+        buchung(3, "2026-12-06", -123.45, "Musterbank", "Kartenzahlung Elektromarkt"),
+    ])
+    d = await ausgewertet(hass, kern)
+    a1, a2 = d["aufgaben"]
+    assert hass.spaeter and await hass.spaeter_ausloesen() >= 1  # nach der Auswertung wird abgeglichen
+    assert a1["status"] == "erledigt" and a1["notiz"].startswith("Automatisch: bezahlt am 05.12.2026")
+    assert not a2["erledigt"] and a2.get("status") is None  # „Zählerstand melden“ ist keine Zahlung
+    z = d["zahlung"]
+    assert z["buchung"] == "fg:2" and z["im_kontoauszug"] and "Nummer" in z["grund"]
+    assert ka.suchen[0]["richtung"] == "aus" and ka.suchen[0]["min"] <= 123.45 <= ka.suchen[0]["max"]
+    assert ka.notizen == [{"id": "fg:2", "notiz": "Strom · peBs Assistent: Zahlung zu „Stromrechnung Dezember 2026“ "
+                                                  "(automatisch zugeordnet)"}]
+    assert kern.daten["abgleich"]["text"].startswith("1 von 1")
+    # erneuter Import: nichts doppelt
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 3})
+    await hass.spaeter_ausloesen()
+    assert len(ka.notizen) == 1
+
+
+@pytest.mark.asyncio
+async def test_zahlungsabgleich_nur_wenn_eindeutig(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    ohne_nummer = {**AUSWERTUNG, "eckdaten": [{"name": "Betrag", "wert": "123,45 €"}]}
+    ka = FakeKontoauszuege(hass, [
+        buchung(1, "2026-12-05", -123.45, "Stadtwerke Musterstadt", "Abschlag"),
+        buchung(2, "2026-12-06", -123.45, "Stadtwerke Musterstadt", "Abschlag"),
+    ])
+    d = await ausgewertet(hass, kern, auswertung=ohne_nummer)
+    await hass.spaeter_ausloesen()
+    assert not d.get("zahlung") and not d["aufgaben"][0]["erledigt"] and ka.notizen == []
+    assert "nicht eindeutig" in kern.daten["abgleich"]["text"]
+    # nur noch eine Abbuchung mit passendem Empfänger → eindeutig
+    ka.buchungen.pop()
+    erg = await dienst(hass, "zahlungen_abgleichen")
+    assert erg["ok"] and erg["bezahlt"] == ["Stromrechnung Dezember 2026"] and d["zahlung"]["buchung"] == "fg:1"
+
+
+@pytest.mark.asyncio
+async def test_kontoauszug_suchen_fuer_claude(hass, paperless, webdav):
+    await einrichten(hass, paperless, webdav)
+    assert not (await dienst(hass, "kontoauszug_suchen", suche="x"))["ok"]  # Integration fehlt
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-09-28", -30.0, "Musterkasse",
+                                          "RE 12345678 IBAN DE89 3704 0044 0532 0130 00")])
+    erg = await dienst(hass, "kontoauszug_suchen", suche="musterkasse", richtung="aus", min="30,00", max=30,
+                       von="2026-09-01")
+    assert erg["ok"] and erg["anzahl"] == 1 and "[IBAN]" in erg["buchungen"][0]["zweck"]
+    assert ka.suchen[-1]["min"] == 30.0 and ka.suchen[-1]["von"] == "2026-09-01"

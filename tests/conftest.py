@@ -52,6 +52,7 @@ class FakePaperless:
         self.modus = "ok"  # ok | duplikat | fehler | haengt | schlange | liest_ewig
         self.nicht_erreichbar = False
         self.uhr_schritt_min = 0  # so viele Minuten vergehen bei jeder Nachfrage zur Verarbeitung
+        self.suchen_aufrufe: list[dict[str, Any]] = []
 
     def link(self, dok_id: int | None) -> str:
         return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
@@ -132,6 +133,23 @@ class FakePaperless:
     async def suche_pruefsumme(self, *werte: str) -> int | None:
         self._pruefe()
         return next((nr for nr, d in self.dokumente.items() if d.get("md5") and d.get("md5") in werte), None)
+
+    async def suchen(self, *, text: str = "", filter: dict[str, Any] | None = None, anzahl: int = 5  # noqa: A002
+                     ) -> list[dict[str, Any]]:
+        self._pruefe()
+        self.suchen_aufrufe.append({"text": text, "filter": dict(filter or {}), "anzahl": anzahl})
+        aus = []
+        for nr, d in sorted(self.dokumente.items(), reverse=True):
+            inhalt = str(d.get("content") or "").lower()
+            if text and not all(w.lower().strip('"') in inhalt for w in text.split()):
+                continue
+            typ = (filter or {}).get("document_type__id")
+            if typ is not None and d.get("document_type") != typ:
+                continue
+            aus.append({"id": nr, "title": d.get("title"), "created": d.get("created") or "2026-09-30",
+                        "document_type": d.get("document_type"), "correspondent": d.get("correspondent"),
+                        "tags": d.get("tags") or [], "content": d.get("content") or "", "page_count": 1})
+        return aus[:anzahl]
 
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         self._pruefe()

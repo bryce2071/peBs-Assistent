@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 import hashlib
 import json
@@ -37,8 +37,13 @@ from homeassistant.util import dt as dt_util
 
 from . import dateien, logik
 from .const import (
+    ABGLEICH_ALLE_S,
+    ABGLEICH_PAUSE_S,
     ANTHROPIC_VERSION,
     AUFBEWAHREN_TAGE,
+    AUFTRAG_LAEUFT_S,
+    AUFTRAG_STUNDEN,
+    AUFTRAG_UHRZEITEN,
     CACHE_S,
     CONF_ABLAGE_WURZEL,
     CONF_EINSORTIEREN,
@@ -51,32 +56,44 @@ from .const import (
     CONF_WEBDAV,
     DIENST_ABLEGEN,
     DIENST_AUFGABE,
+    DIENST_AUFTRAG,
+    DIENST_AUFTRAG_SPEICHERN,
     DIENST_AUSWERTUNG,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
     DIENST_IMPORTIEREN,
+    DIENST_KONTOAUSZUG_SUCHEN,
     DIENST_LAUF,
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
+    DIENST_OFFENE_AUFTRAEGE,
+    DIENST_PAPERLESS_SUCHEN,
     DIENST_PRUEFEN,
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SOFORT_TEST,
     DIENST_WIEDERHOLEN,
+    DIENST_ZAHLUNGEN_ABGLEICHEN,
     EINSORTIEREN_ARTEN,
     EINSORTIEREN_AUS,
     EINSORTIEREN_AUTO,
     HOCHLADEN_URL,
     KEIN,
+    KONTOAUSZUEGE_DOMAIN,
+    KONTOAUSZUEGE_EREIGNIS,
+    MAX_AUFTRAEGE_JE_DOKUMENT,
+    MAX_AUFTRAG_VERSUCHE,
     MAX_JE_ABRUF,
     MAX_DATEI_BYTES,
     MAX_ORDNER,
+    MAX_SOFORT_JE_AUFTRAG,
     MAX_STAPEL_TEILE,
     ORDNER,
     ORDNER_TIEFE,
     PAPERLESS_LESEN_S,
     PAPERLESS_NACHFRAGEN_S,
     PAPERLESS_SCHLANGE_S,
+    PAPERLESS_SUCHE_MAX,
     PAPERLESS_WARTEN_S,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
@@ -105,6 +122,8 @@ from .logik import (
     frei_name,
     handlung_gesamt,
     ist_unter,
+    maskieren,
+    mehrzeilig,
     mime_von,
     naechste_frist,
     offene_aufgaben,
@@ -203,12 +222,13 @@ class Dokumentenimport:
         self.entry = entry
         self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
-        self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}}
+        self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {}}
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
         self._laufend: dict[str, Any] = {}
         self._abmelden: list[Callable[[], None]] = []
         self._sofort_timer: Callable[[], None] | None = None
+        self._abgleich_timer: Callable[[], None] | None = None
         self._tag_timer: dict[str, Callable[[], None]] = {}
         self._schluessel: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
@@ -240,6 +260,8 @@ class Dokumentenimport:
         self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_S)))
         # nach dem Start: liegengebliebene Schritte fortsetzen, wenn Paperless und WebDAV geladen sind
         self._abmelden.append(async_call_later(self.hass, 45, self._takt))
+        # nach jedem Import in peBs Kontoauszüge offene Zahlungen abgleichen
+        self._abmelden.append(self.hass.bus.async_listen(KONTOAUSZUEGE_EREIGNIS, self._kontoauszug_importiert))
 
     async def async_stop(self) -> None:
         self._stopp = True
@@ -249,6 +271,9 @@ class Dokumentenimport:
         if self._sofort_timer:
             self._sofort_timer()
             self._sofort_timer = None
+        if self._abgleich_timer:
+            self._abgleich_timer()
+            self._abgleich_timer = None
         for abmelden in self._tag_timer.values():
             abmelden()
         self._tag_timer.clear()
@@ -686,6 +711,9 @@ class Dokumentenimport:
                     await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
                     dok["lokal"] = ""
         await self._abgelaufene_pruefen(jetzt)
+        letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
+        if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
+            self._abgleich_planen()
         # unvollständige Stapel verwerfen
         for kennung, st in list(self.daten["stapel"].items()):
             seit = _zeit(st.get("seit"))
@@ -704,10 +732,24 @@ class Dokumentenimport:
         for name in await self.hass.async_add_executor_job(dateien.unterordner, self._eingang()):
             if name not in bekannt:
                 await self.hass.async_add_executor_job(dateien.ordner_loeschen, self._eingang(name))
-        # ausgefallenen Sofort-Start nachholen
-        if self.start.aktiv and not self._sofort_timer and self._sofort_ids():
+        # Rückfragen: abgeholte ohne Antwort wieder freigeben (nach drei Versuchen aufgeben)
+        for a, _d in self._auftraege():
+            gestartet = _zeit(a.get("gestartet"))
+            if a.get("status") == "laeuft" and (gestartet is None or
+                                                 (jetzt - gestartet).total_seconds() > AUFTRAG_LAEUFT_S):
+                if int(a.get("versuche") or 0) >= MAX_AUFTRAG_VERSUCHE:
+                    a.update(status="fehler", fehler="Claude hat die Rückfrage nicht beantwortet – bitte noch einmal "
+                                                     "stellen.")
+                else:
+                    a["status"] = "faellig"
+        # ausgefallenen Sofort-Start nachholen; fällig gewordene Rückfragen starten
+        if self.start.aktiv and not self._sofort_timer:
             letzter = _zeit(self.daten["sofort"].get("letzter_start"))
-            if letzter is None or (jetzt - letzter).total_seconds() > SOFORT_LAEUFT_S:
+            fehler_stand = _zeit(self.daten["sofort"].get("fehler_stand"))
+            if self._sofort_ids() and (letzter is None or (jetzt - letzter).total_seconds() > SOFORT_LAEUFT_S):
+                self._sofort_planen()
+            elif self._auftrag_ids_faellig() and not (self.daten["sofort"].get("fehler") and fehler_stand and
+                                                      (jetzt - fehler_stand).total_seconds() < 1800):
                 self._sofort_planen()
         self._speichern()
 
@@ -743,6 +785,18 @@ class Dokumentenimport:
             return await self._sofort_test()
         if name == DIENST_IMPORTIEREN:
             return await self._importieren(daten)
+        if name == DIENST_AUFTRAG:
+            return self._auftrag(daten)
+        if name == DIENST_OFFENE_AUFTRAEGE:
+            return await self._offene_auftraege(daten)
+        if name == DIENST_AUFTRAG_SPEICHERN:
+            return self._auftrag_speichern(daten)
+        if name == DIENST_PAPERLESS_SUCHEN:
+            return await self._paperless_suchen(daten)
+        if name == DIENST_KONTOAUSZUG_SUCHEN:
+            return await self._kontoauszug_suchen(daten)
+        if name == DIENST_ZAHLUNGEN_ABGLEICHEN:
+            return await self._zahlungen_abgleichen()
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -753,11 +807,13 @@ class Dokumentenimport:
         except (TypeError, ValueError):
             maximal = MAX_JE_ABRUF
         wartend = [d for d in self._sortiert() if self._wartet(d) and (ids is None or d["id"] in ids)]
-        heute = dt_util.now().date()
+        jetzt = dt_util.now()
+        heute = jetzt.date()
         antwort: dict[str, Any] = {
             "heute": heute.isoformat(),
             "wochentag": WOCHENTAGE[heute.weekday()],
             "anzahl_offen": len(wartend),
+            "auftraege_offen": sum(1 for a, _d in self._auftraege() if self._auftrag_ist_faellig(a, jetzt)),
             "einsortieren": self.einsortieren,
             "haushalt": self._haushalt(),
             "dokumente": [],
@@ -900,6 +956,8 @@ class Dokumentenimport:
         elif self.einsortieren == EINSORTIEREN_AUS:
             ergebnis["ablage"] = {"ok": True, "hinweis": "Einsortieren ist aus – die Datei bleibt im Import-Ordner."}
         self._speichern()
+        if logik.zahlung_aus_dokument(dok) is not None:  # vielleicht schon bezahlt – in peBs Kontoauszüge nachsehen
+            self._abgleich_planen()
         return ergebnis
 
     async def _paperless_eintragen(self, dok: dict[str, Any]) -> dict[str, Any]:
@@ -1019,7 +1077,7 @@ class Dokumentenimport:
         sofort["gemeldet"] = _iso()
         nachstarten = sofort.pop("nachstarten", False)
         self._speichern()
-        if (nachstarten or self._sofort_ids()) and self.start.aktiv:
+        if (nachstarten or self._sofort_ids() or self._auftrag_ids_faellig()) and self.start.aktiv:
             self._sofort_planen()
         return {"ok": True}
 
@@ -1032,8 +1090,21 @@ class Dokumentenimport:
         aufgabe = next((a for a in dok.get("aufgaben") or [] if a.get("id") == daten.get("aufgabe")), None)
         if aufgabe is None:
             return {"ok": False, "fehler": "Unbekannte Aufgabe."}
-        if "erledigt" in daten:
-            aufgabe["erledigt"] = _iso() if wahr(daten.get("erledigt")) else None
+        if "status" in daten:  # offen, zu_pruefen, zu_klaeren, wartet, erledigt
+            status = logik.status_sauber(daten.get("status"))
+            if status is None:
+                return {"ok": False, "fehler": "Unbekannter Zustand (offen, zu_pruefen, zu_klaeren, wartet, erledigt)."}
+            aufgabe["status"] = status
+            aufgabe["erledigt"] = (aufgabe.get("erledigt") or _iso()) if status == "erledigt" else None
+        elif "erledigt" in daten:  # Haken (Karte, To-do-Liste): andere Zustände bleiben beim Öffnen erhalten
+            if wahr(daten.get("erledigt")):
+                aufgabe.update(erledigt=aufgabe.get("erledigt") or _iso(), status="erledigt")
+            else:
+                aufgabe["erledigt"] = None
+                if aufgabe.get("status") == "erledigt":
+                    aufgabe["status"] = "offen"
+        if "notiz" in daten:
+            aufgabe["notiz"] = maskieren(txt(daten.get("notiz"), 300))
         if "geloescht" in daten:
             aufgabe["geloescht"] = wahr(daten.get("geloescht"))
         if "text" in daten and txt(daten.get("text"), 300) and txt(daten.get("text"), 300) != aufgabe["text"]:
@@ -1044,7 +1115,7 @@ class Dokumentenimport:
             aufgabe["bis_geaendert"] = True
         self._speichern()
         self._tags_abgleichen_planen(dok["id"])
-        return {"ok": True, "handlung": handlung_gesamt(dok)}
+        return {"ok": True, "handlung": handlung_gesamt(dok), "status": logik.aufgabe_status(aufgabe)}
 
     @callback
     def _tags_abgleichen_planen(self, dok_id: str) -> None:
@@ -1213,6 +1284,402 @@ class Dokumentenimport:
         aus["ok"] = bool(aus["paperless"].get("ok") and (aus["webdav"].get("ok") or wd is None))
         return aus
 
+    # ------------------------------------------------------------ Rückfragen an Claude (Aufträge je Dokument)
+
+    def _auftraege(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        """Alle Rückfragen mit ihrem Dokument."""
+        return [(a, d) for d in self._sortiert() for a in d.get("auftraege") or []]
+
+    def _auftrag_finden(self, kennung: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        k = str(kennung or "").strip()
+        return next(((a, d) for a, d in self._auftraege() if a.get("id") == k), (None, None))
+
+    @staticmethod
+    def _auftrag_ist_faellig(a: dict[str, Any], jetzt: datetime) -> bool:
+        """Für die Claude-Aufgabe fällig: sofort, „mit dem nächsten Lauf“ oder der geplante Zeitpunkt ist erreicht."""
+        if a.get("status") == "faellig":
+            return True
+        zeitpunkt = _zeit(a.get("faellig"))
+        return a.get("status") == "geplant" and zeitpunkt is not None and zeitpunkt <= jetzt
+
+    def _auftrag_ids_faellig(self) -> list[str]:
+        """Fällige Rückfragen, für die Home Assistant die Aufgabe selbst startet („mit dem nächsten Lauf“ wartet)."""
+        jetzt = dt_util.now()
+        return [a["id"] for a, _d in self._auftraege() if a.get("wann") != "lauf" and
+                self._auftrag_ist_faellig(a, jetzt) and int(a.get("starts") or 0) < MAX_SOFORT_JE_AUFTRAG]
+
+    def _naechster_lauf(self) -> datetime | None:
+        return logik.naechster_lauf(self.opt.get(CONF_PLAN), dt_util.now())
+
+    def naechster_lauf_iso(self) -> str:
+        """Nächster geplanter Lauf laut den eingetragenen Uhrzeiten (für Karte und Sensor)."""
+        naechster = self._naechster_lauf()
+        return _iso(naechster) if naechster else ""
+
+    def _auftrag_hinweis(self, a: dict[str, Any]) -> str:
+        jetzt = dt_util.now()
+        lauf = self._naechster_lauf()
+        beim_lauf = f"beim nächsten geplanten Lauf ({logik.zeit_text(lauf, jetzt)})" if lauf else \
+            "beim nächsten geplanten Lauf"
+        if a["wann"] == "lauf":
+            return f"Claude beantwortet die Frage {beim_lauf}."
+        zeitpunkt = _zeit(a.get("faellig"))
+        if not self.start.aktiv:
+            frueh = "" if a["wann"] == "sofort" else f", frühestens {logik.zeit_text(zeitpunkt, jetzt)}"
+            return f"Ohne Token für den Sofort-Start beantwortet Claude die Frage {beim_lauf}{frueh}."
+        if a["wann"] == "sofort":
+            return "Claude kümmert sich gleich darum – die Antwort erscheint hier beim Dokument."
+        return f"Geplant für {logik.zeit_text(zeitpunkt, jetzt)} – die Antwort erscheint hier beim Dokument."
+
+    def _auftrag(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte: Rückfrage an Claude zu einem Dokument stellen (aktion neu) oder eine vorhandene abbrechen,
+        entfernen, als gelesen markieren oder einen Vorschlag daraus übernehmen."""
+        aktion = str(daten.get("aktion") or "neu").strip().lower()
+        jetzt = dt_util.now()
+        if aktion == "neu":
+            dok = self._dok(daten.get("id"))
+            if dok is None:
+                return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+            text = mehrzeilig(daten.get("text"), 1000)
+            if not text:
+                return {"ok": False, "fehler": "Bitte eine Frage oder einen Auftrag eingeben."}
+            wann, zeitpunkt, fehler = logik.auftrag_faellig(daten.get("wann"), daten.get("stunden"), jetzt,
+                                                           AUFTRAG_UHRZEITEN)
+            if fehler:
+                return {"ok": False, "fehler": fehler}
+            auftrag: dict[str, Any] = {
+                "id": logik.neue_id("q"), "text": text, "wann": wann, "faellig": _iso(zeitpunkt) if zeitpunkt else "",
+                "status": "faellig" if wann in ("sofort", "lauf") else "geplant", "erstellt": _iso(jetzt),
+                "starts": 0, "versuche": 0,
+            }
+            liste = dok.setdefault("auftraege", [])
+            liste.append(auftrag)
+            del liste[:-MAX_AUFTRAEGE_JE_DOKUMENT]
+            self._speichern()
+            if wann == "sofort":
+                self._sofort_planen()
+            return {"ok": True, "auftrag": auftrag["id"], "hinweis": self._auftrag_hinweis(auftrag)}
+        a, dok = self._auftrag_finden(daten.get("auftrag"))
+        if a is None or dok is None:
+            return {"ok": False, "fehler": "Unbekannte Rückfrage."}
+        if aktion == "abbrechen":
+            if a.get("status") == "beantwortet":
+                return {"ok": False, "fehler": "Die Rückfrage ist schon beantwortet."}
+            a.update(status="abgebrochen", beendet=_iso(jetzt))
+        elif aktion == "entfernen":
+            dok["auftraege"] = [x for x in dok.get("auftraege") or [] if x is not a]
+        elif aktion == "gelesen":
+            a["gelesen"] = _iso(jetzt)
+        elif aktion == "uebernehmen":
+            vorschlaege = a.get("vorschlaege") or []
+            try:
+                nr = int(daten.get("vorschlag"))
+            except (TypeError, ValueError):
+                nr = -1
+            if not 0 <= nr < len(vorschlaege):
+                return {"ok": False, "fehler": "Unbekannter Vorschlag."}
+            v = vorschlaege[nr]
+            ergebnis = self.aufgabe_aendern({"id": dok["id"], "aufgabe": v["aufgabe"], "status": v["status"],
+                                             "notiz": v.get("notiz") or ""})
+            if not ergebnis.get("ok"):
+                return ergebnis
+            v["uebernommen"] = _iso(jetzt)
+            a["gelesen"] = a.get("gelesen") or _iso(jetzt)
+        else:
+            return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
+        self._speichern()
+        return {"ok": True}
+
+    def _auftrag_kontext(self, dok: dict[str, Any]) -> dict[str, Any]:
+        """Was die Claude-Aufgabe zum Dokument einer Rückfrage wissen muss (ohne Text)."""
+        aus = dok.get("auswertung") or {}
+        return {
+            "id": dok["id"], "datei": dok.get("name"), "hochgeladen": dok.get("hochgeladen"),
+            "titel": aus.get("titel") or dok.get("titel_eingabe") or dok.get("name"),
+            "art": aus.get("art") or "", "absender": aus.get("absender") or "", "datum": aus.get("datum") or "",
+            "fuer": aus.get("fuer") or "", "zusammenfassung": aus.get("zusammenfassung") or "",
+            "handlung": aus.get("handlung") or {}, "eckdaten": aus.get("eckdaten") or [],
+            "aufgaben": [{"id": x["id"], "text": x["text"], "bis": x.get("bis"), "stufe": x.get("stufe"),
+                          "status": logik.aufgabe_status(x), "notiz": x.get("notiz") or ""}
+                         for x in dok.get("aufgaben") or [] if not x.get("geloescht")],
+            "paperless_id": dok.get("paperless_id"),
+        }
+
+    async def _offene_auftraege(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument (Auswertung, Aufgaben, Text). Die
+        abgeholten gelten als „in Arbeit“; ohne Antwort sind sie nach einer Stunde wieder fällig."""
+        try:
+            maximal = max(1, min(5, int(daten.get("max") or MAX_JE_ABRUF)))
+        except (TypeError, ValueError):
+            maximal = MAX_JE_ABRUF
+        jetzt = dt_util.now()
+        faellig = sorted(((a, d) for a, d in self._auftraege() if self._auftrag_ist_faellig(a, jetzt)),
+                         key=lambda x: str(x[0].get("faellig") or x[0].get("erstellt") or ""))
+        antwort: dict[str, Any] = {
+            "heute": jetzt.date().isoformat(), "jetzt": _iso(jetzt), "wochentag": WOCHENTAGE[jetzt.weekday()],
+            "anzahl_offen": len(faellig), "haushalt": self._haushalt(), "auftraege": [], "fehler": [],
+        }
+        if not faellig:
+            return antwort
+        pl = self._paperless()
+        if pl is None:
+            antwort["fehler"].append("Paperless-ngx ist in Home Assistant nicht eingerichtet.")
+        else:
+            namen: dict[str, list[str]] = {}
+            for art in ("correspondents", "document_types", "tags"):
+                try:
+                    namen[art] = sorted(await self._namen(art, pl), key=str.lower)
+                except QuellenFehler as err:
+                    antwort["fehler"].append(f"Paperless-Namen ({art}): {err}")
+                    namen[art] = []
+            antwort["paperless"] = {"korrespondenten": namen["correspondents"],
+                                    "dokumenttypen": namen["document_types"], "tags": namen["tags"]}
+        for a, dok in faellig[:maximal]:
+            kontext = self._auftrag_kontext(dok)
+            if pl is not None and dok.get("paperless_id"):
+                try:
+                    inhalt = str((await pl.dokument(dok["paperless_id"])).get("content") or "")
+                    text, gekuerzt = logik.text_kuerzen(inhalt, TEXT_KOPF, TEXT_ENDE)
+                    kontext.update(text=text, text_gekuerzt=gekuerzt)
+                except QuellenFehler as err:
+                    antwort["fehler"].append(f"{dok['id']}: {err}")
+            frueher = [{"frage": x.get("text"), "antwort": x.get("antwort"), "beantwortet": x.get("beantwortet")}
+                       for x in dok.get("auftraege") or [] if x is not a and x.get("status") == "beantwortet"][-3:]
+            antwort["auftraege"].append({"auftrag": a["id"], "frage": a["text"], "erstellt": a.get("erstellt"),
+                                         "dokument": kontext, "frueher": frueher})
+            a.update(status="laeuft", gestartet=_iso(jetzt), versuche=int(a.get("versuche") or 0) + 1)
+        self._speichern()
+        return antwort
+
+    @callback
+    def _auftrag_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Antwort der Claude-Aufgabe auf eine Rückfrage speichern (mit Vorschlägen und Quellen)."""
+        a, dok = self._auftrag_finden(daten.get("auftrag") or daten.get("id"))
+        if a is None or dok is None:
+            return {"ok": False, "fehler": "Unbekannte Rückfrage – die Kennung q… aus offene_auftraege nehmen."}
+        if a.get("status") == "abgebrochen":
+            return {"ok": False, "fehler": "Die Rückfrage wurde inzwischen abgebrochen."}
+        aufgaben = {x["id"]: x["text"] for x in dok.get("aufgaben") or [] if not x.get("geloescht")}
+        sauber, fehler = logik.auftrag_antwort_pruefen(daten, aufgaben)
+        if fehler:
+            return {"ok": False, "fehler": " ".join(fehler)}
+        a.update(sauber, status="beantwortet", beantwortet=_iso(), gelesen=None, fehler="")
+        self._speichern()
+        return {"ok": True}
+
+    @staticmethod
+    def _treffer(d: dict[str, Any], rueck: dict[str, dict[int, str]]) -> dict[str, Any]:
+        return {
+            "paperless_id": int(d["id"]), "titel": txt(d.get("title"), 128),
+            "datum": str(d.get("created_date") or d.get("created") or "")[:10],
+            "korrespondent": rueck["correspondents"].get(d.get("correspondent") or -1, ""),
+            "dokumenttyp": rueck["document_types"].get(d.get("document_type") or -1, ""),
+            "tags": [rueck["tags"][t] for t in d.get("tags") or [] if t in rueck["tags"]],
+            "seiten": d.get("page_count"),
+        }
+
+    async def _paperless_suchen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen – nur lesen. Texte ohne IBAN und
+        lange Nummern."""
+        pl = self._paperless()
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        namen: dict[str, dict[str, int]] = {}
+        try:
+            for art in ("correspondents", "document_types", "tags"):
+                namen[art] = await self._namen(art, pl)
+        except QuellenFehler as err:
+            return {"ok": False, "fehler": str(err)}
+        rueck = {art: {nr: n for n, nr in liste.items()} for art, liste in namen.items()}
+        if str(daten.get("dokument") or "").strip():
+            try:
+                nr = int(str(daten["dokument"]).strip())
+                d = await pl.dokument(nr)
+            except ValueError:
+                return {"ok": False, "fehler": "dokument: die Paperless-Kennung (Zahl) aus den Treffern angeben."}
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": str(err)}
+            text, gekuerzt = logik.text_kuerzen(str(d.get("content") or ""), 20000, 3000)
+            return {"ok": True, "dokument": {**self._treffer(d, rueck), "text": maskieren(text),
+                                             "text_gekuerzt": gekuerzt}}
+        text = txt(daten.get("text"), 300)
+        filter_: dict[str, Any] = {}
+        for feld, art, param in (("dokumenttyp", "document_types", "document_type__id"),
+                                 ("korrespondent", "correspondents", "correspondent__id"),
+                                 ("tag", "tags", "tags__id__all")):
+            name = txt(daten.get(feld), 128)
+            if not name:
+                continue
+            nr = logik.name_finden(namen[art], name)
+            if nr is None:
+                vorhanden = ", ".join(sorted(namen[art], key=str.lower)[:80])
+                return {"ok": False, "fehler": f"{feld} „{name}“ gibt es in Paperless nicht – vorhanden: {vorhanden}."}
+            filter_[param] = nr
+        heute = dt_util.now().date()
+        von, bis = datum_sauber(daten.get("von"), heute), datum_sauber(daten.get("bis"), heute)
+        if von:  # beide Schreibweisen: je nach Paperless-Fassung gilt die eine oder die andere
+            filter_.update(created__gte=von, created__date__gte=von)
+        if bis:
+            filter_.update(created__lt=(date.fromisoformat(bis) + timedelta(days=1)).isoformat(),
+                           created__date__lte=bis)
+        if not text and not filter_:
+            return {"ok": False, "fehler": "Bitte text und/oder einen Filter (dokumenttyp, korrespondent, tag, von, "
+                                           "bis) angeben."}
+        try:
+            anzahl = max(1, min(PAPERLESS_SUCHE_MAX, int(daten.get("max") or 5)))
+        except (TypeError, ValueError):
+            anzahl = 5
+        try:
+            gefunden = await pl.suchen(text=text, filter=filter_, anzahl=anzahl * 3 if von or bis else anzahl)
+        except QuellenFehler as err:
+            return {"ok": False, "fehler": str(err)}
+        begriffe = logik.suchbegriffe(text)
+        treffer = []
+        for d in gefunden:
+            eintrag = self._treffer(d, rueck)
+            if eintrag["datum"] and ((von and eintrag["datum"] < von) or (bis and eintrag["datum"] > bis)):
+                continue  # falls diese Paperless-Fassung die Datumsfilter nicht kennt
+            eintrag["auszuege"] = logik.auszuege(d.get("content"), begriffe)
+            treffer.append(eintrag)
+            if len(treffer) >= anzahl:
+                break
+        return {"ok": True, "anzahl": len(treffer), "treffer": treffer,
+                "hinweis": "" if treffer else "Keine Treffer – andere Wörter, einen größeren Zeitraum oder weniger "
+                                              "Filter versuchen."}
+
+    # ------------------------------------------------------------ Zahlungen: peBs Kontoauszüge
+
+    def _kontoauszuege_da(self) -> bool:
+        return self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "buchungen")
+
+    async def _buchungen(self, filter_: dict[str, Any]) -> dict[str, Any]:
+        """Buchungen aus peBs Kontoauszüge (Dienst buchungen, nur lesen)."""
+        antwort = await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "buchungen", filter_, blocking=True,
+                                                      return_response=True)
+        return antwort if isinstance(antwort, dict) else {}
+
+    async def _kontoauszug_suchen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen; ohne IBAN und lange Nummern)."""
+        if not self._kontoauszuege_da():
+            return {"ok": False, "fehler": "peBs Kontoauszüge ist in Home Assistant nicht eingerichtet."}
+        heute = dt_util.now().date()
+        filter_: dict[str, Any] = {k: txt(daten.get(k), 200) for k in ("suche", "konto", "kategorie")
+                                   if txt(daten.get(k), 200)}
+        richtung = str(daten.get("richtung") or "").strip().lower()
+        if richtung in ("ein", "aus"):
+            filter_["richtung"] = richtung
+        for feld in ("von", "bis"):
+            if wert := datum_sauber(daten.get(feld), heute):
+                filter_[feld] = wert
+        for feld in ("min", "max"):
+            if (wert := logik.betrag_zahl(daten.get(feld))) is not None:
+                filter_[feld] = wert
+        try:
+            anzahl = max(1, min(50, int(daten.get("anzahl") or 20)))
+        except (TypeError, ValueError):
+            anzahl = 20
+        try:
+            erg = await self._buchungen({**filter_, "pro_seite": anzahl, "sortierung": "datum_ab"})
+        except Exception as err:  # noqa: BLE001 – Fehler der anderen Integration gehen an die Aufgabe zurück
+            return {"ok": False, "fehler": f"peBs Kontoauszüge: {err}"}
+        buchungen = [{
+            "id": b.get("id"), "datum": b.get("datum"), "konto": b.get("konto"), "betrag": b.get("betrag"),
+            "gegenpartei": maskieren(txt(b.get("gegenpartei"), 120)), "zweck": maskieren(txt(b.get("zweck"), 300)),
+            "kategorie": "/".join(x for x in (b.get("kategorie"), b.get("unterkategorie")) if x),
+            "notiz": maskieren(txt(b.get("notiz"), 200)),
+        } for b in erg.get("buchungen") or [] if isinstance(b, dict)]
+        return {"ok": True, "anzahl": int(erg.get("anzahl") or len(buchungen)), "gezeigt": len(buchungen),
+                "von": erg.get("von"), "bis": erg.get("bis"), "buchungen": buchungen,
+                "hinweis": "" if buchungen else "Keine Buchungen – andere Wörter, einen größeren Zeitraum oder nur den "
+                                                "Betrag (min und max) versuchen."}
+
+    @callback
+    def _kontoauszug_importiert(self, _ereignis: Any = None) -> None:
+        self._abgleich_planen()
+
+    @callback
+    def _abgleich_planen(self) -> None:
+        """Kurz sammeln (mehrere Auswertungen oder ein Import), dann offene Zahlungen abgleichen."""
+        if self._stopp or self._abgleich_timer is not None or not self._kontoauszuege_da():
+            return
+        self._abgleich_timer = async_call_later(self.hass, ABGLEICH_PAUSE_S, self._abgleich_ausloesen)
+
+    async def _abgleich_ausloesen(self, _jetzt: Any = None) -> None:
+        self._abgleich_timer = None
+        await self._zahlungen_abgleichen()
+
+    async def _zahlungen_abgleichen(self) -> dict[str, Any]:
+        """Offene Zahlungsaufgaben mit den Abbuchungen in peBs Kontoauszüge abgleichen. Passt genau eine Abbuchung
+        (Betrag auf den Cent und Rechnungsnummer oder Empfänger), wird die Aufgabe als erledigt abgehakt und die
+        Buchung dort als zugeordnet notiert."""
+        if not self._kontoauszuege_da():
+            return {"ok": False, "fehler": "peBs Kontoauszüge ist in Home Assistant nicht eingerichtet."}
+        heute = dt_util.now().date()
+        vergeben = {str(d["zahlung"]["buchung"]) for d in self.daten["dokumente"].values()
+                    if isinstance(d.get("zahlung"), dict) and d["zahlung"].get("buchung")}
+        geprueft, bezahlt, unklar = 0, [], 0
+        for dok in self._sortiert():
+            if dok.get("zahlung") or not dok.get("auswertung"):
+                continue
+            zahlung = logik.zahlung_aus_dokument(dok)
+            if zahlung is None:
+                continue
+            geprueft += 1
+            try:
+                von = (date.fromisoformat(zahlung["datum"]) - timedelta(days=10)).isoformat()
+            except ValueError:
+                von = (heute - timedelta(days=120)).isoformat()
+            try:
+                erg = await self._buchungen({"richtung": "aus", "min": round(zahlung["betrag"] - 0.005, 3),
+                                             "max": round(zahlung["betrag"] + 0.005, 3), "von": von,
+                                             "bis": heute.isoformat(), "pro_seite": 50, "sortierung": "datum_auf"})
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("peBs Assistent: peBs Kontoauszüge nicht abfragbar: %s", err)
+                self.daten["abgleich"] = {"zeit": _iso(), "text": f"peBs Kontoauszüge nicht abfragbar: {err}"[:200]}
+                self._speichern()
+                return {"ok": False, "fehler": f"peBs Kontoauszüge: {err}"}
+            buchung, grund, ergebnis = logik.zahlung_waehlen(zahlung, erg.get("buchungen") or [], vergeben)
+            if buchung is None:
+                unklar += ergebnis == "mehrdeutig"
+                continue
+            vergeben.add(str(buchung.get("id")))
+            await self._zahlung_zuordnen(dok, zahlung, buchung, grund)
+            bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
+        teile = [f"{len(bezahlt)} von {geprueft} offenen Zahlungen gefunden" if geprueft else "keine offenen Zahlungen"]
+        if unklar:
+            teile.append(f"{unklar} nicht eindeutig")
+        self.daten["abgleich"] = {"zeit": _iso(), "text": ", ".join(teile), "bezahlt": bezahlt[-10:]}
+        self._speichern()
+        if bezahlt:
+            _LOGGER.info("peBs Assistent: %s Zahlungen in peBs Kontoauszüge gefunden", len(bezahlt))
+        return {"ok": True, "geprueft": geprueft, "bezahlt": bezahlt, "unklar": unklar, "text": ", ".join(teile)}
+
+    async def _zahlung_zuordnen(self, dok: dict[str, Any], zahlung: dict[str, Any], buchung: dict[str, Any],
+                                grund: str) -> None:
+        """Zahlungsaufgaben abhaken, die Zahlung am Dokument merken und die Buchung in peBs Kontoauszüge notieren."""
+        gegenpartei = txt(buchung.get("gegenpartei"), 80) or "Abbuchung"
+        betrag = f"{zahlung['betrag']:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+        notiz = f"Automatisch: bezahlt am {logik.datum_de(str(buchung.get('datum')))} – {gegenpartei}, {betrag} € " \
+                "(peBs Kontoauszüge)"
+        for aufgabe_id in zahlung["aufgaben"]:
+            self.aufgabe_aendern({"id": dok["id"], "aufgabe": aufgabe_id, "status": "erledigt", "notiz": notiz})
+        dok["zahlung"] = {
+            "buchung": str(buchung.get("id")), "datum": buchung.get("datum"), "betrag": zahlung["betrag"],
+            "gegenpartei": gegenpartei, "konto": txt(buchung.get("konto"), 60), "grund": grund, "automatisch": True,
+            "zeit": _iso(), "im_kontoauszug": False,
+        }
+        alt = txt(buchung.get("notiz"), 300)
+        if "peBs Assistent" in alt or not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "buchung"):
+            return
+        titel = (dok.get("auswertung") or {}).get("titel") or dok["name"]
+        neu = (f"{alt} · " if alt else "") + f"peBs Assistent: Zahlung zu „{titel}“ (automatisch zugeordnet)"
+        try:
+            await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "buchung", {"id": buchung.get("id"),
+                                                                                 "notiz": neu[:500]}, blocking=True)
+            dok["zahlung"]["im_kontoauszug"] = True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("peBs Assistent: Notiz in peBs Kontoauszüge nicht gesetzt: %s", err)
+
     # ------------------------------------------------------------ Sofort-Start der geplanten Aufgabe
 
     def _sofort_ids(self) -> list[str]:
@@ -1231,7 +1698,8 @@ class Dokumentenimport:
     async def _sofort_ausloesen(self, _jetzt: Any = None) -> None:
         self._sofort_timer = None
         ids = self._sofort_ids()
-        if not ids or not self.start.aktiv:
+        fragen = self._auftrag_ids_faellig()
+        if (not ids and not fragen) or not self.start.aktiv:
             return
         sofort = self.daten["sofort"]
         jetzt = dt_util.now()
@@ -1248,15 +1716,21 @@ class Dokumentenimport:
                           "Dokumente kommen beim nächsten Lauf dran.", fehler_stand=_iso(jetzt))
             self._speichern()
             return
-        antwort = await self._routine_feuern("assistent-dokumente ids=" + ",".join(ids[:12]))
+        zeilen = ["assistent-dokumente ids=" + ",".join(ids[:12])] if ids else []
+        if fragen:
+            zeilen.append("assistent-auftraege ids=" + ",".join(fragen[:12]))
+        antwort = await self._routine_feuern("\n".join(zeilen))
         if antwort.get("ok"):
             starts.append(_iso(jetzt))
             sofort.update(starts=starts, letzter_start=_iso(jetzt), session_url=antwort.get("session_url") or "",
-                          fehler="", fehler_stand="", letzte_ids=ids[:12])
+                          fehler="", fehler_stand="", letzte_ids=ids[:12] + fragen[:12])
             for dok_id in ids[:12]:
                 if dok := self._dok(dok_id):
                     dok["starts"] = int(dok.get("starts") or 0) + 1
-            _LOGGER.info("peBs Assistent: Auswertung sofort gestartet für %s", ", ".join(ids[:12]))
+            for kennung in fragen[:12]:
+                if (a := self._auftrag_finden(kennung)[0]) is not None:
+                    a["starts"] = int(a.get("starts") or 0) + 1
+            _LOGGER.info("peBs Assistent: Aufgabe sofort gestartet für %s", ", ".join(ids[:12] + fragen[:12]))
         else:
             sofort.update(starts=starts, fehler=logik.sofort_fehlertext(antwort), fehler_stand=_iso(jetzt))
             _LOGGER.warning("peBs Assistent: Sofort-Start fehlgeschlagen (HTTP %s)", antwort.get("status"))
@@ -1326,7 +1800,7 @@ class Dokumentenimport:
             self.daten["sofort"].update(fehler="", fehler_stand="")
         self.start = neu
         self._speichern()
-        if self.start.aktiv and self._sofort_ids():
+        if self.start.aktiv and (self._sofort_ids() or self._auftrag_ids_faellig()):
             self._sofort_planen()
 
     def _schluessel_vorbereiten(self) -> dict[str, Any]:
@@ -1375,6 +1849,10 @@ class Dokumentenimport:
             "sollte": sum(1 for a, _d in offen if a.get("stufe") != "muss"),
             "naechste_frist": fristen[0] if fristen else None,
             "dokumente": len(doks),
+            "rueckfragen": sum(1 for d in doks for a in d.get("auftraege") or []
+                               if a.get("status") in ("geplant", "faellig", "laeuft")),
+            "antworten_neu": sum(1 for d in doks for a in d.get("auftraege") or []
+                                 if a.get("status") == "beantwortet" and not a.get("gelesen")),
         }
 
     def _paperless_reihe(self) -> dict[str, int]:
@@ -1395,7 +1873,8 @@ class Dokumentenimport:
             for a in dok.get("aufgaben") or []:
                 if a.get("geloescht"):
                     continue
-                aus.append({**a, "dok": dok["id"], "dok_titel": a_dok.get("titel") or dok["name"],
+                aus.append({**a, "status": logik.aufgabe_status(a), "dok": dok["id"],
+                            "dok_titel": a_dok.get("titel") or dok["name"],
                             "dok_absender": a_dok.get("absender") or "",
                             "dok_zusammenfassung": a_dok.get("zusammenfassung") or ""})
         return aus
@@ -1409,7 +1888,8 @@ class Dokumentenimport:
         doks = []
         for dok in sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "",
                           reverse=True):
-            eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte")}
+            eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben")}
+            eintrag["aufgaben"] = [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []]
             s = dok.get("schritte") or {}
             pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
             if dok.get("warte_auf_neu") and dok.get("status") == "wartet":
@@ -1440,6 +1920,10 @@ class Dokumentenimport:
                 "import_ordner": self.import_ordner,
                 "ablage_wurzel": self.ablage_wurzel,
                 "plan": logik.plan_liste(self.opt.get(CONF_PLAN)) or [],
+                "naechster_lauf": self.naechster_lauf_iso(),
+                "auftrag_uhrzeiten": AUFTRAG_UHRZEITEN,
+                "auftrag_stunden": list(AUFTRAG_STUNDEN),
+                "kontoauszuege": self._kontoauszuege_da(),
                 "paperless_url": pl_url,
                 "paperless": bool(zugang),
                 "webdav": self.opt.get(CONF_WEBDAV) != KEIN and webdav_zugang(
@@ -1450,6 +1934,7 @@ class Dokumentenimport:
             },
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],
+            "abgleich": self.daten["abgleich"],
             "zaehler": self.zaehler(),
             "dokumente": doks,
         }

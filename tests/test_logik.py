@@ -196,3 +196,110 @@ def test_sofort_hilfen():
     assert "Token" in logik.sofort_fehlertext({"status": 401})
     assert logik.ids_sauber("d1234567890, x, D1234567890") == ["d1234567890"]
     assert logik.ids_sauber(None) is None
+
+
+def test_aufgaben_zustaende_und_zeitpunkte():
+    assert logik.status_sauber("zu prüfen") == "zu_pruefen" and logik.status_sauber("Zu-Klären") == "zu_klaeren"
+    assert logik.status_sauber("wartet auf Antwort") == "wartet" and logik.status_sauber("vielleicht") is None
+    assert logik.aufgabe_status({"erledigt": "2026-12-07"}) == "erledigt"
+    assert logik.aufgabe_status({"status": "wartet"}) == "wartet" and logik.aufgabe_status({}) == "offen"
+    assert logik.aufgabe_status({"status": "erledigt"}) == "offen"  # ohne Zeitpunkt nicht erledigt
+
+    tz = timezone(timedelta(hours=1))
+    jetzt = datetime(2026, 12, 7, 17, 30, tzinfo=tz)
+    assert logik.naechster_lauf("06:33, 19:33", jetzt) == datetime(2026, 12, 7, 19, 33, tzinfo=tz)
+    assert logik.naechster_lauf("06:33", jetzt) == datetime(2026, 12, 8, 6, 33, tzinfo=tz)
+    assert logik.naechster_lauf("", jetzt) is None
+    uhr = {"mittag": "12:00", "abend": "18:00", "morgen": "07:00"}
+    assert logik.auftrag_faellig("sofort", None, jetzt, uhr) == ("sofort", jetzt, "")
+    assert logik.auftrag_faellig("lauf", None, jetzt, uhr) == ("lauf", None, "")
+    assert logik.auftrag_faellig("stunden", "2", jetzt, uhr)[1] == jetzt + timedelta(hours=2)
+    assert logik.auftrag_faellig("stunden", 0, jetzt, uhr)[2] and logik.auftrag_faellig("quatsch", 1, jetzt, uhr)[2]
+    assert "vorbei" in logik.auftrag_faellig("mittag", None, jetzt, uhr)[2]
+    assert logik.auftrag_faellig("abend", None, jetzt, uhr)[1] == datetime(2026, 12, 7, 18, 0, tzinfo=tz)
+    assert logik.auftrag_faellig("morgen", None, jetzt, uhr)[1] == datetime(2026, 12, 8, 7, 0, tzinfo=tz)
+    nachts = datetime(2026, 12, 8, 1, 0, tzinfo=tz)
+    assert logik.auftrag_faellig("morgen", None, nachts, uhr)[1] == datetime(2026, 12, 8, 7, 0, tzinfo=tz)
+    assert logik.zeit_text(datetime(2026, 12, 8, 7, 0, tzinfo=tz), jetzt) == "morgen 07:00"
+    assert logik.zeit_text(datetime(2026, 12, 9, 7, 0, tzinfo=tz), jetzt) == "09.12. 07:00"
+
+
+def test_antwort_auf_rueckfrage_pruefen():
+    aufgaben = {"a1": "123,45 € überweisen"}
+    aus, fehler = logik.auftrag_antwort_pruefen({
+        "antwort": "Bezahlt, siehe DE89 3704 0044 0532 0130 00.",
+        "vorschlaege": [{"aufgabe": "a1", "status": "Erledigt", "notiz": "gefunden"}, "quatsch"],
+        "quellen": [{"paperless_id": "512", "titel": "Kontoauszug"}, {"paperless_id": "x"}],
+    }, aufgaben)
+    assert fehler == [] and "[IBAN]" in aus["antwort"]
+    assert aus["vorschlaege"] == [{"aufgabe": "a1", "aufgabe_text": "123,45 € überweisen", "status": "erledigt",
+                                   "notiz": "gefunden", "uebernommen": None}]
+    assert aus["quellen"] == [{"paperless_id": 512, "titel": "Kontoauszug"}]
+    _aus, fehler = logik.auftrag_antwort_pruefen({"vorschlaege": [{"aufgabe": "a9", "status": "erledigt"},
+                                                                  {"aufgabe": "a1", "status": "egal"}]}, aufgaben)
+    assert len(fehler) == 3 and fehler[0] == "antwort fehlt."
+
+
+def test_suchbegriffe_und_auszuege():
+    assert logik.suchbegriffe('"Stadtwerke Musterstadt" 4711 OR type:Kontoauszug ab') == [
+        "Stadtwerke Musterstadt", "4711", "Kontoauszug"]
+    text = "Kopf\n" + "x" * 400 + "\n28.09.2026 Stadtwerke Musterstadt RE 98-765 -123,45 DE89 3704 0044 0532 0130 00\n" + \
+           "y" * 400
+    stellen = logik.auszuege(text, ["98-765"], breite=40)
+    assert len(stellen) == 1 and "RE 98-765" in stellen[0] and stellen[0].startswith("… ") and "DE89" not in stellen[0]
+    teile = logik.auszuege(text, ["Musterstadt-98"], breite=20)
+    assert teile and "Musterstadt" in teile[0]
+    assert logik.auszuege(text, ["gibtsnicht"], breite=10)[0].startswith("Kopf")
+    assert logik.auszuege("", ["x"]) == []
+
+
+def test_betraege_und_zahlungsabgleich():
+    assert logik.betrag_zahl("30,00 €") == 30.0 and logik.betrag_zahl("1.234,56 EUR") == 1234.56
+    assert logik.betrag_zahl("123.45") == 123.45 and logik.betrag_zahl("1.234 €") == 1234.0
+    assert logik.betrag_zahl(-12.5) == 12.5 and logik.betrag_zahl("kein Betrag") is None and logik.betrag_zahl(True) is None
+    assert logik.zahlungs_aufgabe("102,44 € an die Praxis überweisen")
+    assert logik.zahlungs_aufgabe("Prüfen, ob die Rechnung bezahlt ist")
+    assert not logik.zahlungs_aufgabe("Zuzahlung als Krankheitskosten vormerken")
+
+    dok = {"hochgeladen": "2026-12-07T15:00:00+01:00",
+           "auswertung": {"absender": "Stadtwerke Musterstadt", "datum": "2026-11-20",
+                          "eckdaten": [{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "RE-2026-4711"},
+                                       {"name": "Abrechnungsjahr", "wert": "2026"}]},
+           "aufgaben": [{"id": "a1", "text": "123,45 € überweisen"}, {"id": "a2", "text": "Zählerstand melden"},
+                        {"id": "a3", "text": "Bezahlt? Prüfen", "erledigt": "2026-12-01"}]}
+    z = logik.zahlung_aus_dokument(dok)
+    assert z["betrag"] == 123.45 and z["aufgaben"] == ["a1"] and "re20264711" in z["referenzen"]
+    assert "2026" not in z["referenzen"] and z["empfaenger"] == ["Stadtwerke Musterstadt"] and z["datum"] == "2026-11-20"
+    assert logik.zahlung_aus_dokument({**dok, "aufgaben": [{"id": "a2", "text": "Zählerstand melden"}]}) is None
+    mit_zahlung = {**dok, "auswertung": {**dok["auswertung"], "zahlung": {"betrag": 99.0, "empfaenger": "Muster AG",
+                                                                         "referenz": "K-778899"}}}
+    z2 = logik.zahlung_aus_dokument(mit_zahlung)
+    assert z2["betrag"] == 99.0 and z2["referenzen"][0] == "k778899" and z2["empfaenger"][0] == "Muster AG"
+
+    def b(nr, datum, betrag, gegen, zweck, **x):
+        return {"id": f"fg:{nr}", "datum": datum, "betrag": betrag, "gegenpartei": gegen, "zweck": zweck, **x}
+
+    passend = b(1, "2026-11-28", -123.45, "Stadtwerke Musterstadt", "RE-2026-4711")
+    nur_name = b(2, "2026-11-29", -123.45, "Stadtwerke Musterstadt GmbH", "Abschlag")
+    fremd = b(3, "2026-11-30", -123.45, "Elektromarkt", "Kartenzahlung")
+    assert logik.zahlung_waehlen(z, [fremd, passend, nur_name], set())[0] is passend
+    assert logik.zahlung_waehlen(z, [fremd, nur_name], set())[0] is nur_name
+    assert logik.zahlung_waehlen(z, [nur_name, b(4, "2026-11-30", -123.45, "Stadtwerke Musterstadt", "x")],
+                                 set())[2] == "mehrdeutig"
+    assert logik.zahlung_waehlen(z, [fremd], set())[2] == "unsicher"
+    assert logik.zahlung_waehlen(z, [passend], {"fg:1"})[2] == "keine"
+    assert logik.zahlung_waehlen(z, [b(5, "2026-11-01", -123.45, "Stadtwerke Musterstadt", "RE-2026-4711")],
+                                 set())[2] == "keine"  # mehr als zehn Tage vor der Rechnung
+    assert logik.zahlung_waehlen(z, [b(6, "2026-11-28", 123.45, "Stadtwerke Musterstadt", "RE-2026-4711")],
+                                 set())[2] == "keine"  # Gutschrift
+    assert logik.zahlung_waehlen(z, [{**passend, "umbuchung": True}], set())[2] == "keine"
+
+
+def test_auswertung_mit_zahlung():
+    aus, fehler, _h = pruefen({**AUSWERTUNG, "zahlung": {"betrag": "123,45 €", "referenz": "4711", "art": "Überweisung",
+                                                         "faellig": "20.12.2026"}})
+    assert fehler == [] and aus["zahlung"] == {"betrag": 123.45, "empfaenger": "Stadtwerke Musterstadt",
+                                              "referenz": "4711", "faellig": "2026-12-20", "art": "ueberweisung"}
+    aus, _f, _h = pruefen({**AUSWERTUNG, "zahlung": {"betrag": 5, "referenz": "DE89 3704 0044 0532 0130 00"}})
+    assert aus["zahlung"]["referenz"] == ""
+    assert pruefen(AUSWERTUNG)[0]["zahlung"] == {}

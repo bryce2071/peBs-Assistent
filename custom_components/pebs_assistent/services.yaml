@@ -53,6 +53,19 @@ aufgabe:
     erledigt:
       selector:
         boolean:
+    status:
+      selector:
+        select:
+          options:
+            - "offen"
+            - "zu_pruefen"
+            - "zu_klaeren"
+            - "wartet"
+            - "erledigt"
+          translation_key: aufgabe_status
+    notiz:
+      selector:
+        text:
     geloescht:
       selector:
         boolean:
@@ -147,3 +160,159 @@ datei_importieren:
     loeschen:
       selector:
         boolean:
+auftrag:
+  fields:
+    id:
+      example: "d1a2b3c4d5"
+      selector:
+        text:
+    text:
+      example: "Such in den Kontoauszügen, ob die Rechnung bezahlt ist."
+      selector:
+        text:
+          multiline: true
+    wann:
+      selector:
+        select:
+          options:
+            - "sofort"
+            - "stunden"
+            - "mittag"
+            - "abend"
+            - "morgen"
+            - "lauf"
+          translation_key: auftrag_wann
+    stunden:
+      selector:
+        number:
+          min: 1
+          max: 48
+          mode: box
+    aktion:
+      selector:
+        select:
+          options:
+            - "neu"
+            - "abbrechen"
+            - "entfernen"
+            - "gelesen"
+            - "uebernehmen"
+          translation_key: auftrag_aktion
+    auftrag:
+      example: "q1a2b3c4d5"
+      selector:
+        text:
+    vorschlag:
+      selector:
+        number:
+          min: 0
+          max: 4
+          mode: box
+offene_auftraege:
+  fields:
+    max:
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+auftrag_speichern:
+  fields:
+    auftrag:
+      required: true
+      example: "q1a2b3c4d5"
+      selector:
+        text:
+    antwort:
+      required: true
+      selector:
+        text:
+          multiline: true
+    vorschlaege:
+      selector:
+        object:
+    quellen:
+      selector:
+        object:
+paperless_suchen:
+  fields:
+    text:
+      example: "Rechnung 4711"
+      selector:
+        text:
+    dokumenttyp:
+      example: "Kontoauszug"
+      selector:
+        text:
+    korrespondent:
+      selector:
+        text:
+    tag:
+      selector:
+        text:
+    von:
+      selector:
+        date:
+    bis:
+      selector:
+        date:
+    max:
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 10
+          mode: box
+    dokument:
+      example: 512
+      selector:
+        number:
+          min: 1
+          max: 100000000
+          mode: box
+kontoauszug_suchen:
+  fields:
+    suche:
+      example: "stadtwerke 4711"
+      selector:
+        text:
+    richtung:
+      selector:
+        select:
+          options:
+            - "ein"
+            - "aus"
+    von:
+      selector:
+        date:
+    bis:
+      selector:
+        date:
+    min:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+    max:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+    konto:
+      selector:
+        text:
+    kategorie:
+      selector:
+        text:
+    anzahl:
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+zahlungen_abgleichen:

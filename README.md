@@ -28,7 +28,16 @@ matching Synology Drive folder. German user interface.*
   Ausstellungsdatum und eine Notiz mit Zusammenfassung und Aufgaben. Solange etwas zu tun ist, trägt das Dokument
   den Tag „Zu erledigen“.
 - **Zu tun**: Aufgaben nach Fälligkeit (überfällig, nächste 7 Tage, später, ohne Frist) in der Karte und in der
-  To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen.
+  To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen. Jede Aufgabe hat einen Zustand (offen,
+  zu prüfen, zu klären, wartet auf Antwort, erledigt) und eine Notiz; aufgeklappt zeigt sie das ganze Dokument.
+- **Rückfrage an Claude**: zu jedem Dokument eine Frage oder einen Auftrag stellen – sofort, in 1–12 Stunden, heute
+  Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude sucht dafür bei
+  Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt Zustände für die
+  Aufgaben vor, die man mit einem Tipp übernimmt.
+- **Zahlungsabgleich mit peBs Kontoauszüge**: Nach jedem Import dort und nach jeder Auswertung werden offene
+  Zahlungsaufgaben mit den Abbuchungen verglichen. Passt genau eine (Betrag auf den Cent und Rechnungsnummer oder
+  Empfänger), wird die Aufgabe abgehakt und an der Buchung „peBs Assistent: Zahlung zu … (automatisch zugeordnet)“
+  notiert.
 - **Einsortieren in Synology Drive**: „aus“ (Standard – alles bleibt im Import-Ordner, die übrigen Ordner werden nicht
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
@@ -86,13 +95,20 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 | `pebs_assistent.einstellungen` | Einsortieren und Umbenennen ändern |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
+| `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |
+| `pebs_assistent.offene_auftraege` | für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument |
+| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen und Quellen speichern |
+| `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
+| `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
+| `pebs_assistent.zahlungen_abgleichen` | offene Zahlungen jetzt mit peBs Kontoauszüge abgleichen |
 
 ## Datenschutz
 
 - Standardmäßig sehen nur Administratoren die Karte und dürfen die Dienste nutzen.
 - Der Dokumenttext geht zur Auswertung an Claude (über die geplante Aufgabe) – wie bei jeder Auswertung durch eine KI.
 - Konto-, Steuer-, Versicherten- und Ausweisnummern werden aus den Eckdaten herausgefiltert, IBANs in Texten
-  unkenntlich gemacht. Aufgabentexte stehen nicht im Verlauf der Datenbank.
+  unkenntlich gemacht – auch in Suchergebnissen aus Paperless und peBs Kontoauszüge, die die Claude-Aufgabe für
+  Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
 

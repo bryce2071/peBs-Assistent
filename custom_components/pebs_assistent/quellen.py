@@ -93,6 +93,7 @@ async def _lesen(antwort: Any, maximal: int) -> bytes:
 ARTEN = ("correspondents", "document_types", "tags")
 MATCH_KEINE = 0
 MATCH_AUTO = 6
+SUCH_FELDER = "id,title,created,created_date,correspondent,document_type,tags,content,page_count"
 
 
 class Paperless:
@@ -230,6 +231,25 @@ class Paperless:
                 if hinzu >= seit:
                     return int(x["id"])
         return None
+
+    async def suchen(self, *, text: str = "", filter: dict[str, Any] | None = None, anzahl: int = 5  # noqa: A002
+                     ) -> list[dict[str, Any]]:
+        """Dokumente suchen (nur lesen): Volltext über den Suchindex von Paperless und/oder Filter; ohne Text die
+        neuesten zuerst. Lehnt der Suchindex die Anfrage ab, wird einfach im Text gesucht."""
+        params: dict[str, Any] = {"page_size": max(1, min(50, int(anzahl))), "fields": SUCH_FELDER, **(filter or {})}
+        if text:
+            params["query"] = text
+        else:
+            params["ordering"] = "-created"
+        status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
+        if status == 400 and text:
+            params.pop("query", None)
+            params.update(content__icontains=text, ordering="-created")
+            status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
+        if status == 400:
+            raise QuellenFehler(f"Paperless lehnt die Suche ab: {str(daten)[:200]}")
+        treffer = (daten or {}).get("results") if isinstance(daten, dict) else None
+        return [x for x in treffer or [] if isinstance(x, dict) and x.get("id") is not None]
 
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         _status, daten = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/")

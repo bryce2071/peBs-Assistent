@@ -16,6 +16,7 @@ import inspect
 import os
 import sys
 import types
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -227,6 +228,26 @@ class Dienste:
         return await handler(ServiceCall(domain, dienst, dict(daten), Kontext(user_id)))
 
 
+class Bus:
+    """Ereignisse (hass.bus): anmelden und auslösen."""
+
+    def __init__(self) -> None:
+        self.hoerer: dict[str, list[Callable[..., Any]]] = {}
+
+    def async_listen(self, art: str, hoerer: Callable[..., Any]) -> Callable[[], None]:
+        self.hoerer.setdefault(art, []).append(hoerer)
+
+        def abmelden() -> None:
+            if hoerer in self.hoerer.get(art, []):
+                self.hoerer[art].remove(hoerer)
+
+        return abmelden
+
+    def async_fire(self, art: str, daten: dict[str, Any] | None = None) -> None:
+        for hoerer in list(self.hoerer.get(art, [])):
+            hoerer(SimpleNamespace(event_type=art, data=dict(daten or {})))
+
+
 class Konfiguration:
     def __init__(self, ordner: str) -> None:
         self.config_dir = ordner
@@ -331,6 +352,7 @@ class FakeHass:
     def __init__(self, ordner: str) -> None:
         self.states = Zustaende()
         self.services = Dienste()
+        self.bus = Bus()
         self.config = Konfiguration(ordner)
         self.config_entries = Eintraege(self)
         self.http = Http()

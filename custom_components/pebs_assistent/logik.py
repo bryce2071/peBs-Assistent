@@ -361,6 +361,19 @@ def auswertung_pruefen(
                 "grund": txt(ab_roh.get("grund"), 300),
             }
 
+    # Zahlung (für den Abgleich mit peBs Kontoauszüge)
+    z_roh = roh.get("zahlung") if isinstance(roh.get("zahlung"), dict) else {}
+    zahlung: dict[str, Any] = {}
+    if betrag := betrag_zahl(z_roh.get("betrag")):
+        art = str(z_roh.get("art") or "").strip().lower().replace("ü", "ue")
+        referenz = txt(z_roh.get("referenz"), 60)
+        zahlung = {
+            "betrag": betrag, "empfaenger": txt(z_roh.get("empfaenger"), 100) or txt(roh.get("absender"), 100),
+            "referenz": "" if ist_geheim("referenz", referenz) else referenz,
+            "faellig": datum_sauber(z_roh.get("faellig"), heute) or None,
+            "art": art if art in ("ueberweisung", "lastschrift", "gutschrift") else "ueberweisung",
+        }
+
     sicherheit = str(roh.get("sicherheit") or "").strip().lower()
     aus = {
         "art": txt(roh.get("art"), 60),
@@ -374,6 +387,7 @@ def auswertung_pruefen(
         "eckdaten": eckdaten,
         "paperless": paperless,
         "ablage": ablage,
+        "zahlung": zahlung,
         "sicherheit": sicherheit if sicherheit in SICHERHEIT else "mittel",
         "hinweis": maskieren(txt(roh.get("hinweis"), 500)),
     }
@@ -404,6 +418,9 @@ def aufgaben_zusammenfuehren(alt: list[dict[str, Any]], neu: list[dict[str, Any]
         if vorher:
             eintrag["erledigt"] = vorher.get("erledigt")
             eintrag["geloescht"] = bool(vorher.get("geloescht"))
+            for schluessel in ("status", "notiz"):  # eigene Zustände und Notizen bleiben
+                if vorher.get(schluessel):
+                    eintrag[schluessel] = vorher[schluessel]
             if vorher.get("text_original"):  # in der To-do-Liste umbenannt
                 eintrag["text_original"] = vorher["text_original"]
                 eintrag["text"] = vorher["text"]
@@ -717,3 +734,299 @@ def entschluesseln(wert: Any, schluessel: Any) -> str:
         return bytes(a ^ b for a, b in zip(geheim, block, strict=False)).decode("ascii")
     except UnicodeDecodeError:
         return ""
+
+
+# ---------------------------------------------------------------- Aufgaben-Zustände
+
+AUFGABE_STATUS = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt")
+AUFGABE_STATUS_TEXT = {"offen": "offen", "zu_pruefen": "zu prüfen", "zu_klaeren": "zu klären",
+                       "wartet": "wartet auf Antwort", "erledigt": "erledigt"}
+_STATUS_ALIAS = {"wartet_auf_antwort": "wartet", "warten": "wartet", "klaeren": "zu_klaeren",
+                 "pruefen": "zu_pruefen", "done": "erledigt", "open": "offen"}
+
+
+def status_sauber(wert: Any) -> str | None:
+    """Aufgaben-Zustand aus „zu prüfen“, „zu_pruefen“, „Erledigt“ …; None bei Unbekanntem."""
+    s = str(wert or "").strip().lower().replace("ü", "ue").replace("ä", "ae").replace("ö", "oe")
+    s = re.sub(r"[\s\-]+", "_", s)
+    s = _STATUS_ALIAS.get(s, s)
+    return s if s in AUFGABE_STATUS else None
+
+
+def aufgabe_status(aufgabe: dict[str, Any]) -> str:
+    """Zustand einer Aufgabe; „erledigt“ ergibt sich aus dem Zeitpunkt des Abhakens."""
+    if aufgabe.get("erledigt"):
+        return "erledigt"
+    status = status_sauber(aufgabe.get("status"))
+    return status if status and status != "erledigt" else "offen"
+
+
+# ---------------------------------------------------------------- Rückfragen an Claude
+
+AUFTRAG_WANN = ("sofort", "stunden", "mittag", "abend", "morgen", "lauf")
+
+
+def naechster_lauf(plan: Any, jetzt: datetime) -> datetime | None:
+    """Nächster geplanter Lauf aus den Uhrzeiten („06:33, 19:33“) in der Zeitzone von jetzt."""
+    zeiten = plan_liste(plan) or []
+    for tage in (0, 1):
+        tag = jetzt.date() + timedelta(days=tage)
+        for zeit in zeiten:
+            stunde, minute = (int(x) for x in zeit.split(":"))
+            t = datetime(tag.year, tag.month, tag.day, stunde, minute, tzinfo=jetzt.tzinfo)
+            if t > jetzt:
+                return t
+    return None
+
+
+def auftrag_faellig(wann: Any, stunden: Any, jetzt: datetime, uhrzeiten: dict[str, str]
+                    ) -> tuple[str, datetime | None, str]:
+    """Zeitpunkt einer Rückfrage: (wann, fällig ab, Fehler). sofort → jetzt; stunden → in n Stunden (1–48);
+    mittag/abend → heute zur eingestellten Uhrzeit (Fehler, wenn vorbei); morgen → der nächste Morgen;
+    lauf → None (mit dem nächsten Lauf der Aufgabe, ohne eigenen Start)."""
+    w = str(wann or "sofort").strip().lower()
+    if w not in AUFTRAG_WANN:
+        return w, None, f"Unbekannter Zeitpunkt „{w}“."
+    if w == "sofort":
+        return w, jetzt, ""
+    if w == "lauf":
+        return w, None, ""
+    if w == "stunden":
+        try:
+            n = float(str(stunden).replace(",", "."))
+        except (TypeError, ValueError):
+            n = 0.0
+        if not 0 < n <= 48:
+            return w, None, "Bitte 1 bis 48 Stunden angeben."
+        return w, jetzt + timedelta(hours=n), ""
+    stunde, minute = (int(x) for x in uhrzeiten[w].split(":"))
+    tag = jetzt.date()
+    t = datetime(tag.year, tag.month, tag.day, stunde, minute, tzinfo=jetzt.tzinfo)
+    if w == "morgen":
+        return w, t if t > jetzt else t + timedelta(days=1), ""
+    if t <= jetzt:
+        return w, None, f"Heute {'Mittag' if w == 'mittag' else 'Abend'} ist schon vorbei – bitte einen anderen " \
+                        "Zeitpunkt wählen."
+    return w, t, ""
+
+
+def auftrag_antwort_pruefen(roh: Any, aufgaben: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
+    """Antwort der Claude-Aufgabe auf eine Rückfrage prüfen. aufgaben: Kennung → Text der Aufgaben des Dokuments."""
+    roh = roh if isinstance(roh, dict) else {}
+    fehler: list[str] = []
+    antwort = maskieren(mehrzeilig(roh.get("antwort"), 4000))
+    if not antwort:
+        fehler.append("antwort fehlt.")
+    vorschlaege: list[dict[str, Any]] = []
+    for v in (roh.get("vorschlaege") if isinstance(roh.get("vorschlaege"), list) else [])[:5]:
+        if not isinstance(v, dict):
+            continue
+        aufgabe = str(v.get("aufgabe") or "").strip()
+        status = status_sauber(v.get("status"))
+        if aufgabe not in aufgaben:
+            fehler.append(f"vorschlaege: unbekannte Aufgabe „{aufgabe}“ – nur Kennungen aus dokument.aufgaben nehmen.")
+            continue
+        if status is None:
+            fehler.append(f"vorschlaege: unbekannter status „{v.get('status')}“ – erledigt, zu_pruefen, zu_klaeren, "
+                          "wartet oder offen.")
+            continue
+        vorschlaege.append({"aufgabe": aufgabe, "aufgabe_text": aufgaben[aufgabe], "status": status,
+                            "notiz": maskieren(txt(v.get("notiz"), 300)), "uebernommen": None})
+    quellen: list[dict[str, Any]] = []
+    for q in (roh.get("quellen") if isinstance(roh.get("quellen"), list) else [])[:10]:
+        if not isinstance(q, dict):
+            continue
+        try:
+            nr = int(q.get("paperless_id"))
+        except (TypeError, ValueError):
+            continue
+        if nr > 0:
+            quellen.append({"paperless_id": nr, "titel": txt(q.get("titel"), 120)})
+    return {"antwort": antwort, "vorschlaege": vorschlaege, "quellen": quellen}, fehler
+
+
+# ---------------------------------------------------------------- Suche in Paperless (für Rückfragen)
+
+_SUCH_WOERTER = {"and", "or", "not", "und", "oder", "to"}
+
+
+def suchbegriffe(text: Any) -> list[str]:
+    """Wörter und „Phrasen“ einer Volltextsuche ohne Operatoren und Feldnamen – für die Textauszüge."""
+    s = str(text or "")
+    begriffe = [p.strip() for p in re.findall(r'"([^"]+)"', s) if p.strip()]
+    for wort in re.split(r"\s+", re.sub(r'"[^"]*"', " ", s)):
+        wort = wort.split(":", 1)[-1].strip("()[]{}*?~^+!,;'")
+        if len(wort) >= 3 and wort.lower() not in _SUCH_WOERTER and wort not in begriffe:
+            begriffe.append(wort)
+    return begriffe[:10]
+
+
+def auszuege(inhalt: Any, begriffe: list[str], *, breite: int = 160, maximal: int = 6) -> list[str]:
+    """Textstellen rund um die Suchbegriffe; IBAN und lange Nummern sind vorher unkenntlich gemacht.
+    Findet sich ein Begriff nicht wörtlich, zählen seine Teile („4711-0815“ → „4711“, „0815“)."""
+    text = maskieren(mehrzeilig(inhalt, 10_000_000))
+    if not text:
+        return []
+    klein = text.lower()
+    stellen: list[tuple[int, int]] = []
+    for begriff in begriffe:
+        teile = [t for t in re.split(r"[^0-9A-Za-zÄÖÜäöüß,.]+", begriff) if len(t) >= 3 and t != begriff]
+        for kandidat in [begriff, *teile]:
+            k, start, gefunden = kandidat.lower(), 0, False
+            while len(stellen) < 60 and (pos := klein.find(k, start)) >= 0:
+                stellen.append((max(0, pos - breite), min(len(text), pos + len(k) + breite)))
+                start, gefunden = pos + len(k), True
+            if gefunden:
+                break
+    if not stellen:
+        return [text[:2 * breite].rstrip() + (" …" if len(text) > 2 * breite else "")]
+    zusammen: list[list[int]] = []
+    for a, b in sorted(stellen):
+        if zusammen and a <= zusammen[-1][1]:
+            zusammen[-1][1] = max(zusammen[-1][1], b)
+        else:
+            zusammen.append([a, b])
+    return [("… " if a > 0 else "") + text[a:b].strip() + (" …" if b < len(text) else "") for a, b in zusammen[:maximal]]
+
+
+def zeit_text(t: datetime | None, jetzt: datetime) -> str:
+    """„heute 19:33“, „morgen 07:00“ oder „09.12. 07:00“."""
+    if t is None:
+        return ""
+    t = t.astimezone(jetzt.tzinfo) if t.tzinfo and jetzt.tzinfo else t
+    tage = (t.date() - jetzt.date()).days
+    tag = "heute" if tage == 0 else "morgen" if tage == 1 else f"{t:%d.%m.}"
+    return f"{tag} {t:%H:%M}"
+
+
+# ---------------------------------------------------------------- Zahlungsabgleich mit peBs Kontoauszüge
+
+_ZAHLUNGS_AUFGABE = re.compile(r"überweis|ueberweis|bezahl|begleich|\bzahlen\b|\bzahlung\b|lastschrift", re.IGNORECASE)
+_BETRAG_NAME = re.compile(r"betrag|summe|zu zahlen|forderung", re.IGNORECASE)
+_REFERENZ_NAME = re.compile(r"rechnung|kunden|vertrag|versicherung|police|aktenzeichen|mandat|referenz|beleg|"
+                            r"buchungszeichen|bestell|vorgang|verwendungszweck", re.IGNORECASE)
+_EMPFAENGER_NAME = re.compile(r"im auftrag|empfänger|gläubiger|zahlungsempfänger", re.IGNORECASE)
+_EMPFAENGER_STOPP = {"gmbh", "mbh", "co", "kg", "ag", "ev", "und", "der", "die", "das", "fuer", "für", "von",
+                     "deutschland", "germany", "service", "services", "versicherung", "versicherungen", "bank",
+                     "praxis", "zahnarztpraxis", "dr", "med", "gesellschaft", "stadt", "gemeinde", "zahnarzt"}
+_ZAHL_MUSTER = (r"\d{1,3}(?:[.\s']\d{3})+,\d{2}(?!\d)|\d+,\d{2}(?!\d)", r"(?<![\d.,])\d+\.\d{2}(?!\d)",
+                r"\d{1,3}(?:\.\d{3})+(?![\d,])|\d+")
+
+
+def betrag_zahl(wert: Any) -> float | None:
+    """Betrag ohne Vorzeichen aus „30,00 €“, „1.234,56 EUR“, „30.00“ oder einer Zahl; None, wenn keiner da ist."""
+    if isinstance(wert, bool):
+        return None
+    if isinstance(wert, (int, float)):
+        return round(abs(float(wert)), 2) or None
+    s = str(wert or "")
+    for muster in _ZAHL_MUSTER:
+        if m := re.search(muster, s):
+            roh = re.sub(r"[\s']", "", m.group(0))
+            roh = roh.replace(".", "").replace(",", ".") if "," in roh else (
+                roh if re.fullmatch(r"\d+\.\d{2}", roh) else roh.replace(".", ""))
+            try:
+                return round(float(roh), 2) or None
+            except ValueError:
+                return None
+    return None
+
+
+def zahlungs_aufgabe(text: Any) -> bool:
+    """Geht es in der Aufgabe ums Bezahlen (überweisen, begleichen, prüfen ob bezahlt …)?"""
+    return bool(_ZAHLUNGS_AUFGABE.search(str(text or "")))
+
+
+def _kompakt(s: Any) -> str:
+    return re.sub(r"[^0-9a-zäöüß]", "", str(s or "").lower())
+
+
+def _woerter(s: Any) -> set[str]:
+    return {w for w in re.split(r"[^0-9a-zäöüß]+", str(s or "").lower()) if w}
+
+
+def zahlung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
+    """Was zu einer offenen Zahlung gehört: Betrag, Empfänger, Referenzen (Rechnungs-, Kunden-, Vertragsnummer …),
+    Datum und die Kennungen der Zahlungsaufgaben. Aus der Auswertung (zahlung), sonst aus Eckdaten und Aufgabentext;
+    None, wenn es keine offene Zahlungsaufgabe oder keinen Betrag gibt."""
+    aus = dok.get("auswertung") or {}
+    offen = [a for a in dok.get("aufgaben") or [] if not a.get("erledigt") and not a.get("geloescht")
+             and zahlungs_aufgabe(a.get("text"))]
+    if not offen:
+        return None
+    z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
+    eckdaten = [e for e in aus.get("eckdaten") or [] if isinstance(e, dict)]
+    betrag = betrag_zahl(z.get("betrag"))
+    for e in eckdaten:
+        if not betrag and _BETRAG_NAME.search(str(e.get("name") or "")):
+            betrag = betrag_zahl(e.get("wert"))
+    for a in offen:
+        if not betrag and (m := re.search(r"(\d[\d.\s]*(?:,\d{2})?)\s*(?:€|EUR\b|Euro\b)", str(a.get("text") or ""))):
+            betrag = betrag_zahl(m.group(1))
+    if not betrag:
+        return None
+    referenzen: list[str] = []
+    kandidaten = [z.get("referenz")] + [e.get("wert") for e in eckdaten if _REFERENZ_NAME.search(str(e.get("name")
+                                                                                                          or ""))]
+    kandidaten += [t for a in offen for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{3,}[0-9]", str(a.get("text")))]
+    for wert in kandidaten:
+        k = _kompakt(wert)
+        if len(k) >= 4 and sum(c.isdigit() for c in k) >= 4 and not re.fullmatch(r"(19|20)\d\d", k) \
+                and k not in referenzen:
+            referenzen.append(k)
+    empfaenger = [txt(x, 100) for x in [z.get("empfaenger"), aus.get("absender")] +
+                  [e.get("wert") for e in eckdaten if _EMPFAENGER_NAME.search(str(e.get("name") or ""))] if txt(x)]
+    return {"betrag": betrag, "empfaenger": empfaenger, "referenzen": referenzen[:8],
+            "datum": aus.get("datum") or str(dok.get("hochgeladen") or "")[:10], "aufgaben": [a["id"] for a in offen]}
+
+
+def buchung_bewerten(zahlung: dict[str, Any], buchung: dict[str, Any]) -> tuple[int, str]:
+    """Wie gut eine Abbuchung mit passendem Betrag zur Zahlung passt: Referenz im Verwendungszweck 3 Punkte,
+    Empfänger in Gegenpartei oder Verwendungszweck 2 Punkte."""
+    text = f"{buchung.get('gegenpartei') or ''} {buchung.get('zweck') or ''}"
+    kompakt, woerter = _kompakt(text), _woerter(text)
+    punkte, gruende = 0, []
+    if any(ref in kompakt for ref in zahlung.get("referenzen") or []):
+        punkte += 3
+        gruende.append("Nummer im Verwendungszweck")
+    for name in zahlung.get("empfaenger") or []:
+        teile = [w for w in _woerter(name) if len(w) >= 3 and w not in _EMPFAENGER_STOPP]
+        if teile and any(t in woerter for t in teile):
+            punkte += 2
+            gruende.append("Empfänger passt")
+            break
+    return punkte, " und ".join(gruende)
+
+
+def zahlung_waehlen(zahlung: dict[str, Any], buchungen: list[dict[str, Any]], vergeben: set[str]
+                    ) -> tuple[dict[str, Any] | None, str, str]:
+    """Die passende Abbuchung – nur wenn sie eindeutig ist: (Buchung, Grund, "") oder (None, "", keine | unsicher |
+    mehrdeutig). Betrag auf den Cent, frühestens zehn Tage vor dem Datum des Dokuments, keine Umbuchung, nicht schon
+    einem anderen Dokument zugeordnet; dazu Nummer oder Empfänger im Text – und keine zweite Abbuchung, die genauso
+    gut passt."""
+    try:
+        frueheste = (date.fromisoformat(str(zahlung.get("datum"))[:10]) - timedelta(days=10)).isoformat()
+    except ValueError:
+        frueheste = ""
+    kandidaten = []
+    for b in buchungen:
+        try:
+            wert = float(b.get("betrag") or 0)
+        except (TypeError, ValueError):
+            continue
+        if wert >= 0 or abs(abs(wert) - zahlung["betrag"]) > 0.005 or b.get("umbuchung"):
+            continue
+        if str(b.get("id")) in vergeben or (frueheste and str(b.get("datum") or "") < frueheste):
+            continue
+        punkte, grund = buchung_bewerten(zahlung, b)
+        kandidaten.append((punkte, b, grund))
+    if not kandidaten:
+        return None, "", "keine"
+    kandidaten.sort(key=lambda k: (-k[0], str(k[1].get("datum") or "")))
+    beste = kandidaten[0]
+    gleich = [k for k in kandidaten if k[0] == beste[0]]
+    if len(gleich) > 1 and beste[0] > 0:
+        return None, "", "mehrdeutig"
+    if beste[0] >= 2:  # Nummer oder Empfänger passt – und keine andere Abbuchung passt genauso gut
+        return beste[1], beste[2], ""
+    return None, "", "unsicher"

@@ -5,6 +5,9 @@ Hochladen in der Karte ``custom:pebs-assistent-karte`` (wird automatisch auf all
 werden keine eigenen Zugangsdaten gespeichert: Paperless und Synology Drive laufen über die Zugänge der Integrationen
 Paperless-ngx und WebDAV. Die Auswertung schreibt eine geplante Claude-Aufgabe über die Dienste zurück
 (``offene_dokumente`` → ``auswertung_speichern`` → ``lauf``); ein API-Token startet sie direkt nach dem Hochladen.
+Rückfragen zu einem Dokument stellt die Karte über ``auftrag``; die Aufgabe holt sie mit ``offene_auftraege``, sucht bei
+Bedarf mit ``kontoauszug_suchen`` (peBs Kontoauszüge) oder ``paperless_suchen`` (nur lesen) und antwortet mit
+``auftrag_speichern``. Offene Zahlungen werden nach jedem Import in peBs Kontoauszüge abgeglichen.
 """
 
 from __future__ import annotations
@@ -31,18 +34,24 @@ from .const import (
     DATEI_URL,
     DIENST_ABLEGEN,
     DIENST_AUFGABE,
+    DIENST_AUFTRAG,
+    DIENST_AUFTRAG_SPEICHERN,
     DIENST_AUSWERTUNG,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
     DIENST_IMPORTIEREN,
+    DIENST_KONTOAUSZUG_SUCHEN,
     DIENST_LAUF,
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
+    DIENST_OFFENE_AUFTRAEGE,
+    DIENST_PAPERLESS_SUCHEN,
     DIENST_PRUEFEN,
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SOFORT_TEST,
     DIENST_WIEDERHOLEN,
+    DIENST_ZAHLUNGEN_ABGLEICHEN,
     DOMAIN,
     HOCHLADEN_URL,
     KARTE_URL,
@@ -67,7 +76,8 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 DIENSTE = (
     DIENST_OFFENE, DIENST_AUSWERTUNG, DIENST_LAUF, DIENST_AUFGABE, DIENST_NEU_AUSWERTEN, DIENST_ABLEGEN,
     DIENST_WIEDERHOLEN, DIENST_ENTFERNEN, DIENST_EINSTELLUNGEN, DIENST_PRUEFEN, DIENST_SCHLUESSEL_VORBEREITEN,
-    DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN,
+    DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN, DIENST_AUFTRAG, DIENST_OFFENE_AUFTRAEGE,
+    DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
