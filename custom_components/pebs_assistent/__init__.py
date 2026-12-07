@@ -34,6 +34,7 @@ from .const import (
     DIENST_AUSWERTUNG,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
+    DIENST_IMPORTIEREN,
     DIENST_LAUF,
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
@@ -47,6 +48,7 @@ from .const import (
     KARTE_URL,
     MAX_DATEI_BYTES,
     NAME,
+    NUR_ADMIN,
     NUR_ANTWORT,
     ORDNER,
     SIGNAL_NEU,
@@ -65,7 +67,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 DIENSTE = (
     DIENST_OFFENE, DIENST_AUSWERTUNG, DIENST_LAUF, DIENST_AUFGABE, DIENST_NEU_AUSWERTEN, DIENST_ABLEGEN,
     DIENST_WIEDERHOLEN, DIENST_ENTFERNEN, DIENST_EINSTELLUNGEN, DIENST_PRUEFEN, DIENST_SCHLUESSEL_VORBEREITEN,
-    DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST,
+    DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
@@ -94,7 +96,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             raise ServiceValidationError(f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
         if call.context.user_id:
             benutzer = await hass.auth.async_get_user(call.context.user_id)
-            if not _darf(kern, benutzer):
+            if not _darf(kern, benutzer) or (call.service in NUR_ADMIN and not (benutzer and benutzer.is_admin)):
                 raise Unauthorized(context=call.context)
         return await kern.async_dienst(call.service, dict(call.data))
 

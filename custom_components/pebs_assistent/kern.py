@@ -53,6 +53,7 @@ from .const import (
     DIENST_AUSWERTUNG,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
+    DIENST_IMPORTIEREN,
     DIENST_LAUF,
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
@@ -67,6 +68,7 @@ from .const import (
     HOCHLADEN_URL,
     KEIN,
     MAX_JE_ABRUF,
+    MAX_DATEI_BYTES,
     MAX_ORDNER,
     MAX_STAPEL_TEILE,
     ORDNER,
@@ -642,6 +644,8 @@ class Dokumentenimport:
             return await self._schluessel_setzen(daten)
         if name == DIENST_SOFORT_TEST:
             return await self._sofort_test()
+        if name == DIENST_IMPORTIEREN:
+            return await self._importieren(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -715,6 +719,34 @@ class Dokumentenimport:
                 eintrag["hinweis"] = "Paperless hat keinen Text erkannt (Foto zu unscharf oder leere Seite?)."
             antwort["dokumente"].append(eintrag)
         return antwort
+
+    async def _importieren(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Datei aus dem Konfigurationsordner, /share oder /media importieren (z. B. aus Automationen)."""
+        roh = str(daten.get("pfad") or "").strip()
+        if not roh:
+            return {"ok": False, "fehler": "Kein Pfad angegeben."}
+        voll = os.path.realpath(roh if os.path.isabs(roh) else self.hass.config.path(roh))
+        erlaubt = [os.path.realpath(self.hass.config.config_dir), "/share", "/media"]
+        eigener = os.path.realpath(self.hass.config.path(ORDNER))
+        if not any(voll == e or voll.startswith(e + os.sep) for e in erlaubt) or voll.startswith(eigener + os.sep):
+            return {"ok": False, "fehler": "Nur Dateien aus dem Konfigurationsordner, /share oder /media."}
+        if endung(voll) not in ERLAUBTE_ENDUNGEN:
+            return {"ok": False, "fehler": f"Dateityp „{endung(voll) or 'ohne Endung'}“ wird nicht unterstützt."}
+
+        def lesen() -> bytes | None:
+            if not os.path.isfile(voll) or os.path.getsize(voll) > MAX_DATEI_BYTES:
+                return None
+            return dateien.lesen(voll)
+
+        inhalt = await self.hass.async_add_executor_job(lesen)
+        if inhalt is None:
+            return {"ok": False, "fehler": "Datei nicht gefunden oder größer als 15 MB."}
+        erg = await self.async_hochladen(inhalt, os.path.basename(voll), titel=str(daten.get("titel") or ""),
+                                         von=txt(daten.get("von"), 60) or "Dienst")
+        if erg.get("ok") and wahr(daten.get("loeschen")):
+            await self.hass.async_add_executor_job(os.remove, voll)
+            erg["geloescht"] = True
+        return erg
 
     async def _ablage_rahmen(self) -> dict[str, Any]:
         """Ordner unter der Ablage-Wurzel (ohne Import-Ordner) – nur, wenn Einsortieren eingeschaltet ist."""

@@ -277,3 +277,22 @@ async def test_hochladen_ueber_http(hass, paperless, webdav):
     assert d["von"] == "Peter" and d["titel_eingabe"] == "Brief der Bank" and d["status"] == "wartet"
     verboten = await ansicht.post(Anfrage(hass_user=ha_attrappe.Benutzer("Kind", False)))
     assert verboten["status"] == 403
+
+
+@pytest.mark.asyncio
+async def test_datei_importieren(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav, {"nur_admins": False})
+    os.makedirs(hass.config.path("scans"), exist_ok=True)
+    quelle = hass.config.path("scans", "Brief.txt")
+    with open(quelle, "w", encoding="utf-8") as datei:
+        datei.write("Testbrief")
+    with pytest.raises(ha_attrappe.Unauthorized):  # auch ohne „nur Administratoren“ nur für Admins
+        await dienst(hass, "datei_importieren", user_id="kind", pfad="scans/Brief.txt")
+    assert not (await dienst(hass, "datei_importieren", pfad="/etc/passwd"))["ok"]
+    assert not (await dienst(hass, "datei_importieren", pfad="secrets.yaml"))["ok"]
+    assert not (await dienst(hass, "datei_importieren", pfad="scans/../../x.pdf"))["ok"]
+    erg = await dienst(hass, "datei_importieren", user_id="admin", pfad="scans/Brief.txt", titel="Test", loeschen=True)
+    await fertig(kern)
+    assert erg["ok"] and erg["geloescht"] and not os.path.exists(quelle)
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["status"] == "wartet" and d["mime"] == "text/plain" and d["von"] == "Dienst"

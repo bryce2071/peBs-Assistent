@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -104,4 +104,6 @@ DIENST_PRUEFEN = "verbindung_pruefen"
 DIENST_SCHLUESSEL_VORBEREITEN = "schluessel_vorbereiten"
 DIENST_SCHLUESSEL_SETZEN = "schluessel_setzen"
 DIENST_SOFORT_TEST = "sofort_test"
+DIENST_IMPORTIEREN = "datei_importieren"
+NUR_ADMIN = (DIENST_IMPORTIEREN,)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN)

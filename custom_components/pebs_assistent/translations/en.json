@@ -335,6 +335,24 @@
         }
       }
     },
+    "datei_importieren": {
+      "name": "Import file",
+      "description": "Process a file from the config folder, /share or /media like an upload (administrators only).",
+      "fields": {
+        "pfad": {
+          "name": "Path",
+          "description": "Relative to the config folder or absolute below /share or /media."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Optional."
+        },
+        "loeschen": {
+          "name": "Delete afterwards",
+          "description": "Delete the source file after the import."
+        }
+      }
+    },
     "sofort_test": {
       "name": "Test immediate start",
       "description": "Fires the scheduled task once (it ends at once if nothing is pending)."

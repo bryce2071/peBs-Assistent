@@ -335,6 +335,24 @@
         }
       }
     },
+    "datei_importieren": {
+      "name": "Datei importieren",
+      "description": "Datei aus dem Konfigurationsordner, /share oder /media wie ein Upload verarbeiten (nur Administratoren).",
+      "fields": {
+        "pfad": {
+          "name": "Pfad",
+          "description": "Relativ zum Konfigurationsordner oder absolut unter /share bzw. /media."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Optional."
+        },
+        "loeschen": {
+          "name": "Danach löschen",
+          "description": "Quelldatei nach dem Import löschen."
+        }
+      }
+    },
     "sofort_test": {
       "name": "Sofort-Start testen",
       "description": "Startet die geplante Aufgabe einmal (sie endet sofort, wenn nichts offen ist)."

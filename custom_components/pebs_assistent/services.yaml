@@ -134,3 +134,16 @@ schluessel_setzen:
       selector:
         boolean:
 sofort_test:
+datei_importieren:
+  fields:
+    pfad:
+      required: true
+      example: "/media/scans/brief.pdf"
+      selector:
+        text:
+    titel:
+      selector:
+        text:
+    loeschen:
+      selector:
+        boolean:

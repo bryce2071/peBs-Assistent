@@ -80,6 +80,7 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.einstellungen` | Einsortieren und Umbenennen ändern |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
+| `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
 
 ## Datenschutz
 
