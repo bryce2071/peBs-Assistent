@@ -329,7 +329,7 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "Change filing and renaming.",
+      "description": "Change filing, renaming and watching the import folder.",
       "fields": {
         "einsortieren": {
           "name": "File into Drive",
@@ -338,6 +338,10 @@
         "umbenennen": {
           "name": "Rename",
           "description": "Rename when filing."
+        },
+        "beobachten": {
+          "name": "Watch import folder",
+          "description": "Import files placed directly in the Synology Drive import folder after 5 quiet minutes."
         }
       }
     },

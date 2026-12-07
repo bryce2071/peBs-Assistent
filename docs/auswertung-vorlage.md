@@ -37,7 +37,8 @@ Lade das Werkzeug (ToolSearch mit `select:mcp__ha-mcp__ha_call_service`). Dann:
 
 Die Antwort (`service_response`) enthält: heute, wochentag, anzahl_offen, auftraege_offen (fällige Rückfragen, siehe
 Schritt 4), einsortieren („aus“ | „vorschlag“ |
-„automatisch“), haushalt (Namen der Personen), paperless {korrespondenten, dokumenttypen, tags} (vorhandene Namen),
+„automatisch“), haushalt (Namen der Personen), ziele (andere peBs-Integrationen, an die ein Dokument weitergegeben
+werden kann: Schlüssel → wofür), paperless {korrespondenten, dokumenttypen, tags} (vorhandene Namen),
 ablage (nur wenn einsortieren nicht „aus“ ist: wurzel, import_ordner, ordner = vorhandene Ordner relativ zur Wurzel,
 gekuerzt, umbenennen), dokumente[] (höchstens 3) mit id, datei, hochgeladen, von, titel_eingabe (Titel beim
 Hochladen), seiten, duplikat, neu_auswerten, bisher (alte Auswertung), text (von Paperless erkannter Text; bei langen
@@ -59,7 +60,8 @@ a) **art** – Dokumentart in Worten, z. B. Rechnung, Mahnung, Bescheid, Steuerb
    Einladung, Information, Werbung.
 
 b) **titel** – kurz und sprechend, höchstens 80 Zeichen, z. B. „Stromrechnung Dezember 2026“, „Beitragsanpassung
-   Kfz-Versicherung 2027“, „Grundsteuerbescheid 2027“.
+   Kfz-Versicherung 2027“, „Grundsteuerbescheid 2027“. Tankbelege „Tankquittung <Tankstelle> <Datum>“ nennen – nie
+   „Tankbeleg …“ (so heißen die eigenen Uploads des Fahrtenbuchs).
 
 c) **absender** ohne Rechtsform („Stadtwerke Musterstadt“ statt „Stadtwerke Musterstadt GmbH“); **datum** des
    Schreibens (JJJJ-MM-TT); **fuer**: ein Name aus haushalt, wenn das Dokument eine bestimmte Person betrifft
@@ -83,7 +85,9 @@ e) **handlung** und **aufgaben** – der Kern:
      Stadtwerke Musterstadt überweisen (Rechnung 4711)“, „Bescheid prüfen – Einspruchsfrist bis 12.01.2027
      (berechnet)“), mit **bis** (JJJJ-MM-TT), wenn es eine Frist gibt, und **stufe** „muss“ oder „sollte“. Keine
      Aufgabe für Dinge, die von selbst passieren. Bei einer Zahlung Betrag und Rechnungsnummer in die Aufgabe
-     schreiben – sie wird automatisch abgehakt, sobald die Abbuchung in peBs Kontoauszüge auftaucht.
+     schreiben – sie wird automatisch abgehakt, sobald die Abbuchung in peBs Kontoauszüge auftaucht. Für einen
+     Tankbeleg keine Aufgabe: Das Fahrtenbuch schlägt die Tankung selbst vor (klappt das nicht, legt die Integration
+     die Aufgabe an).
    - **handlung.text**: 1–2 Sätze, was zu tun ist und warum – oder warum nichts zu tun ist.
    - **Fristen**: Steht ein Datum da („zahlbar bis 20.12.2026“), dieses nehmen. Zahlungsziele („innerhalb von 14
      Tagen“) ab Rechnungsdatum. Bescheide einer Behörde mit Rechtsbehelfsbelehrung („innerhalb eines Monats nach
@@ -128,6 +132,15 @@ l) **zahlung** – wenn Geld fließt (Rechnung, Beitrag, Abbuchung, Erstattung):
    „lastschrift“ oder „gutschrift“). Damit gleicht die Integration offene Zahlungen mit peBs Kontoauszüge ab. Sonst
    weglassen.
 
+m) **ziel** – Liste mit höchstens zwei Schlüsseln aus ziele (Antwort von Schritt 1), wenn das Dokument eindeutig zu
+   dieser Integration gehört – sie liest es dann aus Paperless ein: „fahrtenbuch“ (Tankbeleg), „krankenkasse“
+   (Leistungsauskunft, Patientenquittung, Krankmeldung, Schreiben der Krankenkasse zu Leistungen), „versicherungen“
+   (Versicherungsschein, Nachtrag, Beitragsrechnung oder -anpassung, Spar-, Bauspar- oder Fondsvertrag, Depotauszug,
+   Freistellungsauftrag), „strom_wasser“ (Strom-, Gas- oder Wasserrechnung, Abschlag, Preisanpassung,
+   Lieferantenwechsel, Grundsteuerbescheid, Rundfunk- oder Abfallbeitrag, Testament, Vorsorgevollmacht). Nur Schlüssel,
+   die in ziele stehen; passt keiner, eine leere Liste. Eine Arztrechnung oder Zuzahlung ist kein Fall für
+   „krankenkasse“, ein Kontoauszug keiner für „versicherungen“.
+
 ## 3. Speichern
 
 `ha_call_service(domain="pebs_assistent", service="auswertung_speichern", return_response=true, data={"id": "<id>", "auswertung": {...}})`
@@ -146,6 +159,7 @@ l) **zahlung** – wenn Geld fließt (Rechnung, Beitrag, Abbuchung, Erstattung):
   "paperless": {"titel": "…", "korrespondent": "…", "dokumenttyp": "…", "tags": ["…"], "datum": "2026-12-01"},
   "ablage": {"ordner": "Haus/Strom", "neu": false, "dateiname": "2026-12-01 Stadtwerke Musterstadt – Stromrechnung", "grund": "…"},
   "zahlung": {"betrag": 123.45, "empfaenger": "Stadtwerke Musterstadt", "referenz": "4711", "faellig": "2026-12-20", "art": "ueberweisung"},
+  "ziel": ["strom_wasser"],
   "sicherheit": "hoch",
   "hinweis": ""
 }

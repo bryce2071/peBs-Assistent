@@ -1,17 +1,20 @@
 # peBs Assistent für Home Assistant
 
-Briefe, Rechnungen und Bescheide einfach in Home Assistant hochladen – auch als Handyfoto mit mehreren Seiten. Die
-Datei landet in **Synology Drive** (Import-Ordner) und in **Paperless-ngx** (Texterkennung). Eine geplante
-**Claude-Aufgabe** wertet sie aus: Was ist es, was steht drin – und vor allem: **musst oder solltest du etwas tun, bis
-wann?** Die Aufgaben stehen in der Karte und in einer To-do-Liste, Titel, Absender, Typ, Datum, Tags und eine Notiz
-kommen nach Paperless. Auf Wunsch wird die Datei in Synology Drive einsortiert (passender Ordner, neue Ordner bei
-Bedarf, sprechender Dateiname).
+Briefe, Rechnungen und Bescheide einfach in Home Assistant hochladen – auch als Handyfoto mit mehreren Seiten – oder
+direkt in den Import-Ordner in Synology Drive legen. Die Datei landet in **Synology Drive** (Import-Ordner) und in
+**Paperless-ngx** (Texterkennung). Eine geplante **Claude-Aufgabe** wertet sie aus: Was ist es, was steht drin – und
+vor allem: **musst oder solltest du etwas tun, bis wann?** Die Aufgaben stehen in der Karte und in einer To-do-Liste,
+Titel, Absender, Typ, Datum, Tags und eine Notiz kommen nach Paperless. Auf Wunsch wird die Datei in Synology Drive
+einsortiert (passender Ordner, neue Ordner bei Bedarf, sprechender Dateiname). Der Assistent ist der **eine
+Posteingang** für die anderen peBs-Integrationen: Finanzguru-Exporte gehen an peBs Kontoauszüge, Tankbelege ans
+Fahrtenbuch, Unterlagen der Krankenkasse, Versicherungen und Strom & Wasser an die passende Integration.
 
-*English: Upload letters, invoices and notices in Home Assistant (also multi-page phone photos). The file is stored in
-Synology Drive (import folder) and Paperless-ngx (OCR). A scheduled Claude task analyses it: what it is, a short
+*English: Upload letters, invoices and notices in Home Assistant (also multi-page phone photos) or drop them into the
+Synology Drive import folder. The file is stored in Synology Drive (import folder) and Paperless-ngx (OCR). A scheduled Claude task analyses it: what it is, a short
 summary and – most importantly – whether you must or should do something, and by when. Tasks show up in the card and
 a to-do list; title, sender, type, date, tags and a note are written to Paperless. Optionally the file is filed into a
-matching Synology Drive folder. German user interface.*
+matching Synology Drive folder. Single inbox for the other peBs integrations (Finanzguru exports, fuel receipts, health
+insurance, insurance and utility documents). German user interface.*
 
 ## Funktionen
 
@@ -20,6 +23,23 @@ matching Synology Drive folder. German user interface.*
 - **Ablage**: Kopie in den Import-Ordner in Synology Drive (Standard `/home/Drive/HA Dokumentenimport`) und Import nach
   Paperless mit dem Tag „HA-Import“. Ist die Datei schon in Paperless (Duplikat), wird das vorhandene Dokument
   ausgewertet, dort aber nichts geändert.
+- **Direkt in Drive ablegen**: Dateien, die du (z. B. am PC oder mit der Drive-App) direkt in den Import-Ordner legst,
+  werden automatisch importiert – **5 Minuten nach der letzten Änderung** im Ordner, damit du weitere Dateien
+  nachlegen kannst. Ein **Unterordner wird ein Dokument**: Fotos und PDFs darin werden nach Namen sortiert zu einem
+  PDF zusammengefügt (im Import-Ordner abgelegt), die Originale wandern nach `_Originale/<Ordner>`. Was beim
+  Einschalten schon im Ordner liegt, bleibt liegen; eigene Kopien des Assistenten werden nie noch einmal importiert.
+  Hochladen in der Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
+- **Weitergabe an andere peBs-Integrationen** (je Dokument steht in der Karte, was daraus wurde, mit Link zur Karte
+  der Integration):
+  - **Finanzguru-Export** (`…-Export-Alle_Buchungen.xlsx` oder eine Excel-Datei mit den Spalten des Exports): sofort an
+    **peBs Kontoauszüge** – in deren Ordner gelegt und dort importiert („Danke! … 37 neue Buchungen übernommen“). Er
+    geht weder an Paperless noch an Claude.
+  - **Tankbeleg**: Nach der Texterkennung bekommt das **Fahrtenbuch** jedes Dokument angeboten; es erkennt Tankbelege
+    selbst und schlägt eine Tankung vor bzw. hängt den Beleg an. Kann es Liter und Preis nicht lesen, obwohl die
+    Auswertung einen Tankbeleg erkennt, gibt es eine Aufgabe „Tankung im Fahrtenbuch eintragen“. Titel, die mit
+    „Tankbeleg“ beginnen, heißen in Paperless „Tankquittung …“ (so übersieht das Fahrtenbuch sie nicht).
+  - Nach der Auswertung (Feld `ziel`): **peBs Krankenkassenleistungen**, **peBs Versicherungen & Verträge** und
+    **peBs Strom & Wasser** werden angestoßen, Paperless neu zu lesen (mehrere Dokumente → ein Anstoß).
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
@@ -92,7 +112,7 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 | `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner verschieben |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
-| `pebs_assistent.einstellungen` | Einsortieren und Umbenennen ändern |
+| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen und Import-Ordner beobachten ändern |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
 | `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |

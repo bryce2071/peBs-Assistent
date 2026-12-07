@@ -1,11 +1,11 @@
 /* peBs Assistent – Karte
  * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-assistent-karte
  * Hochladen (Dateien oder Fotos, mehrere Seiten = ein PDF), Aufgaben (zu tun), Dokumente mit Auswertung und
- * Einstellungen (Einsortieren, Sofort-Auswertung). Daten über den Websocket-Befehl pebs_assistent/daten,
- * Änderungen über die Dienste der Integration.
+ * Weitergabe an andere peBs-Integrationen, Einstellungen (Einsortieren, Import-Ordner beobachten, Sofort-Auswertung).
+ * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
  */
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -15,8 +15,11 @@ const TABS = [
 const FILTER = [
   ["alle", "Alle"], ["zu_tun", "Mit Aufgaben"], ["arbeit", "In Arbeit"], ["fehler", "Probleme"], ["import", "Im Import-Ordner"],
 ];
-const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", fehler: "fehler" };
-const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", fehler: "mdi:alert-circle-outline" };
+const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
+const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
+const WEITER_KLASSE = { ok: "gut", fehler: "fehler", hinweis: "sollte" };
+const WEITER_ICON = { ok: "mdi:share-circle", fehler: "mdi:alert-circle-outline", hinweis: "mdi:alert-outline", laeuft: "mdi:progress-clock", geplant: "mdi:timer-sand" };
+const ordnerName = (pfad) => String(pfad || "").split("/").filter(Boolean).pop() || "";
 const statusIcon = (d) => (d.status === "paperless" && d.paperless_stand === "wartet" ? "mdi:tray-full" : STATUS_ICON[d.status] || "mdi:circle-small");
 const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"]];
 const STATUS_NAME = Object.fromEntries(AUFGABE_STATUS);
@@ -256,7 +259,7 @@ class PebsAssistentKarte extends HTMLElement {
             <input class="feld" name="titel" placeholder="Titel (optional, z. B. Brief Finanzamt)" value="${esc(this._titel)}">
           </div>
           <div class="knoepfe"><button class="knopf" data-aktion="senden" ${this._sendet ? "disabled" : ""}><ha-icon icon="mdi:send"></ha-icon><span>${this._sendet ? "Wird hochgeladen …" : `Hochladen${n > 1 ? (this._zusammen && nurSeiten ? " als 1 Dokument" : ` (${n} Dokumente)`) : ""}`}</span></button>
-          <button class="knopf flach" data-aktion="verwerfen" ${this._sendet ? "disabled" : ""}>Verwerfen</button></div>` : `<div class="klein">PDF, Fotos oder Office-Dateien – sie landen in Drive unter „${esc((e.import_ordner || "").split("/").pop())}“ und in Paperless; danach wertet Claude sie aus.</div>`}
+          <button class="knopf flach" data-aktion="verwerfen" ${this._sendet ? "disabled" : ""}>Verwerfen</button></div>` : `<div class="klein">PDF, Fotos oder Office-Dateien – sie landen in Drive unter „${esc(ordnerName(e.import_ordner))}“ und in Paperless; danach wertet Claude sie aus. Finanzguru-Exporte gehen direkt an peBs Kontoauszüge.${this._beob()?.an ? ` Dateien kannst du auch direkt in Drive in „${esc(ordnerName(e.import_ordner))}“ legen – Import ${this._beob().ruhe_min || 5} Minuten nach der letzten.` : ""}</div>${this._wartendHtml()}`}
         ${fortschritt}
       </div>`;
   }
@@ -356,7 +359,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${d.status !== "ausgewertet" && d.status !== "abgelegt" ? this._statusChip(d) : ""}${this._handlungChip(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort</span>` : laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
+            <div class="chips">${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort</span>` : laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -421,9 +424,10 @@ class PebsAssistentKarte extends HTMLElement {
     let html = `<div class="detail">`;
     if (d.status === "fehler" || d.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
+    html += this._weiterHtml(d);
     if (!d.auswertung) {
       const reihe = d.status === "paperless" && d.paperless_stand === "wartet" ? " – Paperless liest die Dateien nacheinander." : "";
-      html += `<div class="hinweis"><ha-icon icon="${statusIcon(d)}"></ha-icon>${esc(d.status_text)}${reihe}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
+      if (d.art_fest !== "finanzguru") html += `<div class="hinweis"><ha-icon icon="${statusIcon(d)}"></ha-icon>${esc(d.status_text)}${reihe}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
     } else {
       if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
       html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
@@ -450,10 +454,10 @@ class PebsAssistentKarte extends HTMLElement {
     }
     html += `<div class="meta">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? " (war schon vorher dort – dort nichts geändert)" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
     html += `<div class="knoepfe">
-      <button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>
+      ${d.art_fest !== "finanzguru" ? `<button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>` : ""}
       ${d.paperless_url ? `<a class="knopf klein flach" href="${esc(d.paperless_url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Paperless</a>` : ""}
       ${d.paperless_ok ? `<button class="knopf klein flach" data-aktion="neu" data-dok="${esc(d.id)}"><ha-icon icon="mdi:refresh"></ha-icon>Neu auswerten</button>` : ""}
-      ${d.status === "fehler" || d.warnung || ab.fehler ? `<button class="knopf klein flach" data-aktion="wiederholen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button>` : ""}
+      ${d.status === "fehler" || d.warnung || ab.fehler || (d.weitergaben || []).some((w) => w.status === "fehler") ? `<button class="knopf klein flach" data-aktion="wiederholen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button>` : ""}
       <button class="knopf klein flach rot" data-aktion="entfernen-frage" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Entfernen</button>
     </div>`;
     if (this._entfernenFrage === d.id) {
@@ -463,6 +467,56 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="entfernen" data-dok="${esc(d.id)}">Entfernen</button><button class="knopf klein flach" data-aktion="entfernen-nein">Abbrechen</button></div></div>`;
     }
     return html + `</div>`;
+  }
+
+  _beob() { return this._d?.beobachten || null; }
+
+  _ort(ziel) { return (this._d?.ziele || []).find((z) => z.ziel === ziel)?.ort || null; }
+
+  /* Kurz unter dem Hochladen: Dateien, die in Drive auf den Import warten. */
+  _wartendHtml() {
+    const b = this._beob();
+    if (!b?.an || !(b.wartend || []).length) return "";
+    const n = b.wartend.length;
+    return `<div class="hinweis"><ha-icon icon="mdi:folder-clock-outline"></ha-icon>In Drive ${n === 1 ? "wartet 1 Eintrag" : `warten ${n} Einträge`} auf den Import${b.import_um ? ` (ab ${esc(zeit(b.import_um))}, wenn nichts mehr dazukommt)` : ""}: ${b.wartend.slice(0, 4).map((w) => esc(w.name)).join(", ")}${n > 4 ? " …" : ""}</div>`;
+  }
+
+  _weiterChips(d) {
+    return (d.weitergaben || []).filter((w) => w.text).map((w) => `<span class="chip ${WEITER_KLASSE[w.status] || ""}"><ha-icon icon="mdi:arrow-right-circle-outline"></ha-icon>${esc(w.kurz || w.name)}</span>`).join("");
+  }
+
+  _weiterHtml(d) {
+    return (d.weitergaben || []).filter((w) => w.text).map((w) => {
+      const ort = this._ort(w.ziel);
+      return `<div class="hinweis-box ${WEITER_KLASSE[w.status] || ""}"><ha-icon icon="${WEITER_ICON[w.status] || "mdi:share-circle"}"></ha-icon><div><b>${esc(w.name)}</b><div>${esc(w.text)}</div>${ort && ["ok", "hinweis"].includes(w.status) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(ort.pfad)}"><ha-icon icon="mdi:arrow-right"></ha-icon>${esc(ort.titel)} öffnen</button></div>` : ""}</div></div>`;
+    }).join("");
+  }
+
+  _beobachtenHtml() {
+    const e = this._d.einstellungen || {};
+    const b = this._beob() || {};
+    const name = ordnerName(e.import_ordner);
+    let html = `<h4><ha-icon icon="mdi:folder-eye-outline"></ha-icon> Dateien direkt in Synology Drive ablegen</h4>
+      <label class="schalter"><input type="checkbox" name="beobachten" ${b.an ? "checked" : ""} ${e.webdav ? "" : "disabled"}><span>Dateien, die ich direkt in „${esc(name)}“ lege, automatisch importieren</span></label>
+      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Hochladen hier in der Karte wartet nicht.</div>`;
+    if (!e.webdav) return html + `<div class="klein">Dafür muss die WebDAV-Integration (Synology Drive) eingerichtet sein.</div>`;
+    if (!b.an) return html;
+    if (b.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(b.fehler)}</div></div>`;
+    const teile = [`zuletzt angesehen ${esc(zeit(b.geprueft))}`];
+    if ((b.wartend || []).length) teile.push(`${b.wartend.length} ${b.wartend.length === 1 ? "Eintrag wartet" : "Einträge warten"}${b.import_um ? ` – Import ab ${esc(zeit(b.import_um))}` : ""}`);
+    html += `<div class="klein">${teile.join(" · ")}</div>`;
+    if ((b.wartend || []).length) html += `<ul class="klein-liste">${b.wartend.map((w) => `<li>${w.ordner ? "📁 " : ""}${esc(w.name)}${w.ordner ? ` (${w.anzahl} ${w.anzahl === 1 ? "Datei" : "Dateien"})` : ""}${w.leer ? " – noch leer bzw. nicht fertig übertragen" : ""}${w.fehler ? ` – <span class="rot">${esc(w.fehler)}</span>` : ""}</li>`).join("")}</ul>`;
+    if ((b.importiert || []).length) html += `<div class="klein">Zuletzt importiert: ${b.importiert.map((x) => `${esc(x.name)} (${esc(zeit(x.zeit))})${x.hinweis ? ` – ${esc(x.hinweis)}` : ""}`).join(" · ")}</div>`;
+    if ((b.uebersprungen || []).length) html += `<div class="klein">Übersprungen: ${b.uebersprungen.map((x) => `${esc(x.name)} – ${esc(x.grund)}`).join(" · ")}</div>`;
+    return html;
+  }
+
+  _zieleHtml() {
+    const ziele = this._d.ziele || [];
+    if (!ziele.length) return "";
+    return `<h4><ha-icon icon="mdi:share-variant-outline"></ha-icon> Weitergabe an andere peBs-Integrationen</h4>
+      <div class="klein">Erkennt der Assistent ein Dokument für eine dieser Integrationen, gibt er es weiter und schreibt am Dokument dazu, was daraus wurde.</div>
+      <ul class="klein-liste">${ziele.map((z) => `<li>${z.da ? "✓" : "–"} <b>${esc(z.name)}</b>${z.ort ? ` <button class="link" data-aktion="ort" data-pfad="${esc(z.ort.pfad)}">(${esc(z.ort.titel)})</button>` : ""}: ${esc(z.was)}${z.da ? "" : " – nicht eingerichtet"}</li>`).join("")}</ul>`;
   }
 
   _einstellungenHtml() {
@@ -477,6 +531,10 @@ class PebsAssistentKarte extends HTMLElement {
       <label class="schalter"><input type="checkbox" name="umbenennen" ${e.umbenennen ? "checked" : ""}><span>Beim Einsortieren umbenennen (JJJJ-MM-TT Absender – Inhalt)</span></label>
       ${e.einsortieren !== "aus" && this._dokumente().some((d) => d.im_import && d.auswertung) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="alle-ablage"><ha-icon icon="mdi:folder-search-outline"></ha-icon>Ordner für alle Dokumente im Import-Ordner bestimmen</button></div>` : ""}
       <div class="klein">Import-Ordner: ${esc(e.import_ordner)} · Ablage unter: ${esc(e.ablage_wurzel)}</div>
+
+      ${this._beobachtenHtml()}
+
+      ${this._zieleHtml()}
 
       <h4><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
       <div class="kacheln">
@@ -543,6 +601,8 @@ class PebsAssistentKarte extends HTMLElement {
     });
     const umb = r.querySelector("input[name=umbenennen]");
     if (umb) umb.addEventListener("change", async () => { await this._dienst("einstellungen", { umbenennen: umb.checked }, false); this._ladenBald(); });
+    const beob = r.querySelector("input[name=beobachten]");
+    if (beob) beob.addEventListener("change", async () => { await this._dienst("einstellungen", { beobachten: beob.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
       const r2 = await this._dienst("aufgabe", { id: el.dataset.dok, aufgabe: el.dataset.aufgabe, status: el.value });
       if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
@@ -627,7 +687,7 @@ class PebsAssistentKarte extends HTMLElement {
         r = { ok: false, fehler: err?.message || String(err) };
       }
       const letzte = this._fortschritt[this._fortschritt.length - 1];
-      if (r.ok) { ok++; letzte.text = `✓ ${s.name}${r.fertig === false ? "" : " – übertragen, Auswertung folgt"}`; }
+      if (r.ok) { ok++; letzte.text = `✓ ${s.name}${r.fertig === false ? "" : r.erkannt ? ` – ${r.erkannt}` : " – übertragen, Auswertung folgt"}`; }
       else { letzte.text = `✗ ${s.name}: ${r.fehler || "Fehler"}`; letzte.fehler = true; if (zusammen) break; }
     }
     this._sendet = false;
@@ -727,6 +787,11 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "verwerfen") { this._stapel.forEach((s) => s.vorschau && URL.revokeObjectURL(s.vorschau)); this._stapel = []; this._titel = ""; this._fortschritt = []; this._render(); return; }
     if (a === "senden") { this._senden(); return; }
     if (a === "oeffnen") { this._oeffnen(dok); return; }
+    if (a === "ort") {
+      const pfad = el.dataset.pfad;
+      if (pfad) { history.pushState(null, "", pfad); window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); }
+      return;
+    }
     if (a === "entfernen-frage") { this._entfernenFrage = dok; this._render(); return; }
     if (a === "entfernen-nein") { this._entfernenFrage = null; this._render(); return; }
     if (a === "haken") {

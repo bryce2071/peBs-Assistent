@@ -6,6 +6,8 @@ sind frei erfunden.
 
 from __future__ import annotations
 
+from datetime import timedelta, timezone
+from email.utils import format_datetime
 import hashlib
 from pathlib import Path
 import sys
@@ -184,7 +186,7 @@ class FakePaperless:
 
 
 class FakeWebDav:
-    """WebDAV-Server im Speicher."""
+    """WebDAV-Server im Speicher (mit Änderungszeit je Datei wie getlastmodified)."""
 
     def __init__(self) -> None:
         from custom_components.pebs_assistent import quellen  # noqa: PLC0415
@@ -193,8 +195,52 @@ class FakeWebDav:
         self.ordner: set[str] = {"/home", "/home/Drive", "/home/Drive/Versicherungen",
                                  "/home/Drive/Versicherungen/Auto", "/home/Drive/Haus", "/home/Drive/#recycle"}
         self.dateien: dict[str, bytes] = {}
+        self.zeiten: dict[str, str] = {}
         self.baum_aufrufe = 0
         self.kaputt = False
+        self.hochgeladen: list[str] = []
+        self.geladen: list[str] = []
+        self.verschoben: list[tuple[str, str]] = []
+
+    @staticmethod
+    def _zeit(stunden_alt: float = 0) -> str:
+        zeit = ha_attrappe.UHR.now() - timedelta(hours=stunden_alt)
+        return format_datetime(zeit.astimezone(timezone.utc), usegmt=True)
+
+    def ablegen(self, pfad: str, daten: bytes, *, stunden_alt: float = 0) -> None:
+        """Test: Datei „von außen“ in Drive legen (fehlende Ordner werden angelegt)."""
+        teile = [t for t in pfad.strip("/").split("/")[:-1] if t]
+        for i in range(1, len(teile) + 1):
+            self.ordner.add("/" + "/".join(teile[:i]))
+        self.dateien[pfad] = daten
+        self.zeiten[pfad] = self._zeit(stunden_alt)
+
+    def _eintrag(self, pfad: str, ordner: bool) -> dict[str, Any]:
+        daten = b"" if ordner else self.dateien[pfad]
+        return {"pfad": pfad, "name": pfad.rsplit("/", 1)[-1], "ordner": ordner, "groesse": len(daten),
+                "geaendert": "" if ordner else self.zeiten.get(pfad, ""),
+                "etag": "" if ordner else hashlib.md5(daten).hexdigest()}  # noqa: S324
+
+    async def eintraege(self, pfad: str, tiefe: str = "1") -> list[dict[str, Any]] | None:
+        self._pruefe()
+        p = "/" + pfad.strip("/")
+        if p in self.dateien:
+            return [self._eintrag(p, False)]
+        if p not in self.ordner:
+            return None
+        aus = [self._eintrag(p, True)]
+        if tiefe == "0":
+            return aus
+        aus += [self._eintrag(d, False) for d in sorted(self.dateien) if d.rsplit("/", 1)[0] == p]
+        aus += [self._eintrag(o, True) for o in sorted(self.ordner) if o != p and o.rsplit("/", 1)[0] == p]
+        return aus
+
+    async def laden(self, pfad: str, maximal: int) -> bytes:
+        self._pruefe()
+        if pfad not in self.dateien:
+            raise self.quellen.QuellenFehler(f"„{pfad}“ gibt es nicht mehr.")
+        self.geladen.append(pfad)
+        return self.dateien[pfad]
 
     def _pruefe(self) -> None:
         if self.kaputt:
@@ -224,15 +270,33 @@ class FakeWebDav:
         self._pruefe()
         assert pfad.rsplit("/", 1)[0] in self.ordner, pfad
         self.dateien[pfad] = daten
+        self.zeiten[pfad] = self._zeit()
+        self.hochgeladen.append(pfad)
 
-    async def verschieben(self, von: str, nach: str) -> None:
+    async def verschieben(self, von: str, nach: str, ordner: bool = False) -> None:
         self._pruefe()
+        if ordner:
+            if nach in self.ordner or nach in self.dateien:
+                raise self.quellen.ZielExistiert(nach)
+            if von not in self.ordner:
+                raise self.quellen.QuellenFehler("fehlt")
+            assert nach.rsplit("/", 1)[0] in self.ordner, nach
+            for d in [x for x in self.dateien if x.startswith(von + "/")]:
+                self.dateien[nach + d[len(von):]] = self.dateien.pop(d)
+                self.zeiten[nach + d[len(von):]] = self.zeiten.pop(d, "")
+            for o in [x for x in self.ordner if x == von or x.startswith(von + "/")]:
+                self.ordner.discard(o)
+                self.ordner.add(nach + o[len(von):])
+            self.verschoben.append((von, nach))
+            return
         if nach in self.dateien:
             raise self.quellen.ZielExistiert(nach)
         if von not in self.dateien:
             raise self.quellen.QuellenFehler("fehlt")
         assert nach.rsplit("/", 1)[0] in self.ordner, nach
         self.dateien[nach] = self.dateien.pop(von)
+        self.zeiten[nach] = self.zeiten.pop(von, "")
+        self.verschoben.append((von, nach))
 
     async def loeschen(self, pfad: str) -> None:
         self.dateien.pop(pfad, None)
@@ -281,7 +345,7 @@ async def einrichten(hass: ha_attrappe.FakeHass, paperless: FakePaperless | None
     """Integration wie Home Assistant einrichten und starten; liefert den Kern."""
     from custom_components import pebs_assistent  # noqa: PLC0415
 
-    if not hass.services.registriert:
+    if not hass.services.has_service("pebs_assistent", "lauf"):  # andere Integrationen zählen nicht
         assert await pebs_assistent.async_setup(hass, {}) is True
     entry = ha_attrappe.ConfigEntry(hass, dict(optionen or {}))
     hass.config_entries.liste.append(entry)

@@ -1,0 +1,413 @@
+"""Posteingang: Import-Ordner in Synology Drive beobachten und an andere peBs-Integrationen weitergeben.
+
+Alle Daten sind frei erfunden; die anderen Integrationen (Kontoauszüge, Fahrtenbuch, Versicherungen) sind hier kleine
+Dienst-Attrappen.
+"""
+
+import io
+import zipfile
+
+from PIL import Image
+import pytest
+
+import ha_attrappe
+from conftest import AUSWERTUNG, dienst, einrichten, fertig
+
+PDF = b"%PDF-1.4\n% Testdokument\n"
+IMPORT = "/home/Drive/HA Dokumentenimport"
+KA_ORDNER = "/Gemeinsame Dateien/Finanzen/finanzguru export"
+
+
+def foto(farbe=(240, 240, 240)):
+    ausgabe = io.BytesIO()
+    Image.new("RGB", (300, 400), farbe).save(ausgabe, "JPEG")
+    return ausgabe.getvalue()
+
+
+def excel(*texte: str) -> bytes:
+    """Kleine Excel-Datei (nur das, was die Erkennung liest): gemeinsame Texte mit den Spaltenüberschriften."""
+    puffer = io.BytesIO()
+    with zipfile.ZipFile(puffer, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/sharedStrings.xml", "<sst>" + "".join(f"<si><t>{t}</t></si>" for t in texte) + "</sst>")
+    return puffer.getvalue()
+
+
+FINANZGURU = excel("Buchungstag", "Referenzkonto", "Betrag", "Analyse-Hauptkategorie", "Analyse-Unterkategorie")
+
+
+async def warten(minuten: float) -> None:
+    ha_attrappe.UHR.vor(minutes=minuten)
+
+
+# ---------------------------------------------------------------- reine Logik
+
+
+def test_logik_hilfen():
+    from custom_components.pebs_assistent import logik
+
+    for name in (".DS_Store", "~$Brief.docx", "_Originale", "#recycle", "@eaDir", "Thumbs.db", "scan.pdf.part",
+                 "x.crdownload", ""):
+        assert logik.ignorieren(name), name
+    assert not logik.ignorieren("Brief Finanzamt.pdf") and not logik.ignorieren("_scan.pdf")
+
+    assert logik.finanzguru_erkennen("20261207-Export-Alle_Buchungen.xlsx")
+    assert logik.finanzguru_erkennen("Kontoauszug.xlsx", FINANZGURU)
+    assert not logik.finanzguru_erkennen("Tabelle.xlsx", excel("Datum", "Betrag"))
+    assert not logik.finanzguru_erkennen("Tabelle.xlsx", b"kein zip")
+    assert not logik.finanzguru_erkennen("Export-Alle_Buchungen.pdf")
+    heute = logik.date(2026, 12, 7)
+    assert logik.finanzguru_dateiname("20261205-Export-Alle_Buchungen.xlsx", heute) == \
+        "20261205-Export-Alle_Buchungen.xlsx"
+    assert logik.finanzguru_dateiname("Kontoauszug.xlsx", heute) == "20261207-Export-Alle_Buchungen.xlsx"
+    assert logik.finanzguru_titel("20261205-Export-Alle_Buchungen.xlsx") == "Finanzguru-Export 05.12.2026"
+    assert logik.finanzguru_titel("Kontoauszug.xlsx") == "Finanzguru-Export"
+
+    assert logik.paperless_titel("Tankbeleg Musterstadt 05.12.2026") == "Tankquittung Musterstadt 05.12.2026"
+    assert logik.paperless_titel("tankbeleg") == "Tankquittung"
+    assert logik.paperless_titel("Tankbelege 2026") == "Tankbelege 2026"
+    assert logik.paperless_titel("Stromrechnung") == "Stromrechnung"
+
+    erlaubt = ("fahrtenbuch", "krankenkasse", "versicherungen", "strom_wasser")
+    ziele, hinweise = logik.ziele_pruefen(["Strom & Wasser", "kk", "quatsch", "strom_wasser"], erlaubt)
+    assert ziele == ["strom_wasser", "krankenkasse"] and len(hinweise) == 1 and "quatsch" in hinweise[0]
+    assert logik.ziele_pruefen("fahrtenbuch", erlaubt)[0] == ["fahrtenbuch"]
+    assert logik.ziele_pruefen([], erlaubt) == ([], [])
+    assert logik.ziele_raten("Tankquittung", "Tankquittung Musterstadt") == ["fahrtenbuch"]
+    assert logik.ziele_raten("Bescheid", "Grundsteuerbescheid 2027") == ["strom_wasser"]
+    assert logik.ziele_raten("Information", "Rentenauskunft 2026") == []
+
+    assert logik.fahrtenbuch_aktion("als Tankung vorschlagen")[0] == ""  # Probelauf-Text zählt nicht
+    assert logik.fahrtenbuch_aktion("als Tankung vorgeschlagen")[0] == "ok"
+    assert logik.fahrtenbuch_aktion("an die Tankung vom 05.12.2026 gehängt") == (
+        "ok", "Tankbeleg erkannt – im Fahrtenbuch an die Tankung vom 05.12.2026 gehängt.")
+    assert logik.fahrtenbuch_aktion("Tankung vom 05.12.2026 hat schon einen Beleg")[0] == "hinweis"
+    assert logik.fahrtenbuch_aktion("kein Tankbeleg")[0] == "nein"
+
+    zeit = logik.webdav_zeit("Mon, 07 Dec 2026 17:05:01 GMT")
+    assert zeit is not None and zeit.hour == 17 and zeit.utcoffset().total_seconds() == 0
+    assert logik.webdav_zeit("") is None and logik.webdav_zeit("Unsinn") is None
+    assert sorted(["Seite 10.jpg", "Seite 2.jpg", "seite 1.jpg"], key=logik.natuerlich) == \
+        ["seite 1.jpg", "Seite 2.jpg", "Seite 10.jpg"]
+
+    aus, fehler, _ = logik.auswertung_pruefen(AUSWERTUNG, heute=heute, endung_datei=".pdf", einsortieren="aus",
+                                             ziele_erlaubt=erlaubt)
+    assert not fehler and aus["ziel"] is None  # ohne „ziel“: die Integration rät selbst
+    aus, fehler, hinweise = logik.auswertung_pruefen({**AUSWERTUNG, "ziel": ["Strom & Wasser"]}, heute=heute,
+                                                    endung_datei=".pdf", einsortieren="aus", ziele_erlaubt=erlaubt)
+    assert not fehler and aus["ziel"] == ["strom_wasser"]
+
+
+# ---------------------------------------------------------------- Import-Ordner beobachten
+
+
+@pytest.mark.asyncio
+async def test_ordner_grundstand_ruhezeit_und_eigene_kopien(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    # in der Karte hochgeladen: liegt als Kopie im Import-Ordner – darf nie noch einmal importiert werden
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    await fertig(kern)
+    assert f"{IMPORT}/Rechnung.pdf" in webdav.dateien
+    webdav.ablegen(f"{IMPORT}/Alt.pdf", b"%PDF-1.4 alt", stunden_alt=48)  # lag schon vor dem Einschalten dort
+    webdav.ablegen(f"{IMPORT}/.DS_Store", b"x")
+
+    await kern.post.pruefen()  # erstes Ansehen: was schon da ist, bleibt liegen
+    st = kern.daten["beobachten"]
+    assert st["grundstand"] and set(st["bekannt"]) == {"Rechnung.pdf", "Alt.pdf"} and not st["kandidaten"]
+    webdav.ablegen(f"{IMPORT}/Heute.pdf", b"%PDF-1.4 heute")
+    await kern.post.pruefen()
+    assert set(st["kandidaten"]) == {"Heute.pdf"}
+    assert len(kern.daten["dokumente"]) == 1
+
+    await warten(3)
+    webdav.ablegen(f"{IMPORT}/Brief.pdf", b"%PDF-1.4 brief")  # nachgelegt: die 5 Minuten beginnen neu
+    await kern.post.pruefen()
+    await warten(3)
+    await kern.post.pruefen()
+    assert len(kern.daten["dokumente"]) == 1 and set(st["kandidaten"]) == {"Heute.pdf", "Brief.pdf"}
+    status = kern.ergebnis()["beobachten"]
+    assert status["an"] and len(status["wartend"]) == 2 and status["import_um"]
+
+    await warten(3)
+    await kern.post.pruefen()
+    await fertig(kern)
+    neu = [d for d in kern.daten["dokumente"].values() if d["id"] != erg["id"]]
+    assert sorted(d["name"] for d in neu) == ["Brief.pdf", "Heute.pdf"]
+    for d in neu:
+        assert d["quelle"] == "drive" and d["von"] == "Synology Drive" and d["status"] == "wartet"
+        assert d["drive_pfad"] == f"{IMPORT}/{d['name']}"  # bleibt, wo es ist – keine Kopie
+    assert webdav.hochgeladen == [f"{IMPORT}/Rechnung.pdf"]
+    assert {g["datei"] for g in paperless.gesendet} == {"Rechnung.pdf", "Heute.pdf", "Brief.pdf"}
+    assert not st["kandidaten"] and {"Heute.pdf", "Brief.pdf"} <= set(st["bekannt"])
+
+    # weitere Durchgänge: nichts doppelt
+    await warten(10)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert len(kern.daten["dokumente"]) == 3
+    assert [x["name"] for x in kern.ergebnis()["beobachten"]["importiert"]] == ["Brief.pdf", "Heute.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_unterordner_wird_ein_dokument(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    await kern.post.pruefen()  # Grundstand (Ordner gibt es noch nicht)
+    webdav.ablegen(f"{IMPORT}/Brief Finanzamt/Seite 2.jpg", foto((200, 200, 200)))
+    webdav.ablegen(f"{IMPORT}/Brief Finanzamt/Seite 1.jpg", foto())
+    webdav.ablegen(f"{IMPORT}/Brief Finanzamt/Thumbs.db", b"x")
+    webdav.ablegen(f"{IMPORT}/Unbekannt.zip", b"PK")
+    await kern.post.pruefen()
+    assert set(kern.daten["beobachten"]["kandidaten"]) == {"Brief Finanzamt", "Unbekannt.zip"}
+    await warten(6)
+    await kern.post.pruefen()
+    await fertig(kern)
+    (d,) = kern.daten["dokumente"].values()
+    assert d["name"] == "Brief Finanzamt.pdf" and d["titel_eingabe"] == "Brief Finanzamt"
+    assert d["seiten_hochgeladen"] == 2 and d["quelle"] == "drive-ordner"
+    assert webdav.dateien[f"{IMPORT}/Brief Finanzamt.pdf"].startswith(b"%PDF")  # das zusammengefügte PDF
+    assert f"{IMPORT}/_Originale/Brief Finanzamt/Seite 1.jpg" in webdav.dateien  # Originale beiseite, nicht gelöscht
+    assert f"{IMPORT}/Brief Finanzamt" not in webdav.ordner
+    uebersprungen = kern.ergebnis()["beobachten"]["uebersprungen"]
+    assert uebersprungen[0]["name"] == "Unbekannt.zip" and "Dateityp" in uebersprungen[0]["grund"]
+    # das eigene PDF im Import-Ordner wird nicht noch einmal importiert
+    await warten(10)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert len(kern.daten["dokumente"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_beobachten_ausschalten_und_gleicher_inhalt(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav, {"ordner_beobachten": False})
+    webdav.ablegen(f"{IMPORT}/Neu.pdf", PDF)
+    await kern.post.pruefen()
+    assert not kern.daten["beobachten"] and not kern.ergebnis()["beobachten"]["an"]
+
+    kern = await einrichten(hass, paperless, webdav)
+    await kern.post.pruefen()  # Grundstand: Neu.pdf lag schon da und bleibt liegen
+    assert not kern.daten["beobachten"]["kandidaten"]
+    webdav.ablegen(f"{IMPORT}/Neu2.pdf", PDF)
+    await kern.post.pruefen()
+    await warten(6)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert len(kern.daten["dokumente"]) == 1
+    webdav.ablegen(f"{IMPORT}/Kopie von Neu.pdf", PDF)  # gleicher Inhalt
+    await kern.post.pruefen()
+    await warten(6)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert len(kern.daten["dokumente"]) == 1
+    assert "schon importiert" in kern.ergebnis()["beobachten"]["uebersprungen"][0]["grund"]
+
+
+# ---------------------------------------------------------------- Finanzguru-Export → peBs Kontoauszüge
+
+
+def kontoauszuege_attrappe(hass, neu=37):
+    aufrufe = []
+
+    async def daten(call):
+        aufrufe.append(("daten", dict(call.data)))
+        return {"ablage": {"ordner": [KA_ORDNER]}}
+
+    async def importieren(call):
+        aufrufe.append(("importieren", dict(call.data)))
+        return {"status": "ok", "meldungen": [], "neu": neu, "importe": [
+            {"datei": call.data.get("datei"), "neu": neu, "von": "2026-01-02", "bis": "2026-12-05"}]}
+
+    hass.services.async_register("pebs_kontoauszuege", "daten", daten)
+    hass.services.async_register("pebs_kontoauszuege", "importieren", importieren)
+    return aufrufe
+
+
+@pytest.mark.asyncio
+async def test_finanzguru_export_aus_der_karte(hass, paperless, webdav):
+    aufrufe = kontoauszuege_attrappe(hass)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(FINANZGURU, "20261207-Export-Alle_Buchungen.xlsx", von="Peter")
+    assert erg["ok"] and "Finanzguru-Export erkannt" in erg["erkannt"]
+    await fertig(kern)
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["status"] == "weitergegeben" and d["art_fest"] == "finanzguru"
+    assert d["titel_eingabe"] == "Finanzguru-Export 07.12.2026"
+    (w,) = d["weitergaben"]
+    assert w["ziel"] == "kontoauszuege" and w["status"] == "ok"
+    assert w["text"].startswith("Danke! Finanzguru-Export erkannt – 37 neue Buchungen bis 05.12.2026")
+    assert webdav.dateien[f"{KA_ORDNER}/20261207-Export-Alle_Buchungen.xlsx"] == FINANZGURU
+    assert not any(p.startswith(IMPORT) for p in webdav.dateien)  # keine Kopie im Import-Ordner
+    assert paperless.gesendet == []  # nicht an Paperless …
+    assert (await dienst(hass, "offene_dokumente"))["anzahl_offen"] == 0  # … und nicht an Claude
+    assert aufrufe[-1] == ("importieren", {"datei": "20261207-Export-Alle_Buchungen.xlsx", "neu_lesen": False})
+    assert d["lokal"] == ""
+    karte = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])
+    assert karte["weitergaben"][0]["kurz"] == "Kontoauszüge" and "sha256" not in karte
+
+
+@pytest.mark.asyncio
+async def test_finanzguru_export_aus_dem_import_ordner_und_umbenannt(hass, paperless, webdav):
+    kontoauszuege_attrappe(hass, neu=0)
+    kern = await einrichten(hass, paperless, webdav)
+    await kern.post.pruefen()
+    webdav.ablegen(f"{IMPORT}/Kontoauszug.xlsx", FINANZGURU)  # umbenannt – an den Spalten erkannt
+    await kern.post.pruefen()
+    await warten(6)
+    await kern.post.pruefen()
+    await fertig(kern)
+    (d,) = kern.daten["dokumente"].values()
+    ziel = f"{KA_ORDNER}/20261207-Export-Alle_Buchungen.xlsx"
+    assert d["status"] == "weitergegeben" and d["drive_pfad"] == ziel
+    assert (f"{IMPORT}/Kontoauszug.xlsx", ziel) in webdav.verschoben and f"{IMPORT}/Kontoauszug.xlsx" not in \
+        webdav.dateien  # verschoben, nicht kopiert
+    assert "keine neuen Buchungen" in d["weitergaben"][0]["text"]
+    assert paperless.gesendet == []
+
+
+@pytest.mark.asyncio
+async def test_finanzguru_ohne_kontoauszuege_und_wiederholen(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(FINANZGURU, "20261207-Export-Alle_Buchungen.xlsx", von="Peter")
+    await fertig(kern)
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["status"] == "fehler" and "nicht eingerichtet" in d["fehler"] and paperless.gesendet == []
+    assert d["lokal"]  # die Datei bleibt, bis sie übergeben ist
+    kontoauszuege_attrappe(hass)
+    assert (await dienst(hass, "wiederholen", id=d["id"]))["ok"]
+    await fertig(kern)
+    assert d["status"] == "weitergegeben" and d["lokal"] == ""
+
+
+# ---------------------------------------------------------------- Fahrtenbuch, Versicherungen & Co.
+
+
+def fahrtenbuch_attrappe(hass, aktion="als Tankung vorgeschlagen", ok=True):
+    aufrufe = []
+
+    async def suchen(call):
+        aufrufe.append(dict(call.data))
+        if not ok:
+            return {"ok": False, "fehler": "Das Fahrtenbuch startet noch."}
+        return {"ok": True, "ergebnis": [{"id": 101, "titel": "x", "aktion": aktion}]}
+
+    hass.services.async_register("fahrtenbuch", "tankbelege_suchen", suchen)
+    return aufrufe
+
+
+@pytest.mark.asyncio
+async def test_tankbeleg_geht_ans_fahrtenbuch(hass, paperless, webdav):
+    aufrufe = fahrtenbuch_attrappe(hass)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(foto(), "IMG_0001.jpg", titel="Tankbeleg Musterstadt", von="Peter")
+    await fertig(kern)
+    assert paperless.gesendet[0]["titel"] == "Tankquittung Musterstadt"  # sonst hielte das Fahrtenbuch ihn für eigen
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["status"] == "wartet" and not d["weitergaben"]
+    await hass.spaeter_ausloesen()  # nach kurzem Sammeln wird das Fahrtenbuch gefragt
+    assert aufrufe == [{"tage": 3}]
+    (w,) = d["weitergaben"]
+    assert w["status"] == "ok" and "als Tankung vorgeschlagen" in w["text"]
+    # die Auswertung bestätigt es – das Fahrtenbuch wird nicht noch einmal gefragt, keine Aufgabe
+    auswertung = {**AUSWERTUNG, "titel": "Tankbeleg Musterstadt", "art": "Tankquittung", "ziel": ["fahrtenbuch"],
+                  "handlung": {"stufe": "nein", "text": "Nichts zu tun."}, "aufgaben": [],
+                  "paperless": {**AUSWERTUNG["paperless"], "titel": "Tankbeleg Musterstadt"}}
+    antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=auswertung)
+    assert antwort["ok"] and antwort["weitergabe"] == []
+    assert paperless.geaendert[-1][1]["title"] == "Tankquittung Musterstadt"
+    await hass.spaeter_ausloesen()
+    assert len(aufrufe) == 1 and not d["aufgaben"]
+
+
+@pytest.mark.asyncio
+async def test_tankbeleg_den_das_fahrtenbuch_nicht_lesen_kann(hass, paperless, webdav):
+    fahrtenbuch_attrappe(hass, aktion="kein Tankbeleg")
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(foto(), "IMG_0002.jpg", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    assert not d["weitergaben"]  # nur angeboten – kein Tankbeleg, nichts zu zeigen
+    auswertung = {**AUSWERTUNG, "art": "Tankquittung", "ziel": ["fahrtenbuch"], "aufgaben": [],
+                  "handlung": {"stufe": "nein", "text": "Nichts zu tun."}}
+    antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=auswertung)
+    assert antwort["weitergabe"] == ["fahrtenbuch"]
+    await hass.spaeter_ausloesen()
+    (w,) = d["weitergaben"]
+    assert w["status"] == "hinweis" and "nicht sicher lesen" in w["text"]
+    assert [a["text"] for a in d["aufgaben"]] == ["Tankung im Fahrtenbuch eintragen (Beleg liegt in Paperless)"]
+
+
+@pytest.mark.asyncio
+async def test_versicherung_wird_angestossen_einmal_fuer_mehrere(hass, paperless, webdav):
+    aufrufe = []
+
+    async def aktualisieren(call):
+        aufrufe.append(dict(call.data))
+        return {"status": "ok"}
+
+    hass.services.async_register("pebs_versicherungen", "aktualisieren", aktualisieren)
+    kern = await einrichten(hass, paperless, webdav)
+    offen = None
+    doks = []
+    for name in ("Police.pdf", "Nachtrag.pdf"):
+        erg = await kern.async_hochladen(PDF + name.encode(), name, von="Peter")
+        await fertig(kern)
+        doks.append(kern.daten["dokumente"][erg["id"]])
+    offen = await dienst(hass, "offene_dokumente")
+    assert list(offen["ziele"]) == ["versicherungen"]  # nur eingerichtete Ziele
+    for d in doks:
+        auswertung = {**AUSWERTUNG, "art": "Nachtrag", "ziel": ["versicherungen", "quatsch"]}
+        antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=auswertung)
+        assert antwort["weitergabe"] == ["versicherungen"] and any("quatsch" in h for h in antwort["hinweise"])
+        assert d["weitergaben"][0]["status"] == "geplant"
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{}]  # einmal für beide Dokumente
+    for d in doks:
+        (w,) = d["weitergaben"]
+        assert w["status"] == "ok" and w["name"] == "peBs Versicherungen & Verträge"
+    ziele = {z["ziel"]: z for z in kern.ergebnis()["ziele"]}
+    assert ziele["versicherungen"]["da"] and not ziele["krankenkasse"]["da"]
+
+
+@pytest.mark.asyncio
+async def test_alte_anweisung_ohne_ziel_wird_geraten(hass, paperless, webdav):
+    aufrufe = []
+
+    async def aktualisieren(call):
+        aufrufe.append(1)
+        return {}
+
+    hass.services.async_register("pebs_strom_wasser", "aktualisieren", aktualisieren)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    await fertig(kern)
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=AUSWERTUNG)  # ohne „ziel“
+    assert antwort["weitergabe"] == ["strom_wasser"]
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [1]
+
+
+@pytest.mark.asyncio
+async def test_orte_der_karten_in_den_dashboards(hass, paperless, webdav):
+    from types import SimpleNamespace
+
+    class Dashboard:
+        def __init__(self, titel, views):
+            self.config = {"title": titel}
+            self._views = views
+
+        async def async_load(self, force):
+            return {"views": self._views}
+
+    hass.data["lovelace"] = SimpleNamespace(dashboards={
+        "dashboard-finanzen": Dashboard("Finanzen ", [
+            {"title": "Versicherungen", "path": "versicherungen", "cards": [{"type": "custom:pebs-versicherungen-karte"}]},
+            {"title": "Kontoauszüge", "path": "kontoauszuege", "type": "panel",
+             "cards": [{"type": "custom:pebs-kontoauszuege-karte"}]}]),
+        "dashboard-auto": Dashboard("Auto", [{"title": "Fahrten", "sections": [
+            {"type": "grid", "cards": [{"type": "vertical-stack", "cards": [{"type": "custom:fahrtenbuch-karte"}]}]}]}]),
+    })
+    kern = await einrichten(hass, paperless, webdav)
+    await kern.post.orte_laden()
+    assert kern.post.orte["kontoauszuege"] == {"titel": "Finanzen › Kontoauszüge", "pfad": "/dashboard-finanzen/kontoauszuege"}
+    assert kern.post.orte["fahrtenbuch"] == {"titel": "Auto › Fahrten", "pfad": "/dashboard-auto/0"}
+    assert "strom_wasser" not in kern.post.orte

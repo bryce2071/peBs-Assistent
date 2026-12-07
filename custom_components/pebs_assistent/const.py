@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -39,6 +39,7 @@ CONF_IMPORT_TAG = "import_tag"
 CONF_ERLEDIGEN_TAG = "erledigen_tag"
 CONF_NUR_ADMINS = "nur_admins"
 CONF_PLAN = "plan"
+CONF_BEOBACHTEN = "ordner_beobachten"  # Dateien, die direkt in den Import-Ordner gelegt werden, importieren
 
 EINSORTIEREN_AUS = "aus"
 EINSORTIEREN_VORSCHLAG = "vorschlag"
@@ -58,7 +59,61 @@ STANDARD = {
     CONF_ERLEDIGEN_TAG: "Zu erledigen",
     CONF_NUR_ADMINS: True,
     CONF_PLAN: "06:33, 19:33",
+    CONF_BEOBACHTEN: True,
 }
+
+# Import-Ordner in Synology Drive beobachten (Dateien, die direkt dort hineingelegt werden)
+BEOBACHTEN_S = 60  # so oft wird der Import-Ordner angesehen
+RUHE_S = 5 * 60  # importiert wird erst, wenn sich im Ordner so lange nichts geändert hat (Zeit zum Nachlegen)
+LEER_WARTEN_S = 3600  # leere Dateien (noch nicht fertig übertragen) so lange abwarten, dann überspringen
+EIGENE_HALTEN_S = 15 * 60  # eigene Kopien gelten so lange als bekannt, auch wenn sie noch nicht zu sehen sind
+MAX_DRIVE_BYTES = 50 * 1024 * 1024  # größere Dateien im Import-Ordner werden übersprungen
+MAX_DRIVE_VERSUCHE_IMPORT = 3  # so oft wird eine Datei aus dem Ordner versucht, dann übersprungen
+ORIGINALE = "_Originale"  # Unterordner im Import-Ordner für die Fotos eines zusammengefügten Unterordners
+DRIVE_VON = "Synology Drive"  # „hochgeladen von …“ bei Dateien aus dem Import-Ordner
+
+# Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
+WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen
+WEITERGABE_WIEDERHOLEN_S = 5 * 60  # nach einem Fehler (z. B. Integration startet noch) erneut versuchen
+MAX_WEITERGABE_VERSUCHE = 3
+ORTE_S = 10 * 60  # so lange gilt die gefundene Stelle der Karten in den Dashboards
+ZIEL_KONTOAUSZUEGE = "kontoauszuege"
+ZIEL_FAHRTENBUCH = "fahrtenbuch"
+ZIEL_KRANKENKASSE = "krankenkasse"
+ZIEL_VERSICHERUNGEN = "versicherungen"
+ZIEL_STROM_WASSER = "strom_wasser"
+ZIELE: dict[str, dict[str, str]] = {
+    ZIEL_KONTOAUSZUEGE: {
+        "name": "peBs Kontoauszüge", "kurz": "Kontoauszüge", "domain": "pebs_kontoauszuege",
+        "dienst": "importieren", "karte": "custom:pebs-kontoauszuege-karte",
+        "was": "Finanzguru-Export (Buchungen aller Konten, Excel-Datei)",
+    },
+    ZIEL_FAHRTENBUCH: {
+        "name": "Fahrtenbuch", "kurz": "Fahrtenbuch", "domain": "fahrtenbuch", "dienst": "tankbelege_suchen",
+        "karte": "custom:fahrtenbuch-karte",
+        "was": "Tankbeleg bzw. Tankquittung (Benzin oder Diesel) – das Fahrtenbuch schlägt daraus eine Tankung vor",
+    },
+    ZIEL_KRANKENKASSE: {
+        "name": "peBs Krankenkassenleistungen", "kurz": "Krankenkasse", "domain": "pebs_kk_leistungen",
+        "dienst": "aktualisieren", "karte": "custom:pebs-kk-leistungen-karte",
+        "was": "Leistungsauskunft oder Patientenquittung der Krankenkasse, Medikationsliste der ePA, Krankmeldung "
+               "(AU), Schreiben der Krankenkasse zu Leistungen",
+    },
+    ZIEL_VERSICHERUNGEN: {
+        "name": "peBs Versicherungen & Verträge", "kurz": "Versicherungen", "domain": "pebs_versicherungen",
+        "dienst": "aktualisieren", "karte": "custom:pebs-versicherungen-karte",
+        "was": "Versicherungsschein, Nachtrag, Beitragsrechnung oder Beitragsanpassung einer Versicherung, Spar-, "
+               "Bauspar- oder Fondsvertrag, Depot- oder Jahresauszug, Freistellungsauftrag, Jahressteuerbescheinigung",
+    },
+    ZIEL_STROM_WASSER: {
+        "name": "peBs Strom & Wasser", "kurz": "Strom & Wasser", "domain": "pebs_strom_wasser",
+        "dienst": "aktualisieren", "karte": "custom:pebs-strom-wasser-karte",
+        "was": "Strom-, Gas- oder Wasserrechnung, Abschlagsplan, Preisanpassung oder Lieferantenwechsel bei Strom, Gas "
+               "oder Wasser, Ablesebeleg, Grundsteuerbescheid, Abfall- oder Rundfunkbeitrag, Testament, "
+               "Vorsorgevollmacht, Patientenverfügung",
+    },
+}
+ZIELE_AUSWERTUNG = (ZIEL_FAHRTENBUCH, ZIEL_KRANKENKASSE, ZIEL_VERSICHERUNGEN, ZIEL_STROM_WASSER)  # wählt Claude
 
 # Felder nur im Dialog – Adresse und Token landen in sofort.json, nie in den Optionen des Eintrags
 FELD_ROUTINE = "routine"

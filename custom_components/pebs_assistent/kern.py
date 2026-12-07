@@ -11,6 +11,10 @@ Ablauf je Dokument
 5. Ergebnis: Titel, Absender, Typ, Datum, Tags und eine Notiz in Paperless; Aufgaben (muss/sollte) in der Karte und
    der To-do-Liste; Ablage in Synology Drive je nach Einstellung „aus“ (bleibt im Import-Ordner), „vorschlag“ (auf
    Knopfdruck) oder „automatisch“.
+
+Posteingang (posteingang.py): Dateien, die direkt in den Import-Ordner gelegt werden, kommen nach 5 Minuten Ruhe
+denselben Weg; ein Finanzguru-Export geht statt nach Paperless an peBs Kontoauszüge; nach der Texterkennung und der
+Auswertung werden Fahrtenbuch, Krankenkasse, Versicherungen und Strom & Wasser angestoßen.
 """
 
 from __future__ import annotations
@@ -44,8 +48,10 @@ from .const import (
     AUFTRAG_LAEUFT_S,
     AUFTRAG_STUNDEN,
     AUFTRAG_UHRZEITEN,
+    BEOBACHTEN_S,
     CACHE_S,
     CONF_ABLAGE_WURZEL,
+    CONF_BEOBACHTEN,
     CONF_EINSORTIEREN,
     CONF_ERLEDIGEN_TAG,
     CONF_IMPORT_ORDNER,
@@ -111,6 +117,8 @@ from .const import (
     TEXT_ENDE,
     TEXT_KOPF,
     VERSION,
+    WEITERGABE_WIEDERHOLEN_S,
+    ZIELE_AUSWERTUNG,
 )
 from .logik import (
     ERLAUBTE_ENDUNGEN,
@@ -132,6 +140,7 @@ from .logik import (
     wahr,
 )
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
+from .posteingang import Posteingang
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
 
 _LOGGER = logging.getLogger(__name__)
@@ -222,7 +231,8 @@ class Dokumentenimport:
         self.entry = entry
         self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
-        self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {}}
+        self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
+                                      "beobachten": {}}
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
         self._laufend: dict[str, Any] = {}
@@ -234,6 +244,7 @@ class Dokumentenimport:
         self._cache: dict[str, tuple[float, Any]] = {}
         self._stopp = False
         self.warte_pause = 3.0  # erste Pause beim Nachfragen in Paperless (Tests: 0)
+        self.post = Posteingang(self)  # Import-Ordner beobachten, an andere peBs-Integrationen weitergeben
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -262,12 +273,17 @@ class Dokumentenimport:
         self._abmelden.append(async_call_later(self.hass, 45, self._takt))
         # nach jedem Import in peBs Kontoauszüge offene Zahlungen abgleichen
         self._abmelden.append(self.hass.bus.async_listen(KONTOAUSZUEGE_EREIGNIS, self._kontoauszug_importiert))
+        # Import-Ordner in Synology Drive jede Minute ansehen; Karten der anderen Integrationen in den Dashboards finden
+        self._abmelden.append(async_track_time_interval(self.hass, self.post.pruefen,
+                                                        timedelta(seconds=BEOBACHTEN_S)))
+        self._abmelden.append(async_call_later(self.hass, 90, self.post.orte_laden))
 
     async def async_stop(self) -> None:
         self._stopp = True
         for abmelden in self._abmelden:
             abmelden()
         self._abmelden.clear()
+        self.post.stoppen()
         if self._sofort_timer:
             self._sofort_timer()
             self._sofort_timer = None
@@ -364,7 +380,7 @@ class Dokumentenimport:
     # ------------------------------------------------------------ Hochladen
 
     async def async_hochladen(self, inhalt: bytes, name: str, *, stapel: str = "", nr: int = 1, anzahl: int = 1,
-                              titel: str = "", von: str = "") -> dict[str, Any]:
+                              titel: str = "", von: str = "", quelle: str = "karte") -> dict[str, Any]:
         name = dateiname_sauber(name or "Dokument")
         if endung(name) not in ERLAUBTE_ENDUNGEN:
             return {"ok": False, "fehler": f"Dateityp „{endung(name) or 'ohne Endung'}“ wird nicht unterstützt "
@@ -373,8 +389,11 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "Die Datei ist leer."}
         titel = txt(titel, 120)
         if not stapel or anzahl <= 1:
-            dok = await self._anlegen(inhalt, name, titel, von)
-            return {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"]}
+            dok = await self._anlegen(inhalt, name, titel, von, quelle=quelle)
+            erg = {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"]}
+            if dok.get("art_fest") == "finanzguru":
+                erg["erkannt"] = "Finanzguru-Export erkannt – geht an peBs Kontoauszüge, nicht an Paperless"
+            return erg
         if not re.fullmatch(r"[a-z0-9]{8,32}", stapel):
             return {"ok": False, "fehler": "Ungültige Stapel-Kennung."}
         if anzahl > MAX_STAPEL_TEILE:
@@ -403,11 +422,13 @@ class Dokumentenimport:
         jetzt = dt_util.now()
         dok_name = dateiname_sauber(st.get("titel") or f"Scan {jetzt:%Y-%m-%d %H-%M}", ".pdf")
         dok = await self._anlegen(pdf, dok_name, st.get("titel") or "", st.get("von") or von,
-                                  seiten_hochgeladen=len(teile))
+                                  seiten_hochgeladen=len(teile), quelle=quelle)
         return {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"], "seiten": len(teile)}
 
-    async def _anlegen(self, inhalt: bytes, name: str, titel: str, von: str,
-                       seiten_hochgeladen: int = 1) -> dict[str, Any]:
+    async def _anlegen(self, inhalt: bytes, name: str, titel: str, von: str, seiten_hochgeladen: int = 1, *,
+                       quelle: str = "karte", drive_pfad: str = "") -> dict[str, Any]:
+        """Dokument anlegen und verarbeiten. quelle: karte | dienst | drive (Datei liegt schon im Import-Ordner,
+        drive_pfad) | drive-ordner (aus einem Unterordner des Import-Ordners)."""
         dok_id = logik.neue_id()
         lokal = self._eingang(dok_id, name)
         await self.hass.async_add_executor_job(dateien.schreiben, lokal, inhalt)
@@ -416,7 +437,14 @@ class Dokumentenimport:
             "seiten_hochgeladen": seiten_hochgeladen, "hochgeladen": _iso(), "von": von, "status": "neu",
             "schritte": {}, "lokal": lokal, "paperless_id": None, "duplikat": False, "drive_pfad": "",
             "auswertung": None, "aufgaben": [], "ablage": {}, "fehler": "", "warnung": "", "starts": 0,
+            "quelle": quelle, "sha256": hashlib.sha256(inhalt).hexdigest(), "weitergaben": [],
         }
+        if logik.finanzguru_erkennen(name, inhalt):  # geht an peBs Kontoauszüge – nicht an Paperless und Claude
+            dok.update(art_fest="finanzguru", titel_eingabe=titel or logik.finanzguru_titel(name))
+        if drive_pfad:
+            dok["drive_pfad"] = drive_pfad
+            if quelle == "drive" and not dok.get("art_fest"):  # liegt schon im Import-Ordner – keine Kopie nötig
+                dok["schritte"]["drive"] = {"ok": True, "fehler": "", "zeit": _iso(), "vorhanden": True}
         self.daten["dokumente"][dok_id] = dok
         self._speichern()
         self._verarbeiten_planen(dok_id)
@@ -438,6 +466,9 @@ class Dokumentenimport:
         dok = self._dok(dok_id)
         try:
             if dok is None:
+                return
+            if dok.get("art_fest") == "finanzguru":  # Finanzguru-Export: an peBs Kontoauszüge, nicht an Paperless
+                await self.post.kontoauszuege(dok)
                 return
             await self._schritt_drive(dok)
             await self._schritt_paperless(dok)
@@ -486,6 +517,7 @@ class Dokumentenimport:
                 await wd.ordner_anlegen(ordner)
                 name = frei_name(dateiname_sauber(dok["name"]), await wd.namen(ordner))
                 ziel = f"{ordner.rstrip('/')}/{name}"
+                self.post.eigene_datei(name)  # die eigene Kopie im Import-Ordner nicht noch einmal importieren
                 await wd.hochladen(ziel, inhalt, dok.get("mime") or mime_von(name))
         except QuellenFehler as err:
             s.update(ok=False, fehler=str(err), versuche=int(s.get("versuche") or 0) + 1, zeit=_iso())
@@ -530,7 +562,7 @@ class Dokumentenimport:
                     if self.opt.get(CONF_IMPORT_TAG):
                         tag = await self._name_id(pl, "tags", self.opt[CONF_IMPORT_TAG], anlegen=True, auto=False)
                         tags = [tag] if tag is not None else []
-                    titel = dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0]
+                    titel = logik.paperless_titel(dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0])
                     kennung = await pl.senden(inhalt, dok["name"], dok.get("mime") or mime_von(dok["name"]),
                                               titel, tags)
             except QuellenFehler as err:
@@ -646,7 +678,7 @@ class Dokumentenimport:
             inhalt = await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])
             s.update(md5=hashlib.md5(inhalt).hexdigest(), sha256=hashlib.sha256(inhalt).hexdigest())  # noqa: S324
         seit = _zeit(s.get("gesendet") or dok.get("hochgeladen"))
-        titel = dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0]
+        titel = logik.paperless_titel(dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0])
         for _versuch in range(3):
             nr, weg = None, ""
             try:
@@ -676,14 +708,20 @@ class Dokumentenimport:
         self._speichern()
         if dok["status"] == "wartet":
             self._sofort_planen()
+        # das Fahrtenbuch erkennt Tankbelege selbst – ihm das Dokument gleich zeigen (nicht erst nach der Auswertung)
+        fahrtenbuch = self.post.weitergabe(dok, "fahrtenbuch") or {}
+        if fahrtenbuch.get("status") not in ("ok", "hinweis"):
+            self.post.fahrtenbuch_anbieten(dok["id"])
 
     async def _lokal_aufraeumen(self, dok: dict[str, Any]) -> None:
-        """Eingangsdatei löschen, sobald Paperless sie hat und Drive sie hat (oder Drive nicht genutzt wird)."""
+        """Eingangsdatei löschen, sobald Paperless sie hat und Drive sie hat (oder Drive nicht genutzt wird) – beim
+        Finanzguru-Export, sobald peBs Kontoauszüge ihn hat."""
         if not dok.get("lokal"):
             return
         s = dok.get("schritte") or {}
         drive = s.get("drive") or {}
-        if (s.get("paperless") or {}).get("ok") and (drive.get("ok") or drive.get("aus")):
+        if (s.get("kontoauszuege") or {}).get("ok") or (
+                (s.get("paperless") or {}).get("ok") and (drive.get("ok") or drive.get("aus"))):
             await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
             dok["lokal"] = ""
 
@@ -700,6 +738,13 @@ class Dokumentenimport:
             paperless = s.get("paperless") or {}
             if dok.get("status") in ("neu", "drive", "paperless"):
                 self._verarbeiten_planen(dok["id"])
+            elif dok.get("art_fest") == "finanzguru" and dok.get("status") == "fehler":
+                ka = s.get("kontoauszuege") or {}  # z. B. peBs Kontoauszüge startete noch – ein paar Mal nachholen
+                letzte = _zeit(ka.get("versucht"))
+                if int(ka.get("versuche") or 0) < 3 and (
+                        letzte is None or (jetzt - letzte).total_seconds() > WEITERGABE_WIEDERHOLEN_S):
+                    dok.update(status="neu", fehler="")
+                    self._verarbeiten_planen(dok["id"])
             elif not drive.get("ok") and not drive.get("aus") and drive.get("fehler") and \
                     int(drive.get("versuche") or 0) < MAX_DRIVE_VERSUCHE:
                 letzte = _zeit(drive.get("zeit"))
@@ -816,6 +861,7 @@ class Dokumentenimport:
             "auftraege_offen": sum(1 for a, _d in self._auftraege() if self._auftrag_ist_faellig(a, jetzt)),
             "einsortieren": self.einsortieren,
             "haushalt": self._haushalt(),
+            "ziele": self.post.ziele_fuer_auswertung(),
             "dokumente": [],
             "fehler": [],
         }
@@ -895,7 +941,7 @@ class Dokumentenimport:
         if inhalt is None:
             return {"ok": False, "fehler": "Datei nicht gefunden oder größer als 15 MB."}
         erg = await self.async_hochladen(inhalt, os.path.basename(voll), titel=str(daten.get("titel") or ""),
-                                         von=txt(daten.get("von"), 60) or "Dienst")
+                                         von=txt(daten.get("von"), 60) or "Dienst", quelle="dienst")
         if erg.get("ok") and wahr(daten.get("loeschen")):
             await self.hass.async_add_executor_job(os.remove, voll)
             erg["geloescht"] = True
@@ -934,7 +980,7 @@ class Dokumentenimport:
         datei = dok.get("drive_pfad") or dok["name"]
         aus, fehler, hinweise = logik.auswertung_pruefen(
             daten.get("auswertung"), heute=heute, endung_datei=endung(datei) or ".pdf",
-            einsortieren=self.einsortieren, import_rel=self.import_rel)
+            einsortieren=self.einsortieren, import_rel=self.import_rel, ziele_erlaubt=ZIELE_AUSWERTUNG)
         if fehler:
             return {"ok": False, "fehler": " ".join(fehler), "hinweise": hinweise}
         aus["stand"] = _iso()
@@ -955,6 +1001,8 @@ class Dokumentenimport:
                                                      neu_erlaubt=bool(ablage.get("neu")))
         elif self.einsortieren == EINSORTIEREN_AUS:
             ergebnis["ablage"] = {"ok": True, "hinweis": "Einsortieren ist aus – die Datei bleibt im Import-Ordner."}
+        # an andere peBs-Integrationen weitergeben (Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser)
+        ergebnis["weitergabe"] = self.post.nach_auswertung(dok)
         self._speichern()
         if logik.zahlung_aus_dokument(dok) is not None:  # vielleicht schon bezahlt – in peBs Kontoauszüge nachsehen
             self._abgleich_planen()
@@ -996,7 +1044,7 @@ class Dokumentenimport:
                     alle.append(erledigen)
                 elif not offene_aufgaben(dok) and erledigen in alle:
                     alle.remove(erledigen)
-            werte: dict[str, Any] = {"title": p["titel"], "tags": alle}
+            werte: dict[str, Any] = {"title": logik.paperless_titel(p["titel"]), "tags": alle}
             if korrespondent is not None:
                 werte["correspondent"] = korrespondent
             if typ is not None:
@@ -1176,6 +1224,17 @@ class Dokumentenimport:
         dok = self._dok(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        if dok.get("art_fest") == "finanzguru":  # Finanzguru-Export: nur die Übergabe an peBs Kontoauszüge
+            ka = dok.setdefault("schritte", {}).setdefault("kontoauszuege", {})
+            if ka.get("ok"):
+                return {"ok": True, "hinweis": "Schon an peBs Kontoauszüge übergeben."}
+            ka["versuche"] = 0
+            dok.update(status="neu", fehler="", warnung="")
+            self._speichern()
+            self._verarbeiten_planen(dok["id"])
+            return {"ok": True}
+        if dok.get("auswertung") and any(w.get("status") == "fehler" for w in dok.get("weitergaben") or []):
+            self.post.nach_auswertung(dok)  # Weitergabe an andere Integrationen noch einmal versuchen
         s = dok.setdefault("schritte", {})
         paperless = s.setdefault("paperless", {})
         pl = self._paperless()
@@ -1251,6 +1310,10 @@ class Dokumentenimport:
             neu[CONF_EINSORTIEREN] = daten["einsortieren"]
         if "umbenennen" in daten:
             neu[CONF_UMBENENNEN] = wahr(daten["umbenennen"])
+        if "beobachten" in daten:
+            neu[CONF_BEOBACHTEN] = wahr(daten["beobachten"])
+            if neu[CONF_BEOBACHTEN] and not self.post.an:
+                self.post.neu_beginnen()  # was jetzt schon (länger) im Ordner liegt, bleibt liegen
         if neu == dict(self.entry.options or {}):
             return {"ok": True, "geaendert": False}
         self.hass.config_entries.async_update_entry(self.entry, options=neu)
@@ -1895,7 +1958,7 @@ class Dokumentenimport:
         doks = []
         for dok in sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "",
                           reverse=True):
-            eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben")}
+            eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben", "sha256")}
             eintrag["aufgaben"] = [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []]
             s = dok.get("schritte") or {}
             pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
@@ -1939,6 +2002,8 @@ class Dokumentenimport:
                 "erledigen_tag": self.opt.get(CONF_ERLEDIGEN_TAG) or "",
                 "hochladen_url": HOCHLADEN_URL,
             },
+            "beobachten": self.post.status(),
+            "ziele": self.post.ziele_status(),
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],
             "abgleich": self.daten["abgleich"],

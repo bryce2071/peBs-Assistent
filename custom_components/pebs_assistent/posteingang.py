@@ -1,0 +1,680 @@
+"""Posteingang von peBs Assistent: Import-Ordner in Synology Drive beobachten und Dokumente an andere
+peBs-Integrationen weitergeben.
+
+Import-Ordner beobachten
+- Jede Minute wird der Import-Ordner über WebDAV angesehen (nur dieser Ordner und seine direkten Unterordner).
+  Neue Dateien und Unterordner, die nicht vom Assistenten selbst stammen, werden gesammelt. Importiert wird erst, wenn
+  sich 5 Minuten lang nichts mehr geändert hat – Zeit, um weitere Dateien nachzulegen. In der Karte hochgeladene
+  Dateien warten nicht.
+- Eine Datei wird ein Dokument und bleibt liegen, wo sie ist (sie ist zugleich die Ablage in Drive).
+- Ein Unterordner wird ein Dokument: Fotos und PDFs darin werden nach Namen sortiert zu einem PDF zusammengefügt, das
+  im Import-Ordner abgelegt wird; die Originale wandern nach „_Originale/<Ordner>“. Andere Dateien darin werden einzeln
+  importiert.
+- Beim ersten Ansehen (und nach dem Einschalten) gilt alles, was dann schon im Ordner liegt, als bekannt – es bleibt
+  liegen. Neu ist nur, was danach dazukommt; eigene Kopien des Assistenten (Hochladen in der Karte) zählen nie.
+
+Weitergeben
+- Finanzguru-Export: sofort an peBs Kontoauszüge – in deren Ordner legen und dort importieren. Er geht weder an
+  Paperless noch an Claude.
+- Nach der Texterkennung bekommt das Fahrtenbuch jedes Dokument angeboten (es erkennt Tankbelege selbst).
+- Nach der Auswertung (Feld „ziel“): Fahrtenbuch, Krankenkassenleistungen, Versicherungen & Verträge und Strom &
+  Wasser werden angestoßen, ihre Quellen (Paperless) neu zu lesen.
+- Je Dokument steht in „weitergaben“, was daraus wurde; die Karte zeigt es mit einem Link zur Karte der Integration.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
+from functools import partial
+import hashlib
+import logging
+import time
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
+
+from . import logik
+from .const import (
+    CONF_BEOBACHTEN,
+    DRIVE_VON,
+    EIGENE_HALTEN_S,
+    LEER_WARTEN_S,
+    MAX_DRIVE_BYTES,
+    MAX_DRIVE_VERSUCHE_IMPORT,
+    MAX_STAPEL_TEILE,
+    MAX_WEITERGABE_VERSUCHE,
+    ORIGINALE,
+    ORTE_S,
+    RUHE_S,
+    WEITERGABE_PAUSE_S,
+    WEITERGABE_WIEDERHOLEN_S,
+    ZIEL_FAHRTENBUCH,
+    ZIEL_KONTOAUSZUEGE,
+    ZIELE,
+    ZIELE_AUSWERTUNG,
+)
+from .logik import ERLAUBTE_ENDUNGEN, txt, wahr
+from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
+from .quellen import QuellenFehler, WebDav
+
+_LOGGER = logging.getLogger(__name__)
+
+AUFGABE_FAHRTENBUCH = "Tankung im Fahrtenbuch eintragen (Beleg liegt in Paperless)"
+MAX_LISTE = 10  # zuletzt importierte bzw. übersprungene Einträge im Stand des Ordners
+
+
+class WeitergabeFehler(Exception):
+    """Eine andere Integration war nicht erreichbar oder hat abgelehnt (Text für die Karte)."""
+
+
+def _iso(zeit: datetime | None = None) -> str:
+    return (zeit or dt_util.now()).isoformat(timespec="seconds")
+
+
+def _zeit(iso: Any) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt_util.now().tzinfo)
+
+
+def _kartentypen(knoten: Any, tiefe: int = 0) -> Iterator[str]:
+    """Typen aller Karten unter einer Ansicht (auch in Abschnitten, Stapeln und bedingten Karten)."""
+    if tiefe > 10:
+        return
+    if isinstance(knoten, list):
+        for x in knoten:
+            yield from _kartentypen(x, tiefe + 1)
+    elif isinstance(knoten, dict):
+        if tiefe and isinstance(knoten.get("type"), str):
+            yield knoten["type"]
+        for wert in knoten.values():
+            if isinstance(wert, (dict, list)):
+                yield from _kartentypen(wert, tiefe + 1)
+
+
+class Posteingang:
+    """Import-Ordner beobachten und an andere peBs-Integrationen weitergeben (gehört zum Kern)."""
+
+    def __init__(self, kern: Any) -> None:
+        self.k = kern
+        self.hass: HomeAssistant = kern.hass
+        self._laeuft = False
+        self._eigene: dict[str, float] = {}  # eigene Kopien im Import-Ordner (Name → Zeitpunkt), noch nicht sichtbar
+        self._timer: dict[str, Callable[[], None]] = {}
+        self._offen: dict[str, set[str]] = {}
+        self._orte_zeit = 0.0
+        self._orte_laeuft = False
+        self._versuche: dict[tuple[str, str], int] = {}
+        self.orte: dict[str, dict[str, str]] = {}
+
+    def stoppen(self) -> None:
+        for abmelden in self._timer.values():
+            abmelden()
+        self._timer.clear()
+        self._offen.clear()
+
+    # ------------------------------------------------------------ Import-Ordner beobachten
+
+    @property
+    def st(self) -> dict[str, Any]:
+        return self.k.daten.setdefault("beobachten", {})
+
+    @property
+    def an(self) -> bool:
+        return wahr(self.k.opt.get(CONF_BEOBACHTEN, True))
+
+    def neu_beginnen(self) -> None:
+        """Nach dem Einschalten: Grundstand neu nehmen (was dann schon länger im Ordner liegt, bleibt liegen)."""
+        self.st.clear()
+
+    @callback
+    def eigene_datei(self, name: str) -> None:
+        """Der Assistent legt gleich selbst eine Datei in den Import-Ordner – sie nicht noch einmal importieren."""
+        self.st.setdefault("bekannt", {})[name] = _iso()
+        self._eigene[name] = time.monotonic()
+
+    async def pruefen(self, _jetzt: Any = None) -> None:
+        """Import-Ordner ansehen (jede Minute) und fällige Dateien importieren."""
+        if self.k._stopp or self._laeuft or not self.an:
+            return
+        wd = self.k._webdav()
+        if wd is None:
+            return
+        self._laeuft = True
+        st = self.st
+        fehler_vorher = st.get("fehler") or ""
+        geaendert = False
+        try:
+            geaendert = await self._pruefen(wd)
+            st["fehler"] = ""
+        except QuellenFehler as err:
+            st["fehler"] = str(err)[:300]
+        except Exception as err:  # noqa: BLE001 – der nächste Durchgang soll trotzdem laufen
+            _LOGGER.exception("peBs Assistent: Import-Ordner ansehen fehlgeschlagen")
+            st["fehler"] = f"Unerwarteter Fehler: {type(err).__name__}: {err}"[:300]
+        finally:
+            self._laeuft = False
+        st["geprueft"] = _iso()
+        if geaendert or (st.get("fehler") or "") != fehler_vorher:
+            self.k._speichern()
+
+    async def _pruefen(self, wd: WebDav) -> bool:
+        st = self.st
+        ordner = self.k.import_ordner
+        jetzt = dt_util.now()
+        if st.get("pfad") != ordner:  # anderer Import-Ordner: alles neu
+            st.clear()
+            st.update(pfad=ordner, bekannt={}, kandidaten={}, importiert=[], uebersprungen=[])
+        bekannt: dict[str, str] = st.setdefault("bekannt", {})
+        kand: dict[str, dict[str, Any]] = st.setdefault("kandidaten", {})
+        eintraege = await wd.eintraege(ordner, "1")
+        if eintraege is None:  # den Ordner gibt es (noch) nicht – er wird beim ersten Hochladen angelegt
+            if not st.get("grundstand"):
+                st["grundstand"] = _iso(jetzt)
+                return True
+            return False
+        basis = ordner.rstrip("/")
+        liste = [e for e in eintraege if e["pfad"].rstrip("/") != basis and not logik.ignorieren(e["name"])]
+        namen = {e["name"] for e in liste}
+        geaendert = False
+
+        if not st.get("grundstand"):  # erstes Ansehen: was schon da ist, bleibt liegen
+            for e in liste:
+                bekannt[e["name"]] = _iso(jetzt)
+            st["grundstand"] = _iso(jetzt)
+            geaendert = True
+
+        # Verschwundenes vergessen – eigene Kopien, die gerade erst hochgeladen werden, aber noch nicht
+        frist = time.monotonic() - EIGENE_HALTEN_S
+        for name in [n for n in bekannt if n not in namen]:
+            if self._eigene.get(name, 0.0) < frist:
+                bekannt.pop(name, None)
+                self._eigene.pop(name, None)
+        for name in [n for n in kand if n not in namen]:
+            kand.pop(name, None)
+            geaendert = True
+
+        neu = False
+        for e in liste:
+            name = e["name"]
+            if name in bekannt:
+                continue
+            if self._eigene.get(name, 0.0) >= frist:  # eigene Kopie, z. B. vor dem ersten Ansehen hochgeladen
+                bekannt[name] = _iso(jetzt)
+                continue
+            if e["ordner"]:
+                inhalt = await wd.eintraege(e["pfad"], "1") or []
+                teile = [x for x in inhalt if not x["ordner"] and x["pfad"].rstrip("/") != e["pfad"].rstrip("/")
+                         and not logik.ignorieren(x["name"])]
+                marke = "|".join(f"{x['name']}:{x['groesse']}:{x.get('geaendert')}"
+                                 for x in sorted(teile, key=lambda x: x["name"]))
+                groesse = sum(int(x["groesse"] or 0) for x in teile)
+                leer = not teile or any(not x["groesse"] for x in teile)
+                anzahl = len(teile)
+            else:
+                marke = f"{e['groesse']}:{e.get('geaendert')}:{e.get('etag')}"
+                groesse, leer, anzahl = int(e["groesse"] or 0), not e["groesse"], 1
+            alt = kand.get(name) or {}
+            if alt.get("marke") != marke:
+                kand[name] = {"marke": marke, "seit": alt.get("seit") or _iso(jetzt), "ordner": bool(e["ordner"]),
+                              "groesse": groesse, "anzahl": anzahl, "leer": leer,
+                              "versuche": int(alt.get("versuche") or 0)}
+                neu = True
+        if neu:
+            st["aenderung"] = _iso(jetzt)
+            geaendert = True
+
+        letzte = _zeit(st.get("aenderung"))
+        if kand and (letzte is None or (jetzt - letzte).total_seconds() >= RUHE_S):
+            await self._importieren(wd, ordner, jetzt)
+            geaendert = True
+        return geaendert
+
+    def _liste(self, art: str, eintrag: dict[str, Any]) -> None:
+        self.st[art] = ([*(self.st.get(art) or []), eintrag])[-MAX_LISTE:]
+
+    def _ueberspringen(self, name: str, grund: str) -> None:
+        self.st.setdefault("kandidaten", {}).pop(name, None)
+        self.st.setdefault("bekannt", {})[name] = _iso()
+        self._liste("uebersprungen", {"name": name, "grund": txt(grund, 200), "zeit": _iso()})
+        _LOGGER.info("peBs Assistent: „%s“ im Import-Ordner übersprungen: %s", name, grund)
+
+    async def _importieren(self, wd: WebDav, ordner: str, jetzt: datetime) -> None:
+        """Alle wartenden Einträge importieren (die Ruhezeit ist vorbei)."""
+        st = self.st
+        kand = st["kandidaten"]
+        for name, k in sorted(list(kand.items()), key=lambda kv: str(kv[1].get("seit") or "")):
+            if self.k._stopp:
+                return
+            pfad = f"{ordner.rstrip('/')}/{name}"
+            if k.get("leer"):  # noch nicht fertig übertragen (leer) – eine Weile abwarten
+                seit = _zeit(k.get("seit"))
+                if seit and (jetzt - seit).total_seconds() > LEER_WARTEN_S:
+                    self._ueberspringen(name, "leer – die Übertragung ist wohl nicht fertig geworden")
+                continue
+            try:
+                erg = await (self._unterordner(wd, ordner, name, pfad) if k.get("ordner") else
+                             self._datei(wd, name, pfad, k))
+            except QuellenFehler as err:
+                k["versuche"] = int(k.get("versuche") or 0) + 1
+                k["fehler"] = str(err)[:200]
+                if k["versuche"] >= MAX_DRIVE_VERSUCHE_IMPORT:
+                    self._ueberspringen(name, str(err))
+                continue
+            if erg.get("uebersprungen"):
+                self._ueberspringen(name, erg["uebersprungen"])
+                continue
+            kand.pop(name, None)
+            st.setdefault("bekannt", {})[name] = _iso()
+            self._liste("importiert", {"name": name, "zeit": _iso(), "dokumente": erg.get("ids") or [],
+                                       "hinweis": erg.get("hinweis") or ""})
+
+    def _schon_da(self, inhalt: bytes) -> bool:
+        """Gleicher Inhalt schon in der Liste (eigene Prüfsumme oder die an Paperless gesendete)?"""
+        sha = hashlib.sha256(inhalt).hexdigest()
+        for d in self.k.daten["dokumente"].values():
+            if d.get("sha256") == sha or ((d.get("schritte") or {}).get("paperless") or {}).get("sha256") == sha:
+                return True
+        return False
+
+    async def _datei(self, wd: WebDav, name: str, pfad: str, k: dict[str, Any]) -> dict[str, Any]:
+        if logik.endung(name) not in ERLAUBTE_ENDUNGEN:
+            return {"uebersprungen": f"Dateityp „{logik.endung(name) or 'ohne Endung'}“ wird nicht unterstützt"}
+        if int(k.get("groesse") or 0) > MAX_DRIVE_BYTES:
+            return {"uebersprungen": f"größer als {MAX_DRIVE_BYTES // (1024 * 1024)} MB"}
+        inhalt = await wd.laden(pfad, MAX_DRIVE_BYTES)
+        if not inhalt:
+            return {"uebersprungen": "die Datei ist leer"}
+        if self._schon_da(inhalt):
+            return {"uebersprungen": "schon importiert (gleicher Inhalt)"}
+        dok = await self.k._anlegen(inhalt, logik.dateiname_sauber(name), "", DRIVE_VON, quelle="drive",
+                                    drive_pfad=pfad)
+        return {"ids": [dok["id"]]}
+
+    async def _unterordner(self, wd: WebDav, ordner: str, name: str, pfad: str) -> dict[str, Any]:
+        """Ein Unterordner ist ein Dokument: Fotos und PDFs → ein PDF, andere Dateien einzeln; danach die Originale
+        nach „_Originale“. Erst wird alles geladen, dann angelegt – ein Fehler beim Laden legt nichts doppelt an."""
+        inhalt = await wd.eintraege(pfad, "1") or []
+        dateien = sorted([x for x in inhalt if not x["ordner"] and x["pfad"].rstrip("/") != pfad.rstrip("/")
+                          and not logik.ignorieren(x["name"])], key=lambda x: logik.natuerlich(x["name"]))
+        seiten = [x for x in dateien if logik.ist_bild(x["name"]) or logik.endung(x["name"]) == ".pdf"]
+        andere = [x for x in dateien if x not in seiten and logik.endung(x["name"]) in ERLAUBTE_ENDUNGEN]
+        if not seiten and not andere:
+            return {"uebersprungen": "keine Fotos, PDFs oder Office-Dateien im Unterordner"}
+        if len(seiten) > MAX_STAPEL_TEILE:
+            return {"uebersprungen": f"mehr als {MAX_STAPEL_TEILE} Seiten"}
+        if sum(int(x["groesse"] or 0) for x in seiten + andere) > MAX_DRIVE_BYTES:
+            return {"uebersprungen": f"zusammen größer als {MAX_DRIVE_BYTES // (1024 * 1024)} MB"}
+        geladen_seiten = [(x["name"], await wd.laden(x["pfad"], MAX_DRIVE_BYTES)) for x in seiten]
+        geladen_andere = [(x["name"], await wd.laden(x["pfad"], MAX_DRIVE_BYTES)) for x in andere]
+        pdf = b""
+        if geladen_seiten:
+            try:
+                pdf = await self.hass.async_add_executor_job(zusammenfuegen, geladen_seiten)
+            except ZusammenfuegenFehler as err:
+                return {"uebersprungen": str(err)}
+        ids: list[str] = []
+        if pdf and not self._schon_da(pdf):
+            dok = await self.k._anlegen(pdf, logik.dateiname_sauber(name, ".pdf"), logik.txt(name, 120), DRIVE_VON,
+                                        seiten_hochgeladen=len(geladen_seiten), quelle="drive-ordner")
+            ids.append(dok["id"])
+        for datei, daten in geladen_andere:
+            if daten and not self._schon_da(daten):
+                dok = await self.k._anlegen(daten, logik.dateiname_sauber(datei), "", DRIVE_VON, quelle="drive-ordner")
+                ids.append(dok["id"])
+        hinweis = ""
+        try:  # die Originale aus dem Import-Ordner nehmen (nicht löschen)
+            ziel_ordner = f"{ordner.rstrip('/')}/{ORIGINALE}"
+            async with self.k._sem:
+                await wd.ordner_anlegen(ziel_ordner)
+                ziel_name = logik.frei_name(name, await wd.namen(ziel_ordner))
+                await wd.verschieben(pfad, f"{ziel_ordner}/{ziel_name}", ordner=True)
+        except QuellenFehler as err:
+            hinweis = f"Die Originale bleiben im Import-Ordner: {err}"[:200]
+        if not ids and not hinweis:
+            hinweis = "schon importiert (gleicher Inhalt) – die Originale liegen in „_Originale“"
+        return {"ids": ids, "hinweis": hinweis}
+
+    def status(self) -> dict[str, Any]:
+        """Stand für die Karte (Einstellungen)."""
+        st = self.st
+        kand = st.get("kandidaten") or {}
+        letzte = _zeit(st.get("aenderung"))
+        return {
+            "an": self.an,
+            "ordner": self.k.import_ordner,
+            "geprueft": st.get("geprueft") or "",
+            "fehler": st.get("fehler") or "",
+            "ruhe_min": RUHE_S // 60,
+            "wartend": [{"name": n, "ordner": bool(k.get("ordner")), "anzahl": k.get("anzahl") or 0,
+                         "seit": k.get("seit") or "", "fehler": k.get("fehler") or "", "leer": bool(k.get("leer"))}
+                        for n, k in sorted(kand.items(), key=lambda kv: str(kv[1].get("seit") or ""))][:20],
+            "import_um": _iso(letzte + timedelta(seconds=RUHE_S)) if kand and letzte else "",
+            "importiert": list(reversed(st.get("importiert") or []))[:5],
+            "uebersprungen": list(reversed(st.get("uebersprungen") or []))[:5],
+        }
+
+    # ------------------------------------------------------------ Weitergabe: Hilfen
+
+    def da(self, ziel: str) -> bool:
+        info = ZIELE[ziel]
+        return self.hass.services.has_service(info["domain"], info["dienst"])
+
+    def ziele_fuer_auswertung(self) -> dict[str, str]:
+        """Für die Claude-Aufgabe: eingerichtete Ziele mit Beschreibung, wofür sie da sind."""
+        return {z: ZIELE[z]["was"] for z in ZIELE_AUSWERTUNG if self.da(z)}
+
+    def ziele_status(self) -> list[dict[str, Any]]:
+        """Für die Karte: alle Ziele, ob eingerichtet und wo ihre Karte steht."""
+        self.orte_auffrischen()
+        return [{"ziel": z, "name": i["name"], "kurz": i["kurz"], "was": i["was"], "da": self.da(z),
+                 "ort": self.orte.get(z)} for z, i in ZIELE.items()]
+
+    @staticmethod
+    def weitergabe(dok: dict[str, Any], ziel: str) -> dict[str, Any] | None:
+        return next((w for w in dok.get("weitergaben") or [] if w.get("ziel") == ziel), None)
+
+    def _setzen(self, dok: dict[str, Any], ziel: str, status: str, text: str) -> None:
+        liste = dok.setdefault("weitergaben", [])
+        eintrag = self.weitergabe(dok, ziel)
+        if eintrag is None:
+            eintrag = {"ziel": ziel}
+            liste.append(eintrag)
+        eintrag.update(status=status, text=txt(text, 300), zeit=_iso(), name=ZIELE[ziel]["name"],
+                       kurz=ZIELE[ziel]["kurz"])
+
+    def _versuch(self, dok: dict[str, Any], ziel: str) -> int:
+        """Versuche je Dokument und Ziel (nur im Speicher – nach einem Neustart beginnt es von vorn)."""
+        schluessel = (str(dok.get("id")), ziel)
+        self._versuche[schluessel] = self._versuche.get(schluessel, 0) + 1
+        return self._versuche[schluessel]
+
+    async def _dienst(self, ziel: str, dienst: str, daten: dict[str, Any], *, antwort: bool,
+                      zeit: float) -> dict[str, Any]:
+        info = ZIELE[ziel]
+        try:
+            async with asyncio.timeout(zeit):
+                erg = await self.hass.services.async_call(info["domain"], dienst, daten, blocking=True,
+                                                          return_response=antwort)
+        except TimeoutError as err:
+            raise WeitergabeFehler(f"{info['name']} antwortet nicht innerhalb von {int(zeit // 60) or 1} Minuten.") \
+                from err
+        except Exception as err:  # noqa: BLE001 – Fehler der anderen Integration gehören in die Karte
+            raise WeitergabeFehler(f"{info['name']}: {txt(err, 200) or type(err).__name__}") from err
+        return erg if isinstance(erg, dict) else {}
+
+    def _aufgabe_dazu(self, dok: dict[str, Any], text: str) -> None:
+        aufgaben = dok.setdefault("aufgaben", [])
+        if any(a.get("system") == "fahrtenbuch" or a.get("text") == text for a in aufgaben):
+            return
+        aufgaben.append({"id": logik.neue_id("a"), "text": text, "bis": None, "stufe": "sollte", "erledigt": None,
+                         "geloescht": False, "system": "fahrtenbuch"})
+        self.k._tags_abgleichen_planen(dok["id"])
+
+    def _aufgabe_weg(self, dok: dict[str, Any]) -> None:
+        vorher = len(dok.get("aufgaben") or [])
+        dok["aufgaben"] = [a for a in dok.get("aufgaben") or [] if a.get("system") != "fahrtenbuch" or a.get("erledigt")]
+        if len(dok["aufgaben"]) != vorher:
+            self.k._tags_abgleichen_planen(dok["id"])
+
+    @callback
+    def _planen(self, ziel: str, dok_id: str, pause: float = WEITERGABE_PAUSE_S) -> None:
+        """Kurz sammeln, dann die Integration einmal für alle gesammelten Dokumente anstoßen."""
+        self._offen.setdefault(ziel, set()).add(dok_id)
+        if ziel not in self._timer and not self.k._stopp:
+            self._timer[ziel] = async_call_later(self.hass, pause, partial(self._ausloesen, ziel))
+
+    async def _ausloesen(self, ziel: str, _jetzt: Any = None) -> None:
+        self._timer.pop(ziel, None)
+        ids = self._offen.pop(ziel, set())
+        doks = [d for d in (self.k._dok(i) for i in sorted(ids)) if d is not None]
+        if not doks or self.k._stopp:
+            return
+        try:
+            if ziel == ZIEL_FAHRTENBUCH:
+                await self._fahrtenbuch(doks)
+            else:
+                await self._anstossen(ziel, doks)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("peBs Assistent: Weitergabe an %s fehlgeschlagen", ziel)
+        self.k._speichern()
+
+    # ------------------------------------------------------------ Weitergabe: Finanzguru-Export → Kontoauszüge
+
+    async def _ka_ordner(self) -> str:
+        """Ordner, in dem peBs Kontoauszüge die Exporte sucht (sucht ihn notfalls erst)."""
+        for versuch in range(2):
+            antwort = await self._dienst(ZIEL_KONTOAUSZUEGE, "daten", {"teile": ["ablage"]}, antwort=True, zeit=60)
+            ordner = [str(o).strip() for o in ((antwort.get("ablage") or {}).get("ordner") or []) if str(o).strip()]
+            if ordner:
+                return ordner[0]
+            if versuch == 0:
+                await self._dienst(ZIEL_KONTOAUSZUEGE, "aktualisieren", {}, antwort=True, zeit=300)
+        return ""
+
+    async def kontoauszuege(self, dok: dict[str, Any]) -> None:
+        """Finanzguru-Export an peBs Kontoauszüge: in deren Ordner legen und dort importieren lassen."""
+        s = dok.setdefault("schritte", {}).setdefault("kontoauszuege", {})
+        if s.get("ok"):
+            return
+        s["versucht"] = _iso()
+        info = ZIELE[ZIEL_KONTOAUSZUEGE]
+        if not self.da(ZIEL_KONTOAUSZUEGE):
+            s["versuche"] = int(s.get("versuche") or 0) + 1
+            text = "peBs Kontoauszüge ist nicht eingerichtet – der Export wurde nicht übernommen."
+            self._setzen(dok, ZIEL_KONTOAUSZUEGE, "fehler", text)
+            dok.update(status="fehler", fehler=f"Finanzguru-Export erkannt, aber {text}")
+            return
+        wd = self.k._webdav()
+        if wd is None:
+            s["versuche"] = int(s.get("versuche") or 0) + 1
+            text = "WebDAV ist nicht eingerichtet – der Export lässt sich nicht in den Ordner von peBs Kontoauszüge legen."
+            self._setzen(dok, ZIEL_KONTOAUSZUEGE, "fehler", text)
+            dok.update(status="fehler", fehler=text)
+            return
+        self._setzen(dok, ZIEL_KONTOAUSZUEGE, "laeuft", f"Finanzguru-Export erkannt – wird an {info['name']} übergeben …")
+        self.k._speichern()
+        try:
+            if not s.get("datei"):
+                ordner = await self._ka_ordner()
+                if not ordner:
+                    raise WeitergabeFehler("peBs Kontoauszüge kennt noch keinen Ordner für die Finanzguru-Exporte – "
+                                           "dort in den Optionen einen Ordner eintragen.")
+                name = logik.finanzguru_dateiname(dok["name"], dt_util.now().date())
+                async with self.k._sem:
+                    await wd.ordner_anlegen(ordner)
+                    name = logik.frei_name(name, await wd.namen(ordner))
+                    ziel = f"{ordner.rstrip('/')}/{name}"
+                    quelle = dok.get("drive_pfad") if dok.get("quelle") == "drive" else ""
+                    if quelle:  # direkt in den Import-Ordner gelegt: dorthin verschieben
+                        await wd.verschieben(quelle, ziel)
+                    else:
+                        inhalt = await self.k._lokale_datei(dok)
+                        if inhalt is None:
+                            raise WeitergabeFehler("Die Datei ist nicht mehr vorhanden – bitte neu hochladen.")
+                        await wd.hochladen(ziel, inhalt, logik.mime_von(name))
+                s.update(datei=name, ordner=ordner, zeit=_iso())
+                dok["drive_pfad"] = ziel
+                self.k._speichern()
+            antwort = await self._dienst(ZIEL_KONTOAUSZUEGE, "importieren", {"datei": s["datei"], "neu_lesen": False},
+                                         antwort=True, zeit=600)
+        except (QuellenFehler, WeitergabeFehler) as err:
+            s["versuche"] = int(s.get("versuche") or 0) + 1
+            self._setzen(dok, ZIEL_KONTOAUSZUEGE, "fehler", str(err))
+            dok.update(status="fehler", fehler=f"Finanzguru-Export: {err}"[:300])
+            return
+        importe = [i for i in antwort.get("importe") or [] if isinstance(i, dict)]
+        if not importe:
+            s["versuche"] = int(s.get("versuche") or 0) + 1
+            meldungen = [txt(m, 200) for m in antwort.get("meldungen") or [] if txt(m, 200)]
+            text = "peBs Kontoauszüge hat den Export nicht übernommen" + (
+                f": {'; '.join(meldungen)}" if meldungen else " – dort „Jetzt prüfen“ antippen.")
+            self._setzen(dok, ZIEL_KONTOAUSZUEGE, "fehler", text)
+            dok.update(status="fehler", fehler=text[:300])
+            return
+        try:
+            neu = int(antwort.get("neu") if antwort.get("neu") is not None else
+                      sum(int(i.get("neu") or 0) for i in importe))
+        except (TypeError, ValueError):
+            neu = 0
+        bis = max((str(i.get("bis") or "") for i in importe), default="")
+        if neu:
+            text = (f"Danke! Finanzguru-Export erkannt – {neu} neue {'Buchung' if neu == 1 else 'Buchungen'}"
+                    f"{f' bis {logik.datum_de(bis)}' if bis else ''} in peBs Kontoauszüge übernommen.")
+        else:
+            text = "Danke! Finanzguru-Export erkannt – keine neuen Buchungen, alles war schon in peBs Kontoauszüge."
+        s.update(ok=True, fertig=_iso(), neu=neu)
+        self._setzen(dok, ZIEL_KONTOAUSZUEGE, "ok", text)
+        dok.update(status="weitergegeben", fehler="", warnung="")
+
+    # ------------------------------------------------------------ Weitergabe: Fahrtenbuch, Krankenkasse & Co.
+
+    @callback
+    def fahrtenbuch_anbieten(self, dok_id: str) -> None:
+        """Nach der Texterkennung: Das Fahrtenbuch erkennt Tankbelege selbst – ihm das Dokument zeigen."""
+        if self.da(ZIEL_FAHRTENBUCH):
+            self._planen(ZIEL_FAHRTENBUCH, dok_id)
+
+    def nach_auswertung(self, dok: dict[str, Any]) -> list[str]:
+        """Ziele der Auswertung übernehmen und die Integrationen anstoßen. Rückgabe: angestoßene Ziele."""
+        a = dok.get("auswertung") or {}
+        ziele = a.get("ziel")
+        if ziele is None:  # ältere Anweisung der Aufgabe ohne „ziel“: aus Art und Titel raten
+            ziele = logik.ziele_raten(a.get("art"), a.get("titel"), (a.get("paperless") or {}).get("dokumenttyp"))
+        ziele = [z for z in ziele if z in ZIELE_AUSWERTUNG]
+        dok["ziele"] = ziele
+        behalten = []
+        for w in dok.get("weitergaben") or []:
+            z = w.get("ziel")
+            if z in ziele or z == ZIEL_KONTOAUSZUEGE or (z == ZIEL_FAHRTENBUCH and w.get("status") in ("ok", "hinweis")):
+                behalten.append(w)
+        dok["weitergaben"] = behalten
+        if ZIEL_FAHRTENBUCH not in ziele:
+            self._aufgabe_weg(dok)
+        geplant = []
+        for z in ziele:
+            if not self.da(z):
+                continue
+            w = self.weitergabe(dok, z)
+            if z == ZIEL_FAHRTENBUCH and w and w.get("status") in ("ok", "hinweis"):
+                continue  # das Fahrtenbuch hat den Beleg schon übernommen
+            self._setzen(dok, z, "geplant", f"Wird an {ZIELE[z]['name']} übergeben …")
+            self._planen(z, dok["id"])
+            geplant.append(z)
+        return geplant
+
+    async def _fahrtenbuch(self, doks: list[dict[str, Any]]) -> None:
+        mit_id = [d for d in doks if d.get("paperless_id")]
+        if not mit_id:
+            return
+        try:
+            antwort = await self._dienst(ZIEL_FAHRTENBUCH, ZIELE[ZIEL_FAHRTENBUCH]["dienst"], {"tage": 3},
+                                         antwort=True, zeit=300)
+        except WeitergabeFehler as err:
+            antwort = {"ok": False, "fehler": str(err)}
+        if not antwort.get("ok"):  # z. B. „Das Fahrtenbuch startet noch.“ – später noch einmal
+            for d in mit_id:
+                bestaetigt = ZIEL_FAHRTENBUCH in (d.get("ziele") or [])
+                if self._versuch(d, ZIEL_FAHRTENBUCH) < MAX_WEITERGABE_VERSUCHE:
+                    self._planen(ZIEL_FAHRTENBUCH, d["id"], WEITERGABE_WIEDERHOLEN_S)
+                    if bestaetigt:
+                        self._setzen(d, ZIEL_FAHRTENBUCH, "geplant", "Fahrtenbuch noch nicht bereit – wird gleich "
+                                                                     "erneut versucht.")
+                elif bestaetigt:
+                    self._setzen(d, ZIEL_FAHRTENBUCH, "fehler", f"Fahrtenbuch: {txt(antwort.get('fehler'), 200)}")
+                    self._aufgabe_dazu(d, AUFGABE_FAHRTENBUCH)
+            return
+        je_id = {str(e.get("id")): e for e in antwort.get("ergebnis") or [] if isinstance(e, dict)}
+        for d in mit_id:
+            eintrag = je_id.get(str(d["paperless_id"]))
+            zustand, text = logik.fahrtenbuch_aktion((eintrag or {}).get("aktion"))
+            bestaetigt = ZIEL_FAHRTENBUCH in (d.get("ziele") or [])
+            if zustand in ("ok", "hinweis"):
+                self._setzen(d, ZIEL_FAHRTENBUCH, zustand, text)
+                self._aufgabe_weg(d)
+            elif eintrag is not None and zustand == "" and \
+                    self._versuch(d, ZIEL_FAHRTENBUCH) < MAX_WEITERGABE_VERSUCHE:
+                self._planen(ZIEL_FAHRTENBUCH, d["id"], WEITERGABE_WIEDERHOLEN_S)  # z. B. Download gescheitert
+            elif bestaetigt:
+                grund = ("konnte Liter und Preis nicht sicher lesen" if zustand == "nein" else
+                         "hat den Beleg in Paperless nicht gefunden")
+                self._setzen(d, ZIEL_FAHRTENBUCH, "hinweis", f"Laut Auswertung ein Tankbeleg – das Fahrtenbuch "
+                                                             f"{grund}. Bitte die Tankung dort eintragen.")
+                self._aufgabe_dazu(d, AUFGABE_FAHRTENBUCH)
+            else:  # kein Tankbeleg – nur angeboten, nichts vermerken
+                d["weitergaben"] = [w for w in d.get("weitergaben") or [] if w.get("ziel") != ZIEL_FAHRTENBUCH or
+                                    w.get("status") in ("ok", "hinweis")]
+
+    async def _anstossen(self, ziel: str, doks: list[dict[str, Any]]) -> None:
+        """Krankenkasse, Versicherungen, Strom & Wasser: Quellen (Paperless) neu lesen lassen."""
+        info = ZIELE[ziel]
+        for d in doks:
+            self._setzen(d, ziel, "laeuft", f"An {info['name']} übergeben – liest gerade neu ein …")
+        self.k._speichern()
+        try:
+            await self._dienst(ziel, info["dienst"], {}, antwort=False, zeit=900)
+        except WeitergabeFehler as err:
+            for d in doks:
+                if self._versuch(d, ziel) < MAX_WEITERGABE_VERSUCHE:
+                    self._setzen(d, ziel, "geplant", f"{err} – wird in ein paar Minuten erneut versucht.")
+                    self._planen(ziel, d["id"], WEITERGABE_WIEDERHOLEN_S)
+                else:
+                    self._setzen(d, ziel, "fehler", str(err))
+            return
+        for d in doks:
+            self._setzen(d, ziel, "ok", f"An {info['name']} übergeben – dort neu eingelesen.")
+
+    # ------------------------------------------------------------ Wo stehen die Karten? (Link in der Karte)
+
+    @callback
+    def orte_auffrischen(self) -> None:
+        if self._orte_laeuft or self.k._stopp or (self._orte_zeit and time.monotonic() - self._orte_zeit < ORTE_S):
+            return
+        self._orte_laeuft = True
+        self.k.entry.async_create_background_task(self.hass, self.orte_laden(), "pebs_assistent orte")
+
+    async def orte_laden(self, _jetzt: Any = None) -> None:
+        """Dashboard und Ansicht, in denen die Karten der Ziel-Integrationen stehen (erste Fundstelle)."""
+        karten = {i["karte"].removeprefix("custom:"): z for z, i in ZIELE.items()}
+        gefunden: dict[str, dict[str, str]] = {}
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            dashboards = getattr(lovelace, "dashboards", None)
+            if dashboards is None and isinstance(lovelace, dict):
+                dashboards = lovelace.get("dashboards")
+            panels = self.hass.data.get("frontend_panels") or {}
+            for url_path, dash in list((dashboards or {}).items()):
+                try:
+                    cfg = await dash.async_load(False)
+                except Exception:  # noqa: BLE001 – leeres oder fehlerhaftes Dashboard
+                    continue
+                if not isinstance(cfg, dict):
+                    continue
+                basis = url_path or "lovelace"
+                panel = panels.get(basis) if isinstance(panels, dict) else None
+                dash_titel = str(getattr(panel, "sidebar_title", None) or
+                                 ((getattr(dash, "config", None) or {}).get("title") if isinstance(
+                                     getattr(dash, "config", None), dict) else "") or "").strip()
+                if not dash_titel and basis == "lovelace":
+                    dash_titel = "Übersicht"
+                for nr, ansicht in enumerate(cfg.get("views") or []):
+                    if not isinstance(ansicht, dict):
+                        continue
+                    for typ in _kartentypen(ansicht):
+                        ziel = karten.get(typ.removeprefix("custom:"))
+                        if ziel and ziel not in gefunden:
+                            name = str(ansicht.get("title") or "").strip()
+                            gefunden[ziel] = {"titel": " › ".join(x for x in (dash_titel, name) if x),
+                                              "pfad": f"/{basis}/{ansicht.get('path') or nr}"}
+        except Exception:  # noqa: BLE001 – ohne Fundstelle zeigt die Karte nur den Namen
+            _LOGGER.debug("peBs Assistent: Karten in den Dashboards nicht gefunden", exc_info=True)
+        finally:
+            self._orte_laeuft = False
+        self.orte = gefunden
+        self._orte_zeit = time.monotonic()

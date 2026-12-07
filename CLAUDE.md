@@ -15,11 +15,12 @@
 
 - Das Repo ist öffentlich: keine echten Namen, Adressen, Beträge, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits. Beispiele in den Tests sind frei erfunden („Stadtwerke Musterstadt“).
 - Echte Dokumente nur in Home Assistant ansehen; Inhalte nicht in den Chat übernehmen.
-- Ordner in Synology Drive nur ansehen, wenn „Einsortieren“ eingeschaltet ist (sonst wartet der Nutzer auf seine neue Ordnerstruktur). `verbindung_pruefen` listet keine Ordner auf.
+- Ordner in Synology Drive nur ansehen, wenn „Einsortieren“ eingeschaltet ist (sonst wartet der Nutzer auf seine neue Ordnerstruktur) – ausgenommen der Import-Ordner selbst mit seinen direkten Unterordnern, den der Posteingang jede Minute ansieht, und der Ordner von peBs Kontoauszüge, in den ein Finanzguru-Export gelegt wird. `verbindung_pruefen` listet keine Ordner auf.
 
 ## Aufbau
 
 - Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF).
-- Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
+- Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
+- Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.

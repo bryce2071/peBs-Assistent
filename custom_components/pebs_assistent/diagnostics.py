@@ -24,8 +24,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
             "warnung": d.get("warnung"), "paperless_id": d.get("paperless_id"), "duplikat": d.get("duplikat"),
             "drive_pfad": d.get("drive_pfad"), "schritte": d.get("schritte"), "ablage": d.get("ablage"),
             "ausgewertet": a.get("stand"), "aufgaben": len(d.get("aufgaben") or []),
-            "lokal_vorhanden": bool(d.get("lokal")),
+            "lokal_vorhanden": bool(d.get("lokal")), "quelle": d.get("quelle"), "art_fest": d.get("art_fest"),
+            "weitergaben": [{"ziel": w.get("ziel"), "status": w.get("status"), "zeit": w.get("zeit")}
+                            for w in d.get("weitergaben") or []],
         })
+    st = kern.daten.get("beobachten") or {}
     return {
         "version": VERSION,
         "optionen": dict(entry.options),
@@ -34,4 +37,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
         "stapel": {k: {"anzahl": v.get("anzahl"), "teile": len(v.get("teile") or {})}
                    for k, v in (kern.daten.get("stapel") or {}).items()},
         "dokumente": dokumente,
+        "beobachten": {
+            **{k: st.get(k) for k in ("pfad", "grundstand", "geprueft", "aenderung", "fehler")},
+            "bekannt": len(st.get("bekannt") or {}), "wartend": len(st.get("kandidaten") or {}),
+            "uebersprungen": [u.get("grund") for u in st.get("uebersprungen") or []],
+        },
+        "ziele": [{"ziel": z["ziel"], "da": z["da"], "ort": bool(z.get("ort"))} for z in kern.post.ziele_status()],
     }

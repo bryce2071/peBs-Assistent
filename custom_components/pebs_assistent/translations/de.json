@@ -329,7 +329,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Einsortieren und Umbenennen ändern.",
+      "description": "Einsortieren, Umbenennen und das Beobachten des Import-Ordners ändern.",
       "fields": {
         "einsortieren": {
           "name": "Einsortieren",
@@ -338,6 +338,10 @@
         "umbenennen": {
           "name": "Umbenennen",
           "description": "Beim Einsortieren umbenennen."
+        },
+        "beobachten": {
+          "name": "Import-Ordner beobachten",
+          "description": "Dateien, die direkt in den Import-Ordner in Synology Drive gelegt werden, nach 5 Minuten Ruhe importieren."
         }
       }
     },

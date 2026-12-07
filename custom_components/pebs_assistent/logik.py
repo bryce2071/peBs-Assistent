@@ -1,18 +1,22 @@
 """Reine Logik ohne Home Assistant (testbar mit ``python -m pytest tests``).
 
 Prüfen und Bereinigen der Auswertung, die die geplante Claude-Aufgabe zurückschreibt, Datei- und Ordnernamen für
-Synology Drive, Aufgaben (zu tun), Notiz für Paperless, Erkennen von Duplikaten in Paperless und die Hilfen für den
-Sofort-Start der Aufgabe (Token, Adresse, Einmalschlüssel).
+Synology Drive, Aufgaben (zu tun), Notiz für Paperless, Erkennen von Duplikaten in Paperless, die Hilfen für den
+Sofort-Start der Aufgabe (Token, Adresse, Einmalschlüssel) und für den Posteingang (Import-Ordner beobachten,
+Finanzguru-Export erkennen, Weitergabe an andere peBs-Integrationen).
 """
 
 from __future__ import annotations
 
 import base64
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import io
 import os
 import re
 import secrets
 from typing import Any
+import zipfile
 
 STUFEN = ("muss", "sollte", "nein")
 SICHERHEIT = ("hoch", "mittel", "niedrig")
@@ -35,6 +39,7 @@ STATUS_TEXT = {
     "wartet": "Wartet auf Auswertung",
     "ausgewertet": "Ausgewertet",
     "abgelegt": "Ausgewertet und abgelegt",
+    "weitergegeben": "Weitergegeben",
     "fehler": "Fehler",
 }
 _LEER = re.compile(r"\s+")
@@ -253,7 +258,8 @@ def stufe_max(stufen: list[str]) -> str:
 
 
 def auswertung_pruefen(
-    roh: Any, *, heute: date, endung_datei: str, einsortieren: str, import_rel: str = ""
+    roh: Any, *, heute: date, endung_datei: str, einsortieren: str, import_rel: str = "",
+    ziele_erlaubt: tuple[str, ...] | list[str] = (),
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """Auswertung der Claude-Aufgabe prüfen und bereinigen.
 
@@ -374,8 +380,15 @@ def auswertung_pruefen(
             "art": art if art in ("ueberweisung", "lastschrift", "gutschrift") else "ueberweisung",
         }
 
+    # Weitergabe an andere peBs-Integrationen (None: die Auswertung sagt nichts dazu)
+    ziel: list[str] | None = None
+    if "ziel" in roh:
+        ziel, ziel_hinweise = ziele_pruefen(roh.get("ziel"), ziele_erlaubt)
+        hinweise += ziel_hinweise
+
     sicherheit = str(roh.get("sicherheit") or "").strip().lower()
     aus = {
+        "ziel": ziel,
         "art": txt(roh.get("art"), 60),
         "titel": titel,
         "absender": txt(roh.get("absender"), 100),
@@ -1046,3 +1059,156 @@ def zahlung_waehlen(zahlung: dict[str, Any], buchungen: list[dict[str, Any]], ve
     if beste[0] >= 2:  # Nummer oder Empfänger passt – und keine andere Abbuchung passt genauso gut
         return beste[1], beste[2], ""
     return None, "", "unsicher"
+
+
+# ---------------------------------------------------------------- Posteingang: Import-Ordner und Weitergabe
+
+# Systemdateien, halbe Übertragungen und der Ordner „_Originale“ (Fotos zusammengefügter Unterordner)
+_IGNORIEREN = re.compile(
+    r"^[.#@~]|^_originale$|^(?:thumbs\.db|desktop\.ini)$|\.(?:tmp|temp|part|partial|crdownload|download|swp)$",
+    re.IGNORECASE)
+
+
+def ignorieren(name: Any) -> bool:
+    """Einträge im Import-Ordner, die nie importiert werden."""
+    n = str(name or "").strip()
+    return not n or bool(_IGNORIEREN.search(n))
+
+
+def webdav_zeit(wert: Any) -> datetime | None:
+    """„Mon, 07 Dec 2026 17:05:01 GMT“ (getlastmodified) → datetime mit Zeitzone; None, wenn unlesbar."""
+    try:
+        t = parsedate_to_datetime(str(wert or "").strip())
+    except (TypeError, ValueError, IndexError):
+        return None
+    if t is None:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def natuerlich(name: Any) -> list[Any]:
+    """Sortierschlüssel für Dateinamen: „Seite 2“ vor „Seite 10“."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name or ""))]
+
+
+# Wie in peBs Kontoauszüge: Name des Exports von Finanzguru PLUS („JJJJMMTT-Export-Alle_Buchungen.xlsx“)
+FINANZGURU_DATEI = re.compile(r"export[-_ ]?alle[-_ ]?buchungen[^/]*\.xlsx$|finanzguru[^/]*\.xlsx$", re.IGNORECASE)
+_FINANZGURU_SPALTEN = (b"analyse-hauptkategorie", b"buchungstag")
+
+
+def _nur_name(name: Any) -> str:
+    return str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def finanzguru_erkennen(name: Any, inhalt: bytes | None = None) -> bool:
+    """Finanzguru-Export – am Dateinamen (wie peBs Kontoauszüge) oder an den Spaltenüberschriften der Excel-Datei."""
+    n = _nur_name(name)
+    if endung(n) != ".xlsx":
+        return False
+    if FINANZGURU_DATEI.search(n):
+        return True
+    if not inhalt:
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(inhalt)) as zf:
+            namen = zf.namelist()
+            teile = [t for t in ("xl/sharedStrings.xml",) if t in namen]
+            teile += sorted(t for t in namen if t.startswith("xl/worksheets/sheet"))[:1]
+            for teil in teile:
+                with zf.open(teil) as datei:
+                    kopf = datei.read(512 * 1024).lower()
+                if all(s in kopf for s in _FINANZGURU_SPALTEN):
+                    return True
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, ValueError, EOFError):
+        return False
+    return False
+
+
+def finanzguru_dateiname(name: Any, heute: date) -> str:
+    """Name im Ordner von peBs Kontoauszüge – so, dass die Integration die Datei als Export erkennt."""
+    n = dateiname_sauber(_nur_name(name), ".xlsx")
+    return n if FINANZGURU_DATEI.search(n) else f"{heute:%Y%m%d}-Export-Alle_Buchungen.xlsx"
+
+
+def finanzguru_titel(name: Any) -> str:
+    """„Finanzguru-Export 07.12.2026“ – das Datum stammt aus dem Dateinamen (sonst ohne Datum)."""
+    m = re.match(r"(\d{4})(\d{2})(\d{2})", _nur_name(name))
+    if m:
+        try:
+            return f"Finanzguru-Export {date(int(m[1]), int(m[2]), int(m[3])):%d.%m.%Y}"
+        except ValueError:
+            pass
+    return "Finanzguru-Export"
+
+
+_TANKBELEG_TITEL = re.compile(r"^\s*tankbeleg(?=\s|$)", re.IGNORECASE)
+
+
+def paperless_titel(titel: Any) -> str:
+    """Titel für Paperless. „Tankbeleg …“ wird zu „Tankquittung …“: Das Fahrtenbuch hält Titel, die mit
+    „Tankbeleg “ beginnen, für seine eigenen Uploads und würde den Beleg sonst übergehen."""
+    t = str(titel or "")
+    return _TANKBELEG_TITEL.sub("Tankquittung", t, count=1)
+
+
+_ZIEL_ALIAS = {"strom": "strom_wasser", "wasser": "strom_wasser", "strom_und_wasser": "strom_wasser",
+               "kk": "krankenkasse", "krankenkassenleistungen": "krankenkasse", "versicherung": "versicherungen",
+               "versicherungen_vertraege": "versicherungen", "tanken": "fahrtenbuch"}
+
+
+def ziele_pruefen(roh: Any, erlaubt: tuple[str, ...] | list[str]) -> tuple[list[str], list[str]]:
+    """„ziel“ einer Auswertung: bekannte Schlüssel (höchstens zwei) und Hinweise zu unbekannten Werten."""
+    werte = roh if isinstance(roh, list) else ([roh] if roh else [])
+    ziele: list[str] = []
+    hinweise: list[str] = []
+    for w in werte:
+        s = re.sub(r"[^a-z0-9]+", "_", str(w or "").strip().lower().replace("ä", "ae")).strip("_")
+        s = _ZIEL_ALIAS.get(s, s)
+        if not s:
+            continue
+        if s not in erlaubt:
+            hinweise.append(f"Ziel „{txt(w, 30)}“ ist unbekannt – weggelassen.")
+            continue
+        if s not in ziele:
+            ziele.append(s)
+    if len(ziele) > 2:
+        hinweise.append("Höchstens zwei Ziele – die übrigen wurden weggelassen.")
+        ziele = ziele[:2]
+    return ziele, hinweise
+
+
+_RATEN = (
+    ("fahrtenbuch", re.compile(r"tank(?:beleg|quittung|rechnung|stelle)|kraftstoff", re.IGNORECASE)),
+    ("krankenkasse", re.compile(r"leistungs(?:auskunft|übersicht|uebersicht)|patientenquittung|krankmeldung|"
+                                r"arbeitsunfähigkeit|medikationsliste", re.IGNORECASE)),
+    ("versicherungen", re.compile(r"versicherungsschein|police|nachtrag|beitrags(?:anpassung|rechnung|mitteilung)|"
+                                  r"bauspar|freistellungsauftrag|depotauszug|jahressteuerbescheinigung",
+                                  re.IGNORECASE)),
+    ("strom_wasser", re.compile(r"strom|(?<![a-zäöüß])gas(?![a-zäöüß])|wasser|abschlag|grundsteuer|"
+                                r"lieferantenwechsel|zählerstand|rundfunkbeitrag", re.IGNORECASE)),
+)
+
+
+def ziele_raten(art: Any, titel: Any, dokumenttyp: Any = "") -> list[str]:
+    """Nur für Auswertungen ohne „ziel“ (ältere Anweisung der Aufgabe): aus Art, Titel und Dokumenttyp."""
+    text = " ".join(str(x or "") for x in (art, titel, dokumenttyp))
+    return [z for z, muster in _RATEN if muster.search(text)][:2]
+
+
+def fahrtenbuch_aktion(aktion: Any) -> tuple[str, str]:
+    """Ergebnis des Fahrtenbuchs zu einem Beleg (Dienst tankbelege_suchen) → (Zustand, Text).
+
+    Zustand: „ok“ (übernommen), „hinweis“ (erkannt, aber nichts übernommen), „nein“ (kein Tankbeleg bzw. schon
+    geprüft) oder „“ (unklar – später noch einmal fragen)."""
+    a = txt(aktion, 200)
+    if a.startswith("als Tankung vorgeschlagen"):
+        return "ok", "Tankbeleg erkannt – im Fahrtenbuch als Tankung vorgeschlagen (Tab Tanken)."
+    if a.startswith("an die Tankung vom") and "gehängt" in a:
+        return "ok", f"Tankbeleg erkannt – im Fahrtenbuch {a}."
+    if a.startswith("schon im Fahrtenbuch"):
+        return "ok", "Der Tankbeleg ist schon im Fahrtenbuch."
+    if "hat schon einen Beleg" in a:
+        return "hinweis", f"Tankbeleg erkannt – die {a}; nichts übernommen."
+    if a in ("kein Tankbeleg", "schon geprüft", "selbst hochgeladen"):
+        return "nein", a
+    return "", a

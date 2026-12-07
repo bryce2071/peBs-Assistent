@@ -308,7 +308,7 @@ class Paperless:
 
 _DAV = "{DAV:}"
 _PROPFIND = ('<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>'
-             '<d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>')
+             '<d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>')
 
 
 class WebDav:
@@ -375,13 +375,47 @@ class WebDav:
             if prop is None:
                 continue
             eigen = self._eigener_pfad(href)
+            try:
+                groesse = int(prop.findtext(f"{_DAV}getcontentlength") or 0)
+            except ValueError:
+                groesse = 0
             aus.append({
                 "pfad": eigen,
                 "name": eigen.rsplit("/", 1)[-1],
                 "ordner": prop.find(f"{_DAV}resourcetype/{_DAV}collection") is not None,
-                "groesse": int(prop.findtext(f"{_DAV}getcontentlength") or 0),
+                "groesse": groesse,
+                "geaendert": (prop.findtext(f"{_DAV}getlastmodified") or "").strip(),
+                "etag": (prop.findtext(f"{_DAV}getetag") or "").strip().strip('"'),
             })
         return aus
+
+    async def laden(self, pfad: str, maximal: int) -> bytes:
+        """Datei herunterladen (höchstens ``maximal`` Bytes)."""
+        try:
+            async with asyncio.timeout(ZEITLIMIT_S * 3):
+                async with self.session.get(_url_objekt(self.url(pfad)), auth=self.auth) as antwort:
+                    status = int(antwort.status)
+                    if status in (401, 403):
+                        raise QuellenFehler("WebDAV lehnt den Zugang ab – Benutzer/Passwort der WebDAV-Integration "
+                                            "und die Rechte am Ordner prüfen.")
+                    if status == 404:
+                        raise QuellenFehler(f"„{pfad}“ gibt es nicht mehr.")
+                    if status >= 400:
+                        raise QuellenFehler(f"Laden von „{pfad}“ fehlgeschlagen (WebDAV {status}).")
+                    daten = bytearray()
+                    async for stueck in antwort.content.iter_chunked(64 * 1024):
+                        daten.extend(stueck)
+                        if len(daten) > maximal:
+                            break
+        except TimeoutError as err:
+            raise QuellenFehler(f"Synology Drive (WebDAV) liefert „{pfad}“ nicht rechtzeitig.") from err
+        except QuellenFehler:
+            raise
+        except Exception as err:  # noqa: BLE001
+            raise QuellenFehler(f"Synology Drive (WebDAV) nicht erreichbar ({type(err).__name__}).") from err
+        if len(daten) > maximal:
+            raise QuellenFehler(f"„{pfad.rsplit('/', 1)[-1]}“ ist größer als {maximal // (1024 * 1024)} MB.")
+        return bytes(daten)
 
     async def existiert(self, pfad: str) -> bool:
         return await self.eintraege(pfad, "0") is not None
@@ -412,8 +446,10 @@ class WebDav:
         if status not in (200, 201, 204):
             raise QuellenFehler(f"Hochladen nach „{pfad}“ fehlgeschlagen (WebDAV {status}).")
 
-    async def verschieben(self, von: str, nach: str) -> None:
-        status, _ = await self._anfrage("MOVE", von, kopf={"Destination": self.url(nach), "Overwrite": "F"})
+    async def verschieben(self, von: str, nach: str, ordner: bool = False) -> None:
+        """Datei (oder mit ``ordner`` einen ganzen Ordner) verschieben; ein vorhandenes Ziel wird nie überschrieben."""
+        status, _ = await self._anfrage("MOVE", von, kopf={"Destination": self.url(nach, ordner), "Overwrite": "F"},
+                                        ordner=ordner)
         if status == 412:
             raise ZielExistiert(f"„{nach}“ gibt es schon.")
         if status == 404:

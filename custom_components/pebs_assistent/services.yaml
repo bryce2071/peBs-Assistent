@@ -130,6 +130,9 @@ einstellungen:
     umbenennen:
       selector:
         boolean:
+    beobachten:
+      selector:
+        boolean:
 verbindung_pruefen:
 schluessel_vorbereiten:
 schluessel_setzen:
