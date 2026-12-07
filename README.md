@@ -53,7 +53,10 @@ insurance, insurance and utility documents). German user interface.*
 - **Rückfrage an Claude**: zu jedem Dokument eine Frage oder einen Auftrag stellen – sofort, in 1–12 Stunden, heute
   Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude sucht dafür bei
   Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt Zustände für die
-  Aufgaben vor, die man mit einem Tipp übernimmt.
+  Aufgaben vor, die man mit einem Tipp übernimmt. Ungelesene Antworten sind an den Aufgaben und Dokumenten grün
+  markiert („neue Antwort von Claude“); ein Tipp darauf klappt das Dokument auf, die neue Antwort steht dann ganz oben.
+  Antworten zu Dokumenten ohne offene Aufgabe nennt ein Hinweis in „Zu tun“, und „… neue Antworten von Claude“ oben in
+  der Karte führt direkt zu ihnen.
 - **Rückfragen anderer peBs-Integrationen**: Dieselbe Claude-Aufgabe beantwortet auch die Rückfragen aus
   [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht). Diese startet
   die Aufgabe über `claude_starten` – mit dem Token, der Sammelpause und der Stundengrenze des Assistenten; läuft gerade
