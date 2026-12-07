@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.1.4"
+VERSION = "1.1.5"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -87,7 +87,11 @@ CACHE_S = 600
 PAPERLESS_DOMAIN = "paperless_ngx"
 WEBDAV_DOMAIN = "webdav"
 ZEITLIMIT_S = 90
-PAPERLESS_WARTEN_S = 45 * 60  # so lange auf die Texterkennung warten, dann als Fehler melden
+# Paperless arbeitet die Dateien nacheinander ab – eine Datei in der Warteschlange ist kein Fehler.
+PAPERLESS_WARTEN_S = 45 * 60  # so lange darf Paperless gar nichts zu einer Datei melden (nicht erreichbar, unbekannt)
+PAPERLESS_LESEN_S = 2 * 3600  # so lange darf die Texterkennung einer Datei laufen (Paperless bricht meist selbst ab)
+PAPERLESS_SCHLANGE_S = 12 * 3600  # so lange darf eine Datei in der Warteschlange von Paperless stehen
+PAPERLESS_NACHFRAGEN_S = 15 * 60  # danach bei abgelaufenen Dateien noch einmal nachfragen (höchstens 2 Tage lang)
 TAKT_S = 300  # alle 5 Minuten liegengebliebene Schritte fortsetzen
 
 # Dienste (pebs_assistent.<name>)

@@ -49,8 +49,9 @@ class FakePaperless:
         self.text = "Musterstadt Stadtwerke\nRechnung Nr. 4711 vom 01.12.2026\nBetrag 123,45 EUR zahlbar bis 20.12.2026"
         self.naechste_id = 100
         self.naechste_name = 200
-        self.modus = "ok"  # ok | duplikat | fehler | haengt
+        self.modus = "ok"  # ok | duplikat | fehler | haengt | schlange | liest_ewig
         self.nicht_erreichbar = False
+        self.uhr_schritt_min = 0  # so viele Minuten vergehen bei jeder Nachfrage zur Verarbeitung
 
     def link(self, dok_id: int | None) -> str:
         return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
@@ -86,6 +87,17 @@ class FakePaperless:
             self.aufgaben[kennung] = [{"task_id": kennung, "status": "FAILURE", "result": "Kaputte Datei"}]
         elif self.modus == "haengt":
             self.aufgaben[kennung] = [{"task_id": kennung, "status": "PENDING"}]
+        elif self.modus == "liest_ewig":
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "STARTED"}]
+        elif self.modus == "schlange":  # Paperless 3: klein geschriebener Status, Kennung in related_document_ids
+            self.naechste_id += 1
+            nr = self.naechste_id
+            self.dokumente[nr] = {"id": nr, "title": titel, "content": self.text, "tags": list(tags),
+                                  "page_count": 2}
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "pending"} for _ in range(3)] + [
+                {"task_id": kennung, "status": "started"},
+                {"task_id": kennung, "status": "success", "related_document_ids": [nr],
+                 "result_data": {"document_id": nr}}]
         elif self.modus == "ohne_kennung":
             self.naechste_id += 1
             nr = self.naechste_id
@@ -104,6 +116,8 @@ class FakePaperless:
         return kennung
 
     async def verarbeitung(self, kennung: str) -> dict[str, Any] | None:
+        if self.uhr_schritt_min:
+            ha_attrappe.UHR.vor(minutes=self.uhr_schritt_min)
         self._pruefe()
         if self.modus == "haengt":
             ha_attrappe.UHR.vor(minutes=5)

@@ -1,8 +1,10 @@
 # Vorlage für die geplante Claude-Aufgabe „peBs Assistent – Dokumente auswerten“
 
-Die Auswertung macht eine geplante Claude-Aufgabe (claude.ai → Claude Code → geplante Aufgaben) mit einer
-MCP-Verbindung zu Home Assistant (z. B. ha-mcp). Sie läuft zweimal am Tag und – mit API-Token – direkt nach dem
-Hochladen. Den Text unten als Anweisung der Aufgabe eintragen; `<Name>` und `<Bundesland>` anpassen.
+Die Auswertung macht eine geplante Claude-Aufgabe ([claude.ai/code/routines](https://claude.ai/code/routines)) mit
+einer MCP-Verbindung zu Home Assistant (z. B. ha-mcp). Sie läuft zweimal am Tag und – mit API-Token – direkt nach dem
+Hochladen (Token: Aufgabe anklicken → Menü ⋯ → Bearbeiten → Auslöser + → API → Generate token; eine im Chat angelegte
+Aufgabe hat keinen API-Auslöser – dann eine zweite Aufgabe mit diesem Text und Auslöser API anlegen). Den Text unten als
+Anweisung der Aufgabe eintragen; `<Name>` und `<Bundesland>` anpassen.
 
 ---
 

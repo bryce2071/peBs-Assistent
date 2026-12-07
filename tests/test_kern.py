@@ -138,10 +138,95 @@ async def test_paperless_fehler_und_wiederholen(hass, paperless, webdav):
 
 @pytest.mark.asyncio
 async def test_paperless_haengt(hass, paperless, webdav):
+    """Steht eine Datei über 12 Stunden in der Warteschlange, ist etwas faul."""
     paperless.modus = "haengt"
     kern = await einrichten(hass, paperless, webdav)
     erg = await hochladen(kern)
-    assert dok(kern, erg)["status"] == "fehler" and "45 Minuten" in dok(kern, erg)["fehler"]
+    d = dok(kern, erg)
+    assert d["status"] == "fehler" and "12 Stunden" in d["fehler"]
+    assert d["schritte"]["paperless"]["abgelaufen_bei"] == "wartet"
+
+
+@pytest.mark.asyncio
+async def test_paperless_warteschlange_ist_kein_fehler(hass, paperless, webdav):
+    """Paperless liest die Dateien nacheinander: über eine Stunde in der Warteschlange ist normal (bis 1.1.4 ein
+    Fehler nach 45 Minuten). Paperless 3 meldet die Kennung in related_document_ids."""
+    paperless.modus = "schlange"
+    paperless.uhr_schritt_min = 20
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await hochladen(kern)
+    d = dok(kern, erg)
+    s = d["schritte"]["paperless"]
+    assert d["status"] == "wartet" and d["fehler"] == "" and d["paperless_id"] == 101 and d["seiten"] == 2
+    assert s["gefunden_ueber"] == "verarbeitung" and s["stand"] == "fertig" and s["begonnen"]
+
+
+@pytest.mark.asyncio
+async def test_paperless_liest_zu_lange_und_geht_von_selbst_weiter(hass, paperless, webdav):
+    paperless.modus = "liest_ewig"
+    paperless.uhr_schritt_min = 10
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await hochladen(kern)
+    d = dok(kern, erg)
+    s = d["schritte"]["paperless"]
+    assert d["status"] == "fehler" and "2 Stunden" in d["fehler"] and s["abgelaufen_bei"] == "liest"
+    # liest immer noch: nicht wieder aufnehmen
+    ha_attrappe.UHR.vor(minutes=20)
+    await kern._takt()  # noqa: SLF001
+    await fertig(kern)
+    assert d["status"] == "fehler" and s["nachgefragt"]
+    # zu früh: nicht schon wieder nachfragen
+    paperless.aufgaben[s["kennung"]] = [{"task_id": s["kennung"], "status": "SUCCESS", "related_document": "150"}]
+    paperless.dokumente[150] = {"id": 150, "title": "Brief", "content": paperless.text, "tags": []}
+    await kern._takt()  # noqa: SLF001
+    await fertig(kern)
+    assert d["status"] == "fehler"
+    # später: Paperless ist fertig – es geht von selbst weiter
+    ha_attrappe.UHR.vor(minutes=20)
+    await kern._takt()  # noqa: SLF001
+    await fertig(kern)
+    assert d["status"] == "wartet" and d["paperless_id"] == 150 and d["fehler"] == ""
+    assert "abgelaufen" not in s and "nachgefragt" not in s
+
+
+@pytest.mark.asyncio
+async def test_zeitueberschreitung_aus_1_1_4_wird_wieder_aufgenommen(hass, paperless, webdav):
+    paperless.modus = "haengt"
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await hochladen(kern)
+    d = dok(kern, erg)
+    s = d["schritte"]["paperless"]
+    for schluessel in ("abgelaufen", "abgelaufen_bei", "stand", "gesehen", "begonnen"):  # Stand wie nach 1.1.4
+        s.pop(schluessel, None)
+    d["fehler"] = ("Paperless hat die Datei nach 45 Minuten noch nicht verarbeitet – läuft Paperless? „Erneut "
+                   "versuchen“ fragt noch einmal nach.")
+    kern._alte_zeitueberschreitungen()  # noqa: SLF001 – passiert beim Laden
+    assert s["abgelaufen"] == s["gesendet"]
+    paperless.modus = "ok"
+    paperless.dokumente[160] = {"id": 160, "title": "Brief", "content": paperless.text, "tags": []}
+    paperless.aufgaben[s["kennung"]] = [{"task_id": s["kennung"], "status": "pending"},
+                                        {"task_id": s["kennung"], "status": "success", "related_document_ids": [160]}]
+    await kern._takt()  # noqa: SLF001
+    await fertig(kern)
+    assert d["status"] == "wartet" and d["paperless_id"] == 160 and d["fehler"] == ""
+
+
+@pytest.mark.asyncio
+async def test_anzeige_warteschlange(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    ergs = [await hochladen(kern, f"{n}.pdf", inhalt=PDF + n.encode()) for n in ("eins", "zwei", "drei")]
+    for nr, (erg, stand) in enumerate(zip(ergs, ("liest", "wartet", "wartet"), strict=True)):
+        d = dok(kern, erg)
+        d["status"] = "paperless"
+        d["schritte"]["paperless"].update(ok=False, stand=stand, gesendet=f"2026-12-07T12:0{nr}:00+01:00")
+    anzeige = {d["id"]: d for d in kern.ergebnis()["dokumente"]}
+    assert anzeige[ergs[0]["id"]]["status_text"] == "Paperless liest den Text"
+    assert anzeige[ergs[1]["id"]]["status_text"] == "Wartet in Paperless (1 davor)"
+    assert anzeige[ergs[2]["id"]]["status_text"] == "Wartet in Paperless (2 davor)"
+    assert anzeige[ergs[2]["id"]]["paperless_stand"] == "wartet" and anzeige[ergs[0]["id"]]["paperless_stand"] == "liest"
+    assert kern.zaehler()["bei_paperless"] == 3
+    kern._speichern()  # noqa: SLF001 – meldet die Änderung an Sensoren und Karte
+    assert hass.states.get("sensor.pebs_assistent_in_arbeit").attributes["bei_paperless"] == 3
 
 
 @pytest.mark.asyncio

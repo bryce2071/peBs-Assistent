@@ -29,7 +29,7 @@
       },
       "sofort": {
         "title": "Analyse immediately (optional)",
-        "description": "With an API token Home Assistant starts the analysis right after an upload. Create it on claude.ai: open the scheduled task → Edit → Trigger + → API → Generate token ({routinen}). Status: {token}.",
+        "description": "With an API token Home Assistant starts the analysis right after an upload. To create it, open {routinen} in a browser → click the task “peBs Assistent – Dokumente auswerten” → menu ⋯ next to its name → Edit → in the “Trigger” row click + → API → “Generate token”. The token starts with sk-ant-oat01- and is shown only once; the “Fire URL” next to it is the start address. A task created in the chat has no API trigger – then create a second task there with the same instructions and an API trigger. Status: {token}.",
         "data": {
           "routine": "Scheduled task (URL or trig_…)",
           "token": "API token of the task",
@@ -37,7 +37,7 @@
         },
         "data_description": {
           "routine": "Fire URL of the Claude task (ends with …/routines/trig_…/fire) or just the id trig_…",
-          "token": "Starts with sk-ant-. Leave empty to keep it.",
+          "token": "Starts with sk-ant-oat01-. Leave empty to keep it.",
           "plan": "Shown in the card only, e.g. 06:33, 19:33."
         }
       }
@@ -50,7 +50,7 @@
       "ordner_fehlt": "This folder does not exist on the WebDAV server.",
       "ordner_ungueltig": "Please enter an absolute folder like /home/Drive.",
       "routine_ungueltig": "Please enter the task's fire URL (…/claude_code/routines/trig_…/fire) or just the id trig_…",
-      "token_ungueltig": "The token starts with sk-ant- and is shown only once on claude.ai.",
+      "token_ungueltig": "This does not look like the task's token: it starts with sk-ant-oat01- and is shown only once when generated (task → ⋯ → Edit → Trigger + → API → Generate token).",
       "plan_ungueltig": "Times like 06:33, 19:33."
     },
     "abort": {
@@ -95,7 +95,7 @@
       },
       "sofort": {
         "title": "Analyse immediately (optional)",
-        "description": "With an API token Home Assistant starts the analysis right after an upload. Create it on claude.ai: open the scheduled task → Edit → Trigger + → API → Generate token ({routinen}). Status: {token}.",
+        "description": "With an API token Home Assistant starts the analysis right after an upload. To create it, open {routinen} in a browser → click the task “peBs Assistent – Dokumente auswerten” → menu ⋯ next to its name → Edit → in the “Trigger” row click + → API → “Generate token”. The token starts with sk-ant-oat01- and is shown only once; the “Fire URL” next to it is the start address. A task created in the chat has no API trigger – then create a second task there with the same instructions and an API trigger. Status: {token}.",
         "data": {
           "routine": "Scheduled task (URL or trig_…)",
           "token": "API token of the task",
@@ -104,7 +104,7 @@
         },
         "data_description": {
           "routine": "Fire URL of the Claude task (ends with …/routines/trig_…/fire) or just the id trig_…",
-          "token": "Starts with sk-ant-. Leave empty to keep it.",
+          "token": "Starts with sk-ant-oat01-. Leave empty to keep it.",
           "token_entfernen": "Afterwards only the scheduled runs analyse documents.",
           "plan": "Shown in the card only, e.g. 06:33, 19:33."
         }
@@ -118,7 +118,7 @@
       "ordner_fehlt": "This folder does not exist on the WebDAV server.",
       "ordner_ungueltig": "Please enter an absolute folder like /home/Drive.",
       "routine_ungueltig": "Please enter the task's fire URL (…/claude_code/routines/trig_…/fire) or just the id trig_…",
-      "token_ungueltig": "The token starts with sk-ant- and is shown only once on claude.ai.",
+      "token_ungueltig": "This does not look like the task's token: it starts with sk-ant-oat01- and is shown only once when generated (task → ⋯ → Edit → Trigger + → API → Generate token).",
       "plan_ungueltig": "Times like 06:33, 19:33."
     }
   },

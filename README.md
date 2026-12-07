@@ -61,8 +61,13 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Assistent**: Paperless- und WebDAV-Zugang,
    Import-Ordner, Ablage-Ordner, Einsortieren (zunächst „aus“), Tags.
 3. In Claude eine geplante Aufgabe mit der Vorlage aus `docs/auswertung-vorlage.md` anlegen (z. B. 06:33 und 19:33).
-   Für den Sofort-Start: Aufgabe bearbeiten → Trigger + → API → Token erzeugen und Token sowie Startadresse in der
-   Karte unter **Einstellungen** eintragen.
+   Für den Sofort-Start einen API-Token erzeugen: im Browser [claude.ai/code/routines](https://claude.ai/code/routines)
+   öffnen → Aufgabe anklicken → Menü ⋯ neben dem Namen → **Bearbeiten** (Edit) → in der Zeile **Auslöser** (Trigger)
+   auf **+** → **API** → **Generate token**. Den Token (beginnt mit `sk-ant-oat01-`, wird nur einmal angezeigt) und die
+   **Fire URL** in der Karte unter **Einstellungen** eintragen; Speichern ist nicht nötig. Eine im Chat angelegte
+   Aufgabe (claude.ai/scheduled-task/…) hat nur einen Zeitplan und keinen API-Auslöser – dann unter
+   claude.ai/code/routines eine zweite Aufgabe mit derselben Anweisung, Auslöser **API** und dem Konnektor zu Home
+   Assistant anlegen (der Token erscheint beim Erstellen) und deren Fire URL eintragen.
 4. Karte `type: custom:pebs-assistent-karte` in ein Dashboard setzen (wird automatisch geladen, keine Ressource nötig).
    Optionen: `tab` (zu_tun, dokumente, einstellungen), `titel`.
 

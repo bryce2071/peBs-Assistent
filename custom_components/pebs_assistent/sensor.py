@@ -96,7 +96,8 @@ class InArbeitSensor(_Basis):
             if f and (frist is None or f < frist):
                 frist = f
         return {
-            "uebertragen": z["in_arbeit"], "wartet_auf_auswertung": z["wartet"], "mit_fehler": z["fehler"],
+            "uebertragen": z["in_arbeit"], "bei_paperless": z["bei_paperless"], "wartet_auf_auswertung": z["wartet"],
+            "mit_fehler": z["fehler"],
             "dokumente": z["dokumente"], "letzte_auswertung": lauf.get("zeit"), "letzte_auswertung_text":
             lauf.get("text"), "sofort_start": sofort["aktiv"], "sofort_fehler": sofort["fehler"],
             "naechste_frist": frist, "einsortieren": self._kern.einsortieren, "version": VERSION,

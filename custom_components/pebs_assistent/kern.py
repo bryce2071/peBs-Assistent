@@ -74,6 +74,9 @@ from .const import (
     MAX_STAPEL_TEILE,
     ORDNER,
     ORDNER_TIEFE,
+    PAPERLESS_LESEN_S,
+    PAPERLESS_NACHFRAGEN_S,
+    PAPERLESS_SCHLANGE_S,
     PAPERLESS_WARTEN_S,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
@@ -119,8 +122,8 @@ MAX_SOFORT_JE_DOKUMENT = 3  # danach wartet ein Dokument auf den planmäßigen L
 MAX_DRIVE_VERSUCHE = 6
 LOKAL_AUFHEBEN_TAGE = 14
 TEXT_TOKEN_FALSCH = (
-    "Der Token sieht nicht richtig aus – er beginnt mit „sk-ant-“ und wird in claude.ai nur einmal angezeigt "
-    "(geplante Aufgabe → Bearbeiten → Trigger + → API → Token erzeugen)."
+    "Der Token sieht nicht richtig aus – er beginnt mit „sk-ant-oat01-“ und wird beim Erzeugen nur einmal angezeigt "
+    "(claude.ai/code/routines → Aufgabe → ⋯ → Bearbeiten → Auslöser + → API → Generate token)."
 )
 
 
@@ -220,7 +223,18 @@ class Dokumentenimport:
             for schluessel in self.daten:
                 if isinstance(gespeichert.get(schluessel), dict):
                     self.daten[schluessel] = gespeichert[schluessel]
+        self._alte_zeitueberschreitungen()
         self.start = await async_start_daten_lesen(self.hass)
+
+    def _alte_zeitueberschreitungen(self) -> None:
+        """Bis 1.1.4 galt eine Datei nach 45 Minuten als Fehler, auch wenn sie nur in der Warteschlange von Paperless
+        stand. Solche Dateien werden wieder nachgefragt (siehe _abgelaufene_pruefen)."""
+        for dok in self.daten["dokumente"].values():
+            s = (dok.get("schritte") or {}).get("paperless") or {}
+            if dok.get("status") == "fehler" and s.get("kennung") and not s.get("ok") and not s.get("aufgegeben") \
+                    and not s.get("abgelaufen") and str(dok.get("fehler") or "").startswith(
+                        "Paperless hat die Datei nach 45 Minuten"):
+                s["abgelaufen"] = str(s.get("gesendet") or dok.get("hochgeladen") or "")
 
     async def async_start(self) -> None:
         self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_S)))
@@ -504,28 +518,26 @@ class Dokumentenimport:
         await self._paperless_warten(dok, pl)
 
     async def _paperless_warten(self, dok: dict[str, Any], pl: Paperless) -> None:
+        """Auf die Texterkennung warten. Paperless arbeitet die Dateien nacheinander ab: Solange es eine Datei in der
+        Warteschlange oder beim Lesen meldet, wird weiter gewartet (Grenzen: logik.paperless_abgelaufen)."""
         s = dok["schritte"]["paperless"]
-        beginn = _zeit(s.get("gesendet")) or dt_util.now()
         pause = self.warte_pause
         while not self._stopp:
+            jetzt = dt_util.now()
             try:
                 stand = await pl.verarbeitung(str(s["kennung"]))
             except QuellenFehler as err:
                 stand = None
                 s["fehler"] = str(err)
-            zustand = str((stand or {}).get("status") or "").upper()
+            zustand = logik.verarbeitung_stand(stand)
             if stand:
                 s["antwort"] = {str(k): str(v)[:300] for k, v in list(stand.items())[:25]}
-            if zustand == "SUCCESS":
-                bezug = (stand or {}).get("related_document")
-                if isinstance(bezug, dict):
-                    bezug = bezug.get("id")
-                if isinstance(bezug, list):
-                    bezug = bezug[0] if bezug else None
-                if bezug in (None, "", "None"):
-                    treffer = re.search(r"document id (\d+)", str((stand or {}).get("result") or ""), re.IGNORECASE)
-                    bezug = treffer.group(1) if treffer else None
-                if bezug in (None, "", "None"):
+                s.update(gesehen=_iso(jetzt), fehler="")
+            if zustand == "fertig":
+                bezug = logik.verarbeitung_dokument(stand)
+                if bezug is not None:
+                    s["gefunden_ueber"] = "verarbeitung"
+                else:
                     bezug = await self._nach_pruefsumme(dok, pl)
                 if bezug is None:
                     s.update(aufgegeben=True)
@@ -533,12 +545,14 @@ class Dokumentenimport:
                                                         "zu finden.")
                     return
                 dok["paperless_id"] = int(bezug)
-                s.update(ok=True, fertig=_iso(), fehler="")
+                s.update(ok=True, fertig=_iso(), fehler="", stand="fertig")
                 await self._paperless_fertig(dok, pl)
                 return
-            if zustand in ("FAILURE", "REVOKED"):
-                ergebnis = str((stand or {}).get("result") or "")
-                alt = logik.duplikat_id(ergebnis) if logik.ist_duplikat(ergebnis) else None
+            if zustand == "fehler":
+                ergebnis = logik.verarbeitung_meldung(stand)
+                alt = None
+                if logik.ist_duplikat(ergebnis):
+                    alt = logik.duplikat_id(ergebnis) or logik.verarbeitung_dokument(stand)
                 if logik.ist_duplikat(ergebnis) and not alt:
                     alt = await self._nach_pruefsumme(dok, pl)
                 if alt and "trash" in ergebnis.lower():
@@ -556,12 +570,48 @@ class Dokumentenimport:
                 dok.update(status="fehler", fehler="Paperless konnte die Datei nicht verarbeiten: "
                                                     + (txt(ergebnis, 300) or "ohne Begründung"))
                 return
-            if (dt_util.now() - beginn).total_seconds() > PAPERLESS_WARTEN_S:
-                dok.update(status="fehler", fehler="Paperless hat die Datei nach 45 Minuten noch nicht verarbeitet "
-                                                    "– läuft Paperless? „Erneut versuchen“ fragt noch einmal nach.")
+            if zustand and zustand != s.get("stand"):  # wartet (Warteschlange) → liest (Texterkennung)
+                s["stand"] = zustand
+                if zustand == "liest":
+                    s["begonnen"] = _iso(jetzt)
+                self._speichern()
+            abgelaufen = logik.paperless_abgelaufen(s, jetzt, ohne_nachricht_s=PAPERLESS_WARTEN_S,
+                                                    lesen_s=PAPERLESS_LESEN_S, schlange_s=PAPERLESS_SCHLANGE_S)
+            if abgelaufen:  # abgelaufen_bei: Stand, bei dem es hing ("" = Paperless hat nicht geantwortet)
+                s.update(abgelaufen=_iso(jetzt), abgelaufen_bei=zustand)
+                dok.update(status="fehler", fehler=abgelaufen)
                 return
             await asyncio.sleep(pause)
             pause = min(30.0, pause * 1.5)
+
+    async def _abgelaufene_pruefen(self, jetzt: datetime) -> None:
+        """Dateien, bei denen es in Paperless zu lange nicht weiterging, alle 15 Minuten noch einmal nachfragen
+        (höchstens 2 Tage nach dem Senden). Hat sich ihr Stand geändert, geht es von selbst weiter."""
+        pl: Paperless | None = None
+        for dok in list(self.daten["dokumente"].values()):
+            s = (dok.get("schritte") or {}).get("paperless") or {}
+            if dok.get("status") != "fehler" or dok["id"] in self._laufend or not s.get("abgelaufen") or \
+                    not s.get("kennung") or s.get("ok") or s.get("aufgegeben"):
+                continue
+            zuletzt = _zeit(s.get("nachgefragt") or s.get("abgelaufen"))
+            gesendet = _zeit(s.get("gesendet"))
+            if (zuletzt and (jetzt - zuletzt).total_seconds() < PAPERLESS_NACHFRAGEN_S) or \
+                    (gesendet and jetzt - gesendet > timedelta(days=2)):
+                continue
+            pl = pl or self._paperless()
+            if pl is None:
+                return
+            s["nachgefragt"] = _iso(jetzt)
+            try:
+                zustand = logik.verarbeitung_stand(await pl.verarbeitung(str(s["kennung"])))
+            except QuellenFehler:
+                continue
+            if zustand and (zustand in ("fertig", "fehler") or zustand != (s.get("abgelaufen_bei") or "")):
+                for schluessel in ("abgelaufen", "abgelaufen_bei", "nachgefragt"):
+                    s.pop(schluessel, None)
+                s["gesehen"] = _iso(jetzt)
+                dok.update(status="paperless", fehler="")
+                self._verarbeiten_planen(dok["id"])
 
     async def _nach_pruefsumme(self, dok: dict[str, Any], pl: Paperless) -> int | None:
         """Dokument in Paperless über die Prüfsumme der hochgeladenen Datei suchen."""
@@ -635,6 +685,7 @@ class Dokumentenimport:
                 if hoch and jetzt - hoch > timedelta(days=LOKAL_AUFHEBEN_TAGE):
                     await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
                     dok["lokal"] = ""
+        await self._abgelaufene_pruefen(jetzt)
         # unvollständige Stapel verwerfen
         for kennung, st in list(self.daten["stapel"].items()):
             seit = _zeit(st.get("seit"))
@@ -1067,8 +1118,10 @@ class Dokumentenimport:
         if not paperless.get("ok"):
             if paperless.get("aufgegeben") or not paperless.get("kennung"):
                 s["paperless"] = {}
-            else:
-                paperless["gesendet"] = _iso()  # noch einmal 45 Minuten warten
+            else:  # dieselbe Verarbeitung weiter abwarten – alle Fristen beginnen neu
+                for schluessel in ("abgelaufen", "abgelaufen_bei", "nachgefragt", "gesehen", "begonnen", "stand"):
+                    paperless.pop(schluessel, None)
+                paperless["gesendet"] = _iso()
         if not (s.get("drive") or {}).get("ok"):
             s["drive"] = {}
         dok.update(fehler="", warnung="")
@@ -1314,6 +1367,7 @@ class Dokumentenimport:
         fristen = sorted(a["bis"] for a, _d in offen if a.get("bis"))
         return {
             "in_arbeit": sum(1 for d in doks if d.get("status") in ("neu", "drive", "paperless")),
+            "bei_paperless": sum(1 for d in doks if d.get("status") == "paperless"),
             "wartet": sum(1 for d in doks if d.get("status") == "wartet"),
             "fehler": sum(1 for d in doks if d.get("status") == "fehler" or d.get("warnung")
                           or (d.get("ablage") or {}).get("fehler")),
@@ -1322,6 +1376,16 @@ class Dokumentenimport:
             "naechste_frist": fristen[0] if fristen else None,
             "dokumente": len(doks),
         }
+
+    def _paperless_reihe(self) -> dict[str, int]:
+        """Je Datei bei Paperless: wie viele eigene Dateien vor ihr an der Reihe sind (Paperless arbeitet sie in der
+        Reihenfolge des Sendens ab; Dateien aus anderen Quellen kommen eventuell noch dazu)."""
+        offen = []
+        for d in self.daten["dokumente"].values():
+            s = (d.get("schritte") or {}).get("paperless") or {}
+            if d.get("status") == "paperless" and s.get("stand") in ("wartet", "liest"):
+                offen.append((str(s.get("gesendet") or ""), d["id"]))
+        return {dok_id: platz for platz, (_gesendet, dok_id) in enumerate(sorted(offen))}
 
     def aufgaben_liste(self) -> list[dict[str, Any]]:
         """Alle nicht ausgeblendeten Aufgaben mit dem zugehörigen Dokument (für die To-do-Liste)."""
@@ -1341,14 +1405,22 @@ class Dokumentenimport:
         zugang = paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS) or None)
         pl_url = (zugang or {}).get("url") or ""
         heute = dt_util.now().date()
+        reihe = self._paperless_reihe()
         doks = []
         for dok in sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "",
                           reverse=True):
             eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte")}
             s = dok.get("schritte") or {}
+            pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
+            if dok.get("warte_auf_neu") and dok.get("status") == "wartet":
+                status_text = "Wird neu ausgewertet"
+            elif dok.get("status") == "paperless":
+                status_text = logik.paperless_status_text(pl_stand, reihe.get(dok["id"], 0))
+            else:
+                status_text = STATUS_TEXT.get(dok.get("status") or "", dok.get("status") or "")
             eintrag.update(
-                status_text="Wird neu ausgewertet" if dok.get("warte_auf_neu") and dok.get("status") == "wartet"
-                else STATUS_TEXT.get(dok.get("status") or "", dok.get("status") or ""),
+                status_text=status_text,
+                paperless_stand=pl_stand or "",
                 handlung=handlung_gesamt(dok),
                 frist=naechste_frist(dok),
                 frist_tage=logik.tage_bis(naechste_frist(dok), heute),

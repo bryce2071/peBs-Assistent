@@ -5,7 +5,7 @@
  * Änderungen über die Dienste der Integration.
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
  */
-const VERSION = "1.1.4";
+const VERSION = "1.1.5";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -17,6 +17,7 @@ const FILTER = [
 ];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", fehler: "mdi:alert-circle-outline" };
+const statusIcon = (d) => (d.status === "paperless" && d.paperless_stand === "wartet" ? "mdi:tray-full" : STATUS_ICON[d.status] || "mdi:circle-small");
 const EINSORTIEREN = [
   ["aus", "Aus", "Alles bleibt im Import-Ordner – deine übrigen Ordner werden nicht angesehen."],
   ["vorschlag", "Vorschlag", "Die Auswertung schlägt einen Ordner vor, du legst per Knopf ab."],
@@ -191,7 +192,9 @@ class PebsAssistentKarte extends HTMLElement {
       const teile = [];
       teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen` : "nichts zu tun");
       if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
-      if (z.in_arbeit) teile.push(`${z.in_arbeit} in Übertragung`);
+      const uebertragung = (z.in_arbeit || 0) - (z.bei_paperless || 0);
+      if (uebertragung > 0) teile.push(`${uebertragung} in Übertragung`);
+      if (z.bei_paperless) teile.push(`${z.bei_paperless} bei Paperless`);
       if (z.wartet) teile.push(`${z.wartet} ${z.wartet === 1 ? "wartet" : "warten"} auf Auswertung`);
       if (z.fehler) teile.push(`<span class="rot">${z.fehler} mit Problem</span>`);
       unter = teile.join(" · ");
@@ -298,7 +301,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   _statusChip(d) {
     const f = STATUS_FARBE[d.status] || "info";
-    return `<span class="status ${f}"><ha-icon icon="${STATUS_ICON[d.status] || "mdi:circle-small"}"></ha-icon>${esc(d.status_text || d.status)}</span>`;
+    return `<span class="status ${f}"><ha-icon icon="${statusIcon(d)}"></ha-icon>${esc(d.status_text || d.status)}</span>`;
   }
 
   _handlungChip(d) {
@@ -347,7 +350,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (d.status === "fehler" || d.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
     if (!d.auswertung) {
-      html += `<div class="hinweis"><ha-icon icon="${STATUS_ICON[d.status] || "mdi:timer-sand"}"></ha-icon>${esc(d.status_text)}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
+      const reihe = d.status === "paperless" && d.paperless_stand === "wartet" ? " – Paperless liest die Dateien nacheinander." : "";
+      html += `<div class="hinweis"><ha-icon icon="${statusIcon(d)}"></ha-icon>${esc(d.status_text)}${reihe}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
     } else {
       if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
       html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
@@ -409,9 +413,15 @@ class PebsAssistentKarte extends HTMLElement {
       ${s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(s.fehler)}<div class="klein">${esc(zeit(s.fehler_stand))}</div></div></div>` : ""}
       ${s.letzter_start ? `<div class="klein">Zuletzt gestartet ${esc(zeit(s.letzter_start))}${s.session_url ? ` · <a href="${esc(s.session_url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ""}</div>` : ""}
       <details class="token" ${s.aktiv ? "" : "open"}><summary>Token und Aufgabe eintragen</summary>
-        <ol class="klein"><li>In claude.ai die geplante Aufgabe „peBs Assistent – Dokumente auswerten“ öffnen.</li><li>Bearbeiten → Trigger + → API → Token erzeugen (er wird nur einmal angezeigt).</li><li>Token und die Startadresse (…/routines/trig_…/fire) hier eintragen.</li></ol>
-        <input class="feld" name="adresse" placeholder="Startadresse oder trig_…" autocomplete="off">
-        <input class="feld" name="token" type="password" placeholder="Token (sk-ant-…)" autocomplete="off">
+        <ol class="klein">
+          <li>Im Browser <a href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> öffnen und die Aufgabe „peBs Assistent – Dokumente auswerten“ anklicken. Die Chat-Ansicht (claude.ai/scheduled-task/…) bietet keinen API-Auslöser.</li>
+          <li>Menü ⋯ neben dem Namen → <b>Bearbeiten</b> (Edit) → in der Zeile <b>Auslöser</b> (Trigger) auf <b>+</b> → <b>API</b>. Es erscheinen „Fire URL“ und „Token“.</li>
+          <li><b>Generate token</b> → den Token sofort kopieren. Er beginnt mit sk-ant-oat01- und wird nur einmal angezeigt; Speichern ist nicht nötig.</li>
+          <li>Steht die Aufgabe dort nicht (sie wurde im Chat angelegt): dort eine neue Aufgabe „peBs Assistent – Sofort auswerten“ mit derselben Anweisung, Auslöser <b>API</b> und nur dem Konnektor ha-mcp anlegen – der Token erscheint beim Erstellen. Die bisherige Aufgabe läuft weiter nach Zeitplan.</li>
+          <li>Token hier eintragen, dazu die Fire URL (…/routines/trig_…/fire) als Startadresse${s.url ? ", wenn sie zu einer anderen Aufgabe gehört als die eingetragene" : ""}.</li>
+        </ol>
+        <input class="feld" name="adresse" placeholder="${s.url ? "Startadresse ist eingetragen – nur zum Ändern" : "Startadresse (Fire URL) oder trig_…"}" autocomplete="off">
+        <input class="feld" name="token" type="password" placeholder="Token (sk-ant-oat01-…)" autocomplete="off">
         <div class="knoepfe"><button class="knopf klein" data-aktion="token"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>
         ${s.aktiv ? `<button class="knopf klein flach" data-aktion="test"><ha-icon icon="mdi:play-outline"></ha-icon>Testen</button>` : ""}
         ${s.token ? `<button class="knopf klein flach rot" data-aktion="token-weg">Token entfernen</button>` : ""}</div>

@@ -29,15 +29,15 @@
       },
       "sofort": {
         "title": "Sofort auswerten (optional)",
-        "description": "Mit einem API-Token startet Home Assistant die Auswertung direkt nach dem Hochladen. Token erzeugen in claude.ai: geplante Aufgabe öffnen → Bearbeiten → Trigger + → API → Token erzeugen ({routinen}). Stand: {token}.",
+        "description": "Mit einem API-Token startet Home Assistant die Auswertung direkt nach dem Hochladen. Token erzeugen: im Browser {routinen} öffnen → Aufgabe „peBs Assistent – Dokumente auswerten“ anklicken → Menü ⋯ neben dem Namen → Bearbeiten → in der Zeile „Auslöser“ auf + → API → „Generate token“. Der Token beginnt mit sk-ant-oat01- und wird nur einmal angezeigt; die „Fire URL“ daneben ist die Startadresse. Eine im Chat angelegte Aufgabe hat keinen API-Auslöser – dann dort eine zweite Aufgabe mit derselben Anweisung und Auslöser API anlegen. Stand: {token}.",
         "data": {
           "routine": "Geplante Aufgabe (Adresse oder trig_…)",
           "token": "API-Token der Aufgabe",
           "plan": "Uhrzeiten der geplanten Läufe"
         },
         "data_description": {
-          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“ (endet auf …/routines/trig_…/fire) oder nur die Kennung trig_…",
-          "token": "Beginnt mit sk-ant-. Leer lassen = unverändert.",
+          "routine": "„Fire URL“ der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“ (endet auf …/routines/trig_…/fire) oder nur die Kennung trig_…",
+          "token": "Beginnt mit sk-ant-oat01-. Leer lassen = unverändert.",
           "plan": "Nur zur Anzeige in der Karte, z. B. 06:33, 19:33."
         }
       }
@@ -50,7 +50,7 @@
       "ordner_fehlt": "Diesen Ordner gibt es auf dem WebDAV-Server nicht.",
       "ordner_ungueltig": "Bitte einen absoluten Ordner wie /home/Drive angeben.",
       "routine_ungueltig": "Bitte die Startadresse der Aufgabe (…/claude_code/routines/trig_…/fire) oder nur die Kennung trig_… eintragen.",
-      "token_ungueltig": "Der Token beginnt mit sk-ant- und wird in claude.ai nur einmal angezeigt.",
+      "token_ungueltig": "Das sieht nicht wie der Token der Aufgabe aus: Er beginnt mit sk-ant-oat01- und wird beim Erzeugen nur einmal angezeigt (Aufgabe → ⋯ → Bearbeiten → Auslöser + → API → Generate token).",
       "plan_ungueltig": "Uhrzeiten wie 06:33, 19:33."
     },
     "abort": {
@@ -95,7 +95,7 @@
       },
       "sofort": {
         "title": "Sofort auswerten (optional)",
-        "description": "Mit einem API-Token startet Home Assistant die Auswertung direkt nach dem Hochladen. Token erzeugen in claude.ai: geplante Aufgabe öffnen → Bearbeiten → Trigger + → API → Token erzeugen ({routinen}). Stand: {token}.",
+        "description": "Mit einem API-Token startet Home Assistant die Auswertung direkt nach dem Hochladen. Token erzeugen: im Browser {routinen} öffnen → Aufgabe „peBs Assistent – Dokumente auswerten“ anklicken → Menü ⋯ neben dem Namen → Bearbeiten → in der Zeile „Auslöser“ auf + → API → „Generate token“. Der Token beginnt mit sk-ant-oat01- und wird nur einmal angezeigt; die „Fire URL“ daneben ist die Startadresse. Eine im Chat angelegte Aufgabe hat keinen API-Auslöser – dann dort eine zweite Aufgabe mit derselben Anweisung und Auslöser API anlegen. Stand: {token}.",
         "data": {
           "routine": "Geplante Aufgabe (Adresse oder trig_…)",
           "token": "API-Token der Aufgabe",
@@ -103,8 +103,8 @@
           "plan": "Uhrzeiten der geplanten Läufe"
         },
         "data_description": {
-          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“ (endet auf …/routines/trig_…/fire) oder nur die Kennung trig_…",
-          "token": "Beginnt mit sk-ant-. Leer lassen = unverändert.",
+          "routine": "„Fire URL“ der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“ (endet auf …/routines/trig_…/fire) oder nur die Kennung trig_…",
+          "token": "Beginnt mit sk-ant-oat01-. Leer lassen = unverändert.",
           "token_entfernen": "Danach wertet nur noch der geplante Lauf aus.",
           "plan": "Nur zur Anzeige in der Karte, z. B. 06:33, 19:33."
         }
@@ -118,7 +118,7 @@
       "ordner_fehlt": "Diesen Ordner gibt es auf dem WebDAV-Server nicht.",
       "ordner_ungueltig": "Bitte einen absoluten Ordner wie /home/Drive angeben.",
       "routine_ungueltig": "Bitte die Startadresse der Aufgabe (…/claude_code/routines/trig_…/fire) oder nur die Kennung trig_… eintragen.",
-      "token_ungueltig": "Der Token beginnt mit sk-ant- und wird in claude.ai nur einmal angezeigt.",
+      "token_ungueltig": "Das sieht nicht wie der Token der Aufgabe aus: Er beginnt mit sk-ant-oat01- und wird beim Erzeugen nur einmal angezeigt (Aufgabe → ⋯ → Bearbeiten → Auslöser + → API → Generate token).",
       "plan_ungueltig": "Uhrzeiten wie 06:33, 19:33."
     }
   },

@@ -458,6 +458,118 @@ def ist_duplikat(text: Any) -> bool:
     return "duplicate" in str(text or "").lower()
 
 
+# ---------------------------------------------------------------- Verarbeitung in Paperless (/api/tasks/)
+
+_PAPERLESS_FERTIG = ("SUCCESS",)
+_PAPERLESS_FEHLER = ("FAILURE", "REVOKED")
+_PAPERLESS_LIEST = ("STARTED", "RETRY", "PROGRESS")
+
+
+def verarbeitung_stand(antwort: Any) -> str:
+    """Stand einer Verarbeitung: fertig | fehler | liest | wartet (in der Warteschlange) | "" (keine Antwort).
+    Paperless 2 meldet den Status groß („PENDING“), Paperless 3 klein („pending“); Unbekanntes gilt als wartend."""
+    if not isinstance(antwort, dict):
+        return ""
+    status = str(antwort.get("status") or "").strip().upper()
+    if status in _PAPERLESS_FERTIG:
+        return "fertig"
+    if status in _PAPERLESS_FEHLER:
+        return "fehler"
+    if status in _PAPERLESS_LIEST:
+        return "liest"
+    return "wartet"
+
+
+def verarbeitung_dokument(antwort: Any) -> int | None:
+    """Kennung des fertigen Dokuments: Paperless 2 ``related_document`` bzw. „document id 123“ in ``result``,
+    Paperless 3 ``related_document_ids`` bzw. ``result_data.document_id``."""
+    if not isinstance(antwort, dict):
+        return None
+    kandidaten: list[Any] = []
+    for schluessel in ("related_document", "related_document_ids"):
+        wert = antwort.get(schluessel)
+        if isinstance(wert, list):
+            wert = wert[0] if wert else None
+        if isinstance(wert, dict):
+            wert = wert.get("id")
+        kandidaten.append(wert)
+    daten = antwort.get("result_data")
+    if isinstance(daten, dict):
+        kandidaten.append(daten.get("document_id"))
+    for wert in kandidaten:
+        if isinstance(wert, bool):
+            continue
+        s = str(wert if wert is not None else "").strip()
+        if s.isdigit() and int(s) > 0:
+            return int(s)
+    treffer = re.search(r"document id (\d+)", str(antwort.get("result") or ""), re.IGNORECASE)
+    return int(treffer.group(1)) if treffer else None
+
+
+def verarbeitung_meldung(antwort: Any) -> str:
+    """Meldung einer Verarbeitung (z. B. der Grund eines Fehlers) – Paperless 2 ``result``, Paperless 3
+    ``result_message`` bzw. ``result_data``."""
+    if not isinstance(antwort, dict):
+        return ""
+    for schluessel in ("result", "result_message"):
+        if antwort.get(schluessel):
+            return str(antwort[schluessel])
+    daten = antwort.get("result_data")
+    if isinstance(daten, dict):
+        for schluessel in ("error", "message", "detail", "result"):
+            if daten.get(schluessel):
+                return str(daten[schluessel])
+        return ", ".join(f"{k}: {v}" for k, v in daten.items())
+    return str(daten or "")
+
+
+def _dauer(sekunden: float) -> str:
+    if sekunden >= 7200:
+        return f"{round(sekunden / 3600)} Stunden"
+    if sekunden >= 3600:
+        return "einer Stunde"
+    return f"{round(sekunden / 60)} Minuten"
+
+
+def _zeitpunkt(iso: Any, jetzt: datetime) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=jetzt.tzinfo)
+
+
+def paperless_abgelaufen(schritt: dict[str, Any], jetzt: datetime, *, ohne_nachricht_s: float, lesen_s: float,
+                         schlange_s: float) -> str:
+    """Fehlertext, wenn es bei Paperless zu lange nicht weitergeht, sonst "".
+
+    Paperless arbeitet die Dateien nacheinander ab – eine Datei in der Warteschlange ist also kein Fehler. Gemessen
+    wird je nach Stand: in der Warteschlange ab dem Senden, beim Lesen ab Beginn der Texterkennung und ohne jede
+    Nachricht von Paperless (nicht erreichbar, Verarbeitung unbekannt) ab der letzten Meldung.
+    """
+    gesendet = _zeitpunkt(schritt.get("gesendet"), jetzt)
+    stand = schritt.get("stand")
+    nochmal = " „Erneut versuchen“ fragt noch einmal nach."
+    if stand == "liest":
+        beginn = _zeitpunkt(schritt.get("begonnen"), jetzt) or gesendet
+        if beginn and (jetzt - beginn).total_seconds() > lesen_s:
+            return f"Paperless liest die Datei seit über {_dauer(lesen_s)} – hängt die Texterkennung?{nochmal}"
+    elif stand == "wartet" and gesendet and (jetzt - gesendet).total_seconds() > schlange_s:
+        return (f"Die Datei wartet seit über {_dauer(schlange_s)} in Paperless, ohne gelesen zu werden – läuft "
+                f"Paperless?{nochmal}")
+    letzte = _zeitpunkt(schritt.get("gesehen"), jetzt) or gesendet
+    if letzte and (jetzt - letzte).total_seconds() > ohne_nachricht_s:
+        return f"Paperless meldet seit {_dauer(ohne_nachricht_s)} nichts zu dieser Datei – läuft Paperless?{nochmal}"
+    return ""
+
+
+def paperless_status_text(stand: Any, davor: int) -> str:
+    """Anzeige während Paperless arbeitet: in der Warteschlange (mit eigenen Dateien davor) oder beim Lesen."""
+    if stand == "wartet":
+        return "Wartet in Paperless" + (f" ({davor} davor)" if davor > 0 else "")
+    return STATUS_TEXT["paperless"]
+
+
 def text_kuerzen(text: str, kopf: int, ende: int) -> tuple[str, bool]:
     """Langen Text auf Anfang und Ende kürzen (Fristen und Unterschriften stehen oft am Ende)."""
     text = mehrzeilig(text, 10_000_000)

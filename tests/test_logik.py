@@ -1,6 +1,6 @@
 """Reine Logik: Auswertung prüfen, Namen und Pfade, Aufgaben, Paperless-Hilfen, Sofort-Start."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from conftest import AUSWERTUNG
 from custom_components.pebs_assistent import logik
@@ -132,6 +132,50 @@ def test_paperless_hilfen():
     assert "bis 20.12.2026: 123,45 €" in notiz and "Betrag: 123,45 €" in notiz and "DE89" not in notiz
     assert logik.name_finden({"Stadtwerke Musterstadt": 3}, "stadtwerke  musterstadt") == 3
     assert logik.name_finden({"A": 1}, "") is None
+
+
+def test_paperless_verarbeitung():
+    """Antworten von /api/tasks/ aus Paperless 2 (groß, related_document, result) und 3 (klein, …_ids, result_data)."""
+    assert logik.verarbeitung_stand({"status": "pending"}) == "wartet"
+    assert logik.verarbeitung_stand({"status": "PENDING"}) == "wartet"
+    assert logik.verarbeitung_stand({"status": "started"}) == "liest"
+    assert logik.verarbeitung_stand({"status": "success"}) == "fertig"
+    assert logik.verarbeitung_stand({"status": "REVOKED"}) == "fehler"
+    assert logik.verarbeitung_stand(None) == ""
+    assert logik.verarbeitung_dokument({"related_document_ids": [487], "result_data": {"document_id": 487}}) == 487
+    assert logik.verarbeitung_dokument({"related_document_ids": [], "result_data": {"document_id": "12"}}) == 12
+    assert logik.verarbeitung_dokument({"related_document": "33"}) == 33
+    assert logik.verarbeitung_dokument({"related_document": None, "result": "Success. New document id 44 created"}) == 44
+    assert logik.verarbeitung_dokument({"related_document_ids": [], "result_data": None}) is None
+    assert logik.verarbeitung_meldung({"result": "Kaputte Datei"}) == "Kaputte Datei"
+    assert logik.verarbeitung_meldung({"result_data": {"error": "Datei defekt"}}) == "Datei defekt"
+    assert logik.verarbeitung_meldung({"result_data": None}) == ""
+
+    jetzt = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc)
+    grenzen = {"ohne_nachricht_s": 45 * 60, "lesen_s": 2 * 3600, "schlange_s": 12 * 3600}
+
+    def vor(**dauer):
+        return (jetzt - timedelta(**dauer)).isoformat()
+
+    frisch = vor(seconds=30)
+    # Warteschlange: nach 3 Stunden kein Fehler, nach 13 Stunden schon
+    assert logik.paperless_abgelaufen({"stand": "wartet", "gesendet": vor(hours=3), "gesehen": frisch}, jetzt,
+                                      **grenzen) == ""
+    assert "12 Stunden" in logik.paperless_abgelaufen({"stand": "wartet", "gesendet": vor(hours=13), "gesehen": frisch},
+                                                      jetzt, **grenzen)
+    # Lesen: gemessen ab Beginn der Texterkennung, nicht ab dem Senden
+    assert logik.paperless_abgelaufen({"stand": "liest", "gesendet": vor(hours=5), "begonnen": vor(minutes=50),
+                                       "gesehen": frisch}, jetzt, **grenzen) == ""
+    assert "2 Stunden" in logik.paperless_abgelaufen({"stand": "liest", "gesendet": vor(hours=5), "begonnen":
+                                                      vor(hours=3), "gesehen": frisch}, jetzt, **grenzen)
+    # keine Nachricht von Paperless
+    assert "45 Minuten" in logik.paperless_abgelaufen({"gesendet": vor(hours=1)}, jetzt, **grenzen)
+    assert "45 Minuten" in logik.paperless_abgelaufen({"stand": "wartet", "gesendet": vor(hours=2),
+                                                       "gesehen": vor(hours=1)}, jetzt, **grenzen)
+    assert logik.paperless_abgelaufen({"gesendet": vor(minutes=10)}, jetzt, **grenzen) == ""
+    assert logik.paperless_status_text("wartet", 3) == "Wartet in Paperless (3 davor)"
+    assert logik.paperless_status_text("wartet", 0) == "Wartet in Paperless"
+    assert logik.paperless_status_text("liest", 0) == logik.paperless_status_text("", 2) == "Paperless liest den Text"
 
 
 def test_sofort_hilfen():
