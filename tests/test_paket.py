@@ -61,6 +61,7 @@ def test_nur_bekannte_platzhalter():
         t = json.loads((PAKET / "translations" / f"{sprache}.json").read_text())
         for s in texte(t):
             assert set(re.findall(r"\{[^}]*\}", s)) <= PLATZHALTER, s
+            assert "http" not in s, s  # hassfest: keine Adressen in Übersetzungen
 
 
 def test_auswahllisten_uebersetzt():
@@ -82,3 +83,9 @@ def test_karte_und_symbole_vorhanden():
         assert (PAKET / "brand" / name).stat().st_size > 1000
     manifest = json.loads((PAKET / "manifest.json").read_text())
     assert manifest["domain"] == "pebs_assistent" and manifest["name"].startswith("peBs ")
+
+
+def test_keine_kernpakete_in_den_voraussetzungen():
+    """hassfest: Pakete, die Home Assistant selbst mitbringt (z. B. Pillow), nicht im Manifest aufführen."""
+    manifest = json.loads((PAKET / "manifest.json").read_text())
+    assert not [r for r in manifest["requirements"] if r.lower().startswith(("pillow", "aiohttp", "yarl"))]

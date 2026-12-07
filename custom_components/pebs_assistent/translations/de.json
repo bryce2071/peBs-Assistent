@@ -36,7 +36,7 @@
           "plan": "Uhrzeiten der geplanten Läufe"
         },
         "data_description": {
-          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“, z. B. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“ (endet auf …/routines/trig_…/fire) oder nur die Kennung trig_…",
           "token": "Beginnt mit sk-ant-. Leer lassen = unverändert.",
           "plan": "Nur zur Anzeige in der Karte, z. B. 06:33, 19:33."
         }
@@ -49,7 +49,7 @@
       "webdav_fehler": "WebDAV ist nicht erreichbar oder lehnt den Zugang ab.",
       "ordner_fehlt": "Diesen Ordner gibt es auf dem WebDAV-Server nicht.",
       "ordner_ungueltig": "Bitte einen absoluten Ordner wie /home/Drive angeben.",
-      "routine_ungueltig": "Die Adresse muss mit https://api.anthropic.com/v1/claude_code/routines/trig_ beginnen (oder nur trig_…).",
+      "routine_ungueltig": "Bitte die Startadresse der Aufgabe (…/claude_code/routines/trig_…/fire) oder nur die Kennung trig_… eintragen.",
       "token_ungueltig": "Der Token beginnt mit sk-ant- und wird in claude.ai nur einmal angezeigt.",
       "plan_ungueltig": "Uhrzeiten wie 06:33, 19:33."
     },
@@ -103,7 +103,7 @@
           "plan": "Uhrzeiten der geplanten Läufe"
         },
         "data_description": {
-          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“, z. B. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“ (endet auf …/routines/trig_…/fire) oder nur die Kennung trig_…",
           "token": "Beginnt mit sk-ant-. Leer lassen = unverändert.",
           "token_entfernen": "Danach wertet nur noch der geplante Lauf aus.",
           "plan": "Nur zur Anzeige in der Karte, z. B. 06:33, 19:33."
@@ -117,7 +117,7 @@
       "webdav_fehler": "WebDAV ist nicht erreichbar oder lehnt den Zugang ab.",
       "ordner_fehlt": "Diesen Ordner gibt es auf dem WebDAV-Server nicht.",
       "ordner_ungueltig": "Bitte einen absoluten Ordner wie /home/Drive angeben.",
-      "routine_ungueltig": "Die Adresse muss mit https://api.anthropic.com/v1/claude_code/routines/trig_ beginnen (oder nur trig_…).",
+      "routine_ungueltig": "Bitte die Startadresse der Aufgabe (…/claude_code/routines/trig_…/fire) oder nur die Kennung trig_… eintragen.",
       "token_ungueltig": "Der Token beginnt mit sk-ant- und wird in claude.ai nur einmal angezeigt.",
       "plan_ungueltig": "Uhrzeiten wie 06:33, 19:33."
     }

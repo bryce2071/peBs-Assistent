@@ -36,7 +36,7 @@
           "plan": "Times of the scheduled runs"
         },
         "data_description": {
-          "routine": "Fire URL of the Claude task, e.g. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "routine": "Fire URL of the Claude task (ends with …/routines/trig_…/fire) or just the id trig_…",
           "token": "Starts with sk-ant-. Leave empty to keep it.",
           "plan": "Shown in the card only, e.g. 06:33, 19:33."
         }
@@ -49,7 +49,7 @@
       "webdav_fehler": "WebDAV is unreachable or rejects the login.",
       "ordner_fehlt": "This folder does not exist on the WebDAV server.",
       "ordner_ungueltig": "Please enter an absolute folder like /home/Drive.",
-      "routine_ungueltig": "The URL must start with https://api.anthropic.com/v1/claude_code/routines/trig_ (or just trig_…).",
+      "routine_ungueltig": "Please enter the task's fire URL (…/claude_code/routines/trig_…/fire) or just the id trig_…",
       "token_ungueltig": "The token starts with sk-ant- and is shown only once on claude.ai.",
       "plan_ungueltig": "Times like 06:33, 19:33."
     },
@@ -103,7 +103,7 @@
           "plan": "Times of the scheduled runs"
         },
         "data_description": {
-          "routine": "Fire URL of the Claude task, e.g. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "routine": "Fire URL of the Claude task (ends with …/routines/trig_…/fire) or just the id trig_…",
           "token": "Starts with sk-ant-. Leave empty to keep it.",
           "token_entfernen": "Afterwards only the scheduled runs analyse documents.",
           "plan": "Shown in the card only, e.g. 06:33, 19:33."
@@ -117,7 +117,7 @@
       "webdav_fehler": "WebDAV is unreachable or rejects the login.",
       "ordner_fehlt": "This folder does not exist on the WebDAV server.",
       "ordner_ungueltig": "Please enter an absolute folder like /home/Drive.",
-      "routine_ungueltig": "The URL must start with https://api.anthropic.com/v1/claude_code/routines/trig_ (or just trig_…).",
+      "routine_ungueltig": "Please enter the task's fire URL (…/claude_code/routines/trig_…/fire) or just the id trig_…",
       "token_ungueltig": "The token starts with sk-ant- and is shown only once on claude.ai.",
       "plan_ungueltig": "Times like 06:33, 19:33."
     }
