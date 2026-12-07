@@ -6,6 +6,7 @@ sind frei erfunden.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import sys
 from typing import Any
@@ -85,6 +86,13 @@ class FakePaperless:
             self.aufgaben[kennung] = [{"task_id": kennung, "status": "FAILURE", "result": "Kaputte Datei"}]
         elif self.modus == "haengt":
             self.aufgaben[kennung] = [{"task_id": kennung, "status": "PENDING"}]
+        elif self.modus == "ohne_kennung":
+            self.naechste_id += 1
+            nr = self.naechste_id
+            self.dokumente[nr] = {"id": nr, "title": titel, "content": self.text, "tags": list(tags),
+                                  "md5": hashlib.md5(daten).hexdigest()}
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "SUCCESS", "result": "Erfolg", "related_document":
+                                       None}]
         else:
             self.naechste_id += 1
             nr = self.naechste_id
@@ -101,6 +109,10 @@ class FakePaperless:
             ha_attrappe.UHR.vor(minutes=5)
         liste = self.aufgaben.get(kennung) or []
         return liste.pop(0) if len(liste) > 1 else (liste[0] if liste else None)
+
+    async def suche_pruefsumme(self, md5: str) -> int | None:
+        self._pruefe()
+        return next((nr for nr, d in self.dokumente.items() if d.get("md5") == md5), None)
 
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         self._pruefe()

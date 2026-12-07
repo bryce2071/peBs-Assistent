@@ -200,6 +200,15 @@ class Paperless:
                 return x
         return None
 
+    async def suche_pruefsumme(self, md5: str) -> int | None:
+        """Dokument über die MD5-Prüfsumme der Originaldatei finden (unabhängig vom Format der Verarbeitung)."""
+        if not md5:
+            return None
+        _status, daten = await self._anfrage("GET", "/api/documents/", params={"checksum__iexact": md5,
+                                                                               "fields": "id", "page_size": 5})
+        treffer = (daten or {}).get("results") if isinstance(daten, dict) else None
+        return int(treffer[0]["id"]) if treffer else None
+
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         _status, daten = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/")
         if not isinstance(daten, dict):

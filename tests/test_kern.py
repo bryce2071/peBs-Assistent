@@ -296,3 +296,32 @@ async def test_datei_importieren(hass, paperless, webdav):
     assert erg["ok"] and erg["geloescht"] and not os.path.exists(quelle)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "wartet" and d["mime"] == "text/plain" and d["von"] == "Dienst"
+
+
+@pytest.mark.asyncio
+async def test_erfolg_ohne_kennung_findet_dokument_ueber_pruefsumme(hass, paperless, webdav):
+    paperless.modus = "ohne_kennung"
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await hochladen(kern)
+    d = dok(kern, erg)
+    assert d["status"] == "wartet" and d["paperless_id"] == 101 and not d["duplikat"]
+    assert d["schritte"]["paperless"]["antwort"]["status"] == "SUCCESS"
+
+
+@pytest.mark.asyncio
+async def test_wiederholen_findet_schon_angekommenes_dokument(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await hochladen(kern)
+    d = dok(kern, erg)
+    # Zustand wie nach einem Fehler der Version 1.1.0: angekommen, aber ohne Kennung aufgegeben, keine Prüfsumme
+    d["schritte"]["paperless"] = {"kennung": "task-1", "aufgegeben": True}
+    d.update(status="fehler", paperless_id=None, lokal=kern._eingang(d["id"], d["name"]))  # noqa: SLF001
+    import os as _os
+    _os.makedirs(_os.path.dirname(d["lokal"]), exist_ok=True)
+    with open(d["lokal"], "wb") as datei:
+        datei.write(PDF)
+    paperless.dokumente[101]["md5"] = __import__("hashlib").md5(PDF).hexdigest()
+    assert (await dienst(hass, "wiederholen", id=erg["id"]))["ok"]
+    await fertig(kern)
+    assert d["status"] == "wartet" and d["paperless_id"] == 101 and len(paperless.gesendet) == 1
+    assert d["lokal"] == ""

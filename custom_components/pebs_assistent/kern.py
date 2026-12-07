@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
+import hashlib
 import json
 import logging
 import os
@@ -486,7 +487,7 @@ class Dokumentenimport:
                 s["versuche"] = int(s.get("versuche") or 0) + 1
                 dok.update(status="fehler", fehler=f"Paperless: {err}")
                 return
-            s.update(kennung=kennung, gesendet=_iso(), fehler="")
+            s.update(kennung=kennung, gesendet=_iso(), fehler="", md5=hashlib.md5(inhalt).hexdigest())  # noqa: S324
             self._speichern()
         dok["status"] = "paperless"
         await self._paperless_warten(dok, pl)
@@ -502,14 +503,24 @@ class Dokumentenimport:
                 stand = None
                 s["fehler"] = str(err)
             zustand = str((stand or {}).get("status") or "").upper()
+            if stand:
+                s["antwort"] = {k: str(stand.get(k))[:300] for k in ("status", "result", "related_document", "type")
+                                if k in stand}
             if zustand == "SUCCESS":
                 bezug = (stand or {}).get("related_document")
+                if isinstance(bezug, dict):
+                    bezug = bezug.get("id")
+                if isinstance(bezug, list):
+                    bezug = bezug[0] if bezug else None
                 if bezug in (None, "", "None"):
                     treffer = re.search(r"document id (\d+)", str((stand or {}).get("result") or ""), re.IGNORECASE)
                     bezug = treffer.group(1) if treffer else None
+                if bezug in (None, "", "None"):
+                    bezug = await self._nach_pruefsumme(dok, pl)
                 if bezug is None:
                     s.update(aufgegeben=True)
-                    dok.update(status="fehler", fehler="Paperless meldet Erfolg, aber keine Dokument-Kennung.")
+                    dok.update(status="fehler", fehler="Paperless meldet Erfolg, das Dokument ist dort aber nicht "
+                                                        "zu finden.")
                     return
                 dok["paperless_id"] = int(bezug)
                 s.update(ok=True, fertig=_iso(), fehler="")
@@ -518,6 +529,8 @@ class Dokumentenimport:
             if zustand in ("FAILURE", "REVOKED"):
                 ergebnis = str((stand or {}).get("result") or "")
                 alt = logik.duplikat_id(ergebnis) if logik.ist_duplikat(ergebnis) else None
+                if logik.ist_duplikat(ergebnis) and not alt:
+                    alt = await self._nach_pruefsumme(dok, pl)
                 if alt and "trash" in ergebnis.lower():
                     s.update(aufgegeben=True, fehler=ergebnis[:500])
                     dok.update(paperless_id=alt, duplikat=True, status="fehler",
@@ -539,6 +552,24 @@ class Dokumentenimport:
                 return
             await asyncio.sleep(pause)
             pause = min(30.0, pause * 1.5)
+
+    async def _nach_pruefsumme(self, dok: dict[str, Any], pl: Paperless) -> int | None:
+        """Dokument in Paperless über die Prüfsumme der hochgeladenen Datei suchen."""
+        s = dok["schritte"].setdefault("paperless", {})
+        md5 = s.get("md5")
+        if not md5 and dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
+            md5 = hashlib.md5(await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])).hexdigest()  # noqa: S324
+            s["md5"] = md5
+        for _versuch in range(3):
+            try:
+                nr = await pl.suche_pruefsumme(md5 or "")
+            except QuellenFehler as err:
+                _LOGGER.debug("Suche über die Prüfsumme fehlgeschlagen: %s", err)
+                nr = None
+            if nr or not md5:
+                return nr
+            await asyncio.sleep(self.warte_pause * 2)
+        return None
 
     async def _paperless_fertig(self, dok: dict[str, Any], pl: Paperless) -> None:
         try:
@@ -1010,6 +1041,14 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
         s = dok.setdefault("schritte", {})
         paperless = s.setdefault("paperless", {})
+        pl = self._paperless()
+        if not paperless.get("ok") and paperless.get("kennung") and pl is not None:
+            nr = await self._nach_pruefsumme(dok, pl)  # vielleicht ist es dort längst angekommen
+            if nr and not paperless.get("duplikat"):
+                dok["paperless_id"] = nr
+                paperless.update(ok=True, fertig=_iso(), fehler="", aufgegeben=False)
+                dok.update(fehler="", warnung="")
+                await self._paperless_fertig(dok, pl)
         if not paperless.get("ok"):
             if paperless.get("aufgegeben") or not paperless.get("kennung"):
                 s["paperless"] = {}
