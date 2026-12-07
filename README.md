@@ -61,6 +61,8 @@ insurance, insurance and utility documents). German user interface.*
 - **Zu tun**: Aufgaben nach Fälligkeit (überfällig, nächste 7 Tage, später, ohne Frist) in der Karte und in der
   To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen. Jede Aufgabe hat einen Zustand (offen,
   zu prüfen, zu klären, wartet auf Antwort, erledigt) und eine Notiz; aufgeklappt zeigt sie das ganze Dokument.
+  Unter „Erledigt“ (letzte 30 Tage) steht ein Dokument erst, wenn alle seine Aufgaben erledigt sind; hakt man im
+  aufgeklappten Dokument eine Aufgabe ab, bleibt es unter der nächsten offenen aufgeklappt.
 - **Rückfrage an Claude**: zu jedem Dokument eine Frage oder einen Auftrag stellen – sofort, in 1–12 Stunden, heute
   Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude sucht dafür bei
   Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt Zustände für die

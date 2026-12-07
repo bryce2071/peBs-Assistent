@@ -11,7 +11,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.8.0";
+const VERSION = "1.8.1";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -215,7 +215,10 @@ class PebsAssistentKarte extends HTMLElement {
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
     this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
     this._weiterSig = sig;
+    const verschoben = this._aufNachziehen();
     this._renderSchonend();
+    // Das Dokument steht jetzt unter der anderen Aufgabe – dorthin mitgehen
+    if (verschoben && !this._spaeter) requestAnimationFrame(() => this.shadowRoot.querySelector(".aufgabe.auf")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
   /* Nicht neu zeichnen, während in ein Feld der Karte getippt wird – sonst gingen Eingaben verloren. */
@@ -255,11 +258,32 @@ class PebsAssistentKarte extends HTMLElement {
     return aus.sort((x, y) => String(x.a.bis || "9999").localeCompare(String(y.a.bis || "9999")) || (x.a.stufe === "muss" ? -1 : 1));
   }
 
+  /* Erledigtes der letzten 30 Tage – von einem Dokument erst, wenn keine seiner Aufgaben mehr offen ist. Bis dahin
+     bleibt es mit seinen erledigten Aufgaben bei der offenen (dort aufklappen). */
   _erledigteAufgaben() {
     const grenze = new Date(Date.now() - 30 * 86400000).toISOString();
     const aus = [];
-    for (const d of this._dokumente()) for (const a of d.aufgaben || []) if (a.erledigt && !a.geloescht && String(a.erledigt) >= grenze) aus.push({ a, d });
+    for (const d of this._dokumente()) {
+      const alle = (d.aufgaben || []).filter((a) => !a.geloescht);
+      if (alle.some((a) => !a.erledigt)) continue;
+      for (const a of alle) if (String(a.erledigt) >= grenze) aus.push({ a, d });
+    }
     return aus.sort((x, y) => String(y.a.erledigt).localeCompare(String(x.a.erledigt)));
+  }
+
+  /* Wurde die Aufgabe erledigt (oder gelöscht), unter der ein Dokument in „Zu tun“ aufgeklappt ist, und hat das
+     Dokument noch offene Aufgaben, bleibt es aufgeklappt – unter seiner nächsten offenen Aufgabe statt mit nach
+     „Erledigt“ zu wandern. true = verschoben. */
+  _aufNachziehen() {
+    const k = this._aufAufgabe;
+    const d = k && this._dokumente().find((x) => k.startsWith(`${x.id}:`));
+    if (!d) return false;
+    const a = (d.aufgaben || []).find((x) => String(x.id) === k.slice(String(d.id).length + 1));
+    if (a && !a.erledigt && !a.geloescht) return false;
+    const naechste = this._offeneAufgaben().find((x) => x.d.id === d.id);
+    if (!naechste) return false;
+    this._aufAufgabe = `${d.id}:${naechste.a.id}`;
+    return true;
   }
 
   _titelVon(d) { return d.auswertung?.titel || d.titel_eingabe || d.name; }
@@ -558,9 +582,7 @@ class PebsAssistentKarte extends HTMLElement {
     } else {
       if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
       html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
-      const h = a.handlung || {};
-      const stufe = { muss: ["Du musst etwas tun", "muss", "mdi:alert-decagram-outline"], sollte: ["Du solltest etwas tun", "sollte", "mdi:lightbulb-on-outline"], nein: ["Nichts zu tun", "gut", "mdi:check-circle-outline"] }[h.stufe] || ["", "", "mdi:information-outline"];
-      html += `<div class="hinweis-box ${stufe[1]}"><ha-icon icon="${stufe[2]}"></ha-icon><div><b>${esc(stufe[0])}</b><div>${esc(h.text)}</div></div></div>`;
+      html += this._handlungHtml(a.handlung || {}, d);
       const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht);
       if (aufgaben.length) html += aufgaben.map((x) => this._aufgabeHtml(x, d, false)).join("");
       if ((a.eckdaten || []).length) html += `<table class="eck">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
@@ -594,6 +616,22 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="entfernen" data-dok="${esc(d.id)}">Entfernen</button><button class="knopf klein flach" data-aktion="entfernen-nein">Abbrechen</button></div></div>`;
     }
     return html + `</div>`;
+  }
+
+  /* Was laut Auswertung zu tun ist. Sind die Aufgaben dazu inzwischen erledigt, nicht mehr rot oder orange: d.handlung
+     ist der Stand der offenen Aufgaben (muss | sollte | erledigt | nein), h.stufe der der Auswertung. */
+  _handlungHtml(h, d) {
+    let stufe = { muss: ["Du musst etwas tun", "muss", "mdi:alert-decagram-outline"], sollte: ["Du solltest etwas tun", "sollte", "mdi:lightbulb-on-outline"], nein: ["Nichts zu tun", "gut", "mdi:check-circle-outline"] }[h.stufe] || ["", "", "mdi:information-outline"];
+    let vorbei = false;
+    if (["muss", "sollte"].includes(h.stufe) && ["erledigt", "nein"].includes(d.handlung)) {
+      stufe = [d.handlung === "erledigt" ? "Erledigt" : "Nichts mehr zu tun", "gut", "mdi:check-circle-outline"];
+      vorbei = true;
+    } else if (h.stufe === "muss" && d.handlung === "sollte") {
+      const n = (d.aufgaben || []).filter((x) => !x.erledigt && !x.geloescht).length;
+      stufe = [`Pflicht erledigt – noch ${n} ${n === 1 ? "Empfehlung" : "Empfehlungen"} offen`, "gut", "mdi:check-circle-outline"];
+      vorbei = true;
+    }
+    return `<div class="hinweis-box ${stufe[1]}"><ha-icon icon="${stufe[2]}"></ha-icon><div><b>${esc(stufe[0])}</b><div${vorbei ? ` class="vorbei"` : ""}>${esc(h.text)}</div></div></div>`;
   }
 
   _beob() { return this._d?.beobachten || null; }
@@ -746,7 +784,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `Grün markiert „neue Antwort von Claude“ ist eine ungelesene Antwort auf deine Rückfrage – antippen zeigt sie.`,
       e.kontoauszuege && `Offene Zahlungen werden automatisch abgehakt, wenn peBs Kontoauszüge die passende Abbuchung findet (Betrag auf den Cent und Rechnungsnummer oder Empfänger).`,
-      `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen.`,
+      `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
     ]);
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab. „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“.`,
@@ -759,7 +797,7 @@ class PebsAssistentKarte extends HTMLElement {
     return this._hilfe("dokumente", "So funktioniert's", [
       `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
-      `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist, Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
       `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp.`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen, „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ nimmt das Dokument nur aus der Liste – in Paperless oder Drive wird es nur gelöscht, wenn du das dabei ankreuzt.`,
@@ -1473,7 +1511,8 @@ class PebsAssistentKarte extends HTMLElement {
       .hinweis-box > ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--ink2); }
       .hinweis-box.muss, .hinweis-box.fehler { border-left-color: var(--rot); } .hinweis-box.muss > ha-icon, .hinweis-box.fehler > ha-icon { color: var(--rot); }
       .hinweis-box.sollte, .hinweis-box.warnung { border-left-color: var(--orange); } .hinweis-box.sollte > ha-icon, .hinweis-box.warnung > ha-icon { color: var(--orange); }
-      .hinweis-box.gut { border-left-color: var(--gruen); } .hinweis-box.gut > ha-icon { color: var(--gruen); }
+      .hinweis-box.gut { border-left-color: var(--gruen); } .hinweis-box.gut > ha-icon { color: var(--gruen); } .hinweis-box .vorbei { color: var(--ink2); }
+      .aufgabe.auf { scroll-margin-top: 64px; }
       .aufgabe { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--rand); }
       .aufgabe.erledigt .a-text > div:first-child { text-decoration: line-through; color: var(--ink2); }
       .haken { border: 0; background: none; cursor: pointer; padding: 0; color: var(--ink2); } .haken ha-icon { --mdc-icon-size: 24px; } .haken.an { color: var(--gruen); }
