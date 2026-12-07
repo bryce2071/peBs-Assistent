@@ -487,7 +487,8 @@ class Dokumentenimport:
                 s["versuche"] = int(s.get("versuche") or 0) + 1
                 dok.update(status="fehler", fehler=f"Paperless: {err}")
                 return
-            s.update(kennung=kennung, gesendet=_iso(), fehler="", md5=hashlib.md5(inhalt).hexdigest())  # noqa: S324
+            s.update(kennung=kennung, gesendet=_iso(), fehler="", md5=hashlib.md5(inhalt).hexdigest(),  # noqa: S324
+                     sha256=hashlib.sha256(inhalt).hexdigest())
             self._speichern()
         dok["status"] = "paperless"
         await self._paperless_warten(dok, pl)
@@ -504,8 +505,7 @@ class Dokumentenimport:
                 s["fehler"] = str(err)
             zustand = str((stand or {}).get("status") or "").upper()
             if stand:
-                s["antwort"] = {k: str(stand.get(k))[:300] for k in ("status", "result", "related_document", "type")
-                                if k in stand}
+                s["antwort"] = {str(k): str(v)[:300] for k, v in list(stand.items())[:25]}
             if zustand == "SUCCESS":
                 bezug = (stand or {}).get("related_document")
                 if isinstance(bezug, dict):
@@ -556,18 +556,18 @@ class Dokumentenimport:
     async def _nach_pruefsumme(self, dok: dict[str, Any], pl: Paperless) -> int | None:
         """Dokument in Paperless über die Prüfsumme der hochgeladenen Datei suchen."""
         s = dok["schritte"].setdefault("paperless", {})
-        md5 = s.get("md5")
-        if not md5 and dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
-            md5 = hashlib.md5(await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])).hexdigest()  # noqa: S324
-            s["md5"] = md5
-        seit = s.get("gesendet") or dok.get("hochgeladen") or ""
+        if not s.get("sha256") and dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden,
+                                                                                                dok["lokal"]):
+            inhalt = await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])
+            s.update(md5=hashlib.md5(inhalt).hexdigest(), sha256=hashlib.sha256(inhalt).hexdigest())  # noqa: S324
+        seit = _zeit(s.get("gesendet") or dok.get("hochgeladen"))
         titel = dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0]
         for _versuch in range(3):
             nr = None
             try:
-                nr = await pl.suche_pruefsumme(md5 or "")
+                nr = await pl.suche_pruefsumme(s.get("sha256") or "", s.get("md5") or "")
                 if nr is None and seit:
-                    nr = await pl.suche_neu(dok["name"], titel, _iso(_zeit(seit) - timedelta(minutes=2)))
+                    nr = await pl.suche_neu(dok["name"], titel, seit - timedelta(minutes=2))
             except QuellenFehler as err:
                 _LOGGER.debug("Suche nach dem Paperless-Dokument fehlgeschlagen: %s", err)
             if nr:

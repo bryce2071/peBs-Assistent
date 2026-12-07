@@ -333,7 +333,7 @@ async def test_suche_ueber_titel_und_diagnose(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     alt_suche = paperless.suche_pruefsumme
 
-    async def keine(md5):
+    async def keine(*werte):
         return None
 
     paperless.suche_pruefsumme = keine

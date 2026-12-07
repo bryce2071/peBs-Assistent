@@ -115,9 +115,9 @@ class FakePaperless:
             return None
         return next((nr for nr, d in self.dokumente.items() if d.get("title") == titel), None)
 
-    async def suche_pruefsumme(self, md5: str) -> int | None:
+    async def suche_pruefsumme(self, *werte: str) -> int | None:
         self._pruefe()
-        return next((nr for nr, d in self.dokumente.items() if d.get("md5") == md5), None)
+        return next((nr for nr, d in self.dokumente.items() if d.get("md5") and d.get("md5") in werte), None)
 
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         self._pruefe()

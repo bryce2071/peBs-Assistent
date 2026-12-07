@@ -8,6 +8,7 @@ in Paperless; gelöscht wird nur auf ausdrücklichen Wunsch (Dienst „entfernen
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import logging
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -200,16 +201,19 @@ class Paperless:
                 return x
         return None
 
-    async def suche_pruefsumme(self, md5: str) -> int | None:
-        """Dokument über die MD5-Prüfsumme der Originaldatei finden (unabhängig vom Format der Verarbeitung)."""
-        if not md5:
-            return None
-        _status, daten = await self._anfrage("GET", "/api/documents/", params={"checksum__iexact": md5,
-                                                                               "fields": "id", "page_size": 5})
-        treffer = (daten or {}).get("results") if isinstance(daten, dict) else None
-        return int(treffer[0]["id"]) if treffer else None
+    async def suche_pruefsumme(self, *pruefsummen: str) -> int | None:
+        """Dokument über die Prüfsumme der Originaldatei finden (MD5 bis Paperless 2, SHA-256 in neueren Fassungen)."""
+        for wert in pruefsummen:
+            if not wert:
+                continue
+            _status, daten = await self._anfrage("GET", "/api/documents/", params={"checksum__iexact": wert,
+                                                                                   "fields": "id", "page_size": 5})
+            treffer = (daten or {}).get("results") if isinstance(daten, dict) else None
+            if treffer and len(treffer) < 5:  # bei „alle Dokumente“ (Filter unbekannt) nichts raten
+                return int(treffer[0]["id"])
+        return None
 
-    async def suche_neu(self, dateiname: str, titel: str, seit: str) -> int | None:
+    async def suche_neu(self, dateiname: str, titel: str, seit: datetime) -> int | None:
         """Neuestes Dokument mit diesem Originalnamen oder Titel, das seit dem Zeitpunkt hinzugekommen ist."""
         for feld, wert in (("original_filename__iexact", dateiname), ("title__iexact", titel)):
             if not wert:
@@ -217,7 +221,13 @@ class Paperless:
             _status, daten = await self._anfrage("GET", "/api/documents/", params={
                 feld: wert, "ordering": "-added", "page_size": 3, "fields": "id,added"})
             for x in (daten or {}).get("results") or [] if isinstance(daten, dict) else []:
-                if str(x.get("added") or "") >= seit[:16]:
+                try:
+                    hinzu = datetime.fromisoformat(str(x.get("added") or "").replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if hinzu.tzinfo is None:
+                    hinzu = hinzu.replace(tzinfo=seit.tzinfo)
+                if hinzu >= seit:
                     return int(x["id"])
         return None
 

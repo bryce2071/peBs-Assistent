@@ -168,3 +168,22 @@ async def test_webdav_anlegen_hochladen_verschieben():
     from custom_components.pebs_assistent.quellen import ZielExistiert
     with pytest.raises(ZielExistiert):
         await wd.verschieben("/home/Drive/a.pdf", "/home/Drive/Haus/b.pdf")
+
+
+@pytest.mark.asyncio
+async def test_paperless_suche_neu_mit_zeitzonen():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    pl = paperless([
+        Antwort(200, '{"results": [{"id": 5, "added": "2026-12-07T12:36:00Z"}]}'),  # 13:36 Berlin
+        Antwort(200, '{"results": [{"id": 6, "added": "2026-12-07T13:00:00+01:00"}]}'),
+        Antwort(200, '{"results": []}'),
+        Antwort(200, '{"count": 9, "results": [{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}, {"id": 5}]}'),
+        Antwort(200, '{"results": [{"id": 7}]}'),
+    ])
+    seit = datetime(2026, 12, 7, 13, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+    assert await pl.suche_neu("a.txt", "A", seit) == 5
+    assert await pl.suche_neu("a.txt", "", seit) is None  # zu alt
+    assert await pl.suche_neu("", "A", seit) is None
+    assert await pl.suche_pruefsumme("sha", "md5") == 7  # erste Suche liefert „alles“ → nicht raten
