@@ -101,6 +101,17 @@ def test_logik_hilfen():
 # ---------------------------------------------------------------- Import-Ordner beobachten
 
 
+@pytest.fixture(autouse=True)
+def _frisch_gestartet(monkeypatch):
+    """Wie kurz nach einem Neustart des Rechners: time.monotonic() ist klein – fremde Dateien dürfen trotzdem nicht als
+    eigene Kopien gelten (nur im Posteingang ersetzt, die Ereignisschleife behält ihre Uhr)."""
+    from types import SimpleNamespace
+
+    from custom_components.pebs_assistent import posteingang
+
+    monkeypatch.setattr(posteingang, "time", SimpleNamespace(monotonic=lambda: 60.0))
+
+
 @pytest.mark.asyncio
 async def test_ordner_grundstand_ruhezeit_und_eigene_kopien(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)

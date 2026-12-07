@@ -5,7 +5,7 @@
  * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
  */
-const VERSION = "1.4.0";
+const VERSION = "1.4.1";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],

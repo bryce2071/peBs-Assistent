@@ -139,6 +139,11 @@ class Posteingang:
         self.st.setdefault("bekannt", {})[name] = _iso()
         self._eigene[name] = time.monotonic()
 
+    def _eigen_frisch(self, name: str) -> bool:
+        """Eigene Kopie, die gerade erst hochgeladen wird (eventuell noch nicht im Ordner zu sehen)."""
+        zeit = self._eigene.get(name)
+        return zeit is not None and time.monotonic() - zeit < EIGENE_HALTEN_S
+
     async def pruefen(self, _jetzt: Any = None) -> None:
         """Import-Ordner ansehen (jede Minute) und fällige Dateien importieren."""
         if self.k._stopp or self._laeuft or not self.an:
@@ -191,9 +196,8 @@ class Posteingang:
             geaendert = True
 
         # Verschwundenes vergessen – eigene Kopien, die gerade erst hochgeladen werden, aber noch nicht
-        frist = time.monotonic() - EIGENE_HALTEN_S
         for name in [n for n in bekannt if n not in namen]:
-            if self._eigene.get(name, 0.0) < frist:
+            if not self._eigen_frisch(name):
                 bekannt.pop(name, None)
                 self._eigene.pop(name, None)
         for name in [n for n in kand if n not in namen]:
@@ -205,7 +209,7 @@ class Posteingang:
             name = e["name"]
             if name in bekannt:
                 continue
-            if self._eigene.get(name, 0.0) >= frist:  # eigene Kopie, z. B. vor dem ersten Ansehen hochgeladen
+            if self._eigen_frisch(name):  # eigene Kopie, z. B. vor dem ersten Ansehen hochgeladen
                 bekannt[name] = _iso(jetzt)
                 continue
             if e["ordner"]:
