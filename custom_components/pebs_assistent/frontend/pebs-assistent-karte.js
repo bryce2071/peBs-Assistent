@@ -5,7 +5,7 @@
  * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
  */
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -227,12 +227,13 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
         ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}</div>` : ""}
+        ${this._d ? this._hilfeAllgemein() : ""}
         ${this._d ? this._hochladenHtml() : ""}
         ${this._d ? `<div class="tabs">${TABS.map(([k, n, i]) => {
           const zahl = k === "zu_tun" ? offen.length : k === "dokumente" ? this._dokumente().length : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
-        <div class="inhalt">${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
+        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
@@ -589,6 +590,69 @@ class PebsAssistentKarte extends HTMLElement {
         <li>${p.paperless?.ok ? "✓" : "✗"} Paperless ${p.paperless?.ok ? `erreichbar (${esc(p.paperless.url || "")})` : esc(p.paperless?.fehler || "")}</li>
         <li>${p.webdav?.ok ? "✓" : "✗"} Synology Drive ${p.webdav?.ok ? `erreichbar${p.webdav.import_ordner ? "" : " – Import-Ordner wird beim ersten Hochladen angelegt"}` : esc(p.webdav?.fehler || "")}</li></ul>` : ""}
       <div class="klein">Weitere Einstellungen (Paperless- und WebDAV-Zugang, Ordner, Tags, wer die Karte sehen darf): Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.</div>`;
+  }
+
+  // ------------------------------------------------------------------ Erklärungen
+
+  /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
+  _hilfe(key, titel, punkte, nachsatz = "") {
+    if (!this._hilfeOffen) {
+      this._hilfeOffen = new Set();
+      const wurzel = this.shadowRoot || this;
+      // Der Klick merkt den neuen Zustand sofort (falls gleich neu gezeichnet wird), „toggle“ gleicht danach ab.
+      wurzel.addEventListener("click", (ev) => {
+        const d = ev.target.closest?.("summary")?.parentElement;
+        if (d?.dataset?.hilfe) { if (d.open) this._hilfeOffen.delete(d.dataset.hilfe); else this._hilfeOffen.add(d.dataset.hilfe); }
+      }, true);
+      wurzel.addEventListener("toggle", (ev) => {
+        const d = ev.target;
+        if (d?.dataset?.hilfe) { if (d.open) this._hilfeOffen.add(d.dataset.hilfe); else this._hilfeOffen.delete(d.dataset.hilfe); }
+      }, true);
+    }
+    return `<details class="pebs-hilfe" data-hilfe="${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+  }
+
+  _hilfeAllgemein() {
+    const e = this._d?.einstellungen || {};
+    const plan = (e.plan || []).join(" und ");
+    return this._hilfe("allgemein", "Wichtig zu wissen", [
+      `Was du hochlädst, landet in Synology Drive im Import-Ordner „${esc(ordnerName(e.import_ordner) || "HA Dokumentenimport")}“ und in Paperless-ngx (Texterkennung, Tag „HA-Import“). Mehrere Fotos werden auf Wunsch zu <b>einem</b> PDF, große Fotos vorher verkleinert.`,
+      `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
+      `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „Zu erledigen“.`,
+      `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
+      this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument.`,
+      `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
+      `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
+    ]);
+  }
+
+  _hilfeTab(tab) {
+    const e = this._d?.einstellungen || {};
+    if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
+      `Hier stehen die Aufgaben aus allen Dokumenten, nach Fälligkeit geordnet: überfällig, nächste 7 Tage, später, ohne Frist. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
+      `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
+      `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
+      `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude.`,
+      `Grün markiert „neue Antwort von Claude“ ist eine ungelesene Antwort auf deine Rückfrage – antippen zeigt sie.`,
+      e.kontoauszuege && `Offene Zahlungen werden automatisch abgehakt, wenn peBs Kontoauszüge die passende Abbuchung findet (Betrag auf den Cent und Rechnungsnummer oder Empfänger).`,
+      `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen.`,
+    ]);
+    if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
+      `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab. „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“.`,
+      `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen.`,
+      `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
+      `<b>Auswertung sofort</b>: Mit Token und Startadresse der Claude-Aufgabe beginnt die Auswertung direkt nach dem Hochladen, sonst zu den geplanten Zeiten. Der Token wird verschlüsselt übertragen und nirgends angezeigt.`,
+      `<b>Zahlungen</b>: Nach jedem Import in peBs Kontoauszüge und nach jeder Auswertung werden offene Zahlungsaufgaben mit den Abbuchungen verglichen; „Jetzt abgleichen“ startet das sofort.`,
+      `„Paperless und Drive prüfen“ testet beide Verbindungen, ohne Ordner aufzulisten. Zugänge, Ordner, Tags und wer die Karte sehen darf: Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.`,
+    ]);
+    return this._hilfe("dokumente", "So funktioniert's", [
+      `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen.`,
+      `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
+      `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist, Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp.`,
+      `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen, „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
+      `„Entfernen“ nimmt das Dokument nur aus der Liste – in Paperless oder Drive wird es nur gelöscht, wenn du das dabei ankreuzt.`,
+    ]);
   }
 
   // ------------------------------------------------------------------ Bedienung
@@ -1030,6 +1094,15 @@ class PebsAssistentKarte extends HTMLElement {
       .auftrag .knoepfe { margin: 4px 0 0; }
       textarea.feld { resize: vertical; min-height: 44px; }
       .frage-zeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .frage-zeile select { flex: 1; min-width: 180px; }
+      details.pebs-hilfe { border: 1px dashed var(--divider-color, var(--rand)); border-radius: 10px; padding: 6px 10px; margin: 6px 0 8px; }
+      details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--akzent); font-size: 13px; font-weight: 500; }
+      details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
+      details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+      details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; transition: transform .2s; }
+      details.pebs-hilfe[open] .pebs-hilfe-pfeil { transform: rotate(180deg); }
+      .pebs-hilfe-text { font-size: 13px; line-height: 1.45; padding-top: 6px; color: var(--ink); }
+      .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+      .pebs-hilfe-text p { margin: 6px 0 0; } .pebs-hilfe-text b { font-weight: 600; }
     `;
   }
 }
