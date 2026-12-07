@@ -546,6 +546,24 @@
     "zahlungen_abgleichen": {
       "name": "Match payments",
       "description": "Match open payment tasks with the debits in peBs Kontoauszüge and tick off the ones found unambiguously."
+    },
+    "claude_starten": {
+      "name": "Start the Claude task for another integration",
+      "description": "For other peBs integrations (e.g. peBs Versicherungen & Verträge): starts the scheduled Claude task for their questions – with a short collection pause, after a running run and within the hourly limit. The API token stays in peBs Assistent.",
+      "fields": {
+        "quelle": {
+          "name": "Integration",
+          "description": "Domain of the integration, e.g. pebs_versicherungen."
+        },
+        "ids": {
+          "name": "Questions",
+          "description": "IDs of the questions (only for the start line)."
+        }
+      }
+    },
+    "claude_status": {
+      "name": "State of the Claude task",
+      "description": "For other peBs integrations: whether an instant start is set up, the scheduled runs, whether a run is in progress and which start requests are waiting – without the token."
     }
   }
 }

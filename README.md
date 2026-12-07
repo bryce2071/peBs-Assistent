@@ -54,6 +54,10 @@ insurance, insurance and utility documents). German user interface.*
   Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude sucht dafür bei
   Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt Zustände für die
   Aufgaben vor, die man mit einem Tipp übernimmt.
+- **Rückfragen anderer peBs-Integrationen**: Dieselbe Claude-Aufgabe beantwortet auch die Rückfragen aus
+  [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht). Diese startet
+  die Aufgabe über `claude_starten` – mit dem Token, der Sammelpause und der Stundengrenze des Assistenten; läuft gerade
+  ein Lauf, startet sie direkt danach, und hat ein Lauf die Rückfragen inzwischen beantwortet, entfällt der Start.
 - **Zahlungsabgleich mit peBs Kontoauszüge**: Nach jedem Import dort und nach jeder Auswertung werden offene
   Zahlungsaufgaben mit den Abbuchungen verglichen. Passt genau eine (Betrag auf den Cent und Rechnungsnummer oder
   Empfänger), wird die Aufgabe abgehakt und an der Buchung „peBs Assistent: Zahlung zu … (automatisch zugeordnet)“
@@ -121,6 +125,8 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
 | `pebs_assistent.zahlungen_abgleichen` | offene Zahlungen jetzt mit peBs Kontoauszüge abgleichen |
+| `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
+| `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 
 ## Datenschutz
 

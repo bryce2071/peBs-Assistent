@@ -65,6 +65,8 @@ from .const import (
     DIENST_AUFTRAG,
     DIENST_AUFTRAG_SPEICHERN,
     DIENST_AUSWERTUNG,
+    DIENST_CLAUDE_STARTEN,
+    DIENST_CLAUDE_STATUS,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
     DIENST_IMPORTIEREN,
@@ -83,6 +85,7 @@ from .const import (
     EINSORTIEREN_ARTEN,
     EINSORTIEREN_AUS,
     EINSORTIEREN_AUTO,
+    FREMD_HALTEN_S,
     HOCHLADEN_URL,
     KEIN,
     KONTOAUSZUEGE_DOMAIN,
@@ -793,8 +796,9 @@ class Dokumentenimport:
             fehler_stand = _zeit(self.daten["sofort"].get("fehler_stand"))
             if self._sofort_ids() and (letzter is None or (jetzt - letzter).total_seconds() > SOFORT_LAEUFT_S):
                 self._sofort_planen()
-            elif self._auftrag_ids_faellig() and not (self.daten["sofort"].get("fehler") and fehler_stand and
-                                                      (jetzt - fehler_stand).total_seconds() < 1800):
+            elif (self._auftrag_ids_faellig() or self._fremd_wartet()) and not (
+                    self.daten["sofort"].get("fehler") and fehler_stand and
+                    (jetzt - fehler_stand).total_seconds() < 1800):
                 self._sofort_planen()
         self._speichern()
 
@@ -842,6 +846,10 @@ class Dokumentenimport:
             return await self._kontoauszug_suchen(daten)
         if name == DIENST_ZAHLUNGEN_ABGLEICHEN:
             return await self._zahlungen_abgleichen()
+        if name == DIENST_CLAUDE_STARTEN:
+            return self._claude_starten(daten)
+        if name == DIENST_CLAUDE_STATUS:
+            return self.claude_status()
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1125,7 +1133,8 @@ class Dokumentenimport:
         sofort["gemeldet"] = _iso()
         nachstarten = sofort.pop("nachstarten", False)
         self._speichern()
-        if (nachstarten or self._sofort_ids() or self._auftrag_ids_faellig()) and self.start.aktiv:
+        if (nachstarten or self._sofort_ids() or self._auftrag_ids_faellig() or self._fremd_wartet()) and \
+                self.start.aktiv:
             self._sofort_planen()
         return {"ok": True}
 
@@ -1769,7 +1778,11 @@ class Dokumentenimport:
         self._sofort_timer = None
         ids = self._sofort_ids()
         fragen = self._auftrag_ids_faellig()
-        if (not ids and not fragen) or not self.start.aktiv:
+        vorher = len(self.daten["sofort"].get("fremd") or {})
+        fremd = await self._fremd_offen() if self.start.aktiv else {}
+        if (not ids and not fragen and not fremd) or not self.start.aktiv:
+            if len(self.daten["sofort"].get("fremd") or {}) != vorher:
+                self._speichern()  # erledigte Start-Bitten anderer Integrationen sind weggefallen
             return
         sofort = self.daten["sofort"]
         jetzt = dt_util.now()
@@ -1789,22 +1802,97 @@ class Dokumentenimport:
         zeilen = ["assistent-dokumente ids=" + ",".join(ids[:12])] if ids else []
         if fragen:
             zeilen.append("assistent-auftraege ids=" + ",".join(fragen[:12]))
+        zeilen += [logik.fremd_zeile(quelle, kennungen) for quelle, kennungen in fremd.items()]
         antwort = await self._routine_feuern("\n".join(zeilen))
         if antwort.get("ok"):
             starts.append(_iso(jetzt))
             sofort.update(starts=starts, letzter_start=_iso(jetzt), session_url=antwort.get("session_url") or "",
                           fehler="", fehler_stand="", letzte_ids=ids[:12] + fragen[:12])
+            for quelle in fremd:
+                (sofort.get("fremd") or {}).pop(quelle, None)
             for dok_id in ids[:12]:
                 if dok := self._dok(dok_id):
                     dok["starts"] = int(dok.get("starts") or 0) + 1
             for kennung in fragen[:12]:
                 if (a := self._auftrag_finden(kennung)[0]) is not None:
                     a["starts"] = int(a.get("starts") or 0) + 1
-            _LOGGER.info("peBs Assistent: Aufgabe sofort gestartet für %s", ", ".join(ids[:12] + fragen[:12]))
+            _LOGGER.info("peBs Assistent: Aufgabe sofort gestartet für %s",
+                         ", ".join(ids[:12] + fragen[:12] + sorted(fremd)))
         else:
             sofort.update(starts=starts, fehler=logik.sofort_fehlertext(antwort), fehler_stand=_iso(jetzt))
             _LOGGER.warning("peBs Assistent: Sofort-Start fehlgeschlagen (HTTP %s)", antwort.get("status"))
         self._speichern()
+
+    # ------------------------------------------------------------ Start-Bitten anderer peBs-Integrationen
+
+    def _fremd_wartet(self) -> bool:
+        return bool(self.daten["sofort"].get("fremd"))
+
+    async def _fremd_offen(self) -> dict[str, list[str]]:
+        """Wartende Start-Bitten anderer Integrationen, die noch etwas offen haben. Jede wird vorher gefragt
+        (``offene_auftraege`` mit ``nur_anzahl``) – hat ein Lauf ihre Rückfragen inzwischen beantwortet, entfällt der
+        Start. Alte Bitten (über zwei Stunden) übernimmt der geplante Lauf."""
+        fremd = self.daten["sofort"].get("fremd") or {}
+        jetzt = dt_util.now()
+        aus: dict[str, list[str]] = {}
+        for quelle, eintrag in list(fremd.items()):
+            seit = _zeit((eintrag or {}).get("seit"))
+            if seit is None or (jetzt - seit).total_seconds() > FREMD_HALTEN_S:
+                fremd.pop(quelle, None)
+                continue
+            if self.hass.services.has_service(quelle, "offene_auftraege"):
+                try:
+                    stand = await self.hass.services.async_call(quelle, "offene_auftraege", {"nur_anzahl": True},
+                                                                blocking=True, return_response=True)
+                except Exception as err:  # noqa: BLE001 – im Zweifel trotzdem starten
+                    _LOGGER.debug("peBs Assistent: %s.offene_auftraege nicht abfragbar: %s", quelle, err)
+                    stand = None
+                if isinstance(stand, dict) and int(stand.get("anzahl_offen") or 0) == 0:
+                    fremd.pop(quelle, None)
+                    continue
+            aus[quelle] = list((eintrag or {}).get("ids") or [])
+        return aus
+
+    @callback
+    def _claude_starten(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für andere peBs-Integrationen: die Claude-Aufgabe für ihre Rückfragen starten – mit Sammelpause, ohne
+        einen laufenden Lauf zu stören (dann direkt danach) und innerhalb der Stundengrenze. Der Token bleibt hier."""
+        quelle = logik.quelle_sauber(daten.get("quelle"))
+        if not quelle:
+            return {"ok": False, "fehler": "quelle: Domain der Integration angeben, z. B. pebs_versicherungen."}
+        if not self.start.aktiv:
+            return {"ok": True, "start": "aus", "hinweis": "Kein Sofort-Start eingerichtet – die Rückfragen kommen "
+                                                           "beim nächsten geplanten Lauf dran.",
+                    "naechster_lauf": self.naechster_lauf_iso()}
+        fremd = self.daten["sofort"].setdefault("fremd", {})
+        eintrag = fremd.setdefault(quelle, {"ids": [], "seit": _iso()})
+        eintrag["ids"] = list(dict.fromkeys([*eintrag.get("ids", []), *logik.fremd_ids(daten.get("ids"))]))[-12:]
+        self._speichern()
+        start = self._sofort_planen()
+        status = self.claude_status()
+        hinweis = "Die Aufgabe startet direkt nach dem laufenden Lauf." if status["laeuft"] else \
+            "Die Aufgabe startet gleich."
+        return {"ok": True, "start": start, "laeuft": status["laeuft"], "hinweis": hinweis,
+                "naechster_lauf": status["naechster_lauf"]}
+
+    def claude_status(self) -> dict[str, Any]:
+        """Für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, ob gerade ein Lauf unterwegs ist und
+        welche Start-Bitten noch warten – ohne Token und Adresse."""
+        s = self.daten["sofort"]
+        jetzt = dt_util.now()
+        letzter = _zeit(s.get("letzter_start"))
+        gemeldet = _zeit(s.get("gemeldet"))
+        laeuft = bool(letzter and (gemeldet is None or gemeldet < letzter) and
+                      (jetzt - letzter).total_seconds() < SOFORT_LAEUFT_S)
+        return {
+            "ok": True, "aktiv": self.start.aktiv, "plan": logik.plan_liste(self.opt.get(CONF_PLAN)) or [],
+            "naechster_lauf": self.naechster_lauf_iso(), "letzter_start": s.get("letzter_start") or "",
+            "gemeldet": s.get("gemeldet") or "", "laeuft": laeuft,
+            "geplant": self._sofort_timer is not None or bool(s.get("nachstarten")),
+            "wartet": {q: list((e or {}).get("ids") or []) for q, e in (s.get("fremd") or {}).items()},
+            "fehler": s.get("fehler") or "", "fehler_stand": s.get("fehler_stand") or "",
+            "starts_letzte_stunde": len(logik.starts_stunde(s.get("starts"), jetzt)),
+        }
 
     async def _routine_feuern(self, text: str) -> dict[str, Any]:
         """Geplante Claude-Aufgabe starten (POST …/fire). Antwort ohne Token: ok, status, session_url bzw. meldung."""
@@ -1870,7 +1958,7 @@ class Dokumentenimport:
             self.daten["sofort"].update(fehler="", fehler_stand="")
         self.start = neu
         self._speichern()
-        if self.start.aktiv and (self._sofort_ids() or self._auftrag_ids_faellig()):
+        if self.start.aktiv and (self._sofort_ids() or self._auftrag_ids_faellig() or self._fremd_wartet()):
             self._sofort_planen()
 
     def _schluessel_vorbereiten(self) -> dict[str, Any]:

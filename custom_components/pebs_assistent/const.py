@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -170,9 +170,11 @@ DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort speich
 DIENST_PAPERLESS_SUCHEN = "paperless_suchen"  # Claude-Aufgabe: in Paperless suchen (nur lesen)
 DIENST_KONTOAUSZUG_SUCHEN = "kontoauszug_suchen"  # Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen
 DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # offene Zahlungen mit peBs Kontoauszüge abgleichen
+DIENST_CLAUDE_STARTEN = "claude_starten"  # andere peBs-Integrationen: Aufgabe für ihre Rückfragen sofort starten
+DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Start möglich, Plan, Lauf unterwegs
 NUR_ADMIN = (DIENST_IMPORTIEREN,)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
-               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN)
+               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS)
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Notiz an einer Buchung, Meldung nach jedem Import
 KONTOAUSZUEGE_DOMAIN = "pebs_kontoauszuege"
@@ -187,4 +189,6 @@ AUFTRAG_LAEUFT_S = 60 * 60  # so lange gilt eine abgeholte Rückfrage als in Arb
 MAX_AUFTRAG_VERSUCHE = 3  # so oft wird eine Rückfrage abgeholt, danach gilt sie als gescheitert
 MAX_SOFORT_JE_AUFTRAG = 2  # Sofort-Starts je Rückfrage, danach wartet sie auf den nächsten geplanten Lauf
 MAX_AUFTRAEGE_JE_DOKUMENT = 20
+# Rückfragen anderer peBs-Integrationen (z. B. peBs Versicherungen & Verträge): dieselbe Claude-Aufgabe beantwortet sie
+FREMD_HALTEN_S = 2 * 3600  # so lange wartet eine Start-Bitte höchstens (danach übernimmt der geplante Lauf)
 PAPERLESS_SUCHE_MAX = 10  # Treffer je Suche

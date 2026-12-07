@@ -749,6 +749,35 @@ def entschluesseln(wert: Any, schluessel: Any) -> str:
         return ""
 
 
+# ---------------------------------------------------------------- Start-Bitten anderer peBs-Integrationen
+
+_QUELLE = re.compile(r"^pebs_[a-z0-9_]{2,40}$")
+_FREMD_ID = re.compile(r"^[a-z][a-z0-9]{4,24}$")
+
+
+def quelle_sauber(wert: Any) -> str | None:
+    """Domain der bittenden Integration („pebs_versicherungen“) oder None."""
+    s = str(wert or "").strip().lower()
+    return s if _QUELLE.match(s) and s != "pebs_assistent" else None
+
+
+def fremd_ids(wert: Any, maximal: int = 12) -> list[str]:
+    """Kennungen der Rückfragen einer anderen Integration (nur für die Startzeile, ohne Bedeutung hier)."""
+    teile = wert if isinstance(wert, list) else re.split(r"[\s,;]+", str(wert or ""))
+    aus: list[str] = []
+    for t in teile:
+        t = str(t or "").strip().lower()
+        if _FREMD_ID.match(t) and t not in aus:
+            aus.append(t)
+    return aus[:maximal]
+
+
+def fremd_zeile(quelle: str, ids: list[str]) -> str:
+    """Zeile für den Start der Aufgabe, z. B. „versicherungen-auftraege ids=v1a2b3c4d5“."""
+    kurz = quelle.removeprefix("pebs_").replace("_", "-")
+    return f"{kurz}-auftraege" + (" ids=" + ",".join(ids) if ids else "")
+
+
 # ---------------------------------------------------------------- Aufgaben-Zustände
 
 AUFGABE_STATUS = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt")

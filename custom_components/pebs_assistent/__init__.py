@@ -7,7 +7,9 @@ Paperless-ngx und WebDAV. Die Auswertung schreibt eine geplante Claude-Aufgabe �
 (``offene_dokumente`` → ``auswertung_speichern`` → ``lauf``); ein API-Token startet sie direkt nach dem Hochladen.
 Rückfragen zu einem Dokument stellt die Karte über ``auftrag``; die Aufgabe holt sie mit ``offene_auftraege``, sucht bei
 Bedarf mit ``kontoauszug_suchen`` (peBs Kontoauszüge) oder ``paperless_suchen`` (nur lesen) und antwortet mit
-``auftrag_speichern``. Offene Zahlungen werden nach jedem Import in peBs Kontoauszüge abgeglichen.
+``auftrag_speichern``. Offene Zahlungen werden nach jedem Import in peBs Kontoauszüge abgeglichen. Andere
+peBs-Integrationen (z. B. peBs Versicherungen & Verträge) lassen ihre Rückfragen von derselben Aufgabe beantworten:
+``claude_status`` (Sofort-Start möglich, Plan, Lauf unterwegs) und ``claude_starten`` (Aufgabe für sie starten).
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ from .const import (
     DIENST_AUFTRAG,
     DIENST_AUFTRAG_SPEICHERN,
     DIENST_AUSWERTUNG,
+    DIENST_CLAUDE_STARTEN,
+    DIENST_CLAUDE_STATUS,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
     DIENST_IMPORTIEREN,
@@ -78,6 +82,7 @@ DIENSTE = (
     DIENST_WIEDERHOLEN, DIENST_ENTFERNEN, DIENST_EINSTELLUNGEN, DIENST_PRUEFEN, DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN, DIENST_AUFTRAG, DIENST_OFFENE_AUFTRAEGE,
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
+    DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)

@@ -319,3 +319,16 @@ kontoauszug_suchen:
           max: 50
           mode: box
 zahlungen_abgleichen:
+claude_starten:
+  fields:
+    quelle:
+      required: true
+      example: "pebs_versicherungen"
+      selector:
+        text:
+    ids:
+      example: "v1a2b3c4d5e"
+      selector:
+        text:
+          multiple: true
+claude_status:

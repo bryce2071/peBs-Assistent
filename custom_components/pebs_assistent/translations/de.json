@@ -546,6 +546,24 @@
     "zahlungen_abgleichen": {
       "name": "Zahlungen abgleichen",
       "description": "Offene Zahlungsaufgaben mit den Abbuchungen in peBs Kontoauszüge abgleichen und eindeutig gefundene als erledigt abhaken."
+    },
+    "claude_starten": {
+      "name": "Claude-Aufgabe für eine andere Integration starten",
+      "description": "Für andere peBs-Integrationen (z. B. peBs Versicherungen & Verträge): startet die geplante Claude-Aufgabe für deren Rückfragen – mit Sammelpause, nach einem laufenden Lauf und innerhalb der Stundengrenze. Der API-Token bleibt im Assistenten.",
+      "fields": {
+        "quelle": {
+          "name": "Integration",
+          "description": "Domain der Integration, z. B. pebs_versicherungen."
+        },
+        "ids": {
+          "name": "Rückfragen",
+          "description": "Kennungen der Rückfragen (nur zur Information in der Startzeile)."
+        }
+      }
+    },
+    "claude_status": {
+      "name": "Stand der Claude-Aufgabe",
+      "description": "Für andere peBs-Integrationen: ob ein Sofort-Start eingerichtet ist, die geplanten Läufe, ob gerade ein Lauf unterwegs ist und welche Start-Bitten warten – ohne Token."
     }
   }
 }

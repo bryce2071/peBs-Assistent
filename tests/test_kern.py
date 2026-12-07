@@ -720,3 +720,63 @@ async def test_kontoauszug_suchen_fuer_claude(hass, paperless, webdav):
                        von="2026-09-01")
     assert erg["ok"] and erg["anzahl"] == 1 and "[IBAN]" in erg["buchungen"][0]["zweck"]
     assert ka.suchen[-1]["min"] == 30.0 and ka.suchen[-1]["von"] == "2026-09-01"
+
+
+@pytest.mark.asyncio
+async def test_claude_starten_fuer_andere_integration(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    # ohne Token: nichts merken, nichts starten
+    aus = await dienst(hass, "claude_starten", quelle="pebs_versicherungen", ids=["v1a2b3c4d5e"])
+    assert aus["ok"] and aus["start"] == "aus" and not kern.daten["sofort"].get("fremd")
+    status = await dienst(hass, "claude_status")
+    assert status["aktiv"] is False and status["plan"] == ["06:33", "19:33"]
+    assert status["naechster_lauf"].startswith("2026-12-07T19:33") and not status["laeuft"]
+    assert not (await dienst(hass, "claude_starten", quelle="fremd"))["ok"]
+    assert not (await dienst(hass, "claude_starten", quelle="pebs_assistent"))["ok"]
+
+    await token_setzen(hass)
+    offen = {"anzahl": 1}
+
+    async def offene_auftraege(_call):
+        return {"anzahl_offen": offen["anzahl"]}
+
+    hass.services.async_register("pebs_versicherungen", "offene_auftraege", offene_auftraege)
+    erg = await dienst(hass, "claude_starten", quelle="pebs_versicherungen", ids=["v1a2b3c4d5e", "X!"])
+    assert erg["ok"] and erg["start"] == "geplant" and not erg["laeuft"]
+    assert await hass.spaeter_ausloesen() >= 1
+    aufruf = ha_attrappe.SITZUNG.aufrufe[-1]
+    assert "versicherungen-auftraege ids=v1a2b3c4d5e" in aufruf["data"] and "X!" not in aufruf["data"]
+    assert not kern.daten["sofort"].get("fremd")
+    status = await dienst(hass, "claude_status")
+    assert status["aktiv"] and status["laeuft"] and status["wartet"] == {} and status["starts_letzte_stunde"] == 1
+    assert TOKEN not in str(status) and ROUTINE not in str(status)
+
+    # während der Lauf unterwegs ist: danach starten – hat er die Rückfragen schon beantwortet, entfällt der Start
+    await dienst(hass, "claude_starten", quelle="pebs_versicherungen", ids=["v2b3c4d5e6f"])
+    await hass.spaeter_ausloesen()
+    assert len(ha_attrappe.SITZUNG.aufrufe) == 1 and kern.daten["sofort"]["nachstarten"]
+    assert (await dienst(hass, "claude_status"))["wartet"] == {"pebs_versicherungen": ["v2b3c4d5e6f"]}
+    offen["anzahl"] = 0
+    await dienst(hass, "lauf", text="1 Rückfrage beantwortet", anzahl=1, sofort=True)
+    await hass.spaeter_ausloesen()
+    assert len(ha_attrappe.SITZUNG.aufrufe) == 1 and not kern.daten["sofort"].get("fremd")
+
+    # noch offen: nach der Meldung des letzten Laufs gleich starten
+    offen["anzahl"] = 1
+    await dienst(hass, "claude_starten", quelle="pebs_versicherungen", ids=["v3c4d5e6f7a"])
+    await hass.spaeter_ausloesen()
+    assert len(ha_attrappe.SITZUNG.aufrufe) == 2
+    assert "versicherungen-auftraege ids=v3c4d5e6f7a" in ha_attrappe.SITZUNG.aufrufe[-1]["data"]
+
+    # eine Bitte, die über zwei Stunden warten musste (hier: ein Lauf meldet sich nicht), übernimmt der geplante Lauf
+    await dienst(hass, "lauf", text="fertig")
+    await hass.spaeter_ausloesen()
+    ha_attrappe.UHR.vor(minutes=1)
+    kern.daten["sofort"]["letzter_start"] = ha_attrappe.UHR.now().isoformat()
+    await dienst(hass, "claude_starten", quelle="pebs_versicherungen", ids=["v4d5e6f7a8b"])
+    await hass.spaeter_ausloesen()
+    assert kern.daten["sofort"]["fremd"] and len(ha_attrappe.SITZUNG.aufrufe) == 2
+    ha_attrappe.UHR.vor(hours=2, minutes=1)
+    await kern._takt()  # noqa: SLF001
+    await hass.spaeter_ausloesen()
+    assert len(ha_attrappe.SITZUNG.aufrufe) == 2 and not kern.daten["sofort"].get("fremd")
