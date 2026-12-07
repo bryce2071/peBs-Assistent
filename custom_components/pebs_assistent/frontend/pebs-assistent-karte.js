@@ -11,7 +11,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -1168,7 +1168,7 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="k-text">${esc(text)}${k.herkunft ? ` Den Link zurück zu „${esc(k.herkunft)}“ hat das Dokument danach auch.` : ""}</div>${fertig}${zurueck ? `<div class="knoepfe">${zurueck}</div>` : ""}</div>`;
     }
     const g = this._entGruppe(k.ziel, k.gruppe);
-    const n = g ? (g.eintraege || []).length : null;
+    const n = g ? (g.eintraege || []).filter((e) => !e.art).length : null;
     const name = this._ents?.find((a) => a.domain === k.ziel)?.name || this._zielName(k.ziel) || "";
     return `<div class="kontext ${n === 0 ? "fertig" : ""}"><div class="k-titel"><ha-icon icon="${esc(g?.icon || "mdi:scale-balance")}"></ha-icon><b>${esc(g?.titel || "Entscheidungen")}</b>${n ? `<span class="zahl">${n}</span>` : ""}${name ? `<small>${esc(name)}</small>` : ""}</div>
       <div class="k-text"><b>Hier triffst du die Entscheidungen.</b> ${g ? this._entWieText(g) : this._ents ? "Dazu gibt es gerade nichts." : "Lade …"}</div>
@@ -1180,7 +1180,7 @@ class PebsAssistentKarte extends HTMLElement {
   /* „Je Eintrag: „Als Tankung eintragen“ oder „Kein Tankbeleg“.“ – aus den Aktionen der Gruppe. */
   _entWieText(g) {
     const namen = [];
-    for (const e of g.eintraege || []) for (const x of e.aktionen || []) if (x.art !== "hochladen" && !namen.includes(x.name)) namen.push(x.name);
+    for (const e of g.eintraege || []) if (!e.art) for (const x of e.aktionen || []) if (x.art !== "hochladen" && !namen.includes(x.name)) namen.push(x.name);
     if (!namen.length) return "";
     const liste = namen.map((n) => `„${esc(n)}“`);
     return `Je Eintrag: ${liste.length > 1 ? `${liste.slice(0, -1).join(", ")} oder ${liste[liste.length - 1]}` : liste[0]}. Entschiedenes verschwindet hier und in „${esc(this._ents?.find((a) => a.gruppen?.includes(g))?.name || "der Integration")}“.`;
@@ -1275,7 +1275,7 @@ class PebsAssistentKarte extends HTMLElement {
           ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)])}
           ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
           ${liste.map((e) => this._entHtml(a, g, e)).join("")}
-          ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Verworfen (${weg.length}) – zum Wiederherstellen</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
+          ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${this._verworfenText(weg)}</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
         </div>`;
       }
     }
@@ -1284,6 +1284,13 @@ class PebsAssistentKarte extends HTMLElement {
       return html + zurueck;
     }
     return html ? `<div class="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden</h3>${html}</div>` : "";
+  }
+
+  _verworfenText(weg) {
+    const n = weg.filter((e) => !e.art).length;
+    const r = weg.filter((e) => e.art === "regel").length;
+    const teile = [n ? `Verworfen (${n})` : "", r ? `${r === 1 ? "Regel" : "Regeln"} (${r})` : ""].filter(Boolean);
+    return `${teile.join(" · ")} – ${n ? "wiederherstellen" : ""}${n && r ? " oder " : ""}${r ? "löschen" : ""}`;
   }
 
   _entHtml(a, g, e, verworfen = false) {
@@ -1299,11 +1306,13 @@ class PebsAssistentKarte extends HTMLElement {
       return `<button class="knopf klein ${x.haupt && !an ? "" : "flach"}" data-aktion="${ak}" data-key="${esc(key)}" data-ent="${esc(x.key)}" ${busy ? "disabled" : ""}><ha-icon icon="${esc(x.icon || "mdi:check")}"></ha-icon>${esc(x.name)}</button>`;
     }).join("");
     const offeneFrage = this._bestaetigen?.startsWith(`${key}§`) ? (e.aktionen || []).find((x) => `${key}§${x.key}` === this._bestaetigen) : null;
-    return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""}">
+    const art = e.art === "vorschlag" ? "vorschlag" : e.art === "regel" ? "regel" : "";
+    return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}">
       <div class="ent-zeile">
         ${bild ? `<img class="ent-bild" src="${esc(bild)}" alt="" loading="lazy" data-aktion="ent-ansehen" data-key="${esc(key)}" title="Beleg ansehen">` : ""}
-        <div class="ent-datum"><b>${esc(kurzDatum(tag))}</b><span>${esc(tag.slice(0, 4))}</span></div>
+        ${art ? `<ha-icon class="ent-art" icon="${art === "vorschlag" ? "mdi:lightbulb-on-outline" : "mdi:filter-check-outline"}"></ha-icon>` : tag ? `<div class="ent-datum"><b>${esc(kurzDatum(tag))}</b><span>${esc(tag.slice(0, 4))}</span></div>` : ""}
         <div class="ent-text">
+          ${art === "vorschlag" ? `<span class="chip vorschlag-chip">Vorschlag</span>` : ""}
           <div class="ent-titel">${esc(e.titel || "")}</div>
           ${e.unter ? `<div class="klein">${esc(e.unter)}</div>` : ""}
           ${e.hinweis ? `<div class="klein ent-hinweis">${esc(e.hinweis)}</div>` : ""}
@@ -1554,6 +1563,10 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 { flex-wrap: wrap; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; margin-left: auto; }
       .ent { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; } .ent.auf { border-color: color-mix(in srgb, var(--akzent) 55%, var(--rand)); }
       .ent.verworfen { opacity: .75; border-style: dashed; }
+      .ent.ent-vorschlag { border-color: color-mix(in srgb, var(--orange) 55%, var(--rand)); background: color-mix(in srgb, var(--orange) 7%, transparent); }
+      .ent.ent-regel { opacity: 1; }
+      .ent-art { --mdc-icon-size: 26px; flex: none; width: 44px; color: var(--orange); text-align: center; } .ent.ent-regel .ent-art { color: var(--akzent); }
+      .chip.vorschlag-chip { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); font-weight: 600; margin-bottom: 2px; }
       .ent-zeile { display: flex; gap: 10px; align-items: center; }
       .ent-bild { width: 40px; height: 54px; object-fit: cover; border-radius: 6px; cursor: zoom-in; flex: none; }
       .ent-datum { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; font-size: 13px; } .ent-datum span { font-size: 11px; color: var(--ink2); }
