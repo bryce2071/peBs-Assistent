@@ -612,6 +612,8 @@ async def test_paperless_suchen(hass, paperless, webdav):
     aufruf = paperless.suchen_aufrufe[-1]
     assert aufruf["filter"]["document_type__id"] == 9 and aufruf["filter"]["created__gte"] == "2026-09-01"
     assert aufruf["filter"]["created__lt"] == "2027-01-01"
+    await dienst(hass, "paperless_suchen", text="Rechnung 4711-0815")
+    assert paperless.suchen_aufrufe[-1]["text"] == 'Rechnung "4711-0815"'  # Nummer als Ganzes suchen
     falsch = await dienst(hass, "paperless_suchen", text="x", dokumenttyp="Gibtsnicht")
     assert not falsch["ok"] and "Kontoauszug" in falsch["fehler"]
     ganz = await dienst(hass, "paperless_suchen", dokument=512)
@@ -695,6 +697,17 @@ async def test_zahlungsabgleich_nur_wenn_eindeutig(hass, paperless, webdav):
     ka.buchungen.pop()
     erg = await dienst(hass, "zahlungen_abgleichen")
     assert erg["ok"] and erg["bezahlt"] == ["Stromrechnung Dezember 2026"] and d["zahlung"]["buchung"] == "fg:1"
+
+
+@pytest.mark.asyncio
+async def test_zahlungsabgleich_nur_betrag_passt(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(1, "2026-12-05", -123.45, "Musterbank", "Kartenzahlung Elektromarkt")])
+    d = await ausgewertet(hass, kern)
+    await hass.spaeter_ausloesen()
+    erg = await dienst(hass, "zahlungen_abgleichen")
+    assert not d.get("zahlung") and not d["aufgaben"][0]["erledigt"]  # nur der Betrag passt → nicht abhaken
+    assert erg["unsicher"] == 1 and "genau passendem Betrag" in kern.daten["abgleich"]["text"]
 
 
 @pytest.mark.asyncio

@@ -251,6 +251,21 @@ def test_suchbegriffe_und_auszuege():
     assert teile and "Musterstadt" in teile[0]
     assert logik.auszuege(text, ["gibtsnicht"], breite=10)[0].startswith("Kopf")
     assert logik.auszuege("", ["x"]) == []
+    # gleicher Absatz auf zwei Seiten → nur einmal
+    seite = "Hinweis: keine Gewähr für die Hochrechnung."
+    doppelt = logik.auszuege(f"{seite}\n{'a' * 500}\n{seite}", ["Gewähr"], breite=10)
+    assert len(doppelt) == 1
+
+
+def test_paperless_suchtext():
+    # Paperless zerlegt „4711-0815“ sonst in „4711“ ODER „0815“
+    assert logik.paperless_suchtext("Rechnung 4711-0815") == 'Rechnung "4711-0815"'
+    assert logik.paperless_suchtext("123,45 Stadtwerke 12/2026") == '"123,45" Stadtwerke "12/2026"'
+    assert logik.paperless_suchtext('"schon in-Anführungszeichen" 4711') == '"schon in-Anführungszeichen" 4711'
+    for unveraendert in ("Stadtwerke AND Musterstadt", "title:Strom-Rechnung", "z.B.", "4711."):
+        assert logik.paperless_suchtext(unveraendert) == unveraendert
+    assert logik.paperless_suchtext("  Kfz-Versicherung  ") == '"Kfz-Versicherung"'
+    assert logik.paperless_suchtext("") == "" and logik.paperless_suchtext(None) == ""
 
 
 def test_betraege_und_zahlungsabgleich():

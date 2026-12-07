@@ -244,7 +244,7 @@ class Paperless:
         status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
         if status == 400 and text:
             params.pop("query", None)
-            params.update(content__icontains=text, ordering="-created")
+            params.update(content__icontains=text.replace('"', "").strip(), ordering="-created")
             status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
         if status == 400:
             raise QuellenFehler(f"Paperless lehnt die Suche ab: {str(daten)[:200]}")

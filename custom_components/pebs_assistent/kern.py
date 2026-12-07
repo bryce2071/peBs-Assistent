@@ -1530,7 +1530,8 @@ class Dokumentenimport:
         except (TypeError, ValueError):
             anzahl = 5
         try:
-            gefunden = await pl.suchen(text=text, filter=filter_, anzahl=anzahl * 3 if von or bis else anzahl)
+            gefunden = await pl.suchen(text=logik.paperless_suchtext(text), filter=filter_,
+                                       anzahl=anzahl * 3 if von or bis else anzahl)
         except QuellenFehler as err:
             return {"ok": False, "fehler": str(err)}
         begriffe = logik.suchbegriffe(text)
@@ -1617,7 +1618,7 @@ class Dokumentenimport:
         heute = dt_util.now().date()
         vergeben = {str(d["zahlung"]["buchung"]) for d in self.daten["dokumente"].values()
                     if isinstance(d.get("zahlung"), dict) and d["zahlung"].get("buchung")}
-        geprueft, bezahlt, unklar = 0, [], 0
+        geprueft, bezahlt, unklar, unsicher = 0, [], 0, 0
         for dok in self._sortiert():
             if dok.get("zahlung") or not dok.get("auswertung"):
                 continue
@@ -1641,6 +1642,8 @@ class Dokumentenimport:
             buchung, grund, ergebnis = logik.zahlung_waehlen(zahlung, erg.get("buchungen") or [], vergeben)
             if buchung is None:
                 unklar += ergebnis == "mehrdeutig"
+                # nur bei krummen Beträgen erwähnen – runde (30,00 €) passen fast immer auf irgendeine Abbuchung
+                unsicher += ergebnis == "unsicher" and round(zahlung["betrag"] * 100) % 100 != 0
                 continue
             vergeben.add(str(buchung.get("id")))
             await self._zahlung_zuordnen(dok, zahlung, buchung, grund)
@@ -1648,11 +1651,15 @@ class Dokumentenimport:
         teile = [f"{len(bezahlt)} von {geprueft} offenen Zahlungen gefunden" if geprueft else "keine offenen Zahlungen"]
         if unklar:
             teile.append(f"{unklar} nicht eindeutig")
+        if unsicher:
+            teile.append(f"{unsicher} mit genau passendem Betrag, aber ohne Rechnungsnummer oder Empfänger im "
+                         "Kontoauszug – bitte selbst prüfen oder Claude fragen")
         self.daten["abgleich"] = {"zeit": _iso(), "text": ", ".join(teile), "bezahlt": bezahlt[-10:]}
         self._speichern()
         if bezahlt:
             _LOGGER.info("peBs Assistent: %s Zahlungen in peBs Kontoauszüge gefunden", len(bezahlt))
-        return {"ok": True, "geprueft": geprueft, "bezahlt": bezahlt, "unklar": unklar, "text": ", ".join(teile)}
+        return {"ok": True, "geprueft": geprueft, "bezahlt": bezahlt, "unklar": unklar, "unsicher": unsicher,
+                "text": ", ".join(teile)}
 
     async def _zahlung_zuordnen(self, dok: dict[str, Any], zahlung: dict[str, Any], buchung: dict[str, Any],
                                 grund: str) -> None:

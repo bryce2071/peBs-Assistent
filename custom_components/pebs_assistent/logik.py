@@ -848,6 +848,15 @@ def auftrag_antwort_pruefen(roh: Any, aufgaben: dict[str, str]) -> tuple[dict[st
 # ---------------------------------------------------------------- Suche in Paperless (für Rückfragen)
 
 _SUCH_WOERTER = {"and", "or", "not", "und", "oder", "to"}
+_ZUSAMMENGESETZT = re.compile(r"\w+(?:[-/.,]\w+)+")
+
+
+def paperless_suchtext(text: Any) -> str:
+    """Suchtext für Paperless: Wörter mit Bindestrich, Schrägstrich, Punkt oder Komma („4711-0815“, „4711/2026“,
+    „123,45“) kommen in Anführungszeichen. Paperless zerlegt sie sonst in ihre Teile und findet auch Dokumente, in
+    denen nur ein Teil vorkommt."""
+    teile = re.findall(r'"[^"]*"?|\S+', str(text or "").strip())
+    return " ".join(f'"{t}"' if not t.startswith('"') and _ZUSAMMENGESETZT.fullmatch(t) else t for t in teile)
 
 
 def suchbegriffe(text: Any) -> list[str]:
@@ -886,7 +895,14 @@ def auszuege(inhalt: Any, begriffe: list[str], *, breite: int = 160, maximal: in
             zusammen[-1][1] = max(zusammen[-1][1], b)
         else:
             zusammen.append([a, b])
-    return [("… " if a > 0 else "") + text[a:b].strip() + (" …" if b < len(text) else "") for a, b in zusammen[:maximal]]
+    ergebnis: list[str] = []
+    for a, b in zusammen:
+        stelle = ("… " if a > 0 else "") + text[a:b].strip() + (" …" if b < len(text) else "")
+        if stelle not in ergebnis:  # gleiche Textstelle auf mehreren Seiten nur einmal
+            ergebnis.append(stelle)
+        if len(ergebnis) >= maximal:
+            break
+    return ergebnis
 
 
 def zeit_text(t: datetime | None, jetzt: datetime) -> str:
