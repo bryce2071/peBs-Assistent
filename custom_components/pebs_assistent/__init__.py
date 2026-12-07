@@ -30,7 +30,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
 
-from . import dateien
+from . import dateien, logik
 from .const import (
     CONF_NUR_ADMINS,
     DATEI_URL,
@@ -71,6 +71,7 @@ from .const import (
     VORSCHAU_URL,
     WS_ABO,
     WS_DATEN,
+    WS_ORT,
 )
 from .kern import Dokumentenimport, sofort_pfad
 from .quellen import QuellenFehler
@@ -122,6 +123,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)
+    websocket_api.async_register_command(hass, ws_ort)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -158,11 +160,27 @@ def ws_abonnieren(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({vol.Required("type"): WS_ORT})
+@websocket_api.async_response
+async def ws_ort(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Wo steht die Karte des Assistenten (Dashboard-Pfad und Name)? Für den Sprung aus anderen peBs-Karten –
+    „darf“ sagt, ob dieser Benutzer die Karte sehen darf."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    ort = await kern.post.ort_assistent()
+    connection.send_result(msg["id"], {"pfad": (ort or {}).get("pfad") or "", "titel": (ort or {}).get("titel") or "",
+                                       "darf": _darf(kern, connection.user)})
+
+
 # ---------------------------------------------------------------- HTTP: hochladen, Datei und Vorschau ansehen
 
 
 class HochladenAnsicht(HomeAssistantView):
-    """POST: Datei (Feld ``datei``) hochladen; Seiten eines Dokuments mit ``stapel``, ``nr`` und ``anzahl``."""
+    """POST: Datei (Feld ``datei``) hochladen; Seiten eines Dokuments mit ``stapel``, ``nr`` und ``anzahl``.
+    Optional ``ziel`` (Integration, aus deren Karte hochgeladen wird) sowie ``herkunft`` und ``herkunft_text``
+    (Seite für den Link zurück)."""
 
     url = HOCHLADEN_URL
     name = "api:pebs_assistent:hochladen"
@@ -198,7 +216,8 @@ class HochladenAnsicht(HomeAssistantView):
         erg = await kern.async_hochladen(
             inhalt, str(getattr(datei, "filename", "") or "Dokument.pdf"), stapel=str(daten.get("stapel") or ""),
             nr=zahl("nr", 1), anzahl=zahl("anzahl", 1), titel=str(daten.get("titel") or ""),
-            von=str(getattr(benutzer, "name", "") or ""),
+            von=str(getattr(benutzer, "name", "") or ""), ziel=str(daten.get("ziel") or "").strip(),
+            herkunft=logik.herkunft_pruefen(daten.get("herkunft"), daten.get("herkunft_text")),
         )
         return self.json(erg, status_code=200 if erg.get("ok") else 400)
 

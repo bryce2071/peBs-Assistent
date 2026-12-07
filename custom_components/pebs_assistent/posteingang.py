@@ -16,7 +16,8 @@ Import-Ordner beobachten
 Weitergeben
 - Finanzguru-Export: sofort an peBs Kontoauszüge – in deren Ordner legen und dort importieren. Er geht weder an
   Paperless noch an Claude.
-- Nach der Texterkennung bekommt das Fahrtenbuch jedes Dokument angeboten (es erkennt Tankbelege selbst).
+- Nach der Texterkennung bekommt das Fahrtenbuch jedes Dokument angeboten (es erkennt Tankbelege selbst). Kam der
+  Upload aus der Karte einer Integration (Feld „ziel“, z. B. Krankenkasse), bekommt diese es ebenfalls gleich.
 - Nach der Auswertung (Feld „ziel“): Fahrtenbuch, Krankenkassenleistungen, Versicherungen & Verträge und Strom &
   Wasser werden angestoßen, ihre Quellen (Paperless) neu zu lesen.
 - Je Dokument steht in „weitergaben“, was daraus wurde; die Karte zeigt es mit einem Link zur Karte der Integration.
@@ -47,7 +48,9 @@ from .const import (
     MAX_DRIVE_VERSUCHE_IMPORT,
     MAX_STAPEL_TEILE,
     MAX_WEITERGABE_VERSUCHE,
+    KARTE_TYP,
     ORIGINALE,
+    ORT_ASSISTENT,
     ORTE_S,
     RUHE_S,
     WEITERGABE_PAUSE_S,
@@ -378,7 +381,7 @@ class Posteingang:
         """Für die Karte: alle Ziele, ob eingerichtet und wo ihre Karte steht."""
         self.orte_auffrischen()
         return [{"ziel": z, "name": i["name"], "kurz": i["kurz"], "was": i["was"], "da": self.da(z),
-                 "ort": self.orte.get(z)} for z, i in ZIELE.items()]
+                 "domain": i["domain"], "ort": self.orte.get(z)} for z, i in ZIELE.items()]
 
     @staticmethod
     def weitergabe(dok: dict[str, Any], ziel: str) -> dict[str, Any] | None:
@@ -545,6 +548,16 @@ class Posteingang:
         if self.da(ZIEL_FAHRTENBUCH):
             self._planen(ZIEL_FAHRTENBUCH, dok_id)
 
+    @callback
+    def sofort_weitergeben(self, dok: dict[str, Any], ziel: str) -> None:
+        """Upload aus der Karte einer Integration: ihr das Dokument nach der Texterkennung gleich geben."""
+        w = self.weitergabe(dok, ziel)
+        if not self.da(ziel) or (w and w.get("status") in ("ok", "laeuft", "geplant")):
+            return
+        self._setzen(dok, ziel, "geplant", f"Aus der Karte von {ZIELE[ziel]['name']} hochgeladen – wird gleich "
+                                           f"übergeben …")
+        self._planen(ziel, dok["id"])
+
     def nach_auswertung(self, dok: dict[str, Any]) -> list[str]:
         """Ziele der Auswertung übernehmen und die Integrationen anstoßen. Rückgabe: angestoßene Ziele."""
         a = dok.get("auswertung") or {}
@@ -553,10 +566,12 @@ class Posteingang:
             ziele = logik.ziele_raten(a.get("art"), a.get("titel"), (a.get("paperless") or {}).get("dokumenttyp"))
         ziele = [z for z in ziele if z in ZIELE_AUSWERTUNG]
         dok["ziele"] = ziele
+        hinweis = dok.get("ziel_hinweis")  # aus dieser Karte hochgeladen – schon übergeben, bleibt
         behalten = []
         for w in dok.get("weitergaben") or []:
             z = w.get("ziel")
-            if z in ziele or z == ZIEL_KONTOAUSZUEGE or (z == ZIEL_FAHRTENBUCH and w.get("status") in ("ok", "hinweis")):
+            if z in ziele or z == ZIEL_KONTOAUSZUEGE or z == hinweis or (
+                    z == ZIEL_FAHRTENBUCH and w.get("status") in ("ok", "hinweis")):
                 behalten.append(w)
         dok["weitergaben"] = behalten
         if ZIEL_FAHRTENBUCH not in ziele:
@@ -568,6 +583,8 @@ class Posteingang:
             w = self.weitergabe(dok, z)
             if z == ZIEL_FAHRTENBUCH and w and w.get("status") in ("ok", "hinweis"):
                 continue  # das Fahrtenbuch hat den Beleg schon übernommen
+            if z == hinweis and w and w.get("status") in ("ok", "laeuft", "geplant"):
+                continue  # schon nach der Texterkennung übergeben
             self._setzen(dok, z, "geplant", f"Wird an {ZIELE[z]['name']} übergeben …")
             self._planen(z, dok["id"])
             geplant.append(z)
@@ -584,7 +601,7 @@ class Posteingang:
             antwort = {"ok": False, "fehler": str(err)}
         if not antwort.get("ok"):  # z. B. „Das Fahrtenbuch startet noch.“ – später noch einmal
             for d in mit_id:
-                bestaetigt = ZIEL_FAHRTENBUCH in (d.get("ziele") or [])
+                bestaetigt = self._tankbeleg_bestaetigt(d)
                 if self._versuch(d, ZIEL_FAHRTENBUCH) < MAX_WEITERGABE_VERSUCHE:
                     self._planen(ZIEL_FAHRTENBUCH, d["id"], WEITERGABE_WIEDERHOLEN_S)
                     if bestaetigt:
@@ -598,7 +615,13 @@ class Posteingang:
         for d in mit_id:
             eintrag = je_id.get(str(d["paperless_id"]))
             zustand, text = logik.fahrtenbuch_aktion((eintrag or {}).get("aktion"))
-            bestaetigt = ZIEL_FAHRTENBUCH in (d.get("ziele") or [])
+            bestaetigt = self._tankbeleg_bestaetigt(d)
+            if bestaetigt and zustand == "nein" and eintrag is not None:
+                # Laut Auswertung bzw. Upload aus dem Fahrtenbuch ein Tankbeleg, aber nicht sicher lesbar: trotzdem
+                # als Vorschlag übernehmen lassen – die Werte trägt der Nutzer beim Eintragen hier selbst ein.
+                erzwungen = await self._fahrtenbuch_erzwingen(d)
+                if erzwungen is not None:
+                    zustand, text = erzwungen
             if zustand in ("ok", "hinweis"):
                 self._setzen(d, ZIEL_FAHRTENBUCH, zustand, text)
                 self._aufgabe_weg(d)
@@ -614,6 +637,31 @@ class Posteingang:
             else:  # kein Tankbeleg – nur angeboten, nichts vermerken
                 d["weitergaben"] = [w for w in d.get("weitergaben") or [] if w.get("ziel") != ZIEL_FAHRTENBUCH or
                                     w.get("status") in ("ok", "hinweis")]
+
+    @staticmethod
+    def _tankbeleg_bestaetigt(dok: dict[str, Any]) -> bool:
+        """Sagt die Auswertung oder der Upload (aus dem Fahrtenbuch), dass es ein Tankbeleg ist?"""
+        return ZIEL_FAHRTENBUCH in (dok.get("ziele") or []) or dok.get("ziel_hinweis") == ZIEL_FAHRTENBUCH
+
+    async def _fahrtenbuch_erzwingen(self, dok: dict[str, Any]) -> tuple[str, str] | None:
+        """Das Fahrtenbuch das Dokument auch ohne sicher gelesene Werte übernehmen lassen (ältere Fassungen ohne
+        „paperless_id“ suchen nur wie sonst – dann bleibt es bei der Aufgabe)."""
+        try:
+            antwort = await self._dienst(ZIEL_FAHRTENBUCH, ZIELE[ZIEL_FAHRTENBUCH]["dienst"],
+                                         {"paperless_id": dok["paperless_id"], "erzwingen": True},
+                                         antwort=True, zeit=300)
+        except WeitergabeFehler as err:
+            _LOGGER.debug("peBs Assistent: Fahrtenbuch hat den Beleg nicht übernommen: %s", err)
+            return None
+        if not antwort.get("ok"):
+            return None
+        eintrag = next((e for e in antwort.get("ergebnis") or [] if isinstance(e, dict) and
+                        str(e.get("id")) == str(dok["paperless_id"])), None)
+        zustand, text = logik.fahrtenbuch_aktion((eintrag or {}).get("aktion"))
+        if zustand == "ok" and str((eintrag or {}).get("aktion") or "").startswith("als Tankung vorgeschlagen"):
+            return "ok", ("Tankbeleg – Liter und Preis waren nicht sicher lesbar. Das Fahrtenbuch schlägt die Tankung "
+                          "trotzdem vor; die Werte trägst du hier unter „Zu tun“ › „Zu entscheiden“ ein.")
+        return (zustand, text) if zustand in ("ok", "hinweis") else None
 
     async def _anstossen(self, ziel: str, doks: list[dict[str, Any]]) -> None:
         """Krankenkasse, Versicherungen, Strom & Wasser: Quellen (Paperless) neu lesen lassen."""
@@ -646,6 +694,7 @@ class Posteingang:
     async def orte_laden(self, _jetzt: Any = None) -> None:
         """Dashboard und Ansicht, in denen die Karten der Ziel-Integrationen stehen (erste Fundstelle)."""
         karten = {i["karte"].removeprefix("custom:"): z for z, i in ZIELE.items()}
+        karten[KARTE_TYP.removeprefix("custom:")] = ORT_ASSISTENT
         gefunden: dict[str, dict[str, str]] = {}
         try:
             lovelace = self.hass.data.get("lovelace")
@@ -682,3 +731,16 @@ class Posteingang:
             self._orte_laeuft = False
         self.orte = gefunden
         self._orte_zeit = time.monotonic()
+
+    async def ort_assistent(self) -> dict[str, str] | None:
+        """Wo steht die Karte des Assistenten? (Sprung aus anderen peBs-Karten; sucht notfalls gleich.)"""
+        for _ in range(100):  # eine laufende Suche abwarten (höchstens 10 s)
+            if not self._orte_laeuft:
+                break
+            await asyncio.sleep(0.1)
+        if ORT_ASSISTENT not in self.orte or not self._orte_zeit or \
+                time.monotonic() - self._orte_zeit >= ORTE_S:
+            if not self._orte_laeuft:
+                self._orte_laeuft = True
+                await self.orte_laden()
+        return self.orte.get(ORT_ASSISTENT)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -16,6 +16,9 @@ DATEI_URL = "/api/pebs_assistent/datei"
 VORSCHAU_URL = "/api/pebs_assistent/vorschau"
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
+WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus anderen peBs-Karten)
+KARTE_TYP = "custom:pebs-assistent-karte"
+ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
 SIGNAL_NEU = f"{DOMAIN}_neu"
 
 # Speicher
@@ -114,6 +117,9 @@ ZIELE: dict[str, dict[str, str]] = {
     },
 }
 ZIELE_AUSWERTUNG = (ZIEL_FAHRTENBUCH, ZIEL_KRANKENKASSE, ZIEL_VERSICHERUNGEN, ZIEL_STROM_WASSER)  # wählt Claude
+# Kommt ein Upload aus einer dieser Karten (Feld „ziel“), bekommt die Integration das Dokument schon nach der
+# Texterkennung – nicht erst nach der Auswertung (das Fahrtenbuch bekommt ohnehin jedes Dokument gleich angeboten).
+ZIELE_SOFORT = (ZIEL_KRANKENKASSE, ZIEL_VERSICHERUNGEN, ZIEL_STROM_WASSER)
 
 # Felder nur im Dialog – Adresse und Token landen in sofort.json, nie in den Optionen des Eintrags
 FELD_ROUTINE = "routine"

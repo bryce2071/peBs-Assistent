@@ -25,5 +25,10 @@
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
   Verträge“ startet so die Aufgabe für seine Rückfragen; vor dem Start fragt der Assistent dort `offene_auftraege` mit
   `nur_anzahl` ab. Ändern sich diese Dienste, ihre Felder oder ihre Antwort, in deren `auftraege.py` mitziehen.
+- Zentrale Stelle für andere peBs-Karten: `window.pebsAssistent.oeffnen` (in der Karte) springt mit `?pebs=…` zur
+  Karte des Assistenten (Websocket `pebs_assistent/ort`, `posteingang.ort_assistent`); Upload-Felder `ziel`,
+  `herkunft`, `herkunft_text`. „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden`
+  (Fahrtenbuch: `assistent.py`); Aufbau der Antworten siehe README. Nutzer sind das Fahrtenbuch („+ Tanken“, Hinweise
+  im Tab Tanken, „Beleg hochladen“) und Krankenkassenleistungen („Hochladen“) – ändert sich `oeffnen`, dort mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.

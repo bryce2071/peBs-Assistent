@@ -4,8 +4,14 @@
  * Weitergabe an andere peBs-Integrationen, Einstellungen (Einsortieren, Import-Ordner beobachten, Sofort-Auswertung).
  * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
+ *
+ * Zentrale Stelle für andere peBs-Karten:
+ * - window.pebsAssistent.oeffnen(hass, {ansicht: "hochladen" | "entscheiden", ziel, gruppe, titel, zurueck, zurueckText,
+ *   herkunft, dateien}) springt hierher (Adresse mit ?pebs=…); oben steht dann, worum es geht, und ein Link zurück.
+ * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
+ *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -30,6 +36,29 @@ const EINSORTIEREN = [
   ["automatisch", "Automatisch", "Direkt nach der Auswertung einsortieren, fehlende Ordner anlegen."],
 ];
 const BILD = /\.(jpe?g|png|webp|gif|tiff?|bmp|heic|heif)$/i;
+const PARAM = "pebs"; // ?pebs=hochladen|entscheiden&pebs_ziel=…&pebs_zurueck=…
+// Was oben steht, wenn eine andere peBs-Karte zum Hochladen hierher springt (Schlüssel = Ziel der Weitergabe)
+const HOCHLADEN_TEXT = {
+  fahrtenbuch: { titel: "Tankbeleg hochladen", icon: "mdi:gas-station", text: "Foto oder PDF vom Tankbeleg wählen und hochladen. Paperless liest ihn, das Fahrtenbuch macht daraus eine Tankung – eingetragen wird gleich hier, meist fehlt nur der km-Stand." },
+  krankenkasse: { titel: "Unterlagen der Krankenkasse hochladen", icon: "mdi:medical-bag", text: "Leistungsauskunft, Patientenquittung, Medikationsliste oder Krankmeldung (am besten als PDF). Nach der Texterkennung bekommt peBs Krankenkassenleistungen sie sofort; die Person erkennt die Integration selbst." },
+  versicherungen: { titel: "Versicherungsunterlagen hochladen", icon: "mdi:shield-check-outline", text: "Versicherungsschein, Nachtrag, Beitragsrechnung oder Vertragsunterlagen. Nach der Texterkennung liest peBs Versicherungen & Verträge sie gleich ein." },
+  strom_wasser: { titel: "Rechnung hochladen", icon: "mdi:lightning-bolt-outline", text: "Strom-, Gas- oder Wasserrechnung, Abschlag oder Bescheid. Nach der Texterkennung liest peBs Strom & Wasser sie gleich ein." },
+};
+// Nur Seiten dieser Home-Assistant-Oberfläche („/dashboard-x/y…“) – keine fremden Adressen
+const pfadOk = (p) => typeof p === "string" && p.length <= 300 && /^\/[^/\\\s<>"'`][^\\\s<>"'`]*$/.test(p);
+const navigieren = (pfad) => {
+  history.pushState(null, "", pfad);
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+};
+// Zahl aus einem Eingabefeld: „1.234,5“, „48,12“, „48.12“; ganz: „97.205“ ist 97205 (km-Stand)
+const zahlLesen = (t, ganz = false) => {
+  let s = String(t ?? "").trim().replace(/\s/g, "");
+  if (!s) return null;
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (ganz) s = s.replace(/\./g, "");
+  const x = Number(s);
+  return Number.isFinite(x) ? x : NaN;
+};
 const MAX_BYTES = 15 * 1024 * 1024;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -86,6 +115,16 @@ class PebsAssistentKarte extends HTMLElement {
     this._neuGezeigt = new Map(); // Rückfrage → Dokument: Antworten, die beim Öffnen neu waren (bleiben markiert, bis es wieder zu ist)
     this._d = null;
     this._fehler = null;
+    this._kontext = null; // Sprung aus einer anderen peBs-Karte (?pebs=…): {art, ziel, gruppe, titel, zurueck, …}
+    this._ents = null; // Entscheidungen anderer Integrationen: [{domain, name, gruppen, fehler}]
+    this._entsZeit = 0;
+    this._form = {}; // Eingaben je Eintrag (Schlüssel domain|gruppe|id)
+    this._formAuf = null; // Eintrag mit offenem Formular
+    this._formAktion = null;
+    this._entsFrage = null; // Rückfrage der Integration (z. B. km-Stand): {key, aktion, text, werte}
+    this._bestaetigen = null; // „key|aktion“, das noch bestätigt werden muss
+    this._verworfenAuf = new Set();
+    this._hochZiel = null; // Upload für einen Eintrag (z. B. Beleg zu einer Tankzahlung): {ziel, titel}
   }
 
   static getStubConfig() { return {}; }
@@ -105,10 +144,55 @@ class PebsAssistentKarte extends HTMLElement {
     if (erst) { this._laden(); this._abonnieren(); }
   }
 
-  connectedCallback() { if (this._hass) this._abonnieren(); }
+  connectedCallback() {
+    if (this._hass) this._abonnieren();
+    if (!this._ortHoerer) this._ortHoerer = () => setTimeout(() => this._kontextLesen(), 0);
+    window.addEventListener("location-changed", this._ortHoerer);
+    window.addEventListener("popstate", this._ortHoerer);
+    this._kontextLesen();
+  }
 
   disconnectedCallback() {
     if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
+    if (this._ortHoerer) {
+      window.removeEventListener("location-changed", this._ortHoerer);
+      window.removeEventListener("popstate", this._ortHoerer);
+    }
+  }
+
+  /* Adresse mit ?pebs=… (Sprung aus einer anderen peBs-Karte): worum es geht und wohin „zurück“ führt. */
+  _kontextLesen() {
+    const q = new URLSearchParams(location.search);
+    const art = q.get(PARAM);
+    const gueltig = ["hochladen", "entscheiden"].includes(art);
+    const schluessel = gueltig ? location.pathname + location.search : "";
+    if ((this._kontext?.schluessel || "") === schluessel) return;
+    if (!gueltig) {
+      this._kontext = null;
+      if (this._hass) this._render();
+      return;
+    }
+    const zurueck = q.get("pebs_zurueck") || "";
+    const kurz = (k, n) => String(q.get(k) || "").slice(0, n);
+    this._kontext = {
+      art, schluessel, ziel: kurz("pebs_ziel", 40), gruppe: kurz("pebs_gruppe", 40), titel: kurz("pebs_titel", 120),
+      zurueck: pfadOk(zurueck) ? zurueck : "", zurueckText: kurz("pebs_zurueck_text", 80), herkunft: kurz("pebs_herkunft", 120), alle: false,
+    };
+    this._hochZiel = null;
+    const mit = window.pebsAssistent?._mitgegeben;
+    if (art === "hochladen" && mit?.dateien?.length && Date.now() - mit.zeit < 60000) {
+      window.pebsAssistent._mitgegeben = null;
+      this._dateienDazu(mit.dateien);
+    }
+    if (art === "entscheiden") {
+      this._tab = "zu_tun";
+      this._formAuf = null;
+      this._entsLaden(true);
+    }
+    if (this._hass) {
+      this._render();
+      requestAnimationFrame(() => this.shadowRoot.querySelector(".kontext")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
   }
 
   async _abonnieren() {
@@ -127,6 +211,10 @@ class PebsAssistentKarte extends HTMLElement {
       this._fehler = err?.message || String(err);
     }
     if (!this._tab) this._tab = this._offeneAufgaben().length ? "zu_tun" : "dokumente";
+    // Hat eine Weitergabe etwas ergeben (z. B. Tankung vorgeschlagen), die Entscheidungen gleich neu holen
+    const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
+    this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
+    this._weiterSig = sig;
     this._renderSchonend();
   }
 
@@ -207,6 +295,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (this._d) {
       const teile = [];
       teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen` : "nichts zu tun");
+      const ne = this._entsOffen().length;
+      if (ne) teile.push(`<button class="link kopf-link" data-aktion="ents-zeigen" title="Anzeigen">${ne} ${ne === 1 ? "Entscheidung" : "Entscheidungen"} offen</button>`);
       if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
       if (z.antworten_neu) teile.push(`<button class="link gruen kopf-link" data-aktion="antworten" title="Anzeigen">${z.antworten_neu} ${z.antworten_neu === 1 ? "neue Antwort" : "neue Antworten"} von Claude</button>`);
       if (z.rueckfragen) teile.push(`${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen`);
@@ -225,18 +315,25 @@ class PebsAssistentKarte extends HTMLElement {
           <div><div class="titel"><ha-icon icon="mdi:file-document-check-outline"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div></div>
           <div class="knoepfe"><button class="rund" data-aktion="laden" title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
         </div>
+        ${this._kontextHtml()}
         ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
         ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}</div>` : ""}
         ${this._d ? this._hilfeAllgemein() : ""}
-        ${this._d ? this._hochladenHtml() : ""}
+        ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `<div class="tabs">${TABS.map(([k, n, i]) => {
-          const zahl = k === "zu_tun" ? offen.length : k === "dokumente" ? this._dokumente().length : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().length : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
+  }
+
+  /* Im Sprung „entscheiden“ steht die Liste gleich unter dem Hinweis – hochladen nur für einen Eintrag. */
+  _hochladenZeigen() {
+    const k = this._kontext;
+    return !(k?.art === "entscheiden" && !k.alle && !this._hochZiel && !this._stapel.length);
   }
 
   _hochladenHtml() {
@@ -254,8 +351,11 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
       </div>`).join("");
     const fortschritt = this._fortschritt.length ? `<div class="fortschritt">${this._fortschritt.map((f) => `<div class="${f.fehler ? "rot" : ""}">${esc(f.text)}</div>`).join("")}</div>` : "";
+    const ziel = this._hochladenZiel();
+    const zielKopf = ziel ? `<div class="h-ziel"><ha-icon icon="${esc((HOCHLADEN_TEXT[ziel.ziel] || {}).icon || "mdi:file-upload-outline")}"></ha-icon><span>${esc(ziel.titel)}${ziel.ziel ? ` – geht an ${esc(this._zielName(ziel.ziel))}` : ""}</span>${this._hochZiel ? `<button class="mini" data-aktion="hoch-ziel-weg" title="Ohne Ziel hochladen"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>` : "";
     return `
-      <div class="hochladen ${n ? "aktiv" : ""}">
+      <div class="hochladen ${n ? "aktiv" : ""} ${ziel ? "mit-ziel" : ""}">
+        ${zielKopf}
         <div class="h-zeile">
           <label class="knopf gross"><ha-icon icon="mdi:file-upload-outline"></ha-icon><span>${n ? "Weitere Datei" : "Dokument hochladen"}</span><input type="file" name="dateien" accept="application/pdf,image/*,.txt,.eml,.docx,.xlsx,.odt" multiple hidden></label>
           <label class="knopf gross flach"><ha-icon icon="mdi:camera-outline"></ha-icon><span>${n ? "Seite fotografieren" : "Foto"}</span><input type="file" name="foto" accept="image/*" capture="environment" hidden></label>
@@ -292,6 +392,7 @@ class PebsAssistentKarte extends HTMLElement {
             ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
             ${a.erledigt ? `<span class="chip">erledigt ${esc(zeit(a.erledigt))}</span>` : ""}
             ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>` : ""}
+            ${mitDok && d.herkunft?.pfad ? `<button class="chip herkunft" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}" title="Zurück, wo hochgeladen wurde"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(d.herkunft.text)}</button>` : ""}
             <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" title="Zustand ändern">${wahl}</select>
           </div>
         </div>
@@ -301,10 +402,12 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   _zuTunHtml() {
+    const k = this._kontext;
+    if (k?.art === "entscheiden" && !k.alle) return this._entsHtml(k);
     const offen = this._offeneAufgaben();
     const erledigt = this._erledigteAufgaben();
     const wartend = this._dokumente().filter((d) => ["neu", "drive", "paperless", "wartet"].includes(d.status));
-    let html = "";
+    let html = this._entsHtml(null);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     // Antworten zu Dokumenten ohne offene Aufgabe hätten hier sonst keinen Eintrag mit Marker
     const mitAufgabe = new Set(offen.map((x) => x.d.id));
@@ -375,7 +478,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -442,6 +545,10 @@ class PebsAssistentKarte extends HTMLElement {
     // Neue Antworten zuerst – deretwegen wurde das Dokument meist aufgeklappt
     const neue = this._neueAntworten(d);
     if (neue.length) html += `<div class="neue-antworten"><h4><ha-icon icon="mdi:robot-outline"></ha-icon> ${neue.length === 1 ? "Neue Antwort" : "Neue Antworten"} von Claude</h4>${neue.map((x) => this._auftragHtml(x)).join("")}</div>`;
+    if (d.herkunft?.pfad) html += `<div class="herkunft-zeile"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}"><ha-icon icon="mdi:arrow-left"></ha-icon>Zurück zu „${esc(d.herkunft.text)}“</button><span class="klein">dort hochgeladen</span></div>`;
+    const ents = this._entsFuerDok(d);
+    if (ents.length) html += `<div class="ent-im-dok"><h4><ha-icon icon="mdi:scale-balance"></ha-icon> Jetzt entscheiden</h4>${ents.map((x) => this._entHtml(x.a, x.g, x.e)).join("")}</div>`;
+    else if (d.ziel_hinweis === "fahrtenbuch" && !(d.weitergaben || []).some((w) => w.ziel === "fahrtenbuch" && ["ok", "hinweis", "fehler"].includes(w.status))) html += `<div class="hinweis"><ha-icon icon="mdi:gas-station"></ha-icon>Sobald Paperless den Beleg gelesen hat, schlägt das Fahrtenbuch die Tankung vor – eintragen dann gleich hier (meist 1–2 Minuten).</div>`;
     if (d.status === "fehler" || d.fehler) html +=`<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
     html += this._weiterHtml(d);
@@ -621,6 +728,8 @@ class PebsAssistentKarte extends HTMLElement {
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „Zu erledigen“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument.`,
+      `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
+      this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
     ]);
@@ -633,6 +742,8 @@ class PebsAssistentKarte extends HTMLElement {
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude.`,
+      this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch. „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
+      `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `Grün markiert „neue Antwort von Claude“ ist eine ungelesene Antwort auf deine Rückfrage – antippen zeigt sie.`,
       e.kontoauszuege && `Offene Zahlungen werden automatisch abgehakt, wenn peBs Kontoauszüge die passende Abbuchung findet (Betrag auf den Cent und Rechnungsnummer oder Empfänger).`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen.`,
@@ -695,7 +806,11 @@ class PebsAssistentKarte extends HTMLElement {
     r.querySelectorAll("textarea[name=frage]").forEach((el) => el.addEventListener("input", () => { (this._entwurf[el.dataset.dok] ||= {}).text = el.value; }));
     r.querySelectorAll("select[name=wann]").forEach((el) => el.addEventListener("change", () => { (this._entwurf[el.dataset.dok] ||= {}).wann = el.value; }));
     r.querySelectorAll("input, textarea, select").forEach((el) => el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); }));
+    r.querySelectorAll("[data-feld]").forEach((el) => el.addEventListener(el.type === "checkbox" ? "change" : "input", () => {
+      (this._form[el.dataset.key] ||= {})[el.dataset.feld] = el.type === "checkbox" ? el.checked : el.value;
+    }));
     if (this._tab === "dokumente" || (this._tab === "zu_tun" && this._aufAufgabe)) this._vorschauenSignieren();
+    if (this._entsOffen().some((x) => x.e.bild)) this._entBilderSignieren();
   }
 
   async _vorschauenSignieren() {
@@ -748,6 +863,10 @@ class PebsAssistentKarte extends HTMLElement {
     const zusammen = n > 1 && this._zusammen && nurSeiten;
     const stapel = zusammen ? zufall(16) : "";
     const titel = (this.shadowRoot.querySelector("input[name=titel]")?.value || this._titel || "").trim();
+    const ziel = this._hochladenZiel();
+    const k = this._kontext;
+    const herkunft = k?.zurueck ? { pfad: k.zurueck, text: k.herkunft || k.zurueckText || "" } : null;
+    const ids = [];
     this._sendet = true;
     this._fortschritt = [];
     this._render();
@@ -758,6 +877,8 @@ class PebsAssistentKarte extends HTMLElement {
       form.append("datei", s.datei, s.name);
       if (zusammen) { form.append("stapel", stapel); form.append("nr", String(i + 1)); form.append("anzahl", String(n)); }
       if (titel && (zusammen || n === 1)) form.append("titel", titel);
+      if (ziel?.ziel) form.append("ziel", ziel.ziel);
+      if (herkunft) { form.append("herkunft", herkunft.pfad); form.append("herkunft_text", herkunft.text); }
       this._fortschritt.push({ text: `⏳ ${s.name} …` });
       this._render();
       let r;
@@ -770,7 +891,7 @@ class PebsAssistentKarte extends HTMLElement {
         r = { ok: false, fehler: err?.message || String(err) };
       }
       const letzte = this._fortschritt[this._fortschritt.length - 1];
-      if (r.ok) { ok++; letzte.text = `✓ ${s.name}${r.fertig === false ? "" : r.erkannt ? ` – ${r.erkannt}` : " – übertragen, Auswertung folgt"}`; }
+      if (r.ok) { ok++; if (r.id) ids.push(r.id); letzte.text = `✓ ${s.name}${r.fertig === false ? "" : r.erkannt ? ` – ${r.erkannt}` : " – übertragen, Auswertung folgt"}`; }
       else { letzte.text = `✗ ${s.name}: ${r.fehler || "Fehler"}`; letzte.fehler = true; if (zusammen) break; }
     }
     this._sendet = false;
@@ -780,9 +901,15 @@ class PebsAssistentKarte extends HTMLElement {
       this._titel = "";
       this._tab = "dokumente";
       this._filter = "alle";
+      this._suche = "";
+      this._hochZiel = null;
+      // Mit Ziel bzw. aus einer anderen Karte: das neue Dokument gleich aufklappen – dort geht es weiter
+      if (ziel && ids.length) this._offen = ids[ids.length - 1];
+      if (k?.art === "hochladen" && ids.length) k.hochgeladen = true;
     }
     this._render();
     this._ladenBald();
+    if (ziel && this._offen) setTimeout(() => this.shadowRoot.querySelector(`.dok[data-id="${CSS.escape(this._offen)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 600);
   }
 
   /* Neue Antworten als gelesen melden – in der Karte bleiben sie markiert, bis das Dokument wieder zu ist. */
@@ -851,7 +978,60 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       return;
     }
-    if (a === "laden") { this._laden(); return; }
+    if (a === "laden") { this._laden(); this._entsLaden(true); return; }
+    if (a === "zurueck") { const z = this._kontext?.zurueck; if (z && pfadOk(z)) navigieren(z); return; }
+    if (a === "kontext-alle") { if (this._kontext) this._kontext.alle = true; this._render(); return; }
+    if (a === "ents-zeigen") {
+      this._tab = "zu_tun";
+      this._render();
+      requestAnimationFrame(() => this.shadowRoot.querySelector(".ents, .ent-gruppe")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      return;
+    }
+    if (a === "verworfen-auf") { const k = el.dataset.key; if (this._verworfenAuf.has(k)) this._verworfenAuf.delete(k); else this._verworfenAuf.add(k); this._render(); return; }
+    if (a === "ent-form") {
+      const k = el.dataset.key;
+      const zu = this._formAuf === k;
+      this._formAuf = zu ? null : k;
+      this._formAktion = zu ? null : el.dataset.ent;
+      this._entsFrage = null;
+      this._render();
+      if (!zu) requestAnimationFrame(() => {
+        const feld = [...this.shadowRoot.querySelectorAll(".ent.auf input.feld")].find((x) => !x.value) || this.shadowRoot.querySelector(".ent.auf input.feld");
+        feld?.focus();
+      });
+      return;
+    }
+    if (a === "ent-speichern") {
+      const k = el.dataset.key;
+      // Was gerade getippt wurde, steht schon in this._form (Eingabe-Ereignis); zur Sicherheit noch einmal lesen
+      (el.closest(".ent") || this.shadowRoot).querySelectorAll(".ent-form [data-feld]").forEach((x) => { (this._form[k] ||= {})[x.dataset.feld] = x.type === "checkbox" ? x.checked : x.value; });
+      const w = this._entWerte(k);
+      if (w.fehler) { this._meldung(w.fehler, true); return; }
+      this._entTun(k, this._formAktion || "eintragen", { werte: w.werte });
+      return;
+    }
+    if (a === "ent-trotzdem") { const fr = this._entsFrage; if (fr) this._entTun(fr.key, fr.aktion, { werte: fr.werte, trotzdem: true }); return; }
+    if (a === "ent-korrigieren") { this._entsFrage = null; this._render(); return; }
+    if (a === "ent-tun") {
+      const f = this._entFinden(el.dataset.key);
+      const x = (f?.e.aktionen || []).find((y) => y.key === el.dataset.ent);
+      if (x?.frage) { this._bestaetigen = `${el.dataset.key}§${x.key}`; this._render(); return; }
+      this._entTun(el.dataset.key, el.dataset.ent);
+      return;
+    }
+    if (a === "ent-ja") { this._entTun(el.dataset.key, el.dataset.ent); return; }
+    if (a === "ent-nein") { this._bestaetigen = null; this._render(); return; }
+    if (a === "ent-ansehen") { this._entAnsehen(el.dataset.key); return; }
+    if (a === "ent-hochladen") {
+      const f = this._entFinden(el.dataset.key);
+      if (!f) return;
+      const ziel = this._zielVonDomain(f.a.domain);
+      this._hochZiel = { ziel, titel: `Beleg zu ${f.e.titel || "Eintrag"} vom ${datum(f.e.datum)}${Number.isFinite(Number(f.e.betrag)) ? ` (${euro(f.e.betrag)})` : ""}` };
+      this._render();
+      requestAnimationFrame(() => this.shadowRoot.querySelector(".hochladen")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+      return;
+    }
+    if (a === "hoch-ziel-weg") { this._hochZiel = null; this._render(); return; }
     if (a === "filter") { this._filter = el.dataset.wert; this._render(); return; }
     if (a === "suche-leer") { this._suche = ""; this._render(); return; }
     if (a === "dok") { this._offen = this._offen === dok ? null : dok; this._entfernenFrage = null; if (this._offen) this._antwortenGelesen(dok); this._gezeigteAufraeumen(); this._render(); return; }
@@ -971,6 +1151,265 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "pruefen") { el.disabled = true; this._pruefung = await this._dienst("verbindung_pruefen"); this._render(); }
+  }
+
+  // ------------------------------------------------------------------ Sprung aus anderen Karten, Entscheidungen
+
+  /* Oben: worum es geht (Hochladen für … / Entscheiden über …) und der Link zurück. */
+  _kontextHtml() {
+    const k = this._kontext;
+    if (!k) return "";
+    const zurueck = k.zurueck ? `<button class="knopf klein" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${esc(k.zurueckText || "Zurück")}</span></button>` : "";
+    if (k.art === "hochladen") {
+      const t = HOCHLADEN_TEXT[k.ziel] || {};
+      const text = t.text || "Datei oder Foto wählen und hochladen – danach wertet Claude sie aus. Was zu tun ist, erledigst du gleich hier.";
+      const fertig = k.hochgeladen ? `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> Hochgeladen – unten im Dokument geht es weiter${k.ziel === "fahrtenbuch" ? ": Sobald das Fahrtenbuch die Tankung vorschlägt, trägst du dort den km-Stand ein." : "."}</div>` : "";
+      return `<div class="kontext ${k.hochgeladen ? "fertig" : ""}"><div class="k-titel"><ha-icon icon="${esc(t.icon || "mdi:file-upload-outline")}"></ha-icon><b>${esc(k.titel || t.titel || "Dokument hochladen")}</b></div>
+        <div class="k-text">${esc(text)}${k.herkunft ? ` Den Link zurück zu „${esc(k.herkunft)}“ hat das Dokument danach auch.` : ""}</div>${fertig}${zurueck ? `<div class="knoepfe">${zurueck}</div>` : ""}</div>`;
+    }
+    const g = this._entGruppe(k.ziel, k.gruppe);
+    const n = g ? (g.eintraege || []).length : null;
+    const name = this._ents?.find((a) => a.domain === k.ziel)?.name || this._zielName(k.ziel) || "";
+    return `<div class="kontext ${n === 0 ? "fertig" : ""}"><div class="k-titel"><ha-icon icon="${esc(g?.icon || "mdi:scale-balance")}"></ha-icon><b>${esc(g?.titel || "Entscheidungen")}</b>${n ? `<span class="zahl">${n}</span>` : ""}${name ? `<small>${esc(name)}</small>` : ""}</div>
+      <div class="k-text"><b>Hier triffst du die Entscheidungen.</b> ${g ? this._entWieText(g) : this._ents ? "Dazu gibt es gerade nichts." : "Lade …"}</div>
+      ${g?.text ? this._hilfe(`ent-${k.ziel}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)]) : ""}
+      ${n === 0 ? `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> ${esc(g.leer || "Alles entschieden.")}</div>` : ""}
+      <div class="knoepfe">${zurueck}${k.alle ? "" : `<button class="knopf klein flach" data-aktion="kontext-alle">Alle Aufgaben zeigen</button>`}</div></div>`;
+  }
+
+  /* „Je Eintrag: „Als Tankung eintragen“ oder „Kein Tankbeleg“.“ – aus den Aktionen der Gruppe. */
+  _entWieText(g) {
+    const namen = [];
+    for (const e of g.eintraege || []) for (const x of e.aktionen || []) if (x.art !== "hochladen" && !namen.includes(x.name)) namen.push(x.name);
+    if (!namen.length) return "";
+    const liste = namen.map((n) => `„${esc(n)}“`);
+    return `Je Eintrag: ${liste.length > 1 ? `${liste.slice(0, -1).join(", ")} oder ${liste[liste.length - 1]}` : liste[0]}. Entschiedenes verschwindet hier und in „${esc(this._ents?.find((a) => a.gruppen?.includes(g))?.name || "der Integration")}“.`;
+  }
+
+  /* Wofür gerade hochgeladen wird: Sprung „hochladen“ aus einer Karte oder „Beleg hochladen“ an einem Eintrag. */
+  _hochladenZiel() {
+    if (this._hochZiel) return this._hochZiel;
+    const k = this._kontext;
+    if (k?.art !== "hochladen") return null;
+    return { ziel: k.ziel, titel: k.titel || HOCHLADEN_TEXT[k.ziel]?.titel || "Dokument hochladen" };
+  }
+
+  _zielName(ziel) { return (this._d?.ziele || []).find((z) => z.ziel === ziel)?.name || ""; }
+
+  _zielVonDomain(domain) { return (this._d?.ziele || []).find((z) => z.domain === domain)?.ziel || ""; }
+
+  /* Integrationen mit Entscheidungen: alle, die assistent_offen und assistent_entscheiden anbieten. */
+  _anbieter() {
+    const sv = this._hass?.services || {};
+    return Object.keys(sv).filter((d) => d !== DOMAIN && sv[d]?.assistent_offen && sv[d]?.assistent_entscheiden).sort();
+  }
+
+  async _entsLaden(frisch = false) {
+    if (!this._hass) return;
+    if (this._entsLaeuft) { if (frisch) this._entsNochmal = true; return; }
+    if (!frisch && this._ents && Date.now() - this._entsZeit < 20000) return;
+    const domains = this._anbieter();
+    if (!domains.length) { if (this._ents?.length) { this._ents = []; this._renderSchonend(); } else this._ents = []; return; }
+    this._entsLaeuft = true;
+    const aus = [];
+    for (const domain of domains) {
+      try {
+        const r = await this._hass.callWS({ type: "call_service", domain, service: "assistent_offen", service_data: { mit_verworfen: true }, return_response: true });
+        const res = r?.response;
+        if (res?.ok) aus.push({ domain, name: res.name || domain, gruppen: res.gruppen || [] });
+        else aus.push({ domain, name: domain, gruppen: [], fehler: res?.fehler || "keine Antwort" });
+      } catch (err) {
+        aus.push({ domain, name: domain, gruppen: [], fehler: err?.message || String(err) });
+      }
+    }
+    this._ents = aus;
+    this._entsZeit = Date.now();
+    this._entsLaeuft = false;
+    if (this._entsNochmal) { this._entsNochmal = false; this._entsLaden(true); return; }
+    this._renderSchonend();
+  }
+
+  _entsOffen() {
+    const aus = [];
+    for (const a of this._ents || []) for (const g of a.gruppen || []) for (const e of g.eintraege || []) aus.push({ a, g, e });
+    return aus;
+  }
+
+  _entGruppe(domain, gruppe) {
+    const a = (this._ents || []).find((x) => x.domain === domain);
+    return (a?.gruppen || []).find((g) => g.key === gruppe) || (gruppe ? null : a?.gruppen?.[0] || null);
+  }
+
+  /* Eintrag zu einem Dokument (gleiches Paperless-Dokument) – etwa die vorgeschlagene Tankung zum Beleg. */
+  _entsFuerDok(d) {
+    if (!d.paperless_id) return [];
+    return this._entsOffen().filter((x) => x.e.paperless_id && Number(x.e.paperless_id) === Number(d.paperless_id));
+  }
+
+  _entSchluessel(a, g, e) { return `${a.domain}|${g.key}|${e.id}`; }
+
+  _entFinden(key) {
+    const [domain, gruppe, ...rest] = String(key || "").split("|");
+    const id = rest.join("|");
+    const a = (this._ents || []).find((x) => x.domain === domain);
+    const g = (a?.gruppen || []).find((x) => x.key === gruppe);
+    const e = [...(g?.eintraege || []), ...(g?.verworfen || [])].find((x) => String(x.id) === id);
+    return a && g && e ? { a, g, e } : null;
+  }
+
+  /* Abschnitt „Zu entscheiden“ – im Sprung (k) nur die gewünschte Gruppe. */
+  _entsHtml(k) {
+    if (this._ents === null) return this._anbieter().length ? `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Lade Entscheidungen …</div>` : "";
+    let html = "";
+    for (const a of this._ents) {
+      if (k && k.ziel && k.ziel !== a.domain) continue;
+      if (a.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>${esc(a.name)}</b><div>${esc(a.fehler)}</div></div></div>`;
+      for (const g of a.gruppen || []) {
+        if (k && k.gruppe && k.gruppe !== g.key) continue;
+        const liste = g.eintraege || [];
+        const weg = g.verworfen || [];
+        if (!liste.length && !k) continue;
+        const gk = `${a.domain}|${g.key}`;
+        html += `<div class="ent-gruppe">
+          ${k ? "" : `<h4><ha-icon icon="${esc(g.icon || "mdi:scale-balance")}"></ha-icon>${esc(g.titel)}${liste.length ? ` <span class="zahl">${liste.length}</span>` : ""}<small class="von">${esc(a.name)}</small></h4>`}
+          ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)])}
+          ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
+          ${liste.map((e) => this._entHtml(a, g, e)).join("")}
+          ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Verworfen (${weg.length}) – zum Wiederherstellen</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
+        </div>`;
+      }
+    }
+    if (k) {
+      const zurueck = k.zurueck && this._entGruppe(k.ziel, k.gruppe)?.eintraege?.length > 2 ? `<div class="knoepfe"><button class="knopf klein" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${esc(k.zurueckText || "Zurück")}</span></button></div>` : "";
+      return html + zurueck;
+    }
+    return html ? `<div class="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden</h3>${html}</div>` : "";
+  }
+
+  _entHtml(a, g, e, verworfen = false) {
+    const key = this._entSchluessel(a, g, e);
+    const auf = !verworfen && this._formAuf === key;
+    const tag = String(e.datum || "");
+    const dok = e.paperless_id ? this._dokumente().find((d) => Number(d.paperless_id) === Number(e.paperless_id)) : null;
+    const bild = e.bild ? this._signiert.get(`e:${e.bild}`)?.pfad : "";
+    const busy = this._entsBusy === key;
+    const knoepfe = (e.aktionen || []).map((x) => {
+      const ak = x.art === "hochladen" ? "ent-hochladen" : x.formular ? "ent-form" : "ent-tun";
+      const an = x.formular && auf;
+      return `<button class="knopf klein ${x.haupt && !an ? "" : "flach"}" data-aktion="${ak}" data-key="${esc(key)}" data-ent="${esc(x.key)}" ${busy ? "disabled" : ""}><ha-icon icon="${esc(x.icon || "mdi:check")}"></ha-icon>${esc(x.name)}</button>`;
+    }).join("");
+    const offeneFrage = this._bestaetigen?.startsWith(`${key}§`) ? (e.aktionen || []).find((x) => `${key}§${x.key}` === this._bestaetigen) : null;
+    return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""}">
+      <div class="ent-zeile">
+        ${bild ? `<img class="ent-bild" src="${esc(bild)}" alt="" loading="lazy" data-aktion="ent-ansehen" data-key="${esc(key)}" title="Beleg ansehen">` : ""}
+        <div class="ent-datum"><b>${esc(kurzDatum(tag))}</b><span>${esc(tag.slice(0, 4))}</span></div>
+        <div class="ent-text">
+          <div class="ent-titel">${esc(e.titel || "")}</div>
+          ${e.unter ? `<div class="klein">${esc(e.unter)}</div>` : ""}
+          ${e.hinweis ? `<div class="klein ent-hinweis">${esc(e.hinweis)}</div>` : ""}
+          ${dok && this._tab === "zu_tun" ? `<button class="link" data-aktion="zeige" data-dok="${esc(dok.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(dok))}</button>` : ""}
+          ${e.datei && !bild ? `<button class="link" data-aktion="ent-ansehen" data-key="${esc(key)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Beleg ansehen</button>` : ""}
+        </div>
+        <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
+      </div>
+      <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
+      ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
+      ${auf ? this._entFormHtml(key, e) : ""}
+    </div>`;
+  }
+
+  _entFormHtml(key, e) {
+    const w = this._form[key] || {};
+    const felder = (e.felder || []).map((f) => {
+      const wert = f.key in w ? w[f.key] : f.wert;
+      if (f.typ === "ja_nein") return `<label class="schalter ent-ja-nein"><input type="checkbox" data-feld="${esc(f.key)}" data-key="${esc(key)}" ${wert ? "checked" : ""}><span>${esc(f.name)}</span></label>`;
+      const typ = f.typ === "datum" ? "date" : "text";
+      const stellen = Number(f.schritt) > 0 && Number(f.schritt) < 1 ? Math.min(3, (String(f.schritt).split(".")[1] || "00").length) : 0;
+      const anzeige = f.typ === "zahl" && typeof wert === "number" ? wert.toFixed(stellen).replace(".", ",") : (wert ?? "");
+      return `<label class="ent-feld"><span>${esc(f.name)}${f.einheit ? ` (${esc(f.einheit)})` : ""}${f.pflicht ? " *" : ""}</span><input class="feld" type="${typ}"${f.typ === "zahl" ? ' inputmode="decimal"' : ""} data-feld="${esc(f.key)}" data-key="${esc(key)}" value="${esc(anzeige)}" autocomplete="off">${f.hinweis ? `<small>${esc(f.hinweis)}</small>` : ""}</label>`;
+    }).join("");
+    const fr = this._entsFrage?.key === key ? `<div class="frage"><b>${esc(this._entsFrage.text)}</b><div class="knoepfe"><button class="knopf klein" data-aktion="ent-trotzdem" data-key="${esc(key)}">Trotzdem speichern</button><button class="knopf klein flach" data-aktion="ent-korrigieren">Korrigieren</button></div></div>` : "";
+    return `<div class="ent-form">${felder}${fr}<div class="knoepfe"><button class="knopf klein" data-aktion="ent-speichern" data-key="${esc(key)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button><button class="knopf klein flach" data-aktion="ent-form" data-key="${esc(key)}" data-ent="${esc(this._formAktion || "")}">Abbrechen</button></div></div>`;
+  }
+
+  /* Werte des offenen Formulars prüfen: {werte} oder {fehler}. */
+  _entWerte(key) {
+    const f0 = this._entFinden(key);
+    if (!f0) return { fehler: "Den Eintrag gibt es nicht mehr." };
+    const w = this._form[key] || {};
+    const aus = {};
+    const fehlt = [];
+    for (const f of f0.e.felder || []) {
+      const roh = f.key in w ? w[f.key] : f.wert;
+      if (f.typ === "ja_nein") { aus[f.key] = !!roh; continue; }
+      if (f.typ === "zahl") {
+        const x = typeof roh === "number" ? roh : zahlLesen(roh, Number(f.schritt) === 1);
+        if (x === null) { if (f.pflicht) fehlt.push(f.name); continue; }
+        if (Number.isNaN(x)) return { fehler: `${f.name}: bitte eine Zahl eintragen.` };
+        if ((f.min !== undefined && f.min !== null && x < f.min) || (f.max !== undefined && f.max !== null && x > f.max)) return { fehler: `${f.name}: ${String(x).replace(".", ",")} ist nicht möglich.` };
+        aus[f.key] = x;
+        continue;
+      }
+      const t = String(roh ?? "").trim();
+      if (!t) { if (f.pflicht) fehlt.push(f.name); continue; }
+      aus[f.key] = t;
+    }
+    if (fehlt.length) return { fehler: `Bitte ${fehlt.join(" und ")} eintragen.` };
+    return { werte: aus };
+  }
+
+  /* Entscheidung an die Integration schicken (assistent_entscheiden). */
+  async _entTun(key, aktion, extra = {}) {
+    const f = this._entFinden(key);
+    if (!f) { this._meldung("Den Eintrag gibt es nicht mehr.", true); this._entsLaden(true); return; }
+    this._entsBusy = key;
+    this._bestaetigen = null;
+    this._render();
+    let r;
+    try {
+      r = (await this._hass.callWS({ type: "call_service", domain: f.a.domain, service: "assistent_entscheiden", service_data: { gruppe: f.g.key, id: f.e.id, aktion, ...extra }, return_response: true }))?.response;
+    } catch (err) {
+      r = { ok: false, fehler: err?.message || String(err) };
+    }
+    this._entsBusy = null;
+    if (r?.ok) {
+      this._entsFrage = null;
+      if (this._formAuf === key) { this._formAuf = null; this._formAktion = null; }
+      delete this._form[key];
+      this._meldung(r.text || "Erledigt.");
+    } else if (r?.frage) {
+      this._entsFrage = { key, aktion, text: r.fehler || "Stimmt das?", werte: extra.werte || {} };
+      this._render();
+    } else {
+      this._meldung(r?.fehler || "Nicht gespeichert.", true);
+    }
+    await this._entsLaden(true);
+  }
+
+  async _entAnsehen(key) {
+    const f = this._entFinden(key);
+    const pfad = f?.e.datei || f?.e.bild;
+    if (!pfad) return;
+    try {
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: pfad, expires: 300 });
+      window.open(r.path, "_blank", "noopener");
+    } catch (err) {
+      this._meldung(`Öffnen nicht möglich: ${err?.message || err}`, true);
+    }
+  }
+
+  /* Vorschaubilder der Einträge (angemeldete Adressen der Integration) für <img> signieren. */
+  async _entBilderSignieren() {
+    const jetzt = Date.now();
+    const pfade = [...new Set(this._entsOffen().map((x) => x.e.bild).filter((b) => b && b.startsWith("/api/") && !(this._signiert.get(`e:${b}`)?.bis > jetzt)))].slice(0, 30);
+    if (!pfade.length) return;
+    await Promise.all(pfade.map(async (b) => {
+      try {
+        const r = await this._hass.callWS({ type: "auth/sign_path", path: b, expires: 3600 });
+        this._signiert.set(`e:${b}`, { pfad: r.path, bis: jetzt + 3500 * 1000 });
+      } catch (_err) { this._signiert.set(`e:${b}`, { pfad: "", bis: jetzt + 600 * 1000 }); }
+    }));
+    this._renderSchonend();
   }
 
   // ------------------------------------------------------------------ Stil
@@ -1103,9 +1542,69 @@ class PebsAssistentKarte extends HTMLElement {
       .pebs-hilfe-text { font-size: 13px; line-height: 1.45; padding-top: 6px; color: var(--ink); }
       .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
       .pebs-hilfe-text p { margin: 6px 0 0; } .pebs-hilfe-text b { font-weight: 600; }
+      .kontext { border: 2px solid var(--akzent); border-radius: 14px; padding: 10px 12px; margin: 4px 0 10px; background: color-mix(in srgb, var(--akzent) 7%, transparent); }
+      .kontext.fertig { border-color: var(--gruen); background: color-mix(in srgb, var(--gruen) 8%, transparent); }
+      .k-titel { display: flex; align-items: center; gap: 8px; font-size: 15px; flex-wrap: wrap; } .k-titel ha-icon { color: var(--akzent); }
+      .k-titel small { color: var(--ink2); font-size: 12px; font-weight: 400; }
+      .k-text { font-size: 13px; line-height: 1.45; margin-top: 4px; } .k-text ha-icon { --mdc-icon-size: 16px; vertical-align: -3px; }
+      .kontext .knoepfe { margin-bottom: 0; }
+      .hochladen.mit-ziel { border-style: solid; border-color: var(--akzent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--akzent) 16%, transparent); }
+      .h-ziel { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin: 0 2px 8px; } .h-ziel ha-icon { --mdc-icon-size: 18px; color: var(--akzent); } .h-ziel span { flex: 1; }
+      .ents h3 { font-size: 14px; margin: 8px 0 2px; display: flex; align-items: center; gap: 6px; } .ents h3 ha-icon { --mdc-icon-size: 18px; color: var(--akzent); }
+      .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 { flex-wrap: wrap; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; margin-left: auto; }
+      .ent { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; } .ent.auf { border-color: color-mix(in srgb, var(--akzent) 55%, var(--rand)); }
+      .ent.verworfen { opacity: .75; border-style: dashed; }
+      .ent-zeile { display: flex; gap: 10px; align-items: center; }
+      .ent-bild { width: 40px; height: 54px; object-fit: cover; border-radius: 6px; cursor: zoom-in; flex: none; }
+      .ent-datum { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; font-size: 13px; } .ent-datum span { font-size: 11px; color: var(--ink2); }
+      .ent-text { flex: 1; min-width: 0; } .ent-titel { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; } .ent-hinweis { color: var(--gruen); }
+      .ent-betrag { font-weight: 600; white-space: nowrap; font-size: 14px; }
+      .ent-knoepfe { margin: 6px 0 0; } .ent-knoepfe .klein ha-icon { --mdc-icon-size: 14px; }
+      .ent-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rand); align-items: start; }
+      .ent-form .knoepfe, .ent-form .frage { grid-column: 1 / -1; }
+      .ent-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ent-feld .feld { margin: 2px 0 0; color: var(--ink); } .ent-feld small { font-size: 11px; }
+      .ent-ja-nein { align-self: center; margin-top: 14px; }
+      .kontext details.pebs-hilfe { margin: 6px 0 2px; background: var(--card-background-color, transparent); }
+      .ent-im-dok { margin: 6px 0; } .ent-im-dok h4 { color: var(--akzent); margin-top: 8px; } .ent-im-dok h4 ha-icon { color: var(--akzent); }
+      .herkunft-zeile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
+      .chip.herkunft { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); }
     `;
   }
 }
+
+/* Für andere peBs-Karten (die Karte wird auf allen Dashboards geladen): in den Assistenten springen –
+ *   await window.pebsAssistent.oeffnen(hass, { ansicht: "hochladen" | "entscheiden", ziel: "fahrtenbuch",
+ *     gruppe: "tankzahlungen", titel, zurueck: location.pathname + location.search, zurueckText: "Zurück zu …",
+ *     herkunft: "Fahrtenbuch › Tanken", dateien: [File, …] })
+ * Ergebnis false: Assistent nicht eingerichtet, Karte auf keinem Dashboard oder nicht freigegeben – dann bleibt
+ * die aufrufende Karte bei ihrem eigenen Weg. */
+window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
+  version: VERSION,
+  da(hass) { return !!(hass && hass.services && hass.services[DOMAIN]); },
+  async ort(hass) {
+    const c = this._ortCache;
+    if (c && Date.now() - c.zeit < 5 * 60000) return c.wert;
+    const wert = await hass.callWS({ type: `${DOMAIN}/ort` });
+    this._ortCache = { zeit: Date.now(), wert };
+    return wert;
+  },
+  async oeffnen(hass, auftrag = {}) {
+    if (!this.da(hass)) return false;
+    let ort;
+    try { ort = await this.ort(hass); } catch (_err) { return false; }
+    if (!ort || !pfadOk(ort.pfad) || ort.darf === false) return false;
+    const q = new URLSearchParams();
+    q.set(PARAM, auftrag.ansicht === "entscheiden" ? "entscheiden" : "hochladen");
+    const zurueck = auftrag.zurueck || location.pathname + location.search;
+    for (const [k, v] of [["ziel", auftrag.ziel], ["gruppe", auftrag.gruppe], ["titel", auftrag.titel],
+      ["zurueck", pfadOk(zurueck) ? zurueck : ""], ["zurueck_text", auftrag.zurueckText], ["herkunft", auftrag.herkunft]]) {
+      if (v) q.set(`${PARAM}_${k}`, String(v).slice(0, 300));
+    }
+    if (auftrag.dateien?.length) this._mitgegeben = { dateien: [...auftrag.dateien], zeit: Date.now() };
+    navigieren(`${ort.pfad}?${q.toString()}`);
+    return true;
+  },
+});
 
 if (!customElements.get("pebs-assistent-karte")) {
   customElements.define("pebs-assistent-karte", PebsAssistentKarte);

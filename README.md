@@ -35,11 +35,22 @@ insurance, insurance and utility documents). German user interface.*
     **peBs Kontoauszüge** – in deren Ordner gelegt und dort importiert („Danke! … 37 neue Buchungen übernommen“). Er
     geht weder an Paperless noch an Claude.
   - **Tankbeleg**: Nach der Texterkennung bekommt das **Fahrtenbuch** jedes Dokument angeboten; es erkennt Tankbelege
-    selbst und schlägt eine Tankung vor bzw. hängt den Beleg an. Kann es Liter und Preis nicht lesen, obwohl die
-    Auswertung einen Tankbeleg erkennt, gibt es eine Aufgabe „Tankung im Fahrtenbuch eintragen“. Titel, die mit
-    „Tankbeleg“ beginnen, heißen in Paperless „Tankquittung …“ (so übersieht das Fahrtenbuch sie nicht).
+    selbst und schlägt eine Tankung vor bzw. hängt den Beleg an. Eingetragen wird die Tankung hier unter „Zu tun“ ›
+    „Zu entscheiden“ (meist fehlt nur der km-Stand). Kann es Liter und Preis nicht lesen, obwohl die Auswertung bzw.
+    der Upload aus dem Fahrtenbuch einen Tankbeleg sagt, übernimmt es ihn trotzdem (Werte trägst du dann ein); nur
+    wenn auch das nicht geht, gibt es eine Aufgabe „Tankung im Fahrtenbuch eintragen“. Titel, die mit „Tankbeleg“
+    beginnen, heißen in Paperless „Tankquittung …“ (so übersieht das Fahrtenbuch sie nicht).
   - Nach der Auswertung (Feld `ziel`): **peBs Krankenkassenleistungen**, **peBs Versicherungen & Verträge** und
-    **peBs Strom & Wasser** werden angestoßen, Paperless neu zu lesen (mehrere Dokumente → ein Anstoß).
+    **peBs Strom & Wasser** werden angestoßen, Paperless neu zu lesen (mehrere Dokumente → ein Anstoß). Kam der
+    Upload aus deren Karte, bekommen sie das Dokument schon nach der Texterkennung.
+- **Zentrale Stelle für die anderen peBs-Karten:** Ihre Hochladen-Knöpfe (Fahrtenbuch „+ Tanken“ und „Beleg
+  hochladen“, Krankenkasse) springen hierher – oben steht, wofür hochgeladen wird, dazu „Zurück zu …“; das Dokument
+  behält den Link zurück. Hinweise wie „8 Tankzahlungen laut Konto ohne Eintrag“ springen in „Zu entscheiden“,
+  gefiltert auf genau diese Einträge.
+- **Zu entscheiden** (im Reiter „Zu tun“): Einträge aller peBs-Integrationen, die die Dienste `assistent_offen` und
+  `assistent_entscheiden` anbieten – derzeit das Fahrtenbuch mit Tankbelegen ohne Tankung und Tankzahlungen laut
+  peBs Kontoauszüge ohne Eintrag: eintragen (fehlende Werte wie km-Stand oder Liter), verwerfen, wiederherstellen.
+  Passt ein Eintrag zu einem Dokument (gleiches Paperless-Dokument), steht er auch dort.
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
@@ -106,6 +117,35 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
    Assistant anlegen (der Token erscheint beim Erstellen) und deren Fire URL eintragen.
 4. Karte `type: custom:pebs-assistent-karte` in ein Dashboard setzen (wird automatisch geladen, keine Ressource nötig).
    Optionen: `tab` (zu_tun, dokumente, einstellungen), `titel`.
+
+## Für andere peBs-Karten
+
+Die Karte wird auf allen Dashboards geladen und stellt `window.pebsAssistent` bereit:
+
+```js
+const ok = await window.pebsAssistent.oeffnen(hass, {
+  ansicht: "hochladen",            // oder "entscheiden"
+  ziel: "fahrtenbuch",             // hochladen: Ziel der Weitergabe; entscheiden: Domain der Integration
+  gruppe: "tankzahlungen",         // nur entscheiden: diese Gruppe zeigen
+  titel: "Tankbeleg hochladen",
+  zurueck: location.pathname + location.search,
+  zurueckText: "Zurück zur Tankbelege-Übersicht",
+  herkunft: "Fahrtenbuch › Tanken",
+  dateien: [],                     // optional: schon gewählte Dateien (z. B. abgelegt)
+});
+// false: Assistent nicht eingerichtet, Karte auf keinem Dashboard oder nicht freigegeben – eigener Weg
+```
+
+Gesprungen wird zur ersten Karte des Assistenten (Websocket `pebs_assistent/ort`) mit `?pebs=hochladen|entscheiden`
+und `pebs_ziel`, `pebs_gruppe`, `pebs_titel`, `pebs_zurueck`, `pebs_zurueck_text`, `pebs_herkunft`. Der Upload nimmt
+dazu die Felder `ziel`, `herkunft` und `herkunft_text` an.
+
+**Entscheidungen** liefert eine Integration über `<domain>.assistent_offen` (Antwort `{ok, name, gruppen: [{key,
+titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `titel`, `unter`, `betrag`, `hinweis`,
+`paperless_id`, `bild`/`datei` sowie `felder` (`key`, `name`, `typ` zahl|datum|ja_nein|text, `pflicht`, `wert`,
+`einheit`, `schritt`, `min`, `max`, `hinweis`) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
+`art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
+`trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
 
 ## Dienste
 

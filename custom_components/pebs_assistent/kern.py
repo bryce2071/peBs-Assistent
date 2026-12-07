@@ -122,6 +122,7 @@ from .const import (
     VERSION,
     WEITERGABE_WIEDERHOLEN_S,
     ZIELE_AUSWERTUNG,
+    ZIELE_SOFORT,
 )
 from .logik import (
     ERLAUBTE_ENDUNGEN,
@@ -383,8 +384,12 @@ class Dokumentenimport:
     # ------------------------------------------------------------ Hochladen
 
     async def async_hochladen(self, inhalt: bytes, name: str, *, stapel: str = "", nr: int = 1, anzahl: int = 1,
-                              titel: str = "", von: str = "", quelle: str = "karte") -> dict[str, Any]:
+                              titel: str = "", von: str = "", quelle: str = "karte", ziel: str = "",
+                              herkunft: dict[str, str] | None = None) -> dict[str, Any]:
+        """ziel: Integration, aus deren Karte hochgeladen wurde (z. B. „fahrtenbuch“) – sie bekommt das Dokument gleich
+        nach der Texterkennung; herkunft: Seite, auf die der Link „zurück“ am Dokument führt."""
         name = dateiname_sauber(name or "Dokument")
+        ziel = ziel if ziel in ZIELE_AUSWERTUNG else ""
         if endung(name) not in ERLAUBTE_ENDUNGEN:
             return {"ok": False, "fehler": f"Dateityp „{endung(name) or 'ohne Endung'}“ wird nicht unterstützt "
                                           "(PDF, Fotos, Text, Office-Dateien)."}
@@ -392,7 +397,7 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "Die Datei ist leer."}
         titel = txt(titel, 120)
         if not stapel or anzahl <= 1:
-            dok = await self._anlegen(inhalt, name, titel, von, quelle=quelle)
+            dok = await self._anlegen(inhalt, name, titel, von, quelle=quelle, ziel=ziel, herkunft=herkunft)
             erg = {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"]}
             if dok.get("art_fest") == "finanzguru":
                 erg["erkannt"] = "Finanzguru-Export erkannt – geht an peBs Kontoauszüge, nicht an Paperless"
@@ -404,7 +409,8 @@ class Dokumentenimport:
         if not 1 <= nr <= anzahl:
             return {"ok": False, "fehler": "Ungültige Seitennummer."}
         st = self.daten["stapel"].setdefault(stapel, {"anzahl": anzahl, "teile": {}, "seit": _iso(),
-                                                      "titel": titel, "von": von})
+                                                      "titel": titel, "von": von, "ziel": ziel,
+                                                      "herkunft": herkunft})
         ordner = self._eingang(f"stapel-{stapel}")
         await self.hass.async_add_executor_job(dateien.schreiben, os.path.join(ordner, f"{nr:03d}-{name}"), inhalt)
         st["teile"][str(nr)] = name
@@ -425,11 +431,13 @@ class Dokumentenimport:
         jetzt = dt_util.now()
         dok_name = dateiname_sauber(st.get("titel") or f"Scan {jetzt:%Y-%m-%d %H-%M}", ".pdf")
         dok = await self._anlegen(pdf, dok_name, st.get("titel") or "", st.get("von") or von,
-                                  seiten_hochgeladen=len(teile), quelle=quelle)
+                                  seiten_hochgeladen=len(teile), quelle=quelle, ziel=st.get("ziel") or ziel,
+                                  herkunft=st.get("herkunft") or herkunft)
         return {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"], "seiten": len(teile)}
 
     async def _anlegen(self, inhalt: bytes, name: str, titel: str, von: str, seiten_hochgeladen: int = 1, *,
-                       quelle: str = "karte", drive_pfad: str = "") -> dict[str, Any]:
+                       quelle: str = "karte", drive_pfad: str = "", ziel: str = "",
+                       herkunft: dict[str, str] | None = None) -> dict[str, Any]:
         """Dokument anlegen und verarbeiten. quelle: karte | dienst | drive (Datei liegt schon im Import-Ordner,
         drive_pfad) | drive-ordner (aus einem Unterordner des Import-Ordners)."""
         dok_id = logik.neue_id()
@@ -442,6 +450,10 @@ class Dokumentenimport:
             "auswertung": None, "aufgaben": [], "ablage": {}, "fehler": "", "warnung": "", "starts": 0,
             "quelle": quelle, "sha256": hashlib.sha256(inhalt).hexdigest(), "weitergaben": [],
         }
+        if ziel:
+            dok["ziel_hinweis"] = ziel
+        if herkunft:
+            dok["herkunft"] = herkunft
         if logik.finanzguru_erkennen(name, inhalt):  # geht an peBs Kontoauszüge – nicht an Paperless und Claude
             dok.update(art_fest="finanzguru", titel_eingabe=titel or logik.finanzguru_titel(name))
         if drive_pfad:
@@ -715,6 +727,9 @@ class Dokumentenimport:
         fahrtenbuch = self.post.weitergabe(dok, "fahrtenbuch") or {}
         if fahrtenbuch.get("status") not in ("ok", "hinweis"):
             self.post.fahrtenbuch_anbieten(dok["id"])
+        # aus der Karte einer Integration hochgeladen (z. B. Krankenkasse): ihr das Dokument gleich geben
+        if dok.get("ziel_hinweis") in ZIELE_SOFORT:
+            self.post.sofort_weitergeben(dok, dok["ziel_hinweis"])
 
     async def _lokal_aufraeumen(self, dok: dict[str, Any]) -> None:
         """Eingangsdatei löschen, sobald Paperless sie hat und Drive sie hat (oder Drive nicht genutzt wird) – beim

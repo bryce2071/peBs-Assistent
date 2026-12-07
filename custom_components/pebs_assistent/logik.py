@@ -1231,7 +1231,8 @@ def fahrtenbuch_aktion(aktion: Any) -> tuple[str, str]:
     geprüft) oder „“ (unklar – später noch einmal fragen)."""
     a = txt(aktion, 200)
     if a.startswith("als Tankung vorgeschlagen"):
-        return "ok", "Tankbeleg erkannt – im Fahrtenbuch als Tankung vorgeschlagen (Tab Tanken)."
+        return "ok", ("Tankbeleg erkannt – das Fahrtenbuch schlägt die Tankung vor. Eintragen (meist nur der "
+                      "km-Stand) hier unter „Zu tun“ › „Zu entscheiden“.")
     if a.startswith("an die Tankung vom") and "gehängt" in a:
         return "ok", f"Tankbeleg erkannt – im Fahrtenbuch {a}."
     if a.startswith("schon im Fahrtenbuch"):
@@ -1241,3 +1242,17 @@ def fahrtenbuch_aktion(aktion: Any) -> tuple[str, str]:
     if a in ("kein Tankbeleg", "schon geprüft", "selbst hochgeladen"):
         return "nein", a
     return "", a
+
+
+MAX_HERKUNFT_LAENGE = 300
+_PFAD = re.compile(r"/[^/\\\s<>\"'`][^\\\s<>\"'`]*")
+
+
+def herkunft_pruefen(pfad: Any, text: Any) -> dict[str, str] | None:
+    """Woher ein Upload kam (Seite in Home Assistant und Name dafür) – für den Link zurück. Nur Pfade dieser
+    Home-Assistant-Seite („/dashboard-x/y…“), keine fremden Adressen."""
+    p = str(pfad or "").strip()[:MAX_HERKUNFT_LAENGE]
+    if not p or not _PFAD.fullmatch(p):
+        return None
+    return {"pfad": p, "text": txt(text, 120) or "vorherige Seite"}
+

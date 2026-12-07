@@ -316,7 +316,7 @@ async def test_tankbeleg_geht_ans_fahrtenbuch(hass, paperless, webdav):
     await hass.spaeter_ausloesen()  # nach kurzem Sammeln wird das Fahrtenbuch gefragt
     assert aufrufe == [{"tage": 3}]
     (w,) = d["weitergaben"]
-    assert w["status"] == "ok" and "als Tankung vorgeschlagen" in w["text"]
+    assert w["status"] == "ok" and "schlägt die Tankung vor" in w["text"] and "Zu entscheiden" in w["text"]
     # die Auswertung bestätigt es – das Fahrtenbuch wird nicht noch einmal gefragt, keine Aufgabe
     auswertung = {**AUSWERTUNG, "titel": "Tankbeleg Musterstadt", "art": "Tankquittung", "ziel": ["fahrtenbuch"],
                   "handlung": {"stufe": "nein", "text": "Nichts zu tun."}, "aufgaben": [],
@@ -422,3 +422,74 @@ async def test_orte_der_karten_in_den_dashboards(hass, paperless, webdav):
     assert kern.post.orte["kontoauszuege"] == {"titel": "Finanzen › Kontoauszüge", "pfad": "/dashboard-finanzen/kontoauszuege"}
     assert kern.post.orte["fahrtenbuch"] == {"titel": "Auto › Fahrten", "pfad": "/dashboard-auto/0"}
     assert "strom_wasser" not in kern.post.orte
+    assert await kern.post.ort_assistent() is None  # die eigene Karte steht noch nirgends
+    hass.data["lovelace"].dashboards["pebs-assistent"] = Dashboard("Dokumente", [
+        {"title": "Übersicht", "cards": [{"type": "custom:pebs-assistent-karte"}]}])
+    kern.post._orte_zeit = 0
+    assert await kern.post.ort_assistent() == {"titel": "Dokumente › Übersicht", "pfad": "/pebs-assistent/0"}
+    zf = next(z for z in kern.post.ziele_status() if z["ziel"] == "fahrtenbuch")
+    assert zf["domain"] == "fahrtenbuch"
+
+
+def test_herkunft_nur_eigene_seiten():
+    from custom_components.pebs_assistent import logik
+
+    assert logik.herkunft_pruefen("/dashboard-mg/fahrtenbuch", "Fahrtenbuch › Tanken") == {
+        "pfad": "/dashboard-mg/fahrtenbuch", "text": "Fahrtenbuch › Tanken"}
+    assert logik.herkunft_pruefen("/dashboard-mg/1?tab=x", "")["text"] == "vorherige Seite"
+    for falsch in ("https://boese.example/", "//boese.example/x", "/\\boese", "javascript:alert(1)", "", None,
+                   "/a b", '/a"><script>'):
+        assert logik.herkunft_pruefen(falsch, "x") is None, falsch
+
+
+@pytest.mark.asyncio
+async def test_upload_aus_dem_fahrtenbuch_unleserlich_wird_erzwungen(hass, paperless, webdav):
+    aufrufe = []
+
+    async def suchen(call):
+        aufrufe.append(dict(call.data))
+        aktion = "als Tankung vorgeschlagen" if call.data.get("erzwingen") else "kein Tankbeleg"
+        return {"ok": True, "ergebnis": [{"id": 101, "titel": "x", "aktion": aktion}]}
+
+    hass.services.async_register("fahrtenbuch", "tankbelege_suchen", suchen)
+    kern = await einrichten(hass, paperless, webdav)
+    herkunft = {"pfad": "/dashboard-auto/0", "text": "Fahrtenbuch › Tanken"}
+    erg = await kern.async_hochladen(foto(), "IMG_0003.jpg", von="Peter", ziel="fahrtenbuch", herkunft=herkunft)
+    await fertig(kern)
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["ziel_hinweis"] == "fahrtenbuch" and d["herkunft"] == herkunft
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"paperless_id": 101, "erzwingen": True}]
+    (w,) = d["weitergaben"]
+    assert w["status"] == "ok" and "nicht sicher lesbar" in w["text"] and not d["aufgaben"]
+    daten = kern.ergebnis()
+    eintrag = next(x for x in daten["dokumente"] if x["id"] == d["id"])
+    assert eintrag["herkunft"] == herkunft and eintrag["ziel_hinweis"] == "fahrtenbuch"
+
+
+@pytest.mark.asyncio
+async def test_upload_aus_der_krankenkasse_geht_gleich_dorthin(hass, paperless, webdav):
+    aufrufe = []
+
+    async def aktualisieren(call):
+        aufrufe.append(dict(call.data))
+        return {"status": "ok"}
+
+    hass.services.async_register("pebs_kk_leistungen", "aktualisieren", aktualisieren)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Leistungsauskunft.pdf", von="Peter", ziel="krankenkasse")
+    await fertig(kern)
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["status"] == "wartet"  # noch nicht ausgewertet …
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{}]  # … aber schon an die Krankenkasse übergeben
+    (w,) = [x for x in d["weitergaben"] if x["ziel"] == "krankenkasse"]
+    assert w["status"] == "ok"
+    # die Auswertung (ohne Ziel) nimmt die Weitergabe nicht wieder weg und stößt nicht noch einmal an
+    auswertung = {**AUSWERTUNG, "ziel": []}
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=auswertung)
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{}] and [x["ziel"] for x in d["weitergaben"]] == ["krankenkasse"]
+    # unbekannte Ziele werden nicht gemerkt
+    erg = await kern.async_hochladen(PDF, "Brief.pdf", von="Peter", ziel="irgendwas")
+    assert "ziel_hinweis" not in kern.daten["dokumente"][erg["id"]]
