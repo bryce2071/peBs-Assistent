@@ -1,0 +1,1297 @@
+"""Kern von peBs Assistent: Hochladen, Ablage im Import-Ordner, Paperless, Auswertung, Ablage, Sofort-Start.
+
+Ablauf je Dokument
+1. Hochladen (Karte): Datei landet in ``<config>/pebs_assistent/eingang/<id>/``; mehrere Fotos/PDFs eines
+   Stapels werden vorher zu einem PDF zusammengefügt.
+2. Synology Drive: Kopie in den Import-Ordner („HA Dokumentenimport“) über die WebDAV-Integration.
+3. Paperless-ngx: Datei hochladen (Tag „HA-Import“), auf die Texterkennung warten. Ist sie schon in Paperless
+   (Duplikat), wird das vorhandene Dokument ausgewertet, dort aber nichts geändert.
+4. Status „wartet“: die geplante Claude-Aufgabe holt Text und Rahmendaten über ``offene_dokumente`` und schreibt das
+   Ergebnis über ``auswertung_speichern`` zurück. Ist ein API-Token hinterlegt, startet die Aufgabe sofort.
+5. Ergebnis: Titel, Absender, Typ, Datum, Tags und eine Notiz in Paperless; Aufgaben (muss/sollte) in der Karte und
+   der To-do-Liste; Ablage in Synology Drive je nach Einstellung „aus“ (bleibt im Import-Ordner), „vorschlag“ (auf
+   Knopfdruck) oder „automatisch“.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import partial
+import json
+import logging
+import os
+import re
+import time
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import dateien, logik
+from .const import (
+    ANTHROPIC_VERSION,
+    AUFBEWAHREN_TAGE,
+    CACHE_S,
+    CONF_ABLAGE_WURZEL,
+    CONF_EINSORTIEREN,
+    CONF_ERLEDIGEN_TAG,
+    CONF_IMPORT_ORDNER,
+    CONF_IMPORT_TAG,
+    CONF_PAPERLESS,
+    CONF_PLAN,
+    CONF_UMBENENNEN,
+    CONF_WEBDAV,
+    DIENST_ABLEGEN,
+    DIENST_AUFGABE,
+    DIENST_AUSWERTUNG,
+    DIENST_EINSTELLUNGEN,
+    DIENST_ENTFERNEN,
+    DIENST_LAUF,
+    DIENST_NEU_AUSWERTEN,
+    DIENST_OFFENE,
+    DIENST_PRUEFEN,
+    DIENST_SCHLUESSEL_SETZEN,
+    DIENST_SCHLUESSEL_VORBEREITEN,
+    DIENST_SOFORT_TEST,
+    DIENST_WIEDERHOLEN,
+    EINSORTIEREN_ARTEN,
+    EINSORTIEREN_AUS,
+    EINSORTIEREN_AUTO,
+    HOCHLADEN_URL,
+    KEIN,
+    MAX_JE_ABRUF,
+    MAX_ORDNER,
+    MAX_STAPEL_TEILE,
+    ORDNER,
+    ORDNER_TIEFE,
+    PAPERLESS_WARTEN_S,
+    ROUTINE_BETA,
+    SCHLUESSEL_BYTES,
+    SCHLUESSEL_S,
+    SIGNAL_NEU,
+    SOFORT_DATEI,
+    SOFORT_LAEUFT_S,
+    SOFORT_MAX_STUNDE,
+    SOFORT_PAUSE_S,
+    SPEICHER_SCHLUESSEL,
+    SPEICHER_VERSION,
+    STANDARD,
+    STAPEL_WARTEN_S,
+    TAKT_S,
+    TEXT_ENDE,
+    TEXT_KOPF,
+    VERSION,
+)
+from .logik import (
+    ERLAUBTE_ENDUNGEN,
+    STATUS_TEXT,
+    abs_pfad,
+    datum_sauber,
+    dateiname_sauber,
+    endung,
+    frei_name,
+    handlung_gesamt,
+    ist_unter,
+    mime_von,
+    naechste_frist,
+    offene_aufgaben,
+    rel_pfad_sauber,
+    txt,
+    wahr,
+)
+from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
+from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
+
+_LOGGER = logging.getLogger(__name__)
+
+WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+MAX_SOFORT_JE_DOKUMENT = 3  # danach wartet ein Dokument auf den planmäßigen Lauf
+MAX_DRIVE_VERSUCHE = 6
+LOKAL_AUFHEBEN_TAGE = 14
+TEXT_TOKEN_FALSCH = (
+    "Der Token sieht nicht richtig aus – er beginnt mit „sk-ant-“ und wird in claude.ai nur einmal angezeigt "
+    "(geplante Aufgabe → Bearbeiten → Trigger + → API → Token erzeugen)."
+)
+
+
+def _iso(zeit: datetime | None = None) -> str:
+    return (zeit or dt_util.now()).isoformat(timespec="seconds")
+
+
+def _zeit(iso: Any) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt_util.now().tzinfo)
+
+
+def _kopie(wert: Any) -> Any:
+    """Tiefe Kopie aus einfachen JSON-Typen (Dienst-Daten kommen teils als schreibgeschützte Typen)."""
+    return json.loads(json.dumps(wert, ensure_ascii=False, default=str))
+
+
+# ---------------------------------------------------------------- Start-Daten (sofort.json)
+
+
+@dataclass(frozen=True)
+class StartDaten:
+    """API-Token und Adresse der geplanten Aufgabe – wie in sofort.json."""
+
+    token: str = ""
+    url: str = ""
+    gesetzt: str = ""
+
+    @property
+    def aktiv(self) -> bool:
+        return bool(self.token and self.url)
+
+    @classmethod
+    def aus_datei(cls, daten: dict[str, Any]) -> StartDaten:
+        token = logik.token_sauber(daten.get("token")) or ""
+        return cls(token=token, url=logik.routine_url(daten.get("url")) or "",
+                   gesetzt=str(daten.get("gesetzt") or "") if token else "")
+
+    def als_datei(self) -> dict[str, Any] | None:
+        if self.token:
+            return {"token": self.token, "url": self.url, "gesetzt": self.gesetzt}
+        return {"url": self.url} if self.url else None
+
+    def geaendert(self, *, token: str | None = None, url: str | None = None,
+                  token_entfernen: bool = False) -> StartDaten:
+        neu_token, gesetzt = self.token, self.gesetzt
+        if token_entfernen:
+            neu_token, gesetzt = "", ""
+        elif token and token != self.token:
+            neu_token, gesetzt = token, _iso()
+        return StartDaten(token=neu_token, url=url or self.url, gesetzt=gesetzt)
+
+
+def sofort_pfad(hass: HomeAssistant) -> str:
+    return hass.config.path(ORDNER, SOFORT_DATEI)
+
+
+async def async_start_daten_lesen(hass: HomeAssistant) -> StartDaten:
+    return StartDaten.aus_datei(await hass.async_add_executor_job(dateien.sofort_lesen, sofort_pfad(hass)))
+
+
+async def async_start_daten_schreiben(hass: HomeAssistant, daten: StartDaten) -> None:
+    await hass.async_add_executor_job(dateien.sofort_schreiben, sofort_pfad(hass), daten.als_datei())
+
+
+# ---------------------------------------------------------------- Kern
+
+
+class Dokumentenimport:
+    """Hält die Dokumentenliste, verarbeitet Uploads und bedient Dienste, Karte, Sensoren und To-do-Liste."""
+
+    def __init__(self, hass: HomeAssistant, entry: Any) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
+        self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}}
+        self.start = StartDaten()
+        self._sem = asyncio.Semaphore(1)
+        self._laufend: dict[str, Any] = {}
+        self._abmelden: list[Callable[[], None]] = []
+        self._sofort_timer: Callable[[], None] | None = None
+        self._tag_timer: dict[str, Callable[[], None]] = {}
+        self._schluessel: dict[str, dict[str, Any]] = {}
+        self._cache: dict[str, tuple[float, Any]] = {}
+        self._stopp = False
+        self.warte_pause = 3.0  # erste Pause beim Nachfragen in Paperless (Tests: 0)
+
+    # ------------------------------------------------------------ Lebenszyklus
+
+    async def async_laden(self) -> None:
+        gespeichert = await self._store.async_load()
+        if isinstance(gespeichert, dict):
+            for schluessel in self.daten:
+                if isinstance(gespeichert.get(schluessel), dict):
+                    self.daten[schluessel] = gespeichert[schluessel]
+        self.start = await async_start_daten_lesen(self.hass)
+
+    async def async_start(self) -> None:
+        self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_S)))
+        # nach dem Start: liegengebliebene Schritte fortsetzen, wenn Paperless und WebDAV geladen sind
+        self._abmelden.append(async_call_later(self.hass, 45, self._takt))
+
+    async def async_stop(self) -> None:
+        self._stopp = True
+        for abmelden in self._abmelden:
+            abmelden()
+        self._abmelden.clear()
+        if self._sofort_timer:
+            self._sofort_timer()
+            self._sofort_timer = None
+        for abmelden in self._tag_timer.values():
+            abmelden()
+        self._tag_timer.clear()
+        for aufgabe in list(self._laufend.values()):
+            if hasattr(aufgabe, "cancel"):
+                aufgabe.cancel()
+        self._laufend.clear()
+        await self._store.async_save(self.daten)
+
+    @callback
+    def _speichern(self) -> None:
+        self._store.async_delay_save(lambda: self.daten, 2)
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    # ------------------------------------------------------------ Hilfen
+
+    def _eingang(self, *teile: str) -> str:
+        return self.hass.config.path(ORDNER, "eingang", *teile)
+
+    def _paperless(self) -> Paperless | None:
+        zugang = paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS) or None)
+        return Paperless(self.hass, zugang) if zugang else None
+
+    def _webdav(self) -> WebDav | None:
+        if self.opt.get(CONF_WEBDAV) == KEIN:
+            return None
+        zugang = webdav_zugang(self.hass, self.opt.get(CONF_WEBDAV) or None)
+        return WebDav(self.hass, zugang) if zugang else None
+
+    @property
+    def import_ordner(self) -> str:
+        return abs_pfad(self.opt.get(CONF_IMPORT_ORDNER) or STANDARD[CONF_IMPORT_ORDNER])
+
+    @property
+    def ablage_wurzel(self) -> str:
+        return abs_pfad(self.opt.get(CONF_ABLAGE_WURZEL) or STANDARD[CONF_ABLAGE_WURZEL])
+
+    @property
+    def import_rel(self) -> str:
+        """Import-Ordner relativ zur Ablage-Wurzel ("" wenn er nicht darunter liegt)."""
+        if ist_unter(self.import_ordner, self.ablage_wurzel):
+            return self.import_ordner[len(self.ablage_wurzel.rstrip("/")):].strip("/")
+        return ""
+
+    @property
+    def einsortieren(self) -> str:
+        wert = self.opt.get(CONF_EINSORTIEREN)
+        return wert if wert in EINSORTIEREN_ARTEN else EINSORTIEREN_AUS
+
+    def _dok(self, dok_id: Any) -> dict[str, Any] | None:
+        return self.daten["dokumente"].get(str(dok_id or ""))
+
+    def _sortiert(self) -> list[dict[str, Any]]:
+        return sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "")
+
+    @staticmethod
+    def _wartet(dok: dict[str, Any]) -> bool:
+        return dok.get("status") == "wartet"
+
+    def _haushalt(self) -> list[str]:
+        namen = []
+        for zustand in self.hass.states.async_all("person"):
+            name = str(zustand.attributes.get("friendly_name") or zustand.entity_id.split(".", 1)[-1])
+            if name and name not in namen:
+                namen.append(name)
+        return sorted(namen)
+
+    async def _namen(self, art: str, pl: Paperless, *, neu: bool = False) -> dict[str, int]:
+        eintrag = self._cache.get(art)
+        if eintrag and not neu and time.monotonic() - eintrag[0] < CACHE_S:
+            return eintrag[1]
+        namen = await pl.namen(art)
+        self._cache[art] = (time.monotonic(), namen)
+        return namen
+
+    async def _name_id(self, pl: Paperless, art: str, name: str, *, anlegen: bool, auto: bool) -> int | None:
+        name = txt(name, 128)
+        if not name:
+            return None
+        nr = logik.name_finden(await self._namen(art, pl), name)
+        if nr is None:
+            nr = logik.name_finden(await self._namen(art, pl, neu=True), name)
+        if nr is None and anlegen:
+            nr = await pl.anlegen(art, name, auto=auto)
+            self._cache.pop(art, None)
+        return nr
+
+    # ------------------------------------------------------------ Hochladen
+
+    async def async_hochladen(self, inhalt: bytes, name: str, *, stapel: str = "", nr: int = 1, anzahl: int = 1,
+                              titel: str = "", von: str = "") -> dict[str, Any]:
+        name = dateiname_sauber(name or "Dokument")
+        if endung(name) not in ERLAUBTE_ENDUNGEN:
+            return {"ok": False, "fehler": f"Dateityp „{endung(name) or 'ohne Endung'}“ wird nicht unterstützt "
+                                          "(PDF, Fotos, Text, Office-Dateien)."}
+        if not inhalt:
+            return {"ok": False, "fehler": "Die Datei ist leer."}
+        titel = txt(titel, 120)
+        if not stapel or anzahl <= 1:
+            dok = await self._anlegen(inhalt, name, titel, von)
+            return {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"]}
+        if not re.fullmatch(r"[a-z0-9]{8,32}", stapel):
+            return {"ok": False, "fehler": "Ungültige Stapel-Kennung."}
+        if anzahl > MAX_STAPEL_TEILE:
+            return {"ok": False, "fehler": f"Höchstens {MAX_STAPEL_TEILE} Seiten je Dokument."}
+        if not 1 <= nr <= anzahl:
+            return {"ok": False, "fehler": "Ungültige Seitennummer."}
+        st = self.daten["stapel"].setdefault(stapel, {"anzahl": anzahl, "teile": {}, "seit": _iso(),
+                                                      "titel": titel, "von": von})
+        ordner = self._eingang(f"stapel-{stapel}")
+        await self.hass.async_add_executor_job(dateien.schreiben, os.path.join(ordner, f"{nr:03d}-{name}"), inhalt)
+        st["teile"][str(nr)] = name
+        if len(st["teile"]) < int(st["anzahl"]):
+            self._speichern()
+            return {"ok": True, "fertig": False, "fehlen": int(st["anzahl"]) - len(st["teile"])}
+        self.daten["stapel"].pop(stapel, None)
+        try:
+            pfade = await self.hass.async_add_executor_job(dateien.teile_liste, ordner)
+            teile = [(os.path.basename(p)[4:], await self.hass.async_add_executor_job(dateien.lesen, p))
+                     for p in pfade]
+            pdf = await self.hass.async_add_executor_job(zusammenfuegen, teile)
+        except ZusammenfuegenFehler as err:
+            self._speichern()
+            return {"ok": False, "fehler": str(err)}
+        finally:
+            await self.hass.async_add_executor_job(dateien.ordner_loeschen, ordner)
+        jetzt = dt_util.now()
+        dok_name = dateiname_sauber(st.get("titel") or f"Scan {jetzt:%Y-%m-%d %H-%M}", ".pdf")
+        dok = await self._anlegen(pdf, dok_name, st.get("titel") or "", st.get("von") or von,
+                                  seiten_hochgeladen=len(teile))
+        return {"ok": True, "fertig": True, "id": dok["id"], "status": dok["status"], "seiten": len(teile)}
+
+    async def _anlegen(self, inhalt: bytes, name: str, titel: str, von: str,
+                       seiten_hochgeladen: int = 1) -> dict[str, Any]:
+        dok_id = logik.neue_id()
+        lokal = self._eingang(dok_id, name)
+        await self.hass.async_add_executor_job(dateien.schreiben, lokal, inhalt)
+        dok = {
+            "id": dok_id, "name": name, "titel_eingabe": titel, "mime": mime_von(name), "groesse": len(inhalt),
+            "seiten_hochgeladen": seiten_hochgeladen, "hochgeladen": _iso(), "von": von, "status": "neu",
+            "schritte": {}, "lokal": lokal, "paperless_id": None, "duplikat": False, "drive_pfad": "",
+            "auswertung": None, "aufgaben": [], "ablage": {}, "fehler": "", "warnung": "", "starts": 0,
+        }
+        self.daten["dokumente"][dok_id] = dok
+        self._speichern()
+        self._verarbeiten_planen(dok_id)
+        return dok
+
+    # ------------------------------------------------------------ Verarbeitung (Drive, Paperless)
+
+    @callback
+    def _verarbeiten_planen(self, dok_id: str) -> None:
+        if dok_id in self._laufend or self._stopp:
+            return
+        self._laufend[dok_id] = True  # gleich belegen, damit kein zweiter Lauf startet
+        aufgabe = self.entry.async_create_background_task(
+            self.hass, self._verarbeiten(dok_id), f"pebs_assistent {dok_id}")
+        if self._laufend.get(dok_id) is True:  # sonst schon fertig (sofort gestartet und beendet)
+            self._laufend[dok_id] = aufgabe
+
+    async def _verarbeiten(self, dok_id: str) -> None:
+        dok = self._dok(dok_id)
+        try:
+            if dok is None:
+                return
+            await self._schritt_drive(dok)
+            await self._schritt_paperless(dok)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 – Fehler gehören in die Liste, nicht ins Nichts
+            _LOGGER.exception("peBs Assistent: Verarbeitung von %s fehlgeschlagen", dok_id)
+            if dok is not None:
+                dok.update(status="fehler", fehler=f"Unerwarteter Fehler: {type(err).__name__}: {err}"[:300])
+        finally:
+            self._laufend.pop(dok_id, None)
+            if dok is not None:
+                await self._lokal_aufraeumen(dok)
+                self._speichern()
+
+    async def _lokale_datei(self, dok: dict[str, Any]) -> bytes | None:
+        """Hochgeladene Datei – liegt sie nicht mehr im Eingang, das Original aus Paperless."""
+        if dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
+            return await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])
+        pl = self._paperless()
+        if pl and dok.get("paperless_id") and not dok.get("duplikat"):
+            inhalt, _typ, _name = await pl.laden(dok["paperless_id"], original=True)
+            return inhalt
+        return None
+
+    async def _schritt_drive(self, dok: dict[str, Any]) -> None:
+        s = dok["schritte"].setdefault("drive", {})
+        wd = self._webdav()
+        if wd is None:
+            s.update(aus=True)
+            return
+        s.pop("aus", None)
+        if s.get("ok") or int(s.get("versuche") or 0) >= MAX_DRIVE_VERSUCHE:
+            return
+        if dok["status"] == "neu":
+            dok["status"] = "drive"
+            self._speichern()
+        try:
+            inhalt = await self._lokale_datei(dok)
+            if inhalt is None:
+                s.update(fehler="Die hochgeladene Datei ist nicht mehr vorhanden.", versuche=MAX_DRIVE_VERSUCHE)
+                dok["warnung"] = "Synology Drive: Die hochgeladene Datei ist nicht mehr vorhanden."
+                return
+            async with self._sem:
+                ordner = self.import_ordner
+                await wd.ordner_anlegen(ordner)
+                name = frei_name(dateiname_sauber(dok["name"]), await wd.namen(ordner))
+                ziel = f"{ordner.rstrip('/')}/{name}"
+                await wd.hochladen(ziel, inhalt, dok.get("mime") or mime_von(name))
+        except QuellenFehler as err:
+            s.update(ok=False, fehler=str(err), versuche=int(s.get("versuche") or 0) + 1, zeit=_iso())
+            dok["warnung"] = f"Synology Drive: {err}"
+            return
+        s.update(ok=True, fehler="", zeit=_iso())
+        dok["drive_pfad"] = ziel
+        if str(dok.get("warnung") or "").startswith("Synology Drive"):
+            dok["warnung"] = ""
+
+    async def _schritt_paperless(self, dok: dict[str, Any]) -> None:
+        s = dok["schritte"].setdefault("paperless", {})
+        if s.get("ok") or s.get("aufgegeben"):
+            return
+        pl = self._paperless()
+        if pl is None:
+            dok.update(status="fehler", fehler="Paperless-ngx ist in Home Assistant nicht eingerichtet.")
+            return
+        if not s.get("kennung"):
+            dok["status"] = "paperless"
+            self._speichern()
+            try:
+                inhalt = await self._lokale_datei(dok)
+                if inhalt is None:
+                    s.update(aufgegeben=True)
+                    dok.update(status="fehler", fehler="Die hochgeladene Datei ist nicht mehr vorhanden – bitte "
+                                                       "neu hochladen.")
+                    return
+                async with self._sem:
+                    tags = []
+                    if self.opt.get(CONF_IMPORT_TAG):
+                        tag = await self._name_id(pl, "tags", self.opt[CONF_IMPORT_TAG], anlegen=True, auto=False)
+                        tags = [tag] if tag is not None else []
+                    titel = dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0]
+                    kennung = await pl.senden(inhalt, dok["name"], dok.get("mime") or mime_von(dok["name"]),
+                                              titel, tags)
+            except QuellenFehler as err:
+                s["versuche"] = int(s.get("versuche") or 0) + 1
+                dok.update(status="fehler", fehler=f"Paperless: {err}")
+                return
+            s.update(kennung=kennung, gesendet=_iso(), fehler="")
+            self._speichern()
+        dok["status"] = "paperless"
+        await self._paperless_warten(dok, pl)
+
+    async def _paperless_warten(self, dok: dict[str, Any], pl: Paperless) -> None:
+        s = dok["schritte"]["paperless"]
+        beginn = _zeit(s.get("gesendet")) or dt_util.now()
+        pause = self.warte_pause
+        while not self._stopp:
+            try:
+                stand = await pl.verarbeitung(str(s["kennung"]))
+            except QuellenFehler as err:
+                stand = None
+                s["fehler"] = str(err)
+            zustand = str((stand or {}).get("status") or "").upper()
+            if zustand == "SUCCESS":
+                bezug = (stand or {}).get("related_document")
+                if bezug in (None, "", "None"):
+                    treffer = re.search(r"document id (\d+)", str((stand or {}).get("result") or ""), re.IGNORECASE)
+                    bezug = treffer.group(1) if treffer else None
+                if bezug is None:
+                    s.update(aufgegeben=True)
+                    dok.update(status="fehler", fehler="Paperless meldet Erfolg, aber keine Dokument-Kennung.")
+                    return
+                dok["paperless_id"] = int(bezug)
+                s.update(ok=True, fertig=_iso(), fehler="")
+                await self._paperless_fertig(dok, pl)
+                return
+            if zustand in ("FAILURE", "REVOKED"):
+                ergebnis = str((stand or {}).get("result") or "")
+                alt = logik.duplikat_id(ergebnis) if logik.ist_duplikat(ergebnis) else None
+                if alt and "trash" in ergebnis.lower():
+                    s.update(aufgegeben=True, fehler=ergebnis[:500])
+                    dok.update(paperless_id=alt, duplikat=True, status="fehler",
+                               fehler=f"Das Dokument liegt in Paperless schon im Papierkorb (#{alt}) – dort "
+                                      "wiederherstellen oder endgültig löschen und dann neu hochladen.")
+                    return
+                if alt:
+                    dok.update(paperless_id=alt, duplikat=True)
+                    s.update(ok=True, duplikat=True, fertig=_iso(), fehler="")
+                    await self._paperless_fertig(dok, pl)
+                    return
+                s.update(aufgegeben=True, fehler=ergebnis[:500])
+                dok.update(status="fehler", fehler="Paperless konnte die Datei nicht verarbeiten: "
+                                                    + (txt(ergebnis, 300) or "ohne Begründung"))
+                return
+            if (dt_util.now() - beginn).total_seconds() > PAPERLESS_WARTEN_S:
+                dok.update(status="fehler", fehler="Paperless hat die Datei nach 45 Minuten noch nicht verarbeitet "
+                                                    "– läuft Paperless? „Erneut versuchen“ fragt noch einmal nach.")
+                return
+            await asyncio.sleep(pause)
+            pause = min(30.0, pause * 1.5)
+
+    async def _paperless_fertig(self, dok: dict[str, Any], pl: Paperless) -> None:
+        try:
+            daten = await pl.dokument(dok["paperless_id"])
+            inhalt = str(daten.get("content") or "").strip()
+            dok["text_zeichen"] = len(inhalt)
+            dok["seiten"] = daten.get("page_count")
+            dok["paperless_titel"] = txt(daten.get("title"), 128)
+        except QuellenFehler as err:
+            _LOGGER.debug("Paperless-Dokument %s nicht lesbar: %s", dok.get("paperless_id"), err)
+        dok["fehler"] = ""
+        dok["status"] = "wartet" if not dok.get("auswertung") or dok.get("warte_auf_neu") else (
+            "abgelegt" if (dok.get("ablage") or {}).get("erledigt") else "ausgewertet")
+        self._speichern()
+        if dok["status"] == "wartet":
+            self._sofort_planen()
+
+    async def _lokal_aufraeumen(self, dok: dict[str, Any]) -> None:
+        """Eingangsdatei löschen, sobald Paperless sie hat und Drive sie hat (oder Drive nicht genutzt wird)."""
+        if not dok.get("lokal"):
+            return
+        s = dok.get("schritte") or {}
+        drive = s.get("drive") or {}
+        if (s.get("paperless") or {}).get("ok") and (drive.get("ok") or drive.get("aus")):
+            await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
+            dok["lokal"] = ""
+
+    async def _takt(self, _jetzt: Any = None) -> None:
+        """Alle 5 Minuten: liegengebliebene Schritte fortsetzen, Drive erneut versuchen, aufräumen."""
+        if self._stopp:
+            return
+        jetzt = dt_util.now()
+        for dok in list(self.daten["dokumente"].values()):
+            if dok["id"] in self._laufend:
+                continue
+            s = dok.get("schritte") or {}
+            drive = s.get("drive") or {}
+            paperless = s.get("paperless") or {}
+            if dok.get("status") in ("neu", "drive", "paperless"):
+                self._verarbeiten_planen(dok["id"])
+            elif not drive.get("ok") and not drive.get("aus") and drive.get("fehler") and \
+                    int(drive.get("versuche") or 0) < MAX_DRIVE_VERSUCHE:
+                letzte = _zeit(drive.get("zeit"))
+                if letzte is None or jetzt - letzte > timedelta(minutes=5 * int(drive.get("versuche") or 1)):
+                    self._verarbeiten_planen(dok["id"])
+            elif dok.get("lokal") and paperless.get("ok"):
+                hoch = _zeit(dok.get("hochgeladen"))
+                if hoch and jetzt - hoch > timedelta(days=LOKAL_AUFHEBEN_TAGE):
+                    await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
+                    dok["lokal"] = ""
+        # unvollständige Stapel verwerfen
+        for kennung, st in list(self.daten["stapel"].items()):
+            seit = _zeit(st.get("seit"))
+            if seit is None or (jetzt - seit).total_seconds() > STAPEL_WARTEN_S:
+                self.daten["stapel"].pop(kennung, None)
+                await self.hass.async_add_executor_job(dateien.ordner_loeschen, self._eingang(f"stapel-{kennung}"))
+        # sehr alte, erledigte Dokumente aus der Liste nehmen (bleiben in Paperless und Drive)
+        grenze = jetzt - timedelta(days=AUFBEWAHREN_TAGE)
+        for dok in list(self.daten["dokumente"].values()):
+            hoch = _zeit(dok.get("hochgeladen"))
+            if hoch and hoch < grenze and not offene_aufgaben(dok) and dok.get("status") in ("ausgewertet",
+                                                                                             "abgelegt"):
+                self.daten["dokumente"].pop(dok["id"], None)
+        # verwaiste Eingangsordner
+        bekannt = {d["id"] for d in self.daten["dokumente"].values()} | {f"stapel-{k}" for k in self.daten["stapel"]}
+        for name in await self.hass.async_add_executor_job(dateien.unterordner, self._eingang()):
+            if name not in bekannt:
+                await self.hass.async_add_executor_job(dateien.ordner_loeschen, self._eingang(name))
+        # ausgefallenen Sofort-Start nachholen
+        if self.start.aktiv and not self._sofort_timer and self._sofort_ids():
+            letzter = _zeit(self.daten["sofort"].get("letzter_start"))
+            if letzter is None or (jetzt - letzter).total_seconds() > SOFORT_LAEUFT_S:
+                self._sofort_planen()
+        self._speichern()
+
+    # ------------------------------------------------------------ Dienste
+
+    async def async_dienst(self, name: str, daten: dict[str, Any]) -> dict[str, Any]:
+        daten = _kopie(daten or {})
+        if name == DIENST_OFFENE:
+            return await self._offene(daten)
+        if name == DIENST_AUSWERTUNG:
+            return await self._auswertung_speichern(daten)
+        if name == DIENST_LAUF:
+            return self._lauf(daten)
+        if name == DIENST_AUFGABE:
+            return self.aufgabe_aendern(daten)
+        if name == DIENST_NEU_AUSWERTEN:
+            return self._neu_auswerten(daten)
+        if name == DIENST_ABLEGEN:
+            return await self._ablegen_dienst(daten)
+        if name == DIENST_WIEDERHOLEN:
+            return await self._wiederholen(daten)
+        if name == DIENST_ENTFERNEN:
+            return await self._entfernen(daten)
+        if name == DIENST_EINSTELLUNGEN:
+            return self._einstellungen(daten)
+        if name == DIENST_PRUEFEN:
+            return await self._pruefen()
+        if name == DIENST_SCHLUESSEL_VORBEREITEN:
+            return self._schluessel_vorbereiten()
+        if name == DIENST_SCHLUESSEL_SETZEN:
+            return await self._schluessel_setzen(daten)
+        if name == DIENST_SOFORT_TEST:
+            return await self._sofort_test()
+        return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
+
+    async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für die geplante Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten."""
+        ids = logik.ids_sauber(daten.get("ids"))
+        try:
+            maximal = max(1, min(5, int(daten.get("max") or MAX_JE_ABRUF)))
+        except (TypeError, ValueError):
+            maximal = MAX_JE_ABRUF
+        wartend = [d for d in self._sortiert() if self._wartet(d) and (ids is None or d["id"] in ids)]
+        heute = dt_util.now().date()
+        antwort: dict[str, Any] = {
+            "heute": heute.isoformat(),
+            "wochentag": WOCHENTAGE[heute.weekday()],
+            "anzahl_offen": len(wartend),
+            "einsortieren": self.einsortieren,
+            "haushalt": self._haushalt(),
+            "dokumente": [],
+            "fehler": [],
+        }
+        if not wartend:
+            return antwort
+        pl = self._paperless()
+        if pl is None:
+            antwort["fehler"].append("Paperless-ngx ist in Home Assistant nicht eingerichtet.")
+            return antwort
+        namen: dict[str, dict[str, int]] = {}
+        for art in ("correspondents", "document_types", "tags"):
+            try:
+                namen[art] = await self._namen(art, pl)
+            except QuellenFehler as err:
+                antwort["fehler"].append(f"Paperless-Namen ({art}): {err}")
+                namen[art] = {}
+        antwort["paperless"] = {
+            "korrespondenten": sorted(namen["correspondents"], key=str.lower),
+            "dokumenttypen": sorted(namen["document_types"], key=str.lower),
+            "tags": sorted([t for t in namen["tags"] if t not in (self.opt.get(CONF_IMPORT_TAG),
+                                                                     self.opt.get(CONF_ERLEDIGEN_TAG))],
+                           key=str.lower),
+        }
+        if self.einsortieren != EINSORTIEREN_AUS:
+            antwort["ablage"] = await self._ablage_rahmen()
+        rueck = {art: {nr: n for n, nr in liste.items()} for art, liste in namen.items()}
+        for dok in wartend[:maximal]:
+            eintrag = {
+                "id": dok["id"], "datei": dok["name"], "hochgeladen": dok.get("hochgeladen"),
+                "von": dok.get("von") or "", "titel_eingabe": dok.get("titel_eingabe") or "",
+                "seiten": dok.get("seiten") or dok.get("seiten_hochgeladen"), "paperless_id": dok.get("paperless_id"),
+                "duplikat": bool(dok.get("duplikat")), "neu_auswerten": bool(dok.get("warte_auf_neu")),
+            }
+            if dok.get("warte_auf_neu") and dok.get("auswertung"):
+                eintrag["bisher"] = {k: dok["auswertung"].get(k) for k in ("titel", "art", "absender", "datum")}
+            try:
+                d = await pl.dokument(dok["paperless_id"])
+            except QuellenFehler as err:
+                antwort["fehler"].append(f"{dok['id']}: {err}")
+                continue
+            inhalt = str(d.get("content") or "")
+            text, gekuerzt = logik.text_kuerzen(inhalt, TEXT_KOPF, TEXT_ENDE)
+            eintrag.update(
+                text=text, text_gekuerzt=gekuerzt, zeichen=len(inhalt.strip()),
+                paperless_jetzt={
+                    "titel": d.get("title") or "",
+                    "korrespondent": rueck["correspondents"].get(d.get("correspondent") or -1, ""),
+                    "dokumenttyp": rueck["document_types"].get(d.get("document_type") or -1, ""),
+                    "tags": [rueck["tags"].get(t, "") for t in d.get("tags") or [] if rueck["tags"].get(t)],
+                    "datum": str(d.get("created_date") or d.get("created") or "")[:10],
+                },
+            )
+            if not inhalt.strip():
+                eintrag["hinweis"] = "Paperless hat keinen Text erkannt (Foto zu unscharf oder leere Seite?)."
+            antwort["dokumente"].append(eintrag)
+        return antwort
+
+    async def _ablage_rahmen(self) -> dict[str, Any]:
+        """Ordner unter der Ablage-Wurzel (ohne Import-Ordner) – nur, wenn Einsortieren eingeschaltet ist."""
+        rahmen: dict[str, Any] = {"wurzel": self.ablage_wurzel, "import_ordner": self.import_rel,
+                                  "umbenennen": bool(self.opt.get(CONF_UMBENENNEN)), "ordner": [], "gekuerzt": False}
+        wd = self._webdav()
+        if wd is None:
+            rahmen["fehler"] = "WebDAV ist nicht eingerichtet – Einsortieren nicht möglich."
+            return rahmen
+        eintrag = self._cache.get("ordner")
+        if eintrag and time.monotonic() - eintrag[0] < CACHE_S:
+            ordner, gekuerzt = eintrag[1]
+        else:
+            try:
+                pfade, gekuerzt = await wd.ordner_baum(self.ablage_wurzel, ORDNER_TIEFE, MAX_ORDNER,
+                                                       [self.import_ordner])
+            except QuellenFehler as err:
+                rahmen["fehler"] = str(err)
+                return rahmen
+            ordner = logik.ordner_filtern(pfade, self.ablage_wurzel, [self.import_ordner])
+            self._cache["ordner"] = (time.monotonic(), (ordner, gekuerzt))
+        rahmen.update(ordner=ordner, gekuerzt=gekuerzt)
+        return rahmen
+
+    async def _auswertung_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        if not ((dok.get("schritte") or {}).get("paperless") or {}).get("ok"):
+            return {"ok": False, "fehler": "Das Dokument ist in Paperless noch nicht fertig verarbeitet."}
+        heute = dt_util.now().date()
+        datei = dok.get("drive_pfad") or dok["name"]
+        aus, fehler, hinweise = logik.auswertung_pruefen(
+            daten.get("auswertung"), heute=heute, endung_datei=endung(datei) or ".pdf",
+            einsortieren=self.einsortieren, import_rel=self.import_rel)
+        if fehler:
+            return {"ok": False, "fehler": " ".join(fehler), "hinweise": hinweise}
+        aus["stand"] = _iso()
+        dok["aufgaben"] = logik.aufgaben_zusammenfuehren(dok.get("aufgaben") or [], aus.pop("aufgaben"))
+        dok["auswertung"] = aus
+        dok["warte_auf_neu"] = False
+        dok["fehler"] = ""
+        ablage = dok.setdefault("ablage", {})
+        if aus["ablage"] and not ablage.get("erledigt"):
+            ablage.update(vorschlag=aus["ablage"]["ordner"], neu=aus["ablage"]["neu"],
+                          dateiname=aus["ablage"]["dateiname"], grund=aus["ablage"]["grund"], fehler="")
+        dok["status"] = "abgelegt" if ablage.get("erledigt") else "ausgewertet"
+        self._speichern()
+        ergebnis: dict[str, Any] = {"ok": True, "id": dok["id"], "hinweise": hinweise}
+        ergebnis["paperless"] = await self._paperless_eintragen(dok)
+        if self.einsortieren == EINSORTIEREN_AUTO and ablage.get("vorschlag") and not ablage.get("erledigt"):
+            ergebnis["ablage"] = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "",
+                                                     neu_erlaubt=bool(ablage.get("neu")))
+        elif self.einsortieren == EINSORTIEREN_AUS:
+            ergebnis["ablage"] = {"ok": True, "hinweis": "Einsortieren ist aus – die Datei bleibt im Import-Ordner."}
+        self._speichern()
+        return ergebnis
+
+    async def _paperless_eintragen(self, dok: dict[str, Any]) -> dict[str, Any]:
+        """Titel, Absender, Typ, Datum, Tags und Notiz in Paperless setzen (nicht bei Duplikaten)."""
+        pl = self._paperless()
+        if pl is None or not dok.get("paperless_id"):
+            return {"ok": False, "fehler": "Paperless-ngx ist nicht erreichbar oder das Dokument fehlt dort."}
+        if dok.get("duplikat"):
+            return {"ok": True, "hinweis": f"War schon in Paperless (#{dok['paperless_id']}) – dort nichts geändert."}
+        a = dok["auswertung"]
+        p = a["paperless"]
+        try:
+            korrespondent = await self._name_id(pl, "correspondents", p["korrespondent"], anlegen=True, auto=True)
+            typ = await self._name_id(pl, "document_types", p["dokumenttyp"], anlegen=True, auto=True)
+            tags: list[int] = []
+            unbekannt: list[str] = []
+            for name in p["tags"]:
+                nr = await self._name_id(pl, "tags", name, anlegen=False, auto=False)
+                if nr is None:
+                    unbekannt.append(name)
+                elif nr not in tags:
+                    tags.append(nr)
+            if self.opt.get(CONF_IMPORT_TAG):
+                nr = await self._name_id(pl, "tags", self.opt[CONF_IMPORT_TAG], anlegen=True, auto=False)
+                if nr is not None and nr not in tags:
+                    tags.append(nr)
+            erledigen = None
+            if self.opt.get(CONF_ERLEDIGEN_TAG):
+                erledigen = await self._name_id(pl, "tags", self.opt[CONF_ERLEDIGEN_TAG],
+                                                anlegen=bool(offene_aufgaben(dok)), auto=False)
+            aktuell = await pl.dokument(dok["paperless_id"])
+            alle = [int(t) for t in aktuell.get("tags") or []]
+            alle += [t for t in tags if t not in alle]
+            if erledigen is not None:
+                if offene_aufgaben(dok) and erledigen not in alle:
+                    alle.append(erledigen)
+                elif not offene_aufgaben(dok) and erledigen in alle:
+                    alle.remove(erledigen)
+            werte: dict[str, Any] = {"title": p["titel"], "tags": alle}
+            if korrespondent is not None:
+                werte["correspondent"] = korrespondent
+            if typ is not None:
+                werte["document_type"] = typ
+            await pl.aendern(dok["paperless_id"], werte)
+            if p.get("datum"):
+                await pl.datum_setzen(dok["paperless_id"], p["datum"])
+            notiz = await pl.notiz(dok["paperless_id"], logik.notiz_text(a, dok["aufgaben"], dt_util.now().date()))
+        except QuellenFehler as err:
+            dok["warnung"] = f"Paperless: {err}"[:300]
+            return {"ok": False, "fehler": str(err)}
+        dok["paperless_stand"] = _iso()
+        if str(dok.get("warnung") or "").startswith("Paperless"):
+            dok["warnung"] = ""
+        aus: dict[str, Any] = {"ok": True, "notiz": notiz}
+        if unbekannt:
+            aus["hinweis"] = "Diese Tags gibt es in Paperless nicht und wurden nicht angelegt: " + ", ".join(unbekannt)
+        return aus
+
+    async def _ablegen(self, dok: dict[str, Any], ordner_rel: str, dateiname: str, *, neu_erlaubt: bool,
+                       manuell: bool = False) -> dict[str, Any]:
+        """Datei aus dem Import-Ordner in den Zielordner verschieben (fehlende Ordner nur, wenn erlaubt)."""
+        ablage = dok.setdefault("ablage", {})
+        wd = self._webdav()
+        if wd is None:
+            return {"ok": False, "fehler": "WebDAV ist in Home Assistant nicht eingerichtet."}
+        if not ((dok.get("schritte") or {}).get("drive") or {}).get("ok") or not dok.get("drive_pfad"):
+            return {"ok": False, "fehler": "Die Datei liegt noch nicht in Synology Drive."}
+        rel = rel_pfad_sauber(ordner_rel)
+        if not rel:
+            return {"ok": False, "fehler": "Kein gültiger Zielordner."}
+        ziel_ordner = abs_pfad(self.ablage_wurzel, rel)
+        if ist_unter(ziel_ordner, self.import_ordner):
+            return {"ok": False, "fehler": "Der Zielordner darf nicht der Import-Ordner sein."}
+        neu: list[str] = []
+        try:
+            async with self._sem:
+                if not await wd.existiert(ziel_ordner):
+                    if not (neu_erlaubt or manuell):
+                        ablage["fehler"] = f"Den Ordner „{rel}“ gibt es nicht – bitte das Ziel prüfen."
+                        return {"ok": False, "fehler": ablage["fehler"]}
+                    neu = await wd.ordner_anlegen(ziel_ordner)
+                alt_name = dok["drive_pfad"].rsplit("/", 1)[-1]
+                name = dateiname_sauber(dateiname, endung(alt_name)) if (
+                    dateiname and self.opt.get(CONF_UMBENENNEN)) else alt_name
+                vorhandene = await wd.namen(ziel_ordner)
+                for _versuch in range(2):
+                    name = frei_name(name, vorhandene)
+                    ziel = f"{ziel_ordner}/{name}"
+                    try:
+                        await wd.verschieben(dok["drive_pfad"], ziel)
+                        break
+                    except ZielExistiert:
+                        vorhandene.add(name)
+                else:
+                    raise QuellenFehler("Am Ziel gibt es schon eine Datei mit diesem Namen.")
+        except QuellenFehler as err:
+            ablage["fehler"] = str(err)[:300]
+            return {"ok": False, "fehler": str(err)}
+        dok["drive_pfad"] = ziel
+        ablage.update(erledigt=_iso(), ziel=ziel, ordner=rel, fehler="",
+                      neue_ordner=[p[len(self.ablage_wurzel.rstrip("/")):].strip("/") for p in neu])
+        if dok.get("auswertung"):
+            dok["status"] = "abgelegt"
+        self._cache.pop("ordner", None)
+        self._speichern()
+        return {"ok": True, "ziel": ziel, "neue_ordner": ablage["neue_ordner"]}
+
+    @callback
+    def _lauf(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Rückmeldung der geplanten Aufgabe nach jedem Lauf."""
+        self.daten["lauf"] = {
+            "zeit": _iso(), "text": txt(daten.get("text"), 300), "fehler": txt(daten.get("fehler"), 300),
+            "anzahl": int(daten.get("anzahl") or 0) if str(daten.get("anzahl") or "0").isdigit() else 0,
+            "sofort": wahr(daten.get("sofort")),
+        }
+        sofort = self.daten["sofort"]
+        sofort["gemeldet"] = _iso()
+        nachstarten = sofort.pop("nachstarten", False)
+        self._speichern()
+        if (nachstarten or self._sofort_ids()) and self.start.aktiv:
+            self._sofort_planen()
+        return {"ok": True}
+
+    @callback
+    def aufgabe_aendern(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Aufgabe abhaken, wieder öffnen, umbenennen, Frist ändern oder ausblenden (Karte und To-do-Liste)."""
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        aufgabe = next((a for a in dok.get("aufgaben") or [] if a.get("id") == daten.get("aufgabe")), None)
+        if aufgabe is None:
+            return {"ok": False, "fehler": "Unbekannte Aufgabe."}
+        if "erledigt" in daten:
+            aufgabe["erledigt"] = _iso() if wahr(daten.get("erledigt")) else None
+        if "geloescht" in daten:
+            aufgabe["geloescht"] = wahr(daten.get("geloescht"))
+        if "text" in daten and txt(daten.get("text"), 300) and txt(daten.get("text"), 300) != aufgabe["text"]:
+            aufgabe.setdefault("text_original", aufgabe["text"])
+            aufgabe["text"] = txt(daten.get("text"), 300)
+        if "bis" in daten:
+            aufgabe["bis"] = datum_sauber(daten.get("bis"), dt_util.now().date()) or None
+            aufgabe["bis_geaendert"] = True
+        self._speichern()
+        self._tags_abgleichen_planen(dok["id"])
+        return {"ok": True, "handlung": handlung_gesamt(dok)}
+
+    @callback
+    def _tags_abgleichen_planen(self, dok_id: str) -> None:
+        if not self.opt.get(CONF_ERLEDIGEN_TAG):
+            return
+        if alt := self._tag_timer.pop(dok_id, None):
+            alt()
+        self._tag_timer[dok_id] = async_call_later(self.hass, 5, partial(self._tags_abgleichen, dok_id))
+
+    async def _tags_abgleichen(self, dok_id: str, _jetzt: Any = None) -> None:
+        """Tag „Zu erledigen“ in Paperless setzen, solange Aufgaben offen sind, sonst entfernen."""
+        self._tag_timer.pop(dok_id, None)
+        dok = self._dok(dok_id)
+        pl = self._paperless()
+        if dok is None or pl is None or not dok.get("paperless_id") or dok.get("duplikat") or not dok.get(
+                "auswertung"):
+            return
+        offen = bool(offene_aufgaben(dok))
+        try:
+            nr = await self._name_id(pl, "tags", self.opt[CONF_ERLEDIGEN_TAG], anlegen=offen, auto=False)
+            if nr is not None:
+                await pl.tags_setzen(dok["paperless_id"], [nr] if offen else [], [] if offen else [nr])
+        except QuellenFehler as err:
+            _LOGGER.warning("peBs Assistent: Tag in Paperless nicht angepasst: %s", err)
+
+    @callback
+    def _neu_auswerten(self, daten: dict[str, Any]) -> dict[str, Any]:
+        ids = logik.ids_sauber(daten.get("ids") or daten.get("id")) or []
+        if wahr(daten.get("alle_im_import")):
+            ids += [d["id"] for d in self.daten["dokumente"].values() if d.get("auswertung") and
+                    not (d.get("ablage") or {}).get("erledigt") and d["id"] not in ids]
+        neu = 0
+        for dok_id in ids:
+            dok = self._dok(dok_id)
+            if dok is None or not ((dok.get("schritte") or {}).get("paperless") or {}).get("ok"):
+                continue
+            dok.update(warte_auf_neu=True, starts=0, status="wartet")
+            neu += 1
+        if not neu:
+            return {"ok": False, "fehler": "Kein passendes Dokument (es muss in Paperless verarbeitet sein)."}
+        self._speichern()
+        return {"ok": True, "anzahl": neu, "sofort": self._sofort_planen()}
+
+    async def _ablegen_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        ablage = dok.setdefault("ablage", {})
+        if ablage.get("erledigt"):
+            return {"ok": False, "fehler": "Das Dokument ist schon abgelegt."}
+        ordner = txt(daten.get("ordner"), 300) or ablage.get("vorschlag") or ""
+        if not ordner:
+            return {"ok": False, "fehler": "Kein Zielordner angegeben."}
+        dateiname = txt(daten.get("dateiname"), 150) if "dateiname" in daten else ablage.get("dateiname") or ""
+        return await self._ablegen(dok, ordner, dateiname, neu_erlaubt=True, manuell=True)
+
+    async def _wiederholen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        s = dok.setdefault("schritte", {})
+        paperless = s.setdefault("paperless", {})
+        if not paperless.get("ok"):
+            if paperless.get("aufgegeben") or not paperless.get("kennung"):
+                s["paperless"] = {}
+            else:
+                paperless["gesendet"] = _iso()  # noch einmal 45 Minuten warten
+        if not (s.get("drive") or {}).get("ok"):
+            s["drive"] = {}
+        dok.update(fehler="", warnung="")
+        if not s["paperless"].get("ok"):
+            dok["status"] = "neu"
+        self._speichern()
+        self._verarbeiten_planen(dok["id"])
+        ergebnis: dict[str, Any] = {"ok": True}
+        ablage = dok.get("ablage") or {}
+        if ablage.get("fehler") and ablage.get("vorschlag") and self.einsortieren == EINSORTIEREN_AUTO:
+            ergebnis["ablage"] = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "",
+                                                     neu_erlaubt=bool(ablage.get("neu")))
+        return ergebnis
+
+    async def _entfernen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Aus der Liste nehmen; auf Wunsch auch in Paperless (Papierkorb) und Drive löschen."""
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        hinweise = []
+        if wahr(daten.get("paperless_loeschen")) and dok.get("paperless_id"):
+            if dok.get("duplikat"):
+                hinweise.append("In Paperless nicht gelöscht – es war schon vorher dort.")
+            else:
+                pl = self._paperless()
+                if pl is None:
+                    return {"ok": False, "fehler": "Paperless-ngx ist nicht eingerichtet."}
+                try:
+                    await pl.loeschen(dok["paperless_id"])
+                except QuellenFehler as err:
+                    return {"ok": False, "fehler": f"Paperless: {err}"}
+                hinweise.append("In Paperless gelöscht (Papierkorb).")
+        if wahr(daten.get("drive_loeschen")) and dok.get("drive_pfad") and (
+                (dok.get("schritte") or {}).get("drive") or {}).get("ok"):
+            wd = self._webdav()
+            if wd is None:
+                return {"ok": False, "fehler": "WebDAV ist nicht eingerichtet."}
+            try:
+                await wd.loeschen(dok["drive_pfad"])
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": f"Synology Drive: {err}"}
+            hinweise.append("In Synology Drive gelöscht.")
+        if aufgabe := self._laufend.pop(dok["id"], None):
+            if hasattr(aufgabe, "cancel"):
+                aufgabe.cancel()
+        if dok.get("lokal"):
+            await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
+        self.daten["dokumente"].pop(dok["id"], None)
+        self._speichern()
+        return {"ok": True, "hinweise": hinweise}
+
+    @callback
+    def _einstellungen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        neu = dict(self.entry.options or {})
+        if daten.get("einsortieren") in EINSORTIEREN_ARTEN:
+            neu[CONF_EINSORTIEREN] = daten["einsortieren"]
+        if "umbenennen" in daten:
+            neu[CONF_UMBENENNEN] = wahr(daten["umbenennen"])
+        if neu == dict(self.entry.options or {}):
+            return {"ok": True, "geaendert": False}
+        self.hass.config_entries.async_update_entry(self.entry, options=neu)
+        return {"ok": True, "geaendert": True}
+
+    async def _pruefen(self) -> dict[str, Any]:
+        """Verbindungen prüfen, ohne Ordner aufzulisten (nur der Import- und der Ablage-Ordner selbst)."""
+        aus: dict[str, Any] = {"paperless": {}, "webdav": {}}
+        pl = self._paperless()
+        if pl is None:
+            aus["paperless"] = {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        else:
+            try:
+                aus["paperless"] = {**await pl.pruefen(), "url": pl.url}
+            except QuellenFehler as err:
+                aus["paperless"] = {"ok": False, "fehler": str(err)}
+        wd = self._webdav()
+        if wd is None:
+            aus["webdav"] = {"ok": False, "fehler": "WebDAV ist nicht eingerichtet oder abgeschaltet."}
+        else:
+            try:
+                aus["webdav"] = {
+                    "ok": True,
+                    "ablage_wurzel": await wd.existiert(self.ablage_wurzel),
+                    "import_ordner": await wd.existiert(self.import_ordner),
+                }
+                if not aus["webdav"]["ablage_wurzel"]:
+                    aus["webdav"].update(ok=False, fehler=f"Den Ordner „{self.ablage_wurzel}“ gibt es nicht.")
+            except QuellenFehler as err:
+                aus["webdav"] = {"ok": False, "fehler": str(err)}
+        aus["ok"] = bool(aus["paperless"].get("ok") and (aus["webdav"].get("ok") or wd is None))
+        return aus
+
+    # ------------------------------------------------------------ Sofort-Start der geplanten Aufgabe
+
+    def _sofort_ids(self) -> list[str]:
+        return [d["id"] for d in self._sortiert() if self._wartet(d) and
+                int(d.get("starts") or 0) < MAX_SOFORT_JE_DOKUMENT]
+
+    @callback
+    def _sofort_planen(self) -> str:
+        """Nach der Sammelpause die geplante Aufgabe starten. Rückgabe: geplant | aus."""
+        if not self.start.aktiv or self._stopp:
+            return "aus"
+        if self._sofort_timer is None:
+            self._sofort_timer = async_call_later(self.hass, SOFORT_PAUSE_S, self._sofort_ausloesen)
+        return "geplant"
+
+    async def _sofort_ausloesen(self, _jetzt: Any = None) -> None:
+        self._sofort_timer = None
+        ids = self._sofort_ids()
+        if not ids or not self.start.aktiv:
+            return
+        sofort = self.daten["sofort"]
+        jetzt = dt_util.now()
+        letzter = _zeit(sofort.get("letzter_start"))
+        gemeldet = _zeit(sofort.get("gemeldet"))
+        if letzter and (gemeldet is None or gemeldet < letzter) and \
+                (jetzt - letzter).total_seconds() < SOFORT_LAEUFT_S:
+            sofort["nachstarten"] = True  # ein Lauf ist noch unterwegs – danach noch einmal
+            self._speichern()
+            return
+        starts = logik.starts_stunde(sofort.get("starts"), jetzt)
+        if len(starts) >= SOFORT_MAX_STUNDE:
+            sofort.update(starts=starts, fehler=f"Schon {len(starts)} Sofort-Starts in der letzten Stunde – die "
+                          "Dokumente kommen beim nächsten Lauf dran.", fehler_stand=_iso(jetzt))
+            self._speichern()
+            return
+        antwort = await self._routine_feuern("assistent-dokumente ids=" + ",".join(ids[:12]))
+        if antwort.get("ok"):
+            starts.append(_iso(jetzt))
+            sofort.update(starts=starts, letzter_start=_iso(jetzt), session_url=antwort.get("session_url") or "",
+                          fehler="", fehler_stand="", letzte_ids=ids[:12])
+            for dok_id in ids[:12]:
+                if dok := self._dok(dok_id):
+                    dok["starts"] = int(dok.get("starts") or 0) + 1
+            _LOGGER.info("peBs Assistent: Auswertung sofort gestartet für %s", ", ".join(ids[:12]))
+        else:
+            sofort.update(starts=starts, fehler=logik.sofort_fehlertext(antwort), fehler_stand=_iso(jetzt))
+            _LOGGER.warning("peBs Assistent: Sofort-Start fehlgeschlagen (HTTP %s)", antwort.get("status"))
+        self._speichern()
+
+    async def _routine_feuern(self, text: str) -> dict[str, Any]:
+        """Geplante Claude-Aufgabe starten (POST …/fire). Antwort ohne Token: ok, status, session_url bzw. meldung."""
+        import aiohttp  # noqa: PLC0415
+
+        kopf = {
+            "Authorization": f"Bearer {self.start.token}",
+            "anthropic-version": ANTHROPIC_VERSION,
+            "anthropic-beta": ROUTINE_BETA,
+            "Content-Type": "application/json",
+            "User-Agent": f"HomeAssistant-peBs-Assistent/{VERSION}",
+        }
+        try:
+            async with async_get_clientsession(self.hass).post(
+                self.start.url, data=json.dumps({"text": text}).encode("utf-8"), headers=kopf,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as antwort:
+                roh = await antwort.text()
+                status = int(antwort.status or 0)
+        except TimeoutError:
+            return {"ok": False, "status": 0, "meldung": "keine Antwort innerhalb von 30 Sekunden"}
+        except Exception as err:  # noqa: BLE001
+            return {"ok": False, "status": 0, "meldung": type(err).__name__}
+        try:
+            daten = json.loads(roh or "{}")
+        except ValueError:
+            daten = {}
+        daten = daten if isinstance(daten, dict) else {}
+        if status >= 400 or status == 0:
+            fehler = daten.get("error")
+            return {"ok": False, "status": status,
+                    "meldung": str(fehler.get("message") or "")[:200] if isinstance(fehler, dict) else ""}
+        return {"ok": True, "status": status, "session_url": str(daten.get("claude_code_session_url") or "")[:300]}
+
+    async def _sofort_test(self) -> dict[str, Any]:
+        if not self.start.aktiv:
+            return {"ok": False, "fehler": "Token oder Adresse der geplanten Aufgabe fehlen."}
+        antwort = await self._routine_feuern("assistent-test")
+        if not antwort.get("ok"):
+            return {"ok": False, "fehler": logik.sofort_fehlertext(antwort)}
+        self.daten["sofort"].update(letzter_start=_iso(), session_url=antwort.get("session_url") or "", fehler="")
+        self._speichern()
+        return {"ok": True, "session_url": antwort.get("session_url") or ""}
+
+    def sofort_status(self) -> dict[str, Any]:
+        """Stand des Sofort-Starts für Karte und Sensor – ohne Token."""
+        s = self.daten["sofort"]
+        return {
+            "aktiv": self.start.aktiv, "token": bool(self.start.token), "url": bool(self.start.url),
+            "token_seit": self.start.gesetzt[:10], "letzter_start": s.get("letzter_start") or "",
+            "gemeldet": s.get("gemeldet") or "", "session_url": s.get("session_url") or "",
+            "fehler": s.get("fehler") or "", "fehler_stand": s.get("fehler_stand") or "",
+            "geplant": self._sofort_timer is not None,
+        }
+
+    async def async_start_daten_aendern(self, *, token: str | None = None, url: str | None = None,
+                                        token_entfernen: bool = False) -> None:
+        neu = self.start.geaendert(token=token, url=url, token_entfernen=token_entfernen)
+        if neu == self.start:
+            return
+        await async_start_daten_schreiben(self.hass, neu)
+        if neu.token != self.start.token:
+            self.daten["sofort"].update(fehler="", fehler_stand="")
+        self.start = neu
+        self._speichern()
+        if self.start.aktiv and self._sofort_ids():
+            self._sofort_planen()
+
+    def _schluessel_vorbereiten(self) -> dict[str, Any]:
+        jetzt = time.time()
+        for kennung in [k for k, v in self._schluessel.items() if v["bis"] < jetzt]:
+            self._schluessel.pop(kennung, None)
+        if len(self._schluessel) > 20:
+            self._schluessel.clear()
+        kennung, block = logik.neuer_schluessel(SCHLUESSEL_BYTES)
+        self._schluessel[kennung] = {"schluessel": block, "bis": jetzt + SCHLUESSEL_S}
+        return {"id": kennung, "schluessel": block, "gueltig_s": SCHLUESSEL_S}
+
+    async def _schluessel_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Token aus der Karte (Token XOR Einmalschlüssel) und/oder Adresse der Aufgabe übernehmen."""
+        url = None
+        if str(daten.get("adresse") or "").strip():
+            url = logik.routine_eingabe(daten.get("adresse"))
+            if not url:
+                return {"ok": False, "fehler": "Die Adresse muss so aussehen: https://api.anthropic.com/v1/"
+                                               "claude_code/routines/trig_…/fire (oder nur die Kennung trig_…)."}
+        token = None
+        if daten.get("wert"):
+            eintrag = self._schluessel.pop(str(daten.get("id") or ""), None)
+            if eintrag is None or eintrag["bis"] < time.time():
+                return {"ok": False, "fehler": "Die Eingabe ist abgelaufen – bitte noch einmal speichern."}
+            token = logik.token_sauber(logik.entschluesseln(daten.get("wert"), eintrag["schluessel"]))
+            if not token:
+                return {"ok": False, "fehler": TEXT_TOKEN_FALSCH}
+        await self.async_start_daten_aendern(token=token, url=url,
+                                             token_entfernen=wahr(daten.get("token_entfernen")))
+        return {"ok": True, "sofort": self.sofort_status()}
+
+    # ------------------------------------------------------------ Anzeige (Karte, Sensoren, To-do-Liste)
+
+    def zaehler(self) -> dict[str, Any]:
+        doks = list(self.daten["dokumente"].values())
+        offen = [(a, d) for d in doks for a in offene_aufgaben(d)]
+        fristen = sorted(a["bis"] for a, _d in offen if a.get("bis"))
+        return {
+            "in_arbeit": sum(1 for d in doks if d.get("status") in ("neu", "drive", "paperless")),
+            "wartet": sum(1 for d in doks if d.get("status") == "wartet"),
+            "fehler": sum(1 for d in doks if d.get("status") == "fehler" or d.get("warnung")
+                          or (d.get("ablage") or {}).get("fehler")),
+            "muss": sum(1 for a, _d in offen if a.get("stufe") == "muss"),
+            "sollte": sum(1 for a, _d in offen if a.get("stufe") != "muss"),
+            "naechste_frist": fristen[0] if fristen else None,
+            "dokumente": len(doks),
+        }
+
+    def aufgaben_liste(self) -> list[dict[str, Any]]:
+        """Alle nicht ausgeblendeten Aufgaben mit dem zugehörigen Dokument (für die To-do-Liste)."""
+        aus = []
+        for dok in self._sortiert():
+            a_dok = dok.get("auswertung") or {}
+            for a in dok.get("aufgaben") or []:
+                if a.get("geloescht"):
+                    continue
+                aus.append({**a, "dok": dok["id"], "dok_titel": a_dok.get("titel") or dok["name"],
+                            "dok_absender": a_dok.get("absender") or "",
+                            "dok_zusammenfassung": a_dok.get("zusammenfassung") or ""})
+        return aus
+
+    def ergebnis(self) -> dict[str, Any]:
+        """Alles für die Karte."""
+        zugang = paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS) or None)
+        pl_url = (zugang or {}).get("url") or ""
+        heute = dt_util.now().date()
+        doks = []
+        for dok in sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "",
+                          reverse=True):
+            eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte")}
+            s = dok.get("schritte") or {}
+            eintrag.update(
+                status_text="Wird neu ausgewertet" if dok.get("warte_auf_neu") and dok.get("status") == "wartet"
+                else STATUS_TEXT.get(dok.get("status") or "", dok.get("status") or ""),
+                handlung=handlung_gesamt(dok),
+                frist=naechste_frist(dok),
+                frist_tage=logik.tage_bis(naechste_frist(dok), heute),
+                paperless_url=f"{pl_url}/documents/{dok['paperless_id']}/details" if pl_url and dok.get(
+                    "paperless_id") else "",
+                drive_ok=bool((s.get("drive") or {}).get("ok")),
+                drive_aus=bool((s.get("drive") or {}).get("aus")),
+                paperless_ok=bool((s.get("paperless") or {}).get("ok")),
+                im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
+            )
+            doks.append(eintrag)
+        return {
+            "version": VERSION,
+            "einstellungen": {
+                "einsortieren": self.einsortieren,
+                "umbenennen": bool(self.opt.get(CONF_UMBENENNEN)),
+                "import_ordner": self.import_ordner,
+                "ablage_wurzel": self.ablage_wurzel,
+                "plan": logik.plan_liste(self.opt.get(CONF_PLAN)) or [],
+                "paperless_url": pl_url,
+                "paperless": bool(zugang),
+                "webdav": self.opt.get(CONF_WEBDAV) != KEIN and webdav_zugang(
+                    self.hass, self.opt.get(CONF_WEBDAV) or None) is not None,
+                "import_tag": self.opt.get(CONF_IMPORT_TAG) or "",
+                "erledigen_tag": self.opt.get(CONF_ERLEDIGEN_TAG) or "",
+                "hochladen_url": HOCHLADEN_URL,
+            },
+            "sofort": self.sofort_status(),
+            "lauf": self.daten["lauf"],
+            "zaehler": self.zaehler(),
+            "dokumente": doks,
+        }

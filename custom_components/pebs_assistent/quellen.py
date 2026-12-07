@@ -1,0 +1,403 @@
+"""Paperless-ngx und Synology Drive (WebDAV).
+
+Es werden keine eigenen Zugangsdaten gespeichert – genutzt werden die Zugänge der Integrationen Paperless-ngx und
+WebDAV. Geschrieben wird nur, was zum Import gehört: hochladen, Ordner anlegen, verschieben, Metadaten und eine Notiz
+in Paperless; gelöscht wird nur auf ausdrücklichen Wunsch (Dienst „entfernen“ mit den passenden Schaltern).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
+import xml.etree.ElementTree as ET
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .const import KEIN, PAPERLESS_DOMAIN, WEBDAV_DOMAIN, ZEITLIMIT_S
+from .logik import abs_pfad, ist_unter
+
+_LOGGER = logging.getLogger(__name__)
+MAX_LADEN = 80 * 1024 * 1024
+
+
+class QuellenFehler(Exception):
+    """Paperless oder WebDAV ist nicht erreichbar oder liefert Unerwartetes."""
+
+
+class ZielExistiert(QuellenFehler):
+    """Am Ziel liegt schon eine Datei mit diesem Namen."""
+
+
+def _eintrag(hass: HomeAssistant, domain: str, wahl: str | None) -> Any:
+    """Gewählter Eintrag einer Integration, sonst der erste geladene."""
+    if wahl == KEIN:
+        return None
+    eintraege = [e for e in hass.config_entries.async_entries(domain) if not getattr(e, "disabled_by", None)]
+    if wahl:
+        return next((e for e in eintraege if e.entry_id == wahl), None)
+    eintraege.sort(key=lambda e: getattr(e, "state", None) is not ConfigEntryState.LOADED)
+    return eintraege[0] if eintraege else None
+
+
+def paperless_zugang(hass: HomeAssistant, wahl: str | None) -> dict[str, Any] | None:
+    e = _eintrag(hass, PAPERLESS_DOMAIN, wahl)
+    if not e:
+        return None
+    d = dict(e.data or {})
+    url = str(d.get("url") or "").strip().rstrip("/")
+    token = str(d.get("api_key") or d.get("token") or "").strip()
+    if not url or not token:
+        return None
+    return {"url": url, "token": token, "ssl": bool(d.get("verify_ssl", True)), "titel": e.title}
+
+
+def webdav_zugang(hass: HomeAssistant, wahl: str | None) -> dict[str, Any] | None:
+    e = _eintrag(hass, WEBDAV_DOMAIN, wahl)
+    if not e:
+        return None
+    d = dict(e.data or {})
+    url = str(d.get("url") or "").strip().rstrip("/")
+    if not url:
+        return None
+    return {"url": url, "user": d.get("username") or "", "pw": d.get("password") or "",
+            "ssl": bool(d.get("verify_ssl", True)), "titel": e.title}
+
+
+def _url_objekt(url: str) -> Any:
+    """Schon codierte Adresse so übergeben, dass aiohttp nichts mehr umschreibt."""
+    try:
+        from yarl import URL  # noqa: PLC0415
+    except ImportError:  # pragma: no cover – in Home Assistant immer vorhanden
+        return url
+    return URL(url, encoded=True)
+
+
+async def _lesen(antwort: Any, maximal: int) -> bytes:
+    if antwort.content_length and antwort.content_length > maximal:
+        raise QuellenFehler("Datei zu groß.")
+    daten = bytearray()
+    async for stueck in antwort.content.iter_chunked(1 << 16):
+        daten += stueck
+        if len(daten) > maximal:
+            raise QuellenFehler("Datei zu groß.")
+    return bytes(daten)
+
+
+# ---------------------------------------------------------------- Paperless-ngx
+
+ARTEN = ("correspondents", "document_types", "tags")
+MATCH_KEINE = 0
+MATCH_AUTO = 6
+
+
+class Paperless:
+    """Schnittstelle von Paperless-ngx (Token aus der Integration Paperless-ngx)."""
+
+    def __init__(self, hass: HomeAssistant, zugang: dict[str, Any]) -> None:
+        self.zugang = zugang
+        self.url = zugang["url"]
+        self.session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
+
+    def link(self, dok_id: int | None) -> str:
+        return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
+
+    def _kopf(self, json_antwort: bool = True) -> dict[str, str]:
+        k = {"Authorization": f"Token {self.zugang['token']}"}
+        if json_antwort:
+            k["Accept"] = "application/json"
+        return k
+
+    async def _anfrage(self, methode: str, pfad: str, *, params: dict[str, Any] | None = None,
+                       json_daten: Any = None, form: Any = None, zeit: float = ZEITLIMIT_S,
+                       erlaubt: tuple[int, ...] = ()) -> tuple[int, Any]:
+        url = pfad if pfad.startswith("http") else f"{self.url}{pfad}"
+        try:
+            async with asyncio.timeout(zeit):
+                async with self.session.request(methode, url, headers=self._kopf(), params=params, json=json_daten,
+                                                data=form) as antwort:
+                    status = int(antwort.status)
+                    text = await antwort.text()
+        except TimeoutError as err:
+            raise QuellenFehler(f"Paperless antwortet nicht innerhalb von {int(zeit)} Sekunden.") from err
+        except Exception as err:  # noqa: BLE001 – aiohttp.ClientError und Verbindungsfehler
+            raise QuellenFehler(f"Paperless nicht erreichbar ({type(err).__name__}).") from err
+        if status in (401, 403) and status not in erlaubt:
+            raise QuellenFehler(f"Paperless lehnt den Zugang ab ({status}) – Token der Integration Paperless-ngx "
+                                "prüfen.")
+        if status >= 400 and status not in erlaubt:
+            raise QuellenFehler(f"Paperless antwortet mit Fehler {status}: {text[:300]}")
+        try:
+            import json  # noqa: PLC0415
+
+            inhalt = json.loads(text) if text.strip() else None
+        except ValueError:
+            inhalt = text
+        return status, inhalt
+
+    async def pruefen(self) -> dict[str, Any]:
+        _status, daten = await self._anfrage("GET", "/api/tags/", params={"page_size": 1})
+        return {"ok": True, "tags": int((daten or {}).get("count") or 0) if isinstance(daten, dict) else 0}
+
+    async def namen(self, art: str) -> dict[str, int]:
+        """Alle Namen einer Art (correspondents, document_types, tags) mit Kennung."""
+        aus: dict[str, int] = {}
+        params: dict[str, Any] | None = {"page_size": 500, "ordering": "name"}
+        pfad = f"/api/{art}/"
+        for _ in range(40):
+            _status, daten = await self._anfrage("GET", pfad, params=params)
+            if not isinstance(daten, dict):
+                break
+            for x in daten.get("results") or []:
+                if x.get("name") and x.get("id") is not None:
+                    aus[str(x["name"])] = int(x["id"])
+            weiter = daten.get("next")
+            if not weiter:
+                break
+            params = dict(parse_qsl(urlsplit(str(weiter)).query))  # eigene Adresse behalten
+        return aus
+
+    async def anlegen(self, art: str, name: str, *, auto: bool) -> int:
+        """Korrespondent, Dokumenttyp oder Tag anlegen. Tags der Integration lernen nicht automatisch (sonst
+        vergäbe Paperless sie selbst), Korrespondenten und Typen wie in der Oberfläche mit „Automatisch“."""
+        status, daten = await self._anfrage(
+            "POST", f"/api/{art}/", json_daten={"name": name, "matching_algorithm": MATCH_AUTO if auto else
+                                                MATCH_KEINE, "match": "", "is_insensitive": True},
+            erlaubt=(400,))
+        if status == 400:  # gibt es schon (Groß-/Kleinschreibung) – vorhandene Kennung holen
+            for vorhanden, nr in (await self.namen(art)).items():
+                if vorhanden.lower() == name.lower():
+                    return nr
+            raise QuellenFehler(f"Paperless legt „{name}“ nicht an: {str(daten)[:200]}")
+        return int((daten or {})["id"])
+
+    async def senden(self, daten: bytes, dateiname: str, mime: str, titel: str, tags: list[int]) -> str:
+        """Datei an Paperless schicken (dort mit Texterkennung); Antwort ist die Kennung der Verarbeitung."""
+        import aiohttp  # noqa: PLC0415
+
+        form = aiohttp.FormData()
+        form.add_field("document", daten, filename=dateiname, content_type=mime or "application/octet-stream")
+        if titel:
+            form.add_field("title", titel[:128])
+        for t in tags:
+            form.add_field("tags", str(t))
+        _status, inhalt = await self._anfrage("POST", "/api/documents/post_document/", form=form,
+                                              zeit=ZEITLIMIT_S * 2)
+        kennung = str(inhalt or "").strip().strip('"')
+        if not kennung or len(kennung) > 80:
+            raise QuellenFehler(f"Paperless hat die Datei nicht angenommen: {kennung[:200]}")
+        return kennung
+
+    async def verarbeitung(self, kennung: str) -> dict[str, Any] | None:
+        """Stand der Verarbeitung: status (PENDING, STARTED, SUCCESS, FAILURE …), result, related_document."""
+        _status, daten = await self._anfrage("GET", "/api/tasks/", params={"task_id": kennung})
+        liste = daten if isinstance(daten, list) else (daten or {}).get("results") if isinstance(daten, dict) else []
+        for x in liste or []:
+            if str(x.get("task_id") or "") == kennung or len(liste) == 1:
+                return x
+        return None
+
+    async def dokument(self, dok_id: int) -> dict[str, Any]:
+        _status, daten = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/")
+        if not isinstance(daten, dict):
+            raise QuellenFehler(f"Paperless: Dokument {dok_id} nicht lesbar.")
+        return daten
+
+    async def aendern(self, dok_id: int, werte: dict[str, Any]) -> dict[str, Any]:
+        _status, daten = await self._anfrage("PATCH", f"/api/documents/{int(dok_id)}/", json_daten=werte)
+        return daten if isinstance(daten, dict) else {}
+
+    async def datum_setzen(self, dok_id: int, datum: str) -> None:
+        """Ausstellungsdatum setzen – neuere Versionen speichern ein Datum, ältere einen Zeitpunkt."""
+        status, _ = await self._anfrage("PATCH", f"/api/documents/{int(dok_id)}/", json_daten={"created": datum},
+                                        erlaubt=(400,))
+        if status == 400:
+            await self._anfrage("PATCH", f"/api/documents/{int(dok_id)}/", json_daten={"created_date": datum})
+
+    async def notiz(self, dok_id: int, text: str) -> bool:
+        status, _ = await self._anfrage("POST", f"/api/documents/{int(dok_id)}/notes/", json_daten={"note": text},
+                                        erlaubt=(400, 403, 404))
+        return status < 400
+
+    async def tags_setzen(self, dok_id: int, dazu: list[int], weg: list[int]) -> None:
+        daten = await self.dokument(dok_id)
+        tags = [int(t) for t in daten.get("tags") or []]
+        neu = [t for t in tags if t not in weg] + [t for t in dazu if t not in tags]
+        if neu != tags:
+            await self.aendern(dok_id, {"tags": neu})
+
+    async def laden(self, dok_id: int, *, original: bool = False, vorschau: bool = False) -> tuple[bytes, str, str]:
+        """Datei (archivierte PDF mit Texterkennung, Original oder Vorschaubild): Inhalt, Typ, Dateiname."""
+        pfad = f"/api/documents/{int(dok_id)}/" + ("thumb/" if vorschau else "download/")
+        params = {"original": "true"} if original and not vorschau else None
+        try:
+            async with asyncio.timeout(ZEITLIMIT_S * 2):
+                async with self.session.get(f"{self.url}{pfad}", headers=self._kopf(False), params=params
+                                            ) as antwort:
+                    if antwort.status >= 400:
+                        raise QuellenFehler(f"Paperless: Datei {dok_id} nicht abrufbar ({antwort.status}).")
+                    inhalt = await _lesen(antwort, MAX_LADEN)
+                    typ = antwort.headers.get("Content-Type", "application/octet-stream")
+                    name = ""
+                    dispo = antwort.headers.get("Content-Disposition", "")
+                    if "filename=" in dispo:
+                        name = unquote(dispo.split("filename=")[-1].strip('"; '))
+                    return inhalt, typ, name
+        except TimeoutError as err:
+            raise QuellenFehler("Paperless antwortet nicht.") from err
+
+    async def loeschen(self, dok_id: int) -> None:
+        await self._anfrage("DELETE", f"/api/documents/{int(dok_id)}/", erlaubt=(404,))
+
+
+# ---------------------------------------------------------------- Synology Drive über WebDAV
+
+_DAV = "{DAV:}"
+_PROPFIND = ('<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>'
+             '<d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>')
+
+
+class WebDav:
+    """WebDAV-Server (Synology Drive: „Meine Dateien“ liegt unter /home/Drive)."""
+
+    def __init__(self, hass: HomeAssistant, zugang: dict[str, Any]) -> None:
+        import aiohttp  # noqa: PLC0415
+
+        self.zugang = zugang
+        teile = urlsplit(zugang["url"])
+        self.basis = f"{teile.scheme}://{teile.netloc}"
+        self.wurzel = teile.path.rstrip("/")  # Pfad der WebDAV-Adresse selbst (meist leer)
+        self.session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
+        self.auth = aiohttp.BasicAuth(zugang["user"], zugang["pw"])
+
+    def url(self, pfad: str, ordner: bool = False) -> str:
+        voll = self.wurzel + "/" + str(pfad or "").strip("/")
+        if ordner and not voll.endswith("/"):
+            voll += "/"
+        return self.basis + quote(voll, safe="/")
+
+    def _eigener_pfad(self, href: str) -> str:
+        p = unquote(urlsplit(href).path if "://" in href else href)
+        if self.wurzel and p.startswith(self.wurzel):
+            p = p[len(self.wurzel):]
+        return "/" + p.strip("/")
+
+    async def _anfrage(self, methode: str, pfad: str, *, kopf: dict[str, str] | None = None, daten: Any = None,
+                       ordner: bool = False, zeit: float = ZEITLIMIT_S) -> tuple[int, str]:
+        try:
+            async with asyncio.timeout(zeit):
+                async with self.session.request(methode, _url_objekt(self.url(pfad, ordner)), auth=self.auth,
+                                                headers=kopf or {}, data=daten) as antwort:
+                    status = int(antwort.status)
+                    text = await antwort.text() if methode == "PROPFIND" else ""
+        except TimeoutError as err:
+            raise QuellenFehler(f"Synology Drive (WebDAV) antwortet nicht innerhalb von {int(zeit)} Sekunden.") from err
+        except QuellenFehler:
+            raise
+        except Exception as err:  # noqa: BLE001
+            raise QuellenFehler(f"Synology Drive (WebDAV) nicht erreichbar ({type(err).__name__}).") from err
+        if status in (401, 403):
+            raise QuellenFehler("WebDAV lehnt den Zugang ab – Benutzer/Passwort der WebDAV-Integration und die "
+                                "Rechte am Ordner prüfen.")
+        return status, text
+
+    async def eintraege(self, pfad: str, tiefe: str = "1") -> list[dict[str, Any]] | None:
+        """Inhalt eines Ordners (tiefe 1) oder nur der Eintrag selbst (tiefe 0); None, wenn es ihn nicht gibt."""
+        status, text = await self._anfrage("PROPFIND", pfad, kopf={"Depth": tiefe, "Content-Type":
+                                           "application/xml; charset=utf-8"}, daten=_PROPFIND.encode("utf-8"),
+                                           ordner=tiefe == "1")
+        if status == 404:
+            return None
+        if status >= 400:
+            raise QuellenFehler(f"WebDAV antwortet mit Fehler {status} für „{pfad}“.")
+        try:
+            wurzel = ET.fromstring(text)
+        except ET.ParseError as err:
+            raise QuellenFehler(f"WebDAV-Antwort nicht lesbar: {err}") from err
+        aus = []
+        for r in wurzel.findall(f"{_DAV}response"):
+            href = r.findtext(f"{_DAV}href") or ""
+            prop = r.find(f"{_DAV}propstat/{_DAV}prop")
+            if prop is None:
+                continue
+            eigen = self._eigener_pfad(href)
+            aus.append({
+                "pfad": eigen,
+                "name": eigen.rsplit("/", 1)[-1],
+                "ordner": prop.find(f"{_DAV}resourcetype/{_DAV}collection") is not None,
+                "groesse": int(prop.findtext(f"{_DAV}getcontentlength") or 0),
+            })
+        return aus
+
+    async def existiert(self, pfad: str) -> bool:
+        return await self.eintraege(pfad, "0") is not None
+
+    async def ordner_anlegen(self, pfad: str) -> list[str]:
+        """Ordner samt fehlender Elternordner anlegen; Rückgabe: neu angelegte Ordner."""
+        if await self.existiert(pfad):
+            return []
+        teile = [t for t in pfad.strip("/").split("/") if t]
+        neu = []
+        for i in range(1, len(teile) + 1):
+            stueck = "/" + "/".join(teile[:i])
+            if await self.existiert(stueck):
+                continue
+            status, _ = await self._anfrage("MKCOL", stueck, ordner=True)
+            if status not in (201, 405):
+                raise QuellenFehler(f"Ordner „{stueck}“ lässt sich nicht anlegen (WebDAV {status}).")
+            if status == 201:
+                neu.append(stueck)
+        return neu
+
+    async def namen(self, ordner: str) -> set[str]:
+        return {e["name"] for e in await self.eintraege(ordner, "1") or [] if e["pfad"] != "/" + ordner.strip("/")}
+
+    async def hochladen(self, pfad: str, daten: bytes, mime: str) -> None:
+        status, _ = await self._anfrage("PUT", pfad, kopf={"Content-Type": mime or "application/octet-stream"},
+                                        daten=daten, zeit=ZEITLIMIT_S * 3)
+        if status not in (200, 201, 204):
+            raise QuellenFehler(f"Hochladen nach „{pfad}“ fehlgeschlagen (WebDAV {status}).")
+
+    async def verschieben(self, von: str, nach: str) -> None:
+        status, _ = await self._anfrage("MOVE", von, kopf={"Destination": self.url(nach), "Overwrite": "F"})
+        if status == 412:
+            raise ZielExistiert(f"„{nach}“ gibt es schon.")
+        if status == 404:
+            raise QuellenFehler(f"„{von}“ gibt es nicht mehr – wurde die Datei schon verschoben?")
+        if status not in (201, 204):
+            raise QuellenFehler(f"Verschieben nach „{nach}“ fehlgeschlagen (WebDAV {status}).")
+
+    async def loeschen(self, pfad: str) -> None:
+        status, _ = await self._anfrage("DELETE", pfad)
+        if status not in (200, 204, 404):
+            raise QuellenFehler(f"Löschen von „{pfad}“ fehlgeschlagen (WebDAV {status}).")
+
+    async def ordner_baum(self, wurzel: str, tiefe: int, maximal: int, ausnahmen: list[str]
+                          ) -> tuple[list[str], bool]:
+        """Alle Ordner unter der Wurzel bis zur Tiefe (absolute Pfade) und ob die Liste gekürzt ist."""
+        start = abs_pfad(wurzel)
+        offen = [(start, 0)]
+        ordner: list[str] = []
+        abfragen = 0
+        while offen:
+            if len(ordner) >= maximal or abfragen >= 250:
+                return ordner, True
+            pfad, ebene = offen.pop(0)
+            abfragen += 1
+            eintraege = await self.eintraege(pfad, "1")
+            if eintraege is None:
+                if pfad == start:
+                    raise QuellenFehler(f"Den Ablage-Ordner „{start}“ gibt es auf dem WebDAV-Server nicht.")
+                continue
+            for e in eintraege:
+                if not e["ordner"] or e["pfad"].rstrip("/") == pfad.rstrip("/"):
+                    continue
+                if e["name"].startswith(("#", "@", ".")) or any(ist_unter(e["pfad"], a) for a in ausnahmen):
+                    continue
+                ordner.append(e["pfad"])
+                if ebene + 1 < tiefe:
+                    offen.append((e["pfad"], ebene + 1))
+        return ordner, False

@@ -1,0 +1,762 @@
+/* peBs Assistent – Karte
+ * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-assistent-karte
+ * Hochladen (Dateien oder Fotos, mehrere Seiten = ein PDF), Aufgaben (zu tun), Dokumente mit Auswertung und
+ * Einstellungen (Einsortieren, Sofort-Auswertung). Daten über den Websocket-Befehl pebs_assistent/daten,
+ * Änderungen über die Dienste der Integration.
+ * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
+ */
+const VERSION = "1.0.0";
+const DOMAIN = "pebs_assistent";
+const TABS = [
+  ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
+  ["dokumente", "Dokumente", "mdi:file-document-multiple-outline"],
+  ["einstellungen", "Einstellungen", "mdi:cog-outline"],
+];
+const FILTER = [
+  ["alle", "Alle"], ["zu_tun", "Mit Aufgaben"], ["arbeit", "In Arbeit"], ["fehler", "Probleme"], ["import", "Im Import-Ordner"],
+];
+const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", fehler: "fehler" };
+const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", fehler: "mdi:alert-circle-outline" };
+const EINSORTIEREN = [
+  ["aus", "Aus", "Alles bleibt im Import-Ordner – deine übrigen Ordner werden nicht angesehen."],
+  ["vorschlag", "Vorschlag", "Die Auswertung schlägt einen Ordner vor, du legst per Knopf ab."],
+  ["automatisch", "Automatisch", "Direkt nach der Auswertung einsortieren, fehlende Ordner anlegen."],
+];
+const BILD = /\.(jpe?g|png|webp|gif|tiff?|bmp|heic|heif)$/i;
+const MAX_BYTES = 15 * 1024 * 1024;
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const datum = (iso) => {
+  if (!iso) return "–";
+  const s = String(iso).slice(0, 10);
+  return s.length === 10 ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : s;
+};
+const kurzDatum = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}.` : "");
+const zeit = (iso) => {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const heute = new Date();
+  const uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === heute.toDateString()) return `heute ${uhr}`;
+  const gestern = new Date(heute); gestern.setDate(heute.getDate() - 1);
+  if (d.toDateString() === gestern.toDateString()) return `gestern ${uhr}`;
+  return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })} ${uhr}`;
+};
+const heuteIso = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const tageBis = (iso) => (iso ? Math.round((new Date(String(iso).slice(0, 10)) - new Date(heuteIso())) / 86400000) : null);
+const fristText = (iso) => {
+  const t = tageBis(iso);
+  if (t === null) return "";
+  if (t < -1) return `seit ${-t} Tagen überfällig`;
+  if (t === -1) return "seit gestern überfällig";
+  if (t === 0) return "heute fällig";
+  if (t === 1) return "morgen fällig";
+  if (t <= 14) return `in ${t} Tagen fällig`;
+  return `bis ${datum(iso)}`;
+};
+const fristKlasse = (iso) => { const t = tageBis(iso); return t === null ? "" : t < 0 ? "ueber" : t <= 7 ? "bald" : ""; };
+const groesse = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} kB`);
+const zufall = (n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+class PebsAssistentKarte extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._tab = null;
+    this._filter = "alle";
+    this._suche = "";
+    this._offen = null; // geöffnetes Dokument
+    this._stapel = []; // ausgewählte Seiten vor dem Hochladen
+    this._zusammen = true;
+    this._titel = "";
+    this._fortschritt = [];
+    this._signiert = new Map();
+    this._erledigtAuf = false;
+    this._d = null;
+    this._fehler = null;
+  }
+
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = config || {};
+    if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
+  }
+
+  getCardSize() { return 10; }
+
+  set hass(hass) {
+    const erst = !this._hass;
+    this._hass = hass;
+    const dunkel = !!hass.themes?.darkMode;
+    if (dunkel !== this._dunkel) { this._dunkel = dunkel; if (this._d) this._render(); }
+    if (erst) { this._laden(); this._abonnieren(); }
+  }
+
+  connectedCallback() { if (this._hass) this._abonnieren(); }
+
+  disconnectedCallback() {
+    if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
+  }
+
+  async _abonnieren() {
+    if (this._abo || !this._hass?.connection?.subscribeMessage) return;
+    this._abo = this._hass.connection.subscribeMessage(() => this._ladenBald(), { type: `${DOMAIN}/abonnieren` }).catch(() => null);
+  }
+
+  _ladenBald() { clearTimeout(this._lt); this._lt = setTimeout(() => this._laden(), 400); }
+
+  async _laden() {
+    if (!this._hass) return;
+    try {
+      this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      this._fehler = null;
+    } catch (err) {
+      this._fehler = err?.message || String(err);
+    }
+    if (!this._tab) this._tab = this._offeneAufgaben().length ? "zu_tun" : "dokumente";
+    this._renderSchonend();
+  }
+
+  /* Nicht neu zeichnen, während in ein Feld der Karte getippt wird – sonst gingen Eingaben verloren. */
+  _renderSchonend() {
+    const aktiv = this.shadowRoot.activeElement;
+    if (aktiv && ["INPUT", "TEXTAREA", "SELECT"].includes(aktiv.tagName) && aktiv.type !== "checkbox") {
+      this._spaeter = true;
+      return;
+    }
+    this._render();
+  }
+
+  async _dienst(name, daten = {}, antwort = true) {
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: name, service_data: daten, return_response: antwort });
+      return antwort ? r?.response : r;
+    } catch (err) {
+      this._meldung(`Fehler: ${err?.message || err}`, true);
+      return null;
+    }
+  }
+
+  _meldung(text, fehler = false) {
+    this._hinweis = { text, fehler };
+    clearTimeout(this._ht);
+    this._ht = setTimeout(() => { this._hinweis = null; this._renderSchonend(); }, 7000);
+    this._renderSchonend();
+  }
+
+  // ------------------------------------------------------------------ Daten
+
+  _dokumente() { return this._d?.dokumente || []; }
+
+  _offeneAufgaben() {
+    const aus = [];
+    for (const d of this._dokumente()) for (const a of d.aufgaben || []) if (!a.erledigt && !a.geloescht) aus.push({ a, d });
+    return aus.sort((x, y) => String(x.a.bis || "9999").localeCompare(String(y.a.bis || "9999")) || (x.a.stufe === "muss" ? -1 : 1));
+  }
+
+  _erledigteAufgaben() {
+    const grenze = new Date(Date.now() - 30 * 86400000).toISOString();
+    const aus = [];
+    for (const d of this._dokumente()) for (const a of d.aufgaben || []) if (a.erledigt && !a.geloescht && String(a.erledigt) >= grenze) aus.push({ a, d });
+    return aus.sort((x, y) => String(y.a.erledigt).localeCompare(String(x.a.erledigt)));
+  }
+
+  _titelVon(d) { return d.auswertung?.titel || d.titel_eingabe || d.name; }
+
+  _gefiltert() {
+    const s = norm(this._suche.trim());
+    return this._dokumente().filter((d) => {
+      if (this._filter === "zu_tun" && !["muss", "sollte"].includes(d.handlung)) return false;
+      if (this._filter === "arbeit" && !["neu", "drive", "paperless", "wartet"].includes(d.status)) return false;
+      if (this._filter === "fehler" && !(d.status === "fehler" || d.warnung || d.ablage?.fehler)) return false;
+      if (this._filter === "import" && !d.im_import) return false;
+      if (!s) return true;
+      const a = d.auswertung || {};
+      return norm([d.name, a.titel, a.absender, a.art, a.zusammenfassung, a.fuer, d.titel_eingabe, ...(d.aufgaben || []).map((x) => x.text)].join(" ")).includes(s);
+    });
+  }
+
+  // ------------------------------------------------------------------ Zeichnen
+
+  _render() {
+    this._spaeter = false;
+    const z = this._d?.zaehler || {};
+    const titel = this._config?.titel || "peBs Assistent";
+    const offen = this._offeneAufgaben();
+    let unter = "";
+    if (this._d) {
+      const teile = [];
+      teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen` : "nichts zu tun");
+      if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
+      if (z.in_arbeit) teile.push(`${z.in_arbeit} in Übertragung`);
+      if (z.wartet) teile.push(`${z.wartet} ${z.wartet === 1 ? "wartet" : "warten"} auf Auswertung`);
+      if (z.fehler) teile.push(`<span class="rot">${z.fehler} mit Problem</span>`);
+      unter = teile.join(" · ");
+    }
+    this.shadowRoot.innerHTML = `
+      <style>${this._css()}</style>
+      <ha-card>
+        <div class="kopf">
+          <div><div class="titel"><ha-icon icon="mdi:file-document-check-outline"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div></div>
+          <div class="knoepfe"><button class="rund" data-aktion="laden" title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
+        </div>
+        ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
+        ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}</div>` : ""}
+        ${this._d ? this._hochladenHtml() : ""}
+        ${this._d ? `<div class="tabs">${TABS.map(([k, n, i]) => {
+          const zahl = k === "zu_tun" ? offen.length : k === "dokumente" ? this._dokumente().length : 0;
+          return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
+        }).join("")}</div>
+        <div class="inhalt">${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
+        <div class="fuss">peBs Assistent ${VERSION}</div>
+      </ha-card>`;
+    this._verdrahten();
+  }
+
+  _hochladenHtml() {
+    const e = this._d.einstellungen || {};
+    if (!e.paperless) return `<div class="meldung fehler">Paperless-ngx ist in Home Assistant nicht eingerichtet – Hochladen geht erst danach.</div>`;
+    const n = this._stapel.length;
+    const nurSeiten = this._stapel.every((s) => BILD.test(s.name) || /\.pdf$/i.test(s.name));
+    const seiten = this._stapel.map((s, i) => `
+      <div class="seite">
+        ${s.vorschau ? `<img src="${s.vorschau}" alt="">` : `<ha-icon icon="${/\.pdf$/i.test(s.name) ? "mdi:file-pdf-box" : "mdi:file-outline"}"></ha-icon>`}
+        <div class="s-name">${n > 1 ? `${i + 1}. ` : ""}${esc(s.name)}<small>${groesse(s.datei.size)}</small></div>
+        <div class="s-knoepfe">
+          ${i > 0 ? `<button class="mini" data-aktion="hoch" data-nr="${i}" title="nach vorne"><ha-icon icon="mdi:arrow-up"></ha-icon></button>` : ""}
+          <button class="mini" data-aktion="weg" data-nr="${i}" title="entfernen"><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+      </div>`).join("");
+    const fortschritt = this._fortschritt.length ? `<div class="fortschritt">${this._fortschritt.map((f) => `<div class="${f.fehler ? "rot" : ""}">${esc(f.text)}</div>`).join("")}</div>` : "";
+    return `
+      <div class="hochladen ${n ? "aktiv" : ""}">
+        <div class="h-zeile">
+          <label class="knopf gross"><ha-icon icon="mdi:file-upload-outline"></ha-icon><span>${n ? "Weitere Datei" : "Dokument hochladen"}</span><input type="file" name="dateien" accept="application/pdf,image/*,.txt,.eml,.docx,.xlsx,.odt" multiple hidden></label>
+          <label class="knopf gross flach"><ha-icon icon="mdi:camera-outline"></ha-icon><span>${n ? "Seite fotografieren" : "Foto"}</span><input type="file" name="foto" accept="image/*" capture="environment" hidden></label>
+        </div>
+        ${n ? `
+          <div class="stapel">${seiten}</div>
+          <div class="h-optionen">
+            ${n > 1 && nurSeiten ? `<label class="schalter"><input type="checkbox" name="zusammen" ${this._zusammen ? "checked" : ""}><span>Alle ${n} Seiten sind <b>ein</b> Dokument</span></label>` : ""}
+            <input class="feld" name="titel" placeholder="Titel (optional, z. B. Brief Finanzamt)" value="${esc(this._titel)}">
+          </div>
+          <div class="knoepfe"><button class="knopf" data-aktion="senden" ${this._sendet ? "disabled" : ""}><ha-icon icon="mdi:send"></ha-icon><span>${this._sendet ? "Wird hochgeladen …" : `Hochladen${n > 1 ? (this._zusammen && nurSeiten ? " als 1 Dokument" : ` (${n} Dokumente)`) : ""}`}</span></button>
+          <button class="knopf flach" data-aktion="verwerfen" ${this._sendet ? "disabled" : ""}>Verwerfen</button></div>` : `<div class="klein">PDF, Fotos oder Office-Dateien – sie landen in Drive unter „${esc((e.import_ordner || "").split("/").pop())}“ und in Paperless; danach wertet Claude sie aus.</div>`}
+        ${fortschritt}
+      </div>`;
+  }
+
+  _aufgabeHtml(a, d, mitDok = true) {
+    const fk = fristKlasse(a.bis);
+    return `
+      <div class="aufgabe ${a.erledigt ? "erledigt" : ""}">
+        <button class="haken ${a.erledigt ? "an" : ""}" data-aktion="haken" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${a.erledigt ? "0" : "1"}" title="${a.erledigt ? "wieder öffnen" : "erledigt"}"><ha-icon icon="${a.erledigt ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
+        <div class="a-text">
+          <div>${esc(a.text)}</div>
+          <div class="chips">
+            <span class="chip ${a.stufe === "muss" ? "muss" : "sollte"}">${a.stufe === "muss" ? "muss" : "sollte"}</span>
+            ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
+            ${a.erledigt ? `<span class="chip">erledigt ${esc(zeit(a.erledigt))}</span>` : ""}
+            ${mitDok ? `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>` : ""}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  _zuTunHtml() {
+    const offen = this._offeneAufgaben();
+    const erledigt = this._erledigteAufgaben();
+    const wartend = this._dokumente().filter((d) => ["neu", "drive", "paperless", "wartet"].includes(d.status));
+    let html = "";
+    if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
+    if (!offen.length) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    else {
+      const gruppen = [["Überfällig", (a) => tageBis(a.bis) !== null && tageBis(a.bis) < 0], ["Nächste 7 Tage", (a) => tageBis(a.bis) !== null && tageBis(a.bis) <= 7], ["Später", (a) => a.bis], ["Ohne Frist", () => true]];
+      const vergeben = new Set();
+      for (const [name, pruef] of gruppen) {
+        const teil = offen.filter((x) => !vergeben.has(x) && pruef(x.a));
+        teil.forEach((x) => vergeben.add(x));
+        if (teil.length) html += `<h4>${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
+      }
+    }
+    if (erledigt.length) {
+      html += `<button class="aufklapp" data-aktion="erledigt-auf"><ha-icon icon="${this._erledigtAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Erledigt in den letzten 30 Tagen (${erledigt.length})</button>`;
+      if (this._erledigtAuf) html += erledigt.map((x) => this._aufgabeHtml(x.a, x.d)).join("");
+    }
+    return html;
+  }
+
+  _sofortSatz() {
+    const s = this._d?.sofort || {};
+    const plan = (this._d?.einstellungen?.plan || []).join(" und ");
+    if (s.aktiv && !s.fehler) return "die Auswertung startet automatisch.";
+    return `Auswertung beim nächsten geplanten Lauf${plan ? ` (${plan} Uhr)` : ""}.${s.aktiv ? "" : " Mit einem Token geht es sofort (Einstellungen)."}`;
+  }
+
+  _statusChip(d) {
+    const f = STATUS_FARBE[d.status] || "info";
+    return `<span class="status ${f}"><ha-icon icon="${STATUS_ICON[d.status] || "mdi:circle-small"}"></ha-icon>${esc(d.status_text || d.status)}</span>`;
+  }
+
+  _handlungChip(d) {
+    if (d.handlung === "muss") return `<span class="chip muss">${d.frist ? esc(fristText(d.frist)) : "muss erledigt werden"}</span>`;
+    if (d.handlung === "sollte") return `<span class="chip sollte">${d.frist ? `sollte ${esc(fristText(d.frist))}` : "sollte erledigt werden"}</span>`;
+    if (d.handlung === "erledigt") return `<span class="chip gut">erledigt</span>`;
+    if (d.handlung === "nein") return `<span class="chip">nichts zu tun</span>`;
+    return "";
+  }
+
+  _dokumenteHtml() {
+    const liste = this._gefiltert();
+    const filter = FILTER.filter(([k]) => k !== "import" || this._d.einstellungen?.webdav).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""}" data-aktion="filter" data-wert="${k}">${n}</button>`).join("");
+    let html = `<div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div><div class="pchips">${filter}</div>`;
+    if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
+    if (!liste.length) return html + `<div class="leer klein">Keine Dokumente für diese Auswahl.</div>`;
+    html += `<div class="liste">${liste.slice(0, 150).map((d) => this._dokHtml(d)).join("")}</div>`;
+    return html;
+  }
+
+  _dokHtml(d) {
+    const a = d.auswertung || {};
+    const auf = this._offen === d.id;
+    const zeile2 = [a.absender, a.datum ? datum(a.datum) : "", a.art, a.fuer ? `für ${a.fuer}` : ""].filter(Boolean).map(esc).join(" · ") || `${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}`;
+    const vorschau = d.paperless_ok ? this._signiert.get(`v:${d.id}`)?.pfad : "";
+    return `
+      <div class="dok ${auf ? "auf" : ""}" data-id="${esc(d.id)}">
+        <button class="d-kopf" data-aktion="dok" data-dok="${esc(d.id)}">
+          <div class="d-bild">${vorschau ? `<img src="${esc(vorschau)}" alt="" loading="lazy">` : `<ha-icon icon="mdi:file-document-outline"></ha-icon>`}</div>
+          <div class="d-text">
+            <div class="d-titel">${esc(this._titelVon(d))}</div>
+            <div class="d-unter">${zeile2}</div>
+            <div class="chips">${d.status !== "ausgewertet" && d.status !== "abgelegt" ? this._statusChip(d) : ""}${this._handlungChip(d)}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
+          </div>
+          <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
+        </button>
+        ${auf ? this._detailHtml(d) : ""}
+      </div>`;
+  }
+
+  _detailHtml(d) {
+    const a = d.auswertung || {};
+    const e = this._d.einstellungen || {};
+    const ab = d.ablage || {};
+    let html = `<div class="detail">`;
+    if (d.status === "fehler" || d.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
+    if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
+    if (!d.auswertung) {
+      html += `<div class="hinweis"><ha-icon icon="${STATUS_ICON[d.status] || "mdi:timer-sand"}"></ha-icon>${esc(d.status_text)}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
+    } else {
+      if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
+      html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
+      const h = a.handlung || {};
+      const stufe = { muss: ["Du musst etwas tun", "muss", "mdi:alert-decagram-outline"], sollte: ["Du solltest etwas tun", "sollte", "mdi:lightbulb-on-outline"], nein: ["Nichts zu tun", "gut", "mdi:check-circle-outline"] }[h.stufe] || ["", "", "mdi:information-outline"];
+      html += `<div class="hinweis-box ${stufe[1]}"><ha-icon icon="${stufe[2]}"></ha-icon><div><b>${esc(stufe[0])}</b><div>${esc(h.text)}</div></div></div>`;
+      const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht);
+      if (aufgaben.length) html += aufgaben.map((x) => this._aufgabeHtml(x, d, false)).join("");
+      if ((a.eckdaten || []).length) html += `<table class="eck">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
+      if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
+      if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
+    }
+    // Ablage in Drive
+    if (d.drive_pfad || d.drive_aus === false) {
+      html += `<h4><ha-icon icon="mdi:folder-outline"></ha-icon> Synology Drive</h4><div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
+      if (ab.erledigt) html += `<div class="klein">Einsortiert ${esc(zeit(ab.erledigt))}${(ab.neue_ordner || []).length ? ` · neuer Ordner: ${esc(ab.neue_ordner.join(", "))}` : ""}</div>`;
+      else if (e.einsortieren !== "aus" && d.auswertung && d.drive_ok) {
+        html += `<div class="ablage-zeile"><input class="feld" name="ordner-${esc(d.id)}" value="${esc(ab.vorschlag || "")}" placeholder="Ordner unter ${esc(e.ablage_wurzel)}, z. B. Versicherungen/Auto"><button class="knopf klein" data-aktion="ablegen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:folder-move-outline"></ha-icon>Einsortieren</button></div>`;
+        if (ab.grund) html += `<div class="klein">${esc(ab.grund)}${ab.dateiname && e.umbenennen ? ` · neuer Name: ${esc(ab.dateiname)}` : ""}</div>`;
+        if (ab.fehler) html += `<div class="klein rot">${esc(ab.fehler)}</div>`;
+      } else if (e.einsortieren === "aus" && d.im_import) html += `<div class="klein">Bleibt im Import-Ordner, bis „Einsortieren“ eingeschaltet ist.</div>`;
+    }
+    html += `<div class="meta">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? " (war schon vorher dort – dort nichts geändert)" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
+    html += `<div class="knoepfe">
+      <button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>
+      ${d.paperless_url ? `<a class="knopf klein flach" href="${esc(d.paperless_url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Paperless</a>` : ""}
+      ${d.paperless_ok ? `<button class="knopf klein flach" data-aktion="neu" data-dok="${esc(d.id)}"><ha-icon icon="mdi:refresh"></ha-icon>Neu auswerten</button>` : ""}
+      ${d.status === "fehler" || d.warnung || ab.fehler ? `<button class="knopf klein flach" data-aktion="wiederholen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button>` : ""}
+      <button class="knopf klein flach rot" data-aktion="entfernen-frage" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Entfernen</button>
+    </div>`;
+    if (this._entfernenFrage === d.id) {
+      html += `<div class="frage"><b>„${esc(this._titelVon(d))}“ aus der Liste nehmen?</b>
+        ${d.paperless_id && !d.duplikat ? `<label class="schalter"><input type="checkbox" name="pl-loeschen"><span>auch in Paperless löschen (Papierkorb)</span></label>` : ""}
+        ${d.drive_ok && d.drive_pfad ? `<label class="schalter"><input type="checkbox" name="dr-loeschen"><span>auch in Synology Drive löschen</span></label>` : ""}
+        <div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="entfernen" data-dok="${esc(d.id)}">Entfernen</button><button class="knopf klein flach" data-aktion="entfernen-nein">Abbrechen</button></div></div>`;
+    }
+    return html + `</div>`;
+  }
+
+  _einstellungenHtml() {
+    const e = this._d.einstellungen || {};
+    const s = this._d.sofort || {};
+    const l = this._d.lauf || {};
+    const p = this._pruefung;
+    const modus = EINSORTIEREN.map(([k, n, t]) => `<button class="wahl ${e.einsortieren === k ? "an" : ""}" data-aktion="einsortieren" data-wert="${k}"><b>${n}</b><small>${t}</small></button>`).join("");
+    return `
+      <h4><ha-icon icon="mdi:folder-move-outline"></ha-icon> Einsortieren in Synology Drive</h4>
+      <div class="wahlen">${modus}</div>
+      <label class="schalter"><input type="checkbox" name="umbenennen" ${e.umbenennen ? "checked" : ""}><span>Beim Einsortieren umbenennen (JJJJ-MM-TT Absender – Inhalt)</span></label>
+      ${e.einsortieren !== "aus" && this._dokumente().some((d) => d.im_import && d.auswertung) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="alle-ablage"><ha-icon icon="mdi:folder-search-outline"></ha-icon>Ordner für alle Dokumente im Import-Ordner bestimmen</button></div>` : ""}
+      <div class="klein">Import-Ordner: ${esc(e.import_ordner)} · Ablage unter: ${esc(e.ablage_wurzel)}</div>
+
+      <h4><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
+      <div class="kacheln">
+        <div class="kachel"><div class="k-titel">Sofort nach dem Hochladen</div><div class="k-wert ${s.aktiv ? "gruen" : ""}">${s.aktiv ? "an" : "aus"}</div><div class="k-unter">${s.token ? `Token seit ${esc(datum(s.token_seit))}` : "kein Token"}${s.url ? "" : " · keine Aufgabe"}</div></div>
+        <div class="kachel"><div class="k-titel">Geplante Läufe</div><div class="k-wert">${esc((e.plan || []).join(" · ") || "–")}</div><div class="k-unter">täglich</div></div>
+        <div class="kachel"><div class="k-titel">Letzte Auswertung</div><div class="k-wert klein-wert">${esc(zeit(l.zeit))}</div><div class="k-unter">${esc(l.text || "")}${l.fehler ? ` · <span class="rot">${esc(l.fehler)}</span>` : ""}</div></div>
+      </div>
+      ${s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(s.fehler)}<div class="klein">${esc(zeit(s.fehler_stand))}</div></div></div>` : ""}
+      ${s.letzter_start ? `<div class="klein">Zuletzt gestartet ${esc(zeit(s.letzter_start))}${s.session_url ? ` · <a href="${esc(s.session_url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ""}</div>` : ""}
+      <details class="token" ${s.aktiv ? "" : "open"}><summary>Token und Aufgabe eintragen</summary>
+        <ol class="klein"><li>In claude.ai die geplante Aufgabe „peBs Assistent – Dokumente auswerten“ öffnen.</li><li>Bearbeiten → Trigger + → API → Token erzeugen (er wird nur einmal angezeigt).</li><li>Token und die Startadresse (…/routines/trig_…/fire) hier eintragen.</li></ol>
+        <input class="feld" name="adresse" placeholder="Startadresse oder trig_…" autocomplete="off">
+        <input class="feld" name="token" type="password" placeholder="Token (sk-ant-…)" autocomplete="off">
+        <div class="knoepfe"><button class="knopf klein" data-aktion="token"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>
+        ${s.aktiv ? `<button class="knopf klein flach" data-aktion="test"><ha-icon icon="mdi:play-outline"></ha-icon>Testen</button>` : ""}
+        ${s.token ? `<button class="knopf klein flach rot" data-aktion="token-weg">Token entfernen</button>` : ""}</div>
+      </details>
+
+      <h4><ha-icon icon="mdi:lan-connect"></ha-icon> Verbindungen</h4>
+      <div class="knoepfe"><button class="knopf klein flach" data-aktion="pruefen"><ha-icon icon="mdi:check-network-outline"></ha-icon>Paperless und Drive prüfen</button></div>
+      ${p ? `<ul class="klein-liste">
+        <li>${p.paperless?.ok ? "✓" : "✗"} Paperless ${p.paperless?.ok ? `erreichbar (${esc(p.paperless.url || "")})` : esc(p.paperless?.fehler || "")}</li>
+        <li>${p.webdav?.ok ? "✓" : "✗"} Synology Drive ${p.webdav?.ok ? `erreichbar${p.webdav.import_ordner ? "" : " – Import-Ordner wird beim ersten Hochladen angelegt"}` : esc(p.webdav?.fehler || "")}</li></ul>` : ""}
+      <div class="klein">Weitere Einstellungen (Paperless- und WebDAV-Zugang, Ordner, Tags, wer die Karte sehen darf): Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.</div>`;
+  }
+
+  // ------------------------------------------------------------------ Bedienung
+
+  _verdrahten() {
+    const r = this.shadowRoot;
+    r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => { ev.preventDefault(); this._aktion(el); }));
+    r.querySelectorAll("input[type=file]").forEach((el) => el.addEventListener("change", () => { this._dateienDazu([...(el.files || [])]); el.value = ""; }));
+    const zone = r.querySelector(".hochladen");
+    if (zone) {
+      zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("ueber"); });
+      zone.addEventListener("dragleave", () => zone.classList.remove("ueber"));
+      zone.addEventListener("drop", (ev) => { ev.preventDefault(); zone.classList.remove("ueber"); this._dateienDazu([...(ev.dataTransfer?.files || [])]); });
+    }
+    const zus = r.querySelector("input[name=zusammen]");
+    if (zus) zus.addEventListener("change", () => { this._zusammen = zus.checked; this._render(); });
+    const titel = r.querySelector("input[name=titel]");
+    if (titel) titel.addEventListener("input", () => { this._titel = titel.value; });
+    const suche = r.querySelector("input[name=suche]");
+    if (suche) suche.addEventListener("input", () => {
+      this._suche = suche.value;
+      clearTimeout(this._st);
+      this._st = setTimeout(() => {
+        const pos = suche.selectionStart;
+        this._render();
+        const neu = this.shadowRoot.querySelector("input[name=suche]");
+        if (neu) { neu.focus(); neu.setSelectionRange(pos, pos); }
+      }, 250);
+    });
+    const umb = r.querySelector("input[name=umbenennen]");
+    if (umb) umb.addEventListener("change", async () => { await this._dienst("einstellungen", { umbenennen: umb.checked }, false); this._ladenBald(); });
+    r.querySelectorAll("input").forEach((el) => el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); }));
+    if (this._tab === "dokumente") this._vorschauenSignieren();
+  }
+
+  async _vorschauenSignieren() {
+    const jetzt = Date.now();
+    const offen = this._gefiltert().slice(0, 40).filter((d) => d.paperless_ok && !(this._signiert.get(`v:${d.id}`)?.bis > jetzt));
+    if (!offen.length) return;
+    await Promise.all(offen.map(async (d) => {
+      try {
+        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/vorschau/${d.id}`, expires: 3600 });
+        this._signiert.set(`v:${d.id}`, { pfad: r.path, bis: jetzt + 3500 * 1000 });
+      } catch (_err) { /* ohne Vorschau weiter */ }
+    }));
+    this._renderSchonend();
+  }
+
+  async _dateienDazu(dateien) {
+    for (const datei of dateien) {
+      let d = datei;
+      if (BILD.test(d.name) && !/\.hei[cf]$/i.test(d.name) && d.size > 8 * 1024 * 1024) d = await this._verkleinern(d);
+      if (d.size > MAX_BYTES) { this._meldung(`„${d.name}“ ist größer als 15 MB.`, true); continue; }
+      const eintrag = { datei: d, name: d.name, vorschau: "" };
+      if (BILD.test(d.name) && !/\.hei[cf]$/i.test(d.name)) eintrag.vorschau = URL.createObjectURL(d);
+      this._stapel.push(eintrag);
+    }
+    this._fortschritt = [];
+    this._render();
+  }
+
+  async _verkleinern(datei) {
+    try {
+      const bild = await createImageBitmap(datei, { imageOrientation: "from-image" });
+      const faktor = Math.min(1, 3500 / Math.max(bild.width, bild.height));
+      const leinwand = document.createElement("canvas");
+      leinwand.width = Math.round(bild.width * faktor);
+      leinwand.height = Math.round(bild.height * faktor);
+      leinwand.getContext("2d").drawImage(bild, 0, 0, leinwand.width, leinwand.height);
+      const blob = await new Promise((ok) => leinwand.toBlob(ok, "image/jpeg", 0.88));
+      return blob ? new File([blob], datei.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : datei;
+    } catch (_err) {
+      return datei;
+    }
+  }
+
+  async _senden() {
+    if (this._sendet || !this._stapel.length) return;
+    const url = this._d?.einstellungen?.hochladen_url || `/api/${DOMAIN}/hochladen`;
+    const n = this._stapel.length;
+    const nurSeiten = this._stapel.every((s) => BILD.test(s.name) || /\.pdf$/i.test(s.name));
+    const zusammen = n > 1 && this._zusammen && nurSeiten;
+    const stapel = zusammen ? zufall(16) : "";
+    const titel = (this.shadowRoot.querySelector("input[name=titel]")?.value || this._titel || "").trim();
+    this._sendet = true;
+    this._fortschritt = [];
+    this._render();
+    let ok = 0;
+    for (let i = 0; i < n; i++) {
+      const s = this._stapel[i];
+      const form = new FormData();
+      form.append("datei", s.datei, s.name);
+      if (zusammen) { form.append("stapel", stapel); form.append("nr", String(i + 1)); form.append("anzahl", String(n)); }
+      if (titel && (zusammen || n === 1)) form.append("titel", titel);
+      this._fortschritt.push({ text: `⏳ ${s.name} …` });
+      this._render();
+      let r;
+      try {
+        const antwort = this._hass.fetchWithAuth
+          ? await this._hass.fetchWithAuth(url, { method: "POST", body: form })
+          : await fetch(url, { method: "POST", body: form, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+        r = await antwort.json();
+      } catch (err) {
+        r = { ok: false, fehler: err?.message || String(err) };
+      }
+      const letzte = this._fortschritt[this._fortschritt.length - 1];
+      if (r.ok) { ok++; letzte.text = `✓ ${s.name}${r.fertig === false ? "" : " – übertragen, Auswertung folgt"}`; }
+      else { letzte.text = `✗ ${s.name}: ${r.fehler || "Fehler"}`; letzte.fehler = true; if (zusammen) break; }
+    }
+    this._sendet = false;
+    if (ok === n) {
+      this._stapel.forEach((s) => s.vorschau && URL.revokeObjectURL(s.vorschau));
+      this._stapel = [];
+      this._titel = "";
+      this._tab = "dokumente";
+      this._filter = "alle";
+    }
+    this._render();
+    this._ladenBald();
+  }
+
+  async _oeffnen(id) {
+    try {
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${id}`, expires: 300 });
+      window.open(r.path, "_blank", "noopener");
+    } catch (err) {
+      this._meldung(`Öffnen nicht möglich: ${err?.message || err}`, true);
+    }
+  }
+
+  async _tokenSpeichern() {
+    const adresse = (this.shadowRoot.querySelector("input[name=adresse]")?.value || "").trim();
+    const token = (this.shadowRoot.querySelector("input[name=token]")?.value || "").trim();
+    if (!adresse && !token) { this._meldung("Bitte Token und/oder Startadresse eintragen.", true); return; }
+    const daten = {};
+    if (adresse) daten.adresse = adresse;
+    if (token) {
+      const s = await this._dienst("schluessel_vorbereiten");
+      if (!s) return;
+      const block = Uint8Array.from(atob(s.schluessel), (c) => c.charCodeAt(0));
+      const t = new TextEncoder().encode(token);
+      if (t.length > block.length) { this._meldung("Der Token ist zu lang.", true); return; }
+      daten.id = s.id;
+      daten.wert = btoa(String.fromCharCode(...t.map((b, i) => b ^ block[i])));
+    }
+    const r = await this._dienst("schluessel_setzen", daten);
+    if (r?.ok) { this._meldung(r.sofort?.aktiv ? "Gespeichert – neue Dokumente werden jetzt sofort ausgewertet." : "Gespeichert."); this._ladenBald(); }
+    else if (r) this._meldung(r.fehler || "Nicht gespeichert.", true);
+  }
+
+  async _aktion(el) {
+    const a = el.dataset.aktion;
+    const dok = el.dataset.dok;
+    if (a === "tab") { this._tab = el.dataset.wert; this._render(); return; }
+    if (a === "laden") { this._laden(); return; }
+    if (a === "filter") { this._filter = el.dataset.wert; this._render(); return; }
+    if (a === "suche-leer") { this._suche = ""; this._render(); return; }
+    if (a === "dok") { this._offen = this._offen === dok ? null : dok; this._entfernenFrage = null; this._render(); return; }
+    if (a === "zeige") { this._tab = "dokumente"; this._filter = "alle"; this._suche = ""; this._offen = dok; this._render(); this.shadowRoot.querySelector(`.dok[data-id="${dok}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    if (a === "erledigt-auf") { this._erledigtAuf = !this._erledigtAuf; this._render(); return; }
+    if (a === "hoch") { const i = Number(el.dataset.nr); [this._stapel[i - 1], this._stapel[i]] = [this._stapel[i], this._stapel[i - 1]]; this._render(); return; }
+    if (a === "weg") { const [s] = this._stapel.splice(Number(el.dataset.nr), 1); if (s?.vorschau) URL.revokeObjectURL(s.vorschau); this._render(); return; }
+    if (a === "verwerfen") { this._stapel.forEach((s) => s.vorschau && URL.revokeObjectURL(s.vorschau)); this._stapel = []; this._titel = ""; this._fortschritt = []; this._render(); return; }
+    if (a === "senden") { this._senden(); return; }
+    if (a === "oeffnen") { this._oeffnen(dok); return; }
+    if (a === "entfernen-frage") { this._entfernenFrage = dok; this._render(); return; }
+    if (a === "entfernen-nein") { this._entfernenFrage = null; this._render(); return; }
+    if (a === "haken") {
+      await this._dienst("aufgabe", { id: dok, aufgabe: el.dataset.aufgabe, erledigt: el.dataset.wert === "1" }, false);
+      this._ladenBald();
+      return;
+    }
+    if (a === "neu") {
+      const r = await this._dienst("neu_auswerten", { id: dok });
+      if (r?.ok) this._meldung(r.sofort === "geplant" ? "Wird gleich neu ausgewertet." : "Wird beim nächsten geplanten Lauf neu ausgewertet.");
+      else if (r) this._meldung(r.fehler, true);
+      this._ladenBald();
+      return;
+    }
+    if (a === "alle-ablage") {
+      const r = await this._dienst("neu_auswerten", { alle_im_import: true });
+      if (r?.ok) this._meldung(`${r.anzahl} Dokumente werden neu ausgewertet und bekommen dabei einen Ordner.`);
+      else if (r) this._meldung(r.fehler, true);
+      this._ladenBald();
+      return;
+    }
+    if (a === "wiederholen") {
+      const r = await this._dienst("wiederholen", { id: dok });
+      if (r?.ok) this._meldung("Wird erneut versucht.");
+      this._ladenBald();
+      return;
+    }
+    if (a === "ablegen") {
+      const ordner = (this.shadowRoot.querySelector(`input[name="ordner-${dok}"]`)?.value || "").trim();
+      el.disabled = true;
+      const r = await this._dienst("ablegen", { id: dok, ordner });
+      if (r?.ok) this._meldung(`Einsortiert: ${r.ziel}`);
+      else if (r) this._meldung(r.fehler || "Nicht einsortiert.", true);
+      this._ladenBald();
+      return;
+    }
+    if (a === "entfernen") {
+      const pl = !!this.shadowRoot.querySelector("input[name=pl-loeschen]")?.checked;
+      const dr = !!this.shadowRoot.querySelector("input[name=dr-loeschen]")?.checked;
+      const r = await this._dienst("entfernen", { id: dok, paperless_loeschen: pl, drive_loeschen: dr });
+      if (r?.ok) { this._offen = null; this._entfernenFrage = null; this._meldung(["Aus der Liste genommen.", ...(r.hinweise || [])].join(" ")); }
+      else if (r) this._meldung(r.fehler, true);
+      this._ladenBald();
+      return;
+    }
+    if (a === "einsortieren") {
+      const wert = el.dataset.wert;
+      if (wert === this._d.einstellungen?.einsortieren) return;
+      if (wert !== "aus" && !window.confirm("Einsortieren einschalten? Dafür sieht sich die Auswertung die Ordner unter dem Ablage-Ordner an. Bis die neue Ordnerstruktur steht, besser „Aus“ lassen.")) return;
+      await this._dienst("einstellungen", { einsortieren: wert }, false);
+      this._meldung("Gespeichert.");
+      setTimeout(() => this._laden(), 1500);
+      return;
+    }
+    if (a === "token") { this._tokenSpeichern(); return; }
+    if (a === "token-weg") { const r = await this._dienst("schluessel_setzen", { token_entfernen: true }); if (r?.ok) this._meldung("Token entfernt."); this._ladenBald(); return; }
+    if (a === "test") {
+      const r = await this._dienst("sofort_test");
+      if (r?.ok) this._meldung("Gestartet – die Aufgabe meldet sich in der Karte, sobald sie fertig ist.");
+      else if (r) this._meldung(r.fehler, true);
+      this._ladenBald();
+      return;
+    }
+    if (a === "pruefen") { el.disabled = true; this._pruefung = await this._dienst("verbindung_pruefen"); this._render(); }
+  }
+
+  // ------------------------------------------------------------------ Stil
+
+  _css() {
+    const dunkel = this._dunkel;
+    return `
+      :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
+        --rand: ${dunkel ? "rgba(255,255,255,.12)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --wash: ${dunkel ? "rgba(255,255,255,.05)" : "rgba(11,11,11,.03)"};
+        --rot: ${dunkel ? "#eb6263" : "#c62828"}; --orange: ${dunkel ? "#f2a66f" : "#b35400"}; --gruen: ${dunkel ? "#53c556" : "#1b7f1f"}; --gelb: ${dunkel ? "#e8c34a" : "#8a6d00"}; }
+      ha-card { padding: 12px 16px 8px; color: var(--ink); }
+      .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+      .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
+      .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 8px; }
+      .rot { color: var(--rot); } .gruen { color: var(--gruen); }
+      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+      .knopf { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--akzent); background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 18px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; text-decoration: none; }
+      .knopf.flach { background: transparent; color: var(--akzent); border-color: var(--rand); }
+      .knopf.klein { font-size: 12px; padding: 4px 10px; } .knopf ha-icon { --mdc-icon-size: 18px; } .knopf.klein ha-icon { --mdc-icon-size: 16px; }
+      .knopf.gross { padding: 10px 16px; font-size: 14px; flex: 1; justify-content: center; }
+      .knopf.rot { color: var(--rot); } .knopf.rot-voll { background: var(--rot); border-color: var(--rot); }
+      .knopf[disabled] { opacity: .6; cursor: default; }
+      .rund { border: 0; background: transparent; color: var(--ink2); cursor: pointer; padding: 6px; border-radius: 50%; } .rund:hover { background: var(--wash); }
+      .mini { border: 0; background: transparent; color: var(--ink2); cursor: pointer; padding: 2px; } .mini ha-icon { --mdc-icon-size: 18px; }
+      .link { border: 0; background: none; color: var(--akzent); cursor: pointer; padding: 0; font: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 2px; text-align: left; }
+      .link ha-icon { --mdc-icon-size: 14px; }
+      a { color: var(--akzent); text-decoration: none; }
+      .hochladen { border: 1.5px dashed var(--rand); border-radius: 14px; padding: 10px; margin: 4px 0 10px; }
+      .hochladen.ueber { border-color: var(--akzent); background: var(--wash); } .hochladen.aktiv { border-style: solid; }
+      .h-zeile { display: flex; gap: 8px; flex-wrap: wrap; }
+      .stapel { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+      .seite { display: flex; align-items: center; gap: 8px; border: 1px solid var(--rand); border-radius: 10px; padding: 4px 6px; }
+      .seite img { width: 40px; height: 52px; object-fit: cover; border-radius: 4px; } .seite > ha-icon { --mdc-icon-size: 32px; color: var(--ink2); width: 40px; text-align: center; }
+      .s-name { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; } .s-name small { display: block; color: var(--ink2); font-size: 11px; }
+      .h-optionen { display: flex; flex-direction: column; gap: 6px; }
+      .feld { width: 100%; box-sizing: border-box; border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; margin: 4px 0; }
+      .schalter { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; cursor: pointer; }
+      .fortschritt { font-size: 12px; margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+      .tabs { display: flex; gap: 4px; overflow-x: auto; padding: 2px 0 8px; border-bottom: 1px solid var(--rand); scrollbar-width: thin; }
+      .tab { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--ink2); padding: 6px 10px; border-radius: 16px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 13px; }
+      .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; } .tab ha-icon { --mdc-icon-size: 18px; }
+      .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; }
+      .inhalt { padding-top: 6px; }
+      h4 { font-size: 13px; margin: 14px 0 4px; display: flex; align-items: center; gap: 4px; } h4 ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      .meldung { background: color-mix(in srgb, var(--akzent) 12%, transparent); padding: 6px 10px; border-radius: 8px; margin: 6px 0; font-size: 13px; }
+      .meldung.fehler { background: color-mix(in srgb, var(--rot) 14%, transparent); }
+      .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 10px; font-size: 13px; }
+      .klein, small { font-size: 12px; color: var(--ink2); } .klein-wert { font-size: 15px !important; }
+      .hinweis { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--ink2); background: var(--wash); border-radius: 8px; padding: 6px 10px; margin: 6px 0; } .hinweis ha-icon { --mdc-icon-size: 16px; flex: none; }
+      .hinweis-box { display: flex; gap: 10px; border: 1px solid var(--rand); border-left: 4px solid var(--ink2); border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+      .hinweis-box > ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--ink2); }
+      .hinweis-box.muss, .hinweis-box.fehler { border-left-color: var(--rot); } .hinweis-box.muss > ha-icon, .hinweis-box.fehler > ha-icon { color: var(--rot); }
+      .hinweis-box.sollte, .hinweis-box.warnung { border-left-color: var(--orange); } .hinweis-box.sollte > ha-icon, .hinweis-box.warnung > ha-icon { color: var(--orange); }
+      .hinweis-box.gut { border-left-color: var(--gruen); } .hinweis-box.gut > ha-icon { color: var(--gruen); }
+      .aufgabe { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--rand); }
+      .aufgabe.erledigt .a-text > div:first-child { text-decoration: line-through; color: var(--ink2); }
+      .haken { border: 0; background: none; cursor: pointer; padding: 0; color: var(--ink2); } .haken ha-icon { --mdc-icon-size: 24px; } .haken.an { color: var(--gruen); }
+      .a-text { flex: 1; min-width: 0; font-size: 14px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; align-items: center; }
+      .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; } .chip ha-icon { --mdc-icon-size: 13px; }
+      .chip.muss { color: var(--rot); border-color: color-mix(in srgb, var(--rot) 50%, transparent); font-weight: 600; }
+      .chip.sollte { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
+      .chip.gut { color: var(--gruen); border-color: color-mix(in srgb, var(--gruen) 50%, transparent); }
+      .chip.fehler { color: var(--rot); border-color: color-mix(in srgb, var(--rot) 50%, transparent); }
+      .chip.frist.ueber { background: var(--rot); color: #fff; border-color: var(--rot); } .chip.frist.bald { color: var(--orange); border-color: var(--orange); font-weight: 600; }
+      .status { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px 1px 5px; border: 1px solid var(--rand); } .status ha-icon { --mdc-icon-size: 13px; }
+      .status.info { color: var(--akzent); } .status.warten { color: var(--gelb); } .status.gut { color: var(--gruen); } .status.fehler { color: var(--rot); border-color: var(--rot); }
+      .aufklapp { border: 0; background: none; color: var(--ink2); font: inherit; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 4px; padding: 10px 0 4px; }
+      .suchzeile { display: flex; align-items: center; gap: 6px; border: 1px solid var(--rand); border-radius: 20px; padding: 2px 6px 2px 10px; margin: 4px 0; }
+      .suchzeile ha-icon { --mdc-icon-size: 18px; color: var(--ink2); } .suchzeile input { border: 0; flex: 1; background: transparent; padding: 7px 2px; outline: none; color: var(--ink); font: inherit; font-size: 13px; }
+      .x { border: 0; background: none; cursor: pointer; color: var(--ink2); padding: 2px; }
+      .pchips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+      .pchip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 16px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+      .pchip.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); font-weight: 600; }
+      .liste { display: flex; flex-direction: column; gap: 6px; }
+      .dok { border: 1px solid var(--rand); border-radius: 12px; overflow: hidden; } .dok.auf { border-color: color-mix(in srgb, var(--akzent) 50%, var(--rand)); }
+      .d-kopf { display: flex; gap: 10px; align-items: center; width: 100%; border: 0; background: none; color: var(--ink); text-align: left; padding: 8px 10px; cursor: pointer; font: inherit; }
+      .d-kopf:hover { background: var(--wash); }
+      .d-bild { width: 42px; height: 56px; flex: none; border-radius: 6px; overflow: hidden; background: var(--wash); display: flex; align-items: center; justify-content: center; }
+      .d-bild img { width: 100%; height: 100%; object-fit: cover; } .d-bild ha-icon { color: var(--ink2); }
+      .d-text { flex: 1; min-width: 0; } .d-titel { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; } .d-unter { font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
+      .pfeil { color: var(--ink2); flex: none; }
+      .detail { padding: 2px 12px 10px; border-top: 1px solid var(--rand); }
+      .zusammenfassung { font-size: 14px; line-height: 1.45; margin: 8px 0; }
+      table.eck { border-collapse: collapse; font-size: 13px; margin: 6px 0; width: 100%; } table.eck td { padding: 3px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; } table.eck td:first-child { color: var(--ink2); width: 40%; }
+      .pfad { font-size: 12px; font-family: var(--code-font-family, monospace); overflow-wrap: anywhere; background: var(--wash); border-radius: 6px; padding: 4px 8px; }
+      .ablage-zeile { display: flex; gap: 6px; align-items: center; } .ablage-zeile .feld { flex: 1; }
+      .meta { font-size: 11px; color: var(--ink2); margin-top: 10px; overflow-wrap: anywhere; }
+      .frage { border: 1px solid var(--rot); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+      .wahlen { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+      .wahl { border: 1px solid var(--rand); border-radius: 12px; background: transparent; color: var(--ink); text-align: left; padding: 8px 10px; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 2px; }
+      .wahl.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); } .wahl small { font-size: 11px; }
+      .kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+      .kachel { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; min-width: 0; }
+      .k-titel { font-size: 12px; color: var(--ink2); } .k-wert { font-size: 20px; font-weight: 600; margin: 2px 0; } .k-unter { font-size: 11px; color: var(--ink2); overflow-wrap: anywhere; }
+      details.token { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; margin: 8px 0; } details.token summary { cursor: pointer; font-size: 13px; }
+      ol.klein, ul.klein-liste { padding-left: 18px; margin: 6px 0; font-size: 12px; } ul.klein-liste { color: var(--ink); }
+      .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }
+    `;
+  }
+}
+
+if (!customElements.get("pebs-assistent-karte")) {
+  customElements.define("pebs-assistent-karte", PebsAssistentKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-assistent-karte", name: "peBs Assistent", description: "Dokumente hochladen, von Claude auswerten lassen und sehen, was zu tun ist", preview: false });
+  console.info(`%c peBs Assistent ${VERSION} `, "background:#257de0;color:#fff;border-radius:3px");
+}

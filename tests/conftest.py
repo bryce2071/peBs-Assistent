@@ -1,0 +1,302 @@
+"""Gemeinsame Hilfen: Attrappen laden, Home Assistant mit Paperless und WebDAV aufbauen, Dienste aufrufen.
+
+Paperless und WebDAV sind hier kleine Nachbauten im Speicher (``FakePaperless``, ``FakeWebDav``); alle Beispieldaten
+sind frei erfunden.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Any
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ha_attrappe  # noqa: E402
+
+ha_attrappe.installieren()
+
+PAKET = Path(__file__).resolve().parents[1] / "custom_components" / "pebs_assistent"
+TOKEN = "sk-ant-oat01-" + "A1b2C3d4E5" * 8
+ROUTINE = "trig_01TestAufgabe0000000000"
+
+
+class FakePaperless:
+    """Paperless im Speicher: Dokumente, Namen, Verarbeitungen."""
+
+    def __init__(self) -> None:
+        from custom_components.pebs_assistent import quellen  # noqa: PLC0415
+
+        self.quellen = quellen
+        self.url = "http://paperless.test:8000"
+        self.namen_daten: dict[str, dict[str, int]] = {
+            "correspondents": {"Stadtwerke Musterstadt": 3},
+            "document_types": {"Rechnung": 5, "Bescheid": 6},
+            "tags": {"Haus": 7, "Steuer": 8},
+        }
+        self.dokumente: dict[int, dict[str, Any]] = {}
+        self.aufgaben: dict[str, list[dict[str, Any]]] = {}
+        self.gesendet: list[dict[str, Any]] = []
+        self.notizen: list[tuple[int, str]] = []
+        self.geaendert: list[tuple[int, dict[str, Any]]] = []
+        self.daten_gesetzt: list[tuple[int, str]] = []
+        self.geloescht: list[int] = []
+        self.angelegt: list[tuple[str, str, bool]] = []
+        self.text = "Musterstadt Stadtwerke\nRechnung Nr. 4711 vom 01.12.2026\nBetrag 123,45 EUR zahlbar bis 20.12.2026"
+        self.naechste_id = 100
+        self.naechste_name = 200
+        self.modus = "ok"  # ok | duplikat | fehler | haengt
+        self.nicht_erreichbar = False
+
+    def link(self, dok_id: int | None) -> str:
+        return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
+
+    def _pruefe(self) -> None:
+        if self.nicht_erreichbar:
+            raise self.quellen.QuellenFehler("Paperless nicht erreichbar (Test).")
+
+    async def pruefen(self) -> dict[str, Any]:
+        self._pruefe()
+        return {"ok": True, "tags": len(self.namen_daten["tags"])}
+
+    async def namen(self, art: str) -> dict[str, int]:
+        self._pruefe()
+        return dict(self.namen_daten[art])
+
+    async def anlegen(self, art: str, name: str, *, auto: bool) -> int:
+        self._pruefe()
+        self.naechste_name += 1
+        self.namen_daten[art][name] = self.naechste_name
+        self.angelegt.append((art, name, auto))
+        return self.naechste_name
+
+    async def senden(self, daten: bytes, dateiname: str, mime: str, titel: str, tags: list[int]) -> str:
+        self._pruefe()
+        kennung = f"task-{len(self.gesendet) + 1}"
+        self.gesendet.append({"daten": daten, "datei": dateiname, "mime": mime, "titel": titel, "tags": tags})
+        if self.modus == "duplikat":
+            self.dokumente[42] = {"id": 42, "title": "Alt", "content": self.text, "tags": [7]}
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "FAILURE",
+                                       "result": f"Not consuming {dateiname}: It is a duplicate of Alt (#42)."}]
+        elif self.modus == "fehler":
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "FAILURE", "result": "Kaputte Datei"}]
+        elif self.modus == "haengt":
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "PENDING"}]
+        else:
+            self.naechste_id += 1
+            nr = self.naechste_id
+            self.dokumente[nr] = {"id": nr, "title": titel, "content": self.text, "tags": list(tags),
+                                  "correspondent": 3, "document_type": None, "created": "2026-12-07",
+                                  "page_count": 1}
+            self.aufgaben[kennung] = [{"task_id": kennung, "status": "STARTED"},
+                                      {"task_id": kennung, "status": "SUCCESS", "related_document": str(nr)}]
+        return kennung
+
+    async def verarbeitung(self, kennung: str) -> dict[str, Any] | None:
+        self._pruefe()
+        if self.modus == "haengt":
+            ha_attrappe.UHR.vor(minutes=5)
+        liste = self.aufgaben.get(kennung) or []
+        return liste.pop(0) if len(liste) > 1 else (liste[0] if liste else None)
+
+    async def dokument(self, dok_id: int) -> dict[str, Any]:
+        self._pruefe()
+        if dok_id not in self.dokumente:
+            raise self.quellen.QuellenFehler(f"Dokument {dok_id} fehlt")
+        return dict(self.dokumente[dok_id])
+
+    async def aendern(self, dok_id: int, werte: dict[str, Any]) -> dict[str, Any]:
+        self._pruefe()
+        self.geaendert.append((dok_id, dict(werte)))
+        self.dokumente[dok_id].update(werte)
+        return self.dokumente[dok_id]
+
+    async def datum_setzen(self, dok_id: int, datum: str) -> None:
+        self.daten_gesetzt.append((dok_id, datum))
+
+    async def notiz(self, dok_id: int, text: str) -> bool:
+        self.notizen.append((dok_id, text))
+        return True
+
+    async def tags_setzen(self, dok_id: int, dazu: list[int], weg: list[int]) -> None:
+        tags = [t for t in self.dokumente[dok_id].get("tags") or [] if t not in weg]
+        tags += [t for t in dazu if t not in tags]
+        self.dokumente[dok_id]["tags"] = tags
+
+    async def laden(self, dok_id: int, *, original: bool = False, vorschau: bool = False) -> tuple[bytes, str, str]:
+        return b"%PDF-1.4 test", "application/pdf", "x.pdf"
+
+    async def loeschen(self, dok_id: int) -> None:
+        self.geloescht.append(dok_id)
+        self.dokumente.pop(dok_id, None)
+
+
+class FakeWebDav:
+    """WebDAV-Server im Speicher."""
+
+    def __init__(self) -> None:
+        from custom_components.pebs_assistent import quellen  # noqa: PLC0415
+
+        self.quellen = quellen
+        self.ordner: set[str] = {"/home", "/home/Drive", "/home/Drive/Versicherungen",
+                                 "/home/Drive/Versicherungen/Auto", "/home/Drive/Haus", "/home/Drive/#recycle"}
+        self.dateien: dict[str, bytes] = {}
+        self.baum_aufrufe = 0
+        self.kaputt = False
+
+    def _pruefe(self) -> None:
+        if self.kaputt:
+            raise self.quellen.QuellenFehler("WebDAV nicht erreichbar (Test).")
+
+    async def existiert(self, pfad: str) -> bool:
+        self._pruefe()
+        return pfad.rstrip("/") in self.ordner or pfad in self.dateien
+
+    async def ordner_anlegen(self, pfad: str) -> list[str]:
+        self._pruefe()
+        teile = [t for t in pfad.strip("/").split("/") if t]
+        neu = []
+        for i in range(1, len(teile) + 1):
+            stueck = "/" + "/".join(teile[:i])
+            if stueck not in self.ordner:
+                self.ordner.add(stueck)
+                neu.append(stueck)
+        return neu
+
+    async def namen(self, ordner: str) -> set[str]:
+        self._pruefe()
+        o = ordner.rstrip("/")
+        return {p.rsplit("/", 1)[-1] for p in list(self.dateien) + list(self.ordner) if p.rsplit("/", 1)[0] == o}
+
+    async def hochladen(self, pfad: str, daten: bytes, mime: str) -> None:
+        self._pruefe()
+        assert pfad.rsplit("/", 1)[0] in self.ordner, pfad
+        self.dateien[pfad] = daten
+
+    async def verschieben(self, von: str, nach: str) -> None:
+        self._pruefe()
+        if nach in self.dateien:
+            raise self.quellen.ZielExistiert(nach)
+        if von not in self.dateien:
+            raise self.quellen.QuellenFehler("fehlt")
+        assert nach.rsplit("/", 1)[0] in self.ordner, nach
+        self.dateien[nach] = self.dateien.pop(von)
+
+    async def loeschen(self, pfad: str) -> None:
+        self.dateien.pop(pfad, None)
+
+    async def ordner_baum(self, wurzel: str, tiefe: int, maximal: int, ausnahmen: list[str]
+                          ) -> tuple[list[str], bool]:
+        self.baum_aufrufe += 1
+        return sorted(o for o in self.ordner if o.startswith(wurzel.rstrip("/") + "/")), False
+
+
+@pytest.fixture(autouse=True)
+def _zuruecksetzen() -> None:
+    from datetime import datetime  # noqa: PLC0415
+
+    ha_attrappe.UHR.stellen(datetime(2026, 12, 7, 12, 0, tzinfo=ha_attrappe.ZEITZONE))
+    ha_attrappe.SITZUNG.aufrufe.clear()
+    ha_attrappe.SITZUNG.antworten.clear()
+
+
+@pytest.fixture
+def hass(tmp_path: Path) -> ha_attrappe.FakeHass:
+    h = ha_attrappe.FakeHass(str(tmp_path))
+    h.config_entries.liste.append(ha_attrappe.ConfigEntry(
+        h, {}, domain="paperless_ngx", entry_id="pl1", title="Paperless",
+        data={"url": "http://paperless.test:8000", "api_key": "geheim", "verify_ssl": True}))
+    h.config_entries.liste.append(ha_attrappe.ConfigEntry(
+        h, {}, domain="webdav", entry_id="wd1", title="Drive",
+        data={"url": "https://drive.test:5006", "username": "u", "password": "p", "verify_ssl": True}))
+    h.states.setzen("person.peter", "home", {"friendly_name": "Peter"})
+    h.states.setzen("person.gast", "not_home", {"friendly_name": "Gast"})
+    return h
+
+
+@pytest.fixture
+def paperless() -> FakePaperless:
+    return FakePaperless()
+
+
+@pytest.fixture
+def webdav() -> FakeWebDav:
+    return FakeWebDav()
+
+
+async def einrichten(hass: ha_attrappe.FakeHass, paperless: FakePaperless | None, webdav: FakeWebDav | None,
+                     optionen: dict[str, Any] | None = None) -> Any:
+    """Integration wie Home Assistant einrichten und starten; liefert den Kern."""
+    from custom_components import pebs_assistent  # noqa: PLC0415
+
+    if not hass.services.registriert:
+        assert await pebs_assistent.async_setup(hass, {}) is True
+    entry = ha_attrappe.ConfigEntry(hass, dict(optionen or {}))
+    hass.config_entries.liste.append(entry)
+    assert await pebs_assistent.async_setup_entry(hass, entry) is True
+    entry.state = ha_attrappe.ConfigEntryState.LOADED
+    kern = entry.runtime_data
+    kern._paperless = lambda: paperless  # noqa: SLF001
+    kern._webdav = lambda: webdav  # noqa: SLF001
+    kern.warte_pause = 0.0
+    hass.spaeter.clear()  # Start-Verzögerung nicht ausführen
+    return kern
+
+
+async def fertig(kern: Any) -> None:
+    """Warten, bis alle Verarbeitungen durch sind."""
+    import asyncio  # noqa: PLC0415
+
+    for _ in range(200):
+        aufgaben = [a for a in kern.entry.aufgaben if not a.done()]
+        if not aufgaben:
+            return
+        await asyncio.gather(*aufgaben, return_exceptions=True)
+
+
+async def dienst(hass: ha_attrappe.FakeHass, name: str, user_id: str | None = None, **daten: Any) -> Any:
+    return await hass.services.async_call("pebs_assistent", name, daten, blocking=True, return_response=True,
+                                          user_id=user_id)
+
+
+AUSWERTUNG = {
+    "art": "Rechnung",
+    "titel": "Stromrechnung Dezember 2026",
+    "absender": "Stadtwerke Musterstadt",
+    "datum": "2026-12-01",
+    "fuer": "Peter",
+    "zusammenfassung": "Abrechnung für Strom. Betrag 123,45 €, zahlbar bis 20.12.2026 per Überweisung.",
+    "handlung": {"stufe": "muss", "text": "Rechnung bis 20.12. überweisen."},
+    "aufgaben": [{"text": "123,45 € an Stadtwerke Musterstadt überweisen", "bis": "2026-12-20", "stufe": "muss"},
+                 {"text": "Zählerstand im Januar melden", "stufe": "sollte"}],
+    "eckdaten": [{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "4711"},
+                 {"name": "IBAN", "wert": "DE89 3704 0044 0532 0130 00"}],
+    "paperless": {"titel": "Stromrechnung Dezember 2026", "korrespondent": "Stadtwerke Musterstadt",
+                  "dokumenttyp": "Rechnung", "tags": ["Haus", "Gibtsnicht"], "datum": "2026-12-01"},
+    "ablage": {"ordner": "Haus/Strom", "neu": True, "dateiname": "2026-12-01 Stadtwerke Musterstadt – Stromrechnung",
+               "grund": "Unterordner Strom neben Haus"},
+    "sicherheit": "hoch",
+    "hinweis": "",
+}
+
+
+# ---------------------------------------------------------------- asynchrone Tests ohne Zusatzpaket
+
+
+def pytest_configure(config: Any) -> None:
+    config.addinivalue_line("markers", "asyncio: Test läuft in einer eigenen Ereignisschleife")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem: Any) -> bool | None:
+    import asyncio  # noqa: PLC0415
+    import inspect  # noqa: PLC0415
+
+    if not inspect.iscoroutinefunction(pyfuncitem.obj):
+        return None
+    argumente = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}  # noqa: SLF001
+    asyncio.run(pyfuncitem.obj(**argumente))
+    return True

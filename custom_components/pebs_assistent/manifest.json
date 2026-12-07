@@ -1,0 +1,15 @@
+{
+  "domain": "pebs_assistent",
+  "name": "peBs Assistent",
+  "after_dependencies": ["paperless_ngx", "person", "webdav"],
+  "codeowners": ["@bryce2071"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/bryce2071/peBs-Assistent",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/bryce2071/peBs-Assistent/issues",
+  "requirements": ["pypdf>=4.0.0", "Pillow>=10.0.0"],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

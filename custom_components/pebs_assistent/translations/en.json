@@ -1,0 +1,343 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Assistent",
+        "description": "Upload documents, store them in Synology Drive and Paperless and let a Claude task analyse them. Keep filing off until the new folder structure exists.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "import_ordner": "Import folder",
+          "ablage_wurzel": "Filing root folder",
+          "einsortieren": "File into Drive",
+          "umbenennen": "Rename when filing",
+          "import_tag": "Tag for imported documents",
+          "erledigen_tag": "Tag while something is to do",
+          "nur_admins": "Administrators only"
+        },
+        "data_description": {
+          "paperless_eintrag": "Access from the Paperless-ngx integration (the token is not copied).",
+          "webdav_eintrag": "Access from the WebDAV integration. 'not used': Paperless only.",
+          "import_ordner": "Every uploaded file lands here, e.g. /home/Drive/HA Dokumentenimport (created if missing).",
+          "ablage_wurzel": "Documents are filed below this folder (Synology Drive: My files = /home/Drive).",
+          "einsortieren": "Off: everything stays in the import folder and other folders are not read. Suggest: on request. Automatic: right after the analysis.",
+          "umbenennen": "File name like YYYY-MM-DD Sender – Subject.",
+          "import_tag": "Created in Paperless if missing. Empty = none.",
+          "erledigen_tag": "Set on the document in Paperless while a task is open. Empty = none.",
+          "nur_admins": "Documents can be confidential – other users cannot see the card."
+        }
+      },
+      "sofort": {
+        "title": "Analyse immediately (optional)",
+        "description": "With an API token Home Assistant starts the analysis right after an upload. Create it on claude.ai: open the scheduled task → Edit → Trigger + → API → Generate token ({routinen}). Status: {token}.",
+        "data": {
+          "routine": "Scheduled task (URL or trig_…)",
+          "token": "API token of the task",
+          "plan": "Times of the scheduled runs"
+        },
+        "data_description": {
+          "routine": "Fire URL of the Claude task, e.g. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "token": "Starts with sk-ant-. Leave empty to keep it.",
+          "plan": "Shown in the card only, e.g. 06:33, 19:33."
+        }
+      }
+    },
+    "error": {
+      "paperless_fehlt": "Paperless-ngx is not set up in Home Assistant.",
+      "paperless_fehler": "Paperless is unreachable or rejects the token.",
+      "webdav_fehlt": "WebDAV is not set up – or choose 'not used'.",
+      "webdav_fehler": "WebDAV is unreachable or rejects the login.",
+      "ordner_fehlt": "This folder does not exist on the WebDAV server.",
+      "ordner_ungueltig": "Please enter an absolute folder like /home/Drive.",
+      "routine_ungueltig": "The URL must start with https://api.anthropic.com/v1/claude_code/routines/trig_ (or just trig_…).",
+      "token_ungueltig": "The token starts with sk-ant- and is shown only once on claude.ai.",
+      "plan_ungueltig": "Times like 06:33, 19:33."
+    },
+    "abort": {
+      "single_instance_allowed": "peBs Assistent is already set up.",
+      "paperless_fehlt": "Please set up the Paperless-ngx integration first."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "peBs Assistent",
+        "menu_options": {
+          "allgemein": "Paperless, Drive and filing",
+          "sofort": "Analyse immediately (Claude task)"
+        }
+      },
+      "allgemein": {
+        "title": "Paperless, Drive and filing",
+        "description": "Upload documents, store them in Synology Drive and Paperless and let a Claude task analyse them. Keep filing off until the new folder structure exists.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "import_ordner": "Import folder",
+          "ablage_wurzel": "Filing root folder",
+          "einsortieren": "File into Drive",
+          "umbenennen": "Rename when filing",
+          "import_tag": "Tag for imported documents",
+          "erledigen_tag": "Tag while something is to do",
+          "nur_admins": "Administrators only"
+        },
+        "data_description": {
+          "paperless_eintrag": "Access from the Paperless-ngx integration (the token is not copied).",
+          "webdav_eintrag": "Access from the WebDAV integration. 'not used': Paperless only.",
+          "import_ordner": "Every uploaded file lands here, e.g. /home/Drive/HA Dokumentenimport (created if missing).",
+          "ablage_wurzel": "Documents are filed below this folder (Synology Drive: My files = /home/Drive).",
+          "einsortieren": "Off: everything stays in the import folder and other folders are not read. Suggest: on request. Automatic: right after the analysis.",
+          "umbenennen": "File name like YYYY-MM-DD Sender – Subject.",
+          "import_tag": "Created in Paperless if missing. Empty = none.",
+          "erledigen_tag": "Set on the document in Paperless while a task is open. Empty = none.",
+          "nur_admins": "Documents can be confidential – other users cannot see the card."
+        }
+      },
+      "sofort": {
+        "title": "Analyse immediately (optional)",
+        "description": "With an API token Home Assistant starts the analysis right after an upload. Create it on claude.ai: open the scheduled task → Edit → Trigger + → API → Generate token ({routinen}). Status: {token}.",
+        "data": {
+          "routine": "Scheduled task (URL or trig_…)",
+          "token": "API token of the task",
+          "token_entfernen": "Remove token",
+          "plan": "Times of the scheduled runs"
+        },
+        "data_description": {
+          "routine": "Fire URL of the Claude task, e.g. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "token": "Starts with sk-ant-. Leave empty to keep it.",
+          "token_entfernen": "Afterwards only the scheduled runs analyse documents.",
+          "plan": "Shown in the card only, e.g. 06:33, 19:33."
+        }
+      }
+    },
+    "error": {
+      "paperless_fehlt": "Paperless-ngx is not set up in Home Assistant.",
+      "paperless_fehler": "Paperless is unreachable or rejects the token.",
+      "webdav_fehlt": "WebDAV is not set up – or choose 'not used'.",
+      "webdav_fehler": "WebDAV is unreachable or rejects the login.",
+      "ordner_fehlt": "This folder does not exist on the WebDAV server.",
+      "ordner_ungueltig": "Please enter an absolute folder like /home/Drive.",
+      "routine_ungueltig": "The URL must start with https://api.anthropic.com/v1/claude_code/routines/trig_ (or just trig_…).",
+      "token_ungueltig": "The token starts with sk-ant- and is shown only once on claude.ai.",
+      "plan_ungueltig": "Times like 06:33, 19:33."
+    }
+  },
+  "selector": {
+    "einsortieren": {
+      "options": {
+        "aus": "Off – keep in import folder",
+        "vorschlag": "Suggest – on request",
+        "automatisch": "Automatic"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "zu_tun": {
+        "name": "To do"
+      },
+      "in_arbeit": {
+        "name": "Documents in progress"
+      }
+    },
+    "todo": {
+      "zu_tun": {
+        "name": "To do"
+      }
+    }
+  },
+  "services": {
+    "offene_dokumente": {
+      "name": "Pending documents",
+      "description": "For the Claude task: documents waiting for analysis, with text and context.",
+      "fields": {
+        "ids": {
+          "name": "Documents",
+          "description": "Only these ids (d…)."
+        },
+        "max": {
+          "name": "At most",
+          "description": "Documents per call (1–5)."
+        }
+      }
+    },
+    "auswertung_speichern": {
+      "name": "Save analysis",
+      "description": "Store the Claude task's result for a document and apply it to Paperless and Drive.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "auswertung": {
+          "name": "Analysis",
+          "description": "Object as described in docs/."
+        }
+      }
+    },
+    "lauf": {
+      "name": "Report run",
+      "description": "Feedback of the Claude task after each run.",
+      "fields": {
+        "text": {
+          "name": "Result",
+          "description": "Short summary."
+        },
+        "fehler": {
+          "name": "Error",
+          "description": "Empty or a short error."
+        },
+        "anzahl": {
+          "name": "Count",
+          "description": "Analysed documents."
+        },
+        "sofort": {
+          "name": "Immediate run",
+          "description": "Started by an upload."
+        }
+      }
+    },
+    "aufgabe": {
+      "name": "Change task",
+      "description": "Complete, reopen, rename, set the due date or hide a task.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "aufgabe": {
+          "name": "Task",
+          "description": "Id a…"
+        },
+        "erledigt": {
+          "name": "Done",
+          "description": "Complete or reopen."
+        },
+        "geloescht": {
+          "name": "Hide",
+          "description": "Do not show the task any more."
+        },
+        "text": {
+          "name": "Text",
+          "description": "New text."
+        },
+        "bis": {
+          "name": "Due",
+          "description": "New due date."
+        }
+      }
+    },
+    "neu_auswerten": {
+      "name": "Analyse again",
+      "description": "Let the Claude task analyse documents again.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "ids": {
+          "name": "Documents",
+          "description": "Several ids."
+        },
+        "alle_im_import": {
+          "name": "All in import folder",
+          "description": "All analysed documents not filed yet."
+        }
+      }
+    },
+    "ablegen": {
+      "name": "File document",
+      "description": "Move the file from the import folder to the target folder (missing folders are created).",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "ordner": {
+          "name": "Folder",
+          "description": "Relative to the filing root; empty = suggestion."
+        },
+        "dateiname": {
+          "name": "File name",
+          "description": "Empty = suggestion."
+        }
+      }
+    },
+    "wiederholen": {
+      "name": "Retry",
+      "description": "Retry failed steps (Drive, Paperless, filing).",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        }
+      }
+    },
+    "entfernen": {
+      "name": "Remove",
+      "description": "Remove from the list – optionally delete it in Paperless and Drive.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "paperless_loeschen": {
+          "name": "Delete in Paperless",
+          "description": "Moves it to the Paperless trash (not for duplicates)."
+        },
+        "drive_loeschen": {
+          "name": "Delete in Drive",
+          "description": "Delete the file in Synology Drive."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "Change filing and renaming.",
+      "fields": {
+        "einsortieren": {
+          "name": "File into Drive",
+          "description": "off, suggest or automatic."
+        },
+        "umbenennen": {
+          "name": "Rename",
+          "description": "Rename when filing."
+        }
+      }
+    },
+    "verbindung_pruefen": {
+      "name": "Check connection",
+      "description": "Check Paperless and Synology Drive (without listing folders)."
+    },
+    "schluessel_vorbereiten": {
+      "name": "Prepare key",
+      "description": "One-time key for entering the token in the card."
+    },
+    "schluessel_setzen": {
+      "name": "Save token",
+      "description": "Save the token (encrypted with the one-time key) and the task URL.",
+      "fields": {
+        "id": {
+          "name": "Key",
+          "description": "Id of the one-time key."
+        },
+        "wert": {
+          "name": "Value",
+          "description": "Token XOR one-time key, Base64."
+        },
+        "adresse": {
+          "name": "URL",
+          "description": "Fire URL or trig_…"
+        },
+        "token_entfernen": {
+          "name": "Remove token",
+          "description": "Delete the token."
+        }
+      }
+    },
+    "sofort_test": {
+      "name": "Test immediate start",
+      "description": "Fires the scheduled task once (it ends at once if nothing is pending)."
+    }
+  }
+}

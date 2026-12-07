@@ -1,0 +1,107 @@
+"""Konstanten von peBs Assistent."""
+
+from __future__ import annotations
+
+DOMAIN = "pebs_assistent"
+NAME = "peBs Assistent"
+VERSION = "1.0.0"
+REPO = "https://github.com/bryce2071/peBs-Assistent"
+
+# Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
+STATIC_URL = "/pebs_assistent_dateien"
+KARTE_DATEI = "pebs-assistent-karte.js"
+KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
+HOCHLADEN_URL = "/api/pebs_assistent/hochladen"
+DATEI_URL = "/api/pebs_assistent/datei"
+VORSCHAU_URL = "/api/pebs_assistent/vorschau"
+WS_DATEN = f"{DOMAIN}/daten"
+WS_ABO = f"{DOMAIN}/abonnieren"
+SIGNAL_NEU = f"{DOMAIN}_neu"
+
+# Speicher
+SPEICHER_VERSION = 1
+SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
+ORDNER = "pebs_assistent"  # im Konfigurationsordner: Eingang (bis Drive und Paperless sie haben), sofort.json
+SOFORT_DATEI = "sofort.json"  # API-Token und Adresse der geplanten Aufgabe, Rechte 600
+MAX_DATEI_BYTES = 15 * 1024 * 1024  # Home Assistant nimmt höchstens 16 MB je Anfrage an
+MAX_STAPEL_TEILE = 40  # Seiten, die zu einem Dokument zusammengefügt werden
+STAPEL_WARTEN_S = 30 * 60  # unvollständige Stapel nach 30 Minuten verwerfen
+AUFBEWAHREN_TAGE = 400  # erledigte Dokumente danach aus der Liste nehmen (bleiben in Paperless und Drive)
+
+# Einstellungen (Optionen des Eintrags)
+CONF_PAPERLESS = "paperless_eintrag"
+CONF_WEBDAV = "webdav_eintrag"
+CONF_IMPORT_ORDNER = "import_ordner"
+CONF_ABLAGE_WURZEL = "ablage_wurzel"
+CONF_EINSORTIEREN = "einsortieren"
+CONF_UMBENENNEN = "umbenennen"
+CONF_IMPORT_TAG = "import_tag"
+CONF_ERLEDIGEN_TAG = "erledigen_tag"
+CONF_NUR_ADMINS = "nur_admins"
+CONF_PLAN = "plan"
+
+EINSORTIEREN_AUS = "aus"
+EINSORTIEREN_VORSCHLAG = "vorschlag"
+EINSORTIEREN_AUTO = "automatisch"
+EINSORTIEREN_ARTEN = (EINSORTIEREN_AUS, EINSORTIEREN_VORSCHLAG, EINSORTIEREN_AUTO)
+
+KEIN = "keiner"
+STANDARD = {
+    CONF_PAPERLESS: "",
+    CONF_WEBDAV: "",
+    CONF_IMPORT_ORDNER: "/home/Drive/HA Dokumentenimport",
+    CONF_ABLAGE_WURZEL: "/home/Drive",
+    # Bis die neue Ordnerstruktur steht, bleibt alles im Import-Ordner (kein Blick in die übrigen Ordner).
+    CONF_EINSORTIEREN: EINSORTIEREN_AUS,
+    CONF_UMBENENNEN: True,
+    CONF_IMPORT_TAG: "HA-Import",
+    CONF_ERLEDIGEN_TAG: "Zu erledigen",
+    CONF_NUR_ADMINS: True,
+    CONF_PLAN: "06:33, 19:33",
+}
+
+# Felder nur im Dialog – Adresse und Token landen in sofort.json, nie in den Optionen des Eintrags
+FELD_ROUTINE = "routine"
+FELD_TOKEN = "token"
+FELD_TOKEN_ENTFERNEN = "token_entfernen"
+
+# Routine-Schnittstelle von Claude (geplante Aufgabe sofort starten)
+ROUTINE_BETA = "experimental-cc-routine-2026-04-01"
+ANTHROPIC_VERSION = "2023-06-01"
+ROUTINEN_SEITE = "https://claude.ai/code/routines"
+SOFORT_PAUSE_S = 45  # sammeln, damit mehrere Dokumente kurz hintereinander nur einen Lauf starten
+SOFORT_MAX_STUNDE = 8  # eigene Bremse (die Schnittstelle erlaubt mehr)
+SOFORT_LAEUFT_S = 20 * 60  # so lange gilt ein gestarteter Lauf als „läuft noch“, wenn er sich nicht meldet
+SCHLUESSEL_S = 300  # Einmalschlüssel für die Token-Eingabe in der Karte
+SCHLUESSEL_BYTES = 512
+
+# Auswertung durch die geplante Claude-Aufgabe
+TEXT_KOPF = 20000  # Zeichen vom Anfang des Dokuments
+TEXT_ENDE = 3000  # und vom Ende, wenn es länger ist
+MAX_JE_ABRUF = 3  # Dokumente je Abruf (die Antwort darf nicht zu groß werden)
+MAX_ORDNER = 600  # Ordner, die die Auswertung für die Ablage sieht
+ORDNER_TIEFE = 4
+CACHE_S = 600
+
+# Paperless, WebDAV
+PAPERLESS_DOMAIN = "paperless_ngx"
+WEBDAV_DOMAIN = "webdav"
+ZEITLIMIT_S = 90
+PAPERLESS_WARTEN_S = 45 * 60  # so lange auf die Texterkennung warten, dann als Fehler melden
+TAKT_S = 300  # alle 5 Minuten liegengebliebene Schritte fortsetzen
+
+# Dienste (pebs_assistent.<name>)
+DIENST_OFFENE = "offene_dokumente"
+DIENST_AUSWERTUNG = "auswertung_speichern"
+DIENST_LAUF = "lauf"
+DIENST_AUFGABE = "aufgabe"
+DIENST_NEU_AUSWERTEN = "neu_auswerten"
+DIENST_ABLEGEN = "ablegen"
+DIENST_WIEDERHOLEN = "wiederholen"
+DIENST_ENTFERNEN = "entfernen"
+DIENST_EINSTELLUNGEN = "einstellungen"
+DIENST_PRUEFEN = "verbindung_pruefen"
+DIENST_SCHLUESSEL_VORBEREITEN = "schluessel_vorbereiten"
+DIENST_SCHLUESSEL_SETZEN = "schluessel_setzen"
+DIENST_SOFORT_TEST = "sofort_test"
+NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN)

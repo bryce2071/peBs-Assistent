@@ -1,0 +1,136 @@
+offene_dokumente:
+  fields:
+    ids:
+      example: "d1a2b3c4d5"
+      selector:
+        text:
+    max:
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+auswertung_speichern:
+  fields:
+    id:
+      required: true
+      example: "d1a2b3c4d5"
+      selector:
+        text:
+    auswertung:
+      required: true
+      selector:
+        object:
+lauf:
+  fields:
+    text:
+      example: "2 Dokumente ausgewertet"
+      selector:
+        text:
+    fehler:
+      selector:
+        text:
+    anzahl:
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: box
+    sofort:
+      selector:
+        boolean:
+aufgabe:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    aufgabe:
+      required: true
+      selector:
+        text:
+    erledigt:
+      selector:
+        boolean:
+    geloescht:
+      selector:
+        boolean:
+    text:
+      selector:
+        text:
+    bis:
+      selector:
+        date:
+neu_auswerten:
+  fields:
+    id:
+      selector:
+        text:
+    ids:
+      selector:
+        text:
+    alle_im_import:
+      selector:
+        boolean:
+ablegen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    ordner:
+      example: "Versicherungen/Auto"
+      selector:
+        text:
+    dateiname:
+      selector:
+        text:
+wiederholen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+entfernen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    paperless_loeschen:
+      selector:
+        boolean:
+    drive_loeschen:
+      selector:
+        boolean:
+einstellungen:
+  fields:
+    einsortieren:
+      selector:
+        select:
+          options:
+            - "aus"
+            - "vorschlag"
+            - "automatisch"
+          translation_key: einsortieren
+    umbenennen:
+      selector:
+        boolean:
+verbindung_pruefen:
+schluessel_vorbereiten:
+schluessel_setzen:
+  fields:
+    id:
+      selector:
+        text:
+    wert:
+      selector:
+        text:
+    adresse:
+      selector:
+        text:
+    token_entfernen:
+      selector:
+        boolean:
+sofort_test:

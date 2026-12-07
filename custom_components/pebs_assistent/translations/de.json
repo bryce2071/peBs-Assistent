@@ -1,0 +1,343 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Assistent",
+        "description": "Dokumente hochladen, in Synology Drive und Paperless ablegen und von einer Claude-Aufgabe auswerten lassen. Bis die neue Ordnerstruktur steht, bleibt „Einsortieren“ aus.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "import_ordner": "Import-Ordner",
+          "ablage_wurzel": "Ablage-Ordner (Wurzel)",
+          "einsortieren": "Einsortieren in Drive",
+          "umbenennen": "Beim Einsortieren umbenennen",
+          "import_tag": "Tag für importierte Dokumente",
+          "erledigen_tag": "Tag, solange etwas zu tun ist",
+          "nur_admins": "Nur Administratoren"
+        },
+        "data_description": {
+          "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
+          "webdav_eintrag": "Zugang aus der Integration WebDAV. „nicht verwenden“: nur Paperless.",
+          "import_ordner": "Hierhin kommt jede hochgeladene Datei, z. B. /home/Drive/HA Dokumentenimport (wird angelegt).",
+          "ablage_wurzel": "Darunter wird einsortiert (Synology Drive: Meine Dateien = /home/Drive).",
+          "einsortieren": "Aus: alles bleibt im Import-Ordner, die Ordner werden nicht angesehen. Vorschlag: auf Knopfdruck. Automatisch: direkt nach der Auswertung.",
+          "umbenennen": "Dateiname nach dem Muster JJJJ-MM-TT Absender – Inhalt.",
+          "import_tag": "Wird in Paperless angelegt, falls es ihn nicht gibt. Leer = keiner.",
+          "erledigen_tag": "Steht in Paperless am Dokument, solange eine Aufgabe offen ist. Leer = keiner.",
+          "nur_admins": "Dokumente können vertraulich sein – andere Benutzer sehen die Karte dann nicht."
+        }
+      },
+      "sofort": {
+        "title": "Sofort auswerten (optional)",
+        "description": "Mit einem API-Token startet Home Assistant die Auswertung direkt nach dem Hochladen. Token erzeugen in claude.ai: geplante Aufgabe öffnen → Bearbeiten → Trigger + → API → Token erzeugen ({routinen}). Stand: {token}.",
+        "data": {
+          "routine": "Geplante Aufgabe (Adresse oder trig_…)",
+          "token": "API-Token der Aufgabe",
+          "plan": "Uhrzeiten der geplanten Läufe"
+        },
+        "data_description": {
+          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“, z. B. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "token": "Beginnt mit sk-ant-. Leer lassen = unverändert.",
+          "plan": "Nur zur Anzeige in der Karte, z. B. 06:33, 19:33."
+        }
+      }
+    },
+    "error": {
+      "paperless_fehlt": "Paperless-ngx ist in Home Assistant nicht eingerichtet.",
+      "paperless_fehler": "Paperless ist nicht erreichbar oder lehnt den Zugang ab.",
+      "webdav_fehlt": "WebDAV ist in Home Assistant nicht eingerichtet – oder „nicht verwenden“ wählen.",
+      "webdav_fehler": "WebDAV ist nicht erreichbar oder lehnt den Zugang ab.",
+      "ordner_fehlt": "Diesen Ordner gibt es auf dem WebDAV-Server nicht.",
+      "ordner_ungueltig": "Bitte einen absoluten Ordner wie /home/Drive angeben.",
+      "routine_ungueltig": "Die Adresse muss mit https://api.anthropic.com/v1/claude_code/routines/trig_ beginnen (oder nur trig_…).",
+      "token_ungueltig": "Der Token beginnt mit sk-ant- und wird in claude.ai nur einmal angezeigt.",
+      "plan_ungueltig": "Uhrzeiten wie 06:33, 19:33."
+    },
+    "abort": {
+      "single_instance_allowed": "peBs Assistent ist schon eingerichtet.",
+      "paperless_fehlt": "Bitte zuerst die Integration Paperless-ngx einrichten."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "peBs Assistent",
+        "menu_options": {
+          "allgemein": "Paperless, Drive und Ablage",
+          "sofort": "Sofort auswerten (Claude-Aufgabe)"
+        }
+      },
+      "allgemein": {
+        "title": "Paperless, Drive und Ablage",
+        "description": "Dokumente hochladen, in Synology Drive und Paperless ablegen und von einer Claude-Aufgabe auswerten lassen. Bis die neue Ordnerstruktur steht, bleibt „Einsortieren“ aus.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "import_ordner": "Import-Ordner",
+          "ablage_wurzel": "Ablage-Ordner (Wurzel)",
+          "einsortieren": "Einsortieren in Drive",
+          "umbenennen": "Beim Einsortieren umbenennen",
+          "import_tag": "Tag für importierte Dokumente",
+          "erledigen_tag": "Tag, solange etwas zu tun ist",
+          "nur_admins": "Nur Administratoren"
+        },
+        "data_description": {
+          "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
+          "webdav_eintrag": "Zugang aus der Integration WebDAV. „nicht verwenden“: nur Paperless.",
+          "import_ordner": "Hierhin kommt jede hochgeladene Datei, z. B. /home/Drive/HA Dokumentenimport (wird angelegt).",
+          "ablage_wurzel": "Darunter wird einsortiert (Synology Drive: Meine Dateien = /home/Drive).",
+          "einsortieren": "Aus: alles bleibt im Import-Ordner, die Ordner werden nicht angesehen. Vorschlag: auf Knopfdruck. Automatisch: direkt nach der Auswertung.",
+          "umbenennen": "Dateiname nach dem Muster JJJJ-MM-TT Absender – Inhalt.",
+          "import_tag": "Wird in Paperless angelegt, falls es ihn nicht gibt. Leer = keiner.",
+          "erledigen_tag": "Steht in Paperless am Dokument, solange eine Aufgabe offen ist. Leer = keiner.",
+          "nur_admins": "Dokumente können vertraulich sein – andere Benutzer sehen die Karte dann nicht."
+        }
+      },
+      "sofort": {
+        "title": "Sofort auswerten (optional)",
+        "description": "Mit einem API-Token startet Home Assistant die Auswertung direkt nach dem Hochladen. Token erzeugen in claude.ai: geplante Aufgabe öffnen → Bearbeiten → Trigger + → API → Token erzeugen ({routinen}). Stand: {token}.",
+        "data": {
+          "routine": "Geplante Aufgabe (Adresse oder trig_…)",
+          "token": "API-Token der Aufgabe",
+          "token_entfernen": "Token entfernen",
+          "plan": "Uhrzeiten der geplanten Läufe"
+        },
+        "data_description": {
+          "routine": "Startadresse der Claude-Aufgabe „peBs Assistent – Dokumente auswerten“, z. B. https://api.anthropic.com/v1/claude_code/routines/trig_…/fire.",
+          "token": "Beginnt mit sk-ant-. Leer lassen = unverändert.",
+          "token_entfernen": "Danach wertet nur noch der geplante Lauf aus.",
+          "plan": "Nur zur Anzeige in der Karte, z. B. 06:33, 19:33."
+        }
+      }
+    },
+    "error": {
+      "paperless_fehlt": "Paperless-ngx ist in Home Assistant nicht eingerichtet.",
+      "paperless_fehler": "Paperless ist nicht erreichbar oder lehnt den Zugang ab.",
+      "webdav_fehlt": "WebDAV ist in Home Assistant nicht eingerichtet – oder „nicht verwenden“ wählen.",
+      "webdav_fehler": "WebDAV ist nicht erreichbar oder lehnt den Zugang ab.",
+      "ordner_fehlt": "Diesen Ordner gibt es auf dem WebDAV-Server nicht.",
+      "ordner_ungueltig": "Bitte einen absoluten Ordner wie /home/Drive angeben.",
+      "routine_ungueltig": "Die Adresse muss mit https://api.anthropic.com/v1/claude_code/routines/trig_ beginnen (oder nur trig_…).",
+      "token_ungueltig": "Der Token beginnt mit sk-ant- und wird in claude.ai nur einmal angezeigt.",
+      "plan_ungueltig": "Uhrzeiten wie 06:33, 19:33."
+    }
+  },
+  "selector": {
+    "einsortieren": {
+      "options": {
+        "aus": "Aus – im Import-Ordner lassen",
+        "vorschlag": "Vorschlag – auf Knopfdruck",
+        "automatisch": "Automatisch"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "zu_tun": {
+        "name": "Zu tun"
+      },
+      "in_arbeit": {
+        "name": "Dokumente in Arbeit"
+      }
+    },
+    "todo": {
+      "zu_tun": {
+        "name": "Zu tun"
+      }
+    }
+  },
+  "services": {
+    "offene_dokumente": {
+      "name": "Offene Dokumente",
+      "description": "Für die Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten.",
+      "fields": {
+        "ids": {
+          "name": "Dokumente",
+          "description": "Nur diese Kennungen (d…)."
+        },
+        "max": {
+          "name": "Höchstens",
+          "description": "Dokumente je Abruf (1–5)."
+        }
+      }
+    },
+    "auswertung_speichern": {
+      "name": "Auswertung speichern",
+      "description": "Ergebnis der Claude-Aufgabe für ein Dokument speichern und in Paperless und Drive übernehmen.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "auswertung": {
+          "name": "Auswertung",
+          "description": "Objekt laut Vorlage im Repo (docs/)."
+        }
+      }
+    },
+    "lauf": {
+      "name": "Lauf melden",
+      "description": "Rückmeldung der Claude-Aufgabe nach jedem Lauf.",
+      "fields": {
+        "text": {
+          "name": "Ergebnis",
+          "description": "Kurz, z. B. 2 Dokumente ausgewertet."
+        },
+        "fehler": {
+          "name": "Fehler",
+          "description": "Leer oder kurzer Fehlertext."
+        },
+        "anzahl": {
+          "name": "Anzahl",
+          "description": "Ausgewertete Dokumente."
+        },
+        "sofort": {
+          "name": "Sofort-Lauf",
+          "description": "Vom Hochladen gestartet."
+        }
+      }
+    },
+    "aufgabe": {
+      "name": "Aufgabe ändern",
+      "description": "Aufgabe abhaken, wieder öffnen, umbenennen, Frist ändern oder ausblenden.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "aufgabe": {
+          "name": "Aufgabe",
+          "description": "Kennung a…"
+        },
+        "erledigt": {
+          "name": "Erledigt",
+          "description": "Abhaken oder wieder öffnen."
+        },
+        "geloescht": {
+          "name": "Ausblenden",
+          "description": "Aufgabe nicht mehr zeigen."
+        },
+        "text": {
+          "name": "Text",
+          "description": "Neuer Text."
+        },
+        "bis": {
+          "name": "Frist",
+          "description": "Neue Frist."
+        }
+      }
+    },
+    "neu_auswerten": {
+      "name": "Neu auswerten",
+      "description": "Dokumente noch einmal von der Claude-Aufgabe auswerten lassen.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "ids": {
+          "name": "Dokumente",
+          "description": "Mehrere Kennungen."
+        },
+        "alle_im_import": {
+          "name": "Alle im Import-Ordner",
+          "description": "Alle ausgewerteten, noch nicht einsortierten Dokumente."
+        }
+      }
+    },
+    "ablegen": {
+      "name": "Einsortieren",
+      "description": "Datei aus dem Import-Ordner in den Zielordner verschieben (fehlende Ordner werden angelegt).",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "ordner": {
+          "name": "Ordner",
+          "description": "Relativ zum Ablage-Ordner; leer = Vorschlag der Auswertung."
+        },
+        "dateiname": {
+          "name": "Dateiname",
+          "description": "Leer = Vorschlag der Auswertung."
+        }
+      }
+    },
+    "wiederholen": {
+      "name": "Erneut versuchen",
+      "description": "Fehlgeschlagene Schritte (Drive, Paperless, Einsortieren) wiederholen.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        }
+      }
+    },
+    "entfernen": {
+      "name": "Entfernen",
+      "description": "Aus der Liste nehmen – auf Wunsch auch in Paperless und Drive löschen.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "paperless_loeschen": {
+          "name": "In Paperless löschen",
+          "description": "In den Papierkorb von Paperless (nicht bei Duplikaten)."
+        },
+        "drive_loeschen": {
+          "name": "In Drive löschen",
+          "description": "Datei in Synology Drive löschen."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Einsortieren und Umbenennen ändern.",
+      "fields": {
+        "einsortieren": {
+          "name": "Einsortieren",
+          "description": "aus, vorschlag oder automatisch."
+        },
+        "umbenennen": {
+          "name": "Umbenennen",
+          "description": "Beim Einsortieren umbenennen."
+        }
+      }
+    },
+    "verbindung_pruefen": {
+      "name": "Verbindung prüfen",
+      "description": "Paperless und Synology Drive prüfen (ohne Ordner aufzulisten)."
+    },
+    "schluessel_vorbereiten": {
+      "name": "Schlüssel vorbereiten",
+      "description": "Einmalschlüssel für die Token-Eingabe in der Karte."
+    },
+    "schluessel_setzen": {
+      "name": "Token speichern",
+      "description": "Token (verschlüsselt mit dem Einmalschlüssel) und Adresse der Aufgabe speichern.",
+      "fields": {
+        "id": {
+          "name": "Schlüssel",
+          "description": "Kennung des Einmalschlüssels."
+        },
+        "wert": {
+          "name": "Wert",
+          "description": "Token XOR Einmalschlüssel, Base64."
+        },
+        "adresse": {
+          "name": "Adresse",
+          "description": "Startadresse oder trig_…"
+        },
+        "token_entfernen": {
+          "name": "Token entfernen",
+          "description": "Token löschen."
+        }
+      }
+    },
+    "sofort_test": {
+      "name": "Sofort-Start testen",
+      "description": "Startet die geplante Aufgabe einmal (sie endet sofort, wenn nichts offen ist)."
+    }
+  }
+}

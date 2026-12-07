@@ -1,0 +1,303 @@
+"""peBs Assistent – Dokumente hochladen, in Synology Drive und Paperless-ngx ablegen und von einer geplanten
+Claude-Aufgabe auswerten lassen: Was ist es, was steht drin, muss oder sollte ich etwas tun – und bis wann?
+
+Hochladen in der Karte ``custom:pebs-assistent-karte`` (wird automatisch auf allen Dashboards geladen). Es
+werden keine eigenen Zugangsdaten gespeichert: Paperless und Synology Drive laufen über die Zugänge der Integrationen
+Paperless-ngx und WebDAV. Die Auswertung schreibt eine geplante Claude-Aufgabe über die Dienste zurück
+(``offene_dokumente`` → ``auswertung_speichern`` → ``lauf``); ein API-Token startet sie direkt nach dem Hochladen.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+from aiohttp import web
+from homeassistant.components import frontend, websocket_api
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.typing import ConfigType
+
+from . import dateien
+from .const import (
+    CONF_NUR_ADMINS,
+    DATEI_URL,
+    DIENST_ABLEGEN,
+    DIENST_AUFGABE,
+    DIENST_AUSWERTUNG,
+    DIENST_EINSTELLUNGEN,
+    DIENST_ENTFERNEN,
+    DIENST_LAUF,
+    DIENST_NEU_AUSWERTEN,
+    DIENST_OFFENE,
+    DIENST_PRUEFEN,
+    DIENST_SCHLUESSEL_SETZEN,
+    DIENST_SCHLUESSEL_VORBEREITEN,
+    DIENST_SOFORT_TEST,
+    DIENST_WIEDERHOLEN,
+    DOMAIN,
+    HOCHLADEN_URL,
+    KARTE_URL,
+    MAX_DATEI_BYTES,
+    NAME,
+    NUR_ANTWORT,
+    ORDNER,
+    SIGNAL_NEU,
+    SPEICHER_SCHLUESSEL,
+    SPEICHER_VERSION,
+    STATIC_URL,
+    VORSCHAU_URL,
+    WS_ABO,
+    WS_DATEN,
+)
+from .kern import Dokumentenimport, sofort_pfad
+from .quellen import QuellenFehler
+
+PLATFORMS = [Platform.SENSOR, Platform.TODO]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+DIENSTE = (
+    DIENST_OFFENE, DIENST_AUSWERTUNG, DIENST_LAUF, DIENST_AUFGABE, DIENST_NEU_AUSWERTEN, DIENST_ABLEGEN,
+    DIENST_WIEDERHOLEN, DIENST_ENTFERNEN, DIENST_EINSTELLUNGEN, DIENST_PRUEFEN, DIENST_SCHLUESSEL_VORBEREITEN,
+    DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST,
+)
+# Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
+_DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
+
+type DokConfigEntry = ConfigEntry[Dokumentenimport]
+
+
+def _geladen(hass: HomeAssistant) -> Dokumentenimport | None:
+    for eintrag in hass.config_entries.async_entries(DOMAIN):
+        if eintrag.state is ConfigEntryState.LOADED:
+            return eintrag.runtime_data
+    return None
+
+
+def _darf(kern: Dokumentenimport, benutzer: Any) -> bool:
+    """Dokumente können vertraulich sein: standardmäßig nur für Administratoren."""
+    return not kern.opt.get(CONF_NUR_ADMINS) or bool(benutzer and benutzer.is_admin)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Dienste, Websocket-Befehle und Upload einmalig anmelden (sie greifen auf den geladenen Eintrag zu)."""
+
+    async def _ausfuehren(call: ServiceCall) -> ServiceResponse:
+        kern = _geladen(hass)
+        if kern is None:
+            raise ServiceValidationError(f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        if call.context.user_id:
+            benutzer = await hass.auth.async_get_user(call.context.user_id)
+            if not _darf(kern, benutzer):
+                raise Unauthorized(context=call.context)
+        return await kern.async_dienst(call.service, dict(call.data))
+
+    for name in DIENSTE:
+        hass.services.async_register(
+            DOMAIN, name, _ausfuehren, schema=_DIENST_SCHEMA,
+            supports_response=SupportsResponse.ONLY if name in NUR_ANTWORT else SupportsResponse.OPTIONAL,
+        )
+    websocket_api.async_register_command(hass, ws_daten)
+    websocket_api.async_register_command(hass, ws_abonnieren)
+    hass.http.register_view(HochladenAnsicht(hass))
+    hass.http.register_view(DateiAnsicht(hass))
+    hass.http.register_view(VorschauAnsicht(hass))
+    return True
+
+
+# ---------------------------------------------------------------- Websocket (für die Karte)
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_DATEN})
+@callback
+def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED,
+                              "Dokumente – in den Einstellungen nur für Administratoren freigegeben.")
+        return
+    connection.send_result(msg["id"], kern.ergebnis())
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_ABO})
+@callback
+def ws_abonnieren(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Meldet der Karte jede Änderung (die Karte holt dann die Daten neu)."""
+
+    @callback
+    def neu() -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], {"neu": True}))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NEU, neu)
+    connection.send_result(msg["id"])
+
+
+# ---------------------------------------------------------------- HTTP: hochladen, Datei und Vorschau ansehen
+
+
+class HochladenAnsicht(HomeAssistantView):
+    """POST: Datei (Feld ``datei``) hochladen; Seiten eines Dokuments mit ``stapel``, ``nr`` und ``anzahl``."""
+
+    url = HOCHLADEN_URL
+    name = "api:pebs_assistent:hochladen"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def post(self, request: web.Request) -> web.Response:
+        kern = _geladen(self.hass)
+        if kern is None:
+            return self.json({"ok": False, "fehler": f"{NAME} ist nicht geladen."}, status_code=503)
+        benutzer = request.get("hass_user")
+        if not _darf(kern, benutzer):
+            return self.json({"ok": False, "fehler": "Nur für Administratoren freigegeben."}, status_code=403)
+        try:
+            daten = await request.post()
+        except ValueError:
+            return self.json({"ok": False, "fehler": "Datei zu groß (höchstens 15 MB je Datei)."}, status_code=413)
+        datei = daten.get("datei")
+        if datei is None or not hasattr(datei, "file"):
+            return self.json({"ok": False, "fehler": "Keine Datei erhalten."}, status_code=400)
+        inhalt = await self.hass.async_add_executor_job(datei.file.read, MAX_DATEI_BYTES + 1)
+        if len(inhalt) > MAX_DATEI_BYTES:
+            return self.json({"ok": False, "fehler": "Datei zu groß (höchstens 15 MB je Datei)."}, status_code=413)
+
+        def zahl(feld: str, standard: int) -> int:
+            try:
+                return int(str(daten.get(feld) or standard))
+            except ValueError:
+                return standard
+
+        erg = await kern.async_hochladen(
+            inhalt, str(getattr(datei, "filename", "") or "Dokument.pdf"), stapel=str(daten.get("stapel") or ""),
+            nr=zahl("nr", 1), anzahl=zahl("anzahl", 1), titel=str(daten.get("titel") or ""),
+            von=str(getattr(benutzer, "name", "") or ""),
+        )
+        return self.json(erg, status_code=200 if erg.get("ok") else 400)
+
+
+class DateiAnsicht(HomeAssistantView):
+    """GET: Dokument ansehen – aus Paperless (archivierte PDF mit Texterkennung), solange nötig aus dem Eingang.
+    So geht das auch unterwegs über die Home-Assistant-App, obwohl Paperless nur zu Hause erreichbar ist."""
+
+    url = DATEI_URL + "/{dok_id}"
+    name = "api:pebs_assistent:datei"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, dok_id: str) -> web.StreamResponse:
+        kern = _geladen(self.hass)
+        if kern is None or not _darf(kern, request.get("hass_user")):
+            return web.Response(status=403, text="Nicht erlaubt")
+        dok = kern.daten["dokumente"].get(dok_id)
+        if dok is None:
+            return web.Response(status=404, text="Dokument nicht gefunden")
+        kopf = {"Cache-Control": "private, no-store"}
+        pl = kern._paperless()  # noqa: SLF001
+        if pl and dok.get("paperless_id"):
+            try:
+                inhalt, typ, name = await pl.laden(dok["paperless_id"], original=request.query.get("art") ==
+                                                   "original")
+            except QuellenFehler as err:
+                return web.Response(status=502, text=str(err))
+            name = name or dok.get("name") or "dokument.pdf"
+            kopf["Content-Disposition"] = f'inline; filename="{_ascii(name)}"'
+            return web.Response(body=inhalt, content_type=typ.split(";")[0], headers=kopf)
+        if dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
+            kopf["Content-Disposition"] = f'inline; filename="{_ascii(os.path.basename(dok["lokal"]))}"'
+            return web.FileResponse(dok["lokal"], headers={**kopf, "Content-Type": dok.get("mime") or
+                                                           "application/octet-stream"})
+        return web.Response(status=404, text="Datei noch nicht verfügbar")
+
+
+class VorschauAnsicht(HomeAssistantView):
+    """GET: Vorschaubild der ersten Seite aus Paperless."""
+
+    url = VORSCHAU_URL + "/{dok_id}"
+    name = "api:pebs_assistent:vorschau"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, dok_id: str) -> web.StreamResponse:
+        kern = _geladen(self.hass)
+        if kern is None or not _darf(kern, request.get("hass_user")):
+            return web.Response(status=403, text="Nicht erlaubt")
+        dok = kern.daten["dokumente"].get(dok_id)
+        pl = kern._paperless()  # noqa: SLF001
+        if dok is None or pl is None or not dok.get("paperless_id"):
+            return web.Response(status=404, text="Keine Vorschau")
+        try:
+            inhalt, typ, _name = await pl.laden(dok["paperless_id"], vorschau=True)
+        except QuellenFehler:
+            return web.Response(status=404, text="Keine Vorschau")
+        return web.Response(body=inhalt, content_type=typ.split(";")[0],
+                            headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _ascii(name: str) -> str:
+    return "".join(z if 32 <= ord(z) < 127 and z not in '"\\' else "_" for z in name)[:120]
+
+
+# ---------------------------------------------------------------- Eintrag
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: DokConfigEntry) -> bool:
+    kern = Dokumentenimport(hass, entry)
+    await kern.async_laden()
+    entry.runtime_data = kern
+    entry.async_on_unload(kern.async_stop)
+    await _karte_anmelden(hass)
+    entry.async_on_unload(lambda: _karte_abmelden(hass))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await kern.async_start()
+    entry.async_on_unload(entry.add_update_listener(_optionen_geaendert))
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: DokConfigEntry) -> bool:
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: DokConfigEntry) -> None:
+    """Beim Entfernen Liste, Eingang und Token löschen (Paperless und Synology Drive bleiben unverändert)."""
+    from homeassistant.helpers.storage import Store  # noqa: PLC0415
+
+    await Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL).async_remove()
+    await hass.async_add_executor_job(dateien.sofort_schreiben, sofort_pfad(hass), None)
+    await hass.async_add_executor_job(dateien.ordner_loeschen, hass.config.path(ORDNER, "eingang"))
+
+
+async def _optionen_geaendert(hass: HomeAssistant, entry: DokConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def _karte_anmelden(hass: HomeAssistant) -> None:
+    """Karte ausliefern und auf allen Dashboards laden (keine Dashboard-Ressource nötig)."""
+    merker = hass.data.setdefault(DOMAIN, {})
+    if not merker.get("statisch"):
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), True)]
+        )
+        merker["statisch"] = True
+    frontend.add_extra_js_url(hass, KARTE_URL)
+    merker["karte"] = True
+
+
+def _karte_abmelden(hass: HomeAssistant) -> None:
+    merker = hass.data.setdefault(DOMAIN, {})
+    if merker.pop("karte", False):
+        frontend.remove_extra_js_url(hass, KARTE_URL)

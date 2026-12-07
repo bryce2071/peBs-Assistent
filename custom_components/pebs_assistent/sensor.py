@@ -1,0 +1,103 @@
+"""Sensoren: offene Aufgaben (zu tun) und Dokumente in Arbeit – für Dashboard-Kacheln und eigene Automationen."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import DOMAIN, NAME, SIGNAL_NEU, VERSION
+from .logik import naechste_frist
+
+
+def geraet(entry_id: str) -> DeviceInfo:
+    return DeviceInfo(identifiers={(DOMAIN, entry_id)}, name=NAME, manufacturer="peBs", model="Dokumente",
+                      entry_type=DeviceEntryType.SERVICE, sw_version=VERSION)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: Any, async_add_entities: AddEntitiesCallback) -> None:
+    kern = entry.runtime_data
+    async_add_entities([ZuTunSensor(kern, entry.entry_id), InArbeitSensor(kern, entry.entry_id)])
+
+
+class _Basis(SensorEntity):
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, kern: Any, entry_id: str, schluessel: str) -> None:
+        self._kern = kern
+        self._attr_unique_id = f"{entry_id}_{schluessel}"
+        self._attr_translation_key = schluessel
+        self._attr_device_info = geraet(entry_id)
+        self.entity_id = f"sensor.{DOMAIN}_{schluessel}"
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_NEU, self._neu))
+
+    @callback
+    def _neu(self) -> None:
+        self.async_write_ha_state()
+
+
+class ZuTunSensor(_Basis):
+    """Anzahl offener Aufgaben aus ausgewerteten Dokumenten (muss + sollte)."""
+
+    _attr_icon = "mdi:clipboard-check-outline"
+    _attr_native_unit_of_measurement = "Aufgaben"
+    # Aufgabentexte nicht in die Datenbank (Verlauf) schreiben
+    _unrecorded_attributes = frozenset({"aufgaben"})
+
+    def __init__(self, kern: Any, entry_id: str) -> None:
+        super().__init__(kern, entry_id, "zu_tun")
+
+    @property
+    def native_value(self) -> int:
+        z = self._kern.zaehler()
+        return int(z["muss"] + z["sollte"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        z = self._kern.zaehler()
+        offen = [a for a in self._kern.aufgaben_liste() if not a.get("erledigt")]
+        offen.sort(key=lambda a: (a.get("bis") or "9999-99-99", 0 if a.get("stufe") == "muss" else 1))
+        return {
+            "muss": z["muss"], "sollte": z["sollte"], "naechste_frist": z["naechste_frist"],
+            "aufgaben": [{"text": a["text"], "bis": a.get("bis"), "stufe": a.get("stufe"), "dokument": a["dok_titel"]}
+                         for a in offen[:15]],
+        }
+
+
+class InArbeitSensor(_Basis):
+    """Dokumente, die gerade übertragen werden oder auf die Auswertung warten."""
+
+    _attr_icon = "mdi:file-document-refresh-outline"
+    _attr_native_unit_of_measurement = "Dokumente"
+
+    def __init__(self, kern: Any, entry_id: str) -> None:
+        super().__init__(kern, entry_id, "in_arbeit")
+
+    @property
+    def native_value(self) -> int:
+        z = self._kern.zaehler()
+        return int(z["in_arbeit"] + z["wartet"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        z = self._kern.zaehler()
+        lauf = self._kern.daten.get("lauf") or {}
+        sofort = self._kern.sofort_status()
+        frist = None
+        for dok in self._kern.daten["dokumente"].values():
+            f = naechste_frist(dok)
+            if f and (frist is None or f < frist):
+                frist = f
+        return {
+            "uebertragen": z["in_arbeit"], "wartet_auf_auswertung": z["wartet"], "mit_fehler": z["fehler"],
+            "dokumente": z["dokumente"], "letzte_auswertung": lauf.get("zeit"), "letzte_auswertung_text":
+            lauf.get("text"), "sofort_start": sofort["aktiv"], "sofort_fehler": sofort["fehler"],
+            "naechste_frist": frist, "einsortieren": self._kern.einsortieren, "version": VERSION,
+        }
