@@ -342,9 +342,23 @@ async def test_suche_ueber_titel_und_diagnose(hass, paperless, webdav):
     erg = await kern.async_hochladen(PDF, "a.pdf", titel="Brief", von="P")
     await fertig(kern)
     d = dok(kern, erg)
-    assert d["paperless_id"] == 101 and d["schritte"]["paperless"]["gefunden_ueber"] == "suche"
+    assert d["paperless_id"] == 101 and d["schritte"]["paperless"]["gefunden_ueber"] == "name"
     paperless.suche_pruefsumme = alt_suche
     from custom_components.pebs_assistent import diagnostics
     diag = await diagnostics.async_get_config_entry_diagnostics(hass, kern.entry)
     assert diag["dokumente"][0]["schritte"]["paperless"]["antwort"]["status"] == "SUCCESS"
     assert "text" not in str(diag["dokumente"][0]).lower().replace("text/plain", "")
+
+
+@pytest.mark.asyncio
+async def test_schon_in_paperless_wird_nicht_doppelt_gesendet(hass, paperless, webdav):
+    """Paperless 3 nimmt Duplikate an – die Integration prüft vorher selbst über die Prüfsumme."""
+    kern = await einrichten(hass, paperless, webdav)
+    import hashlib as _h
+    paperless.dokumente[77] = {"id": 77, "title": "Alt", "content": paperless.text, "tags": [7],
+                               "md5": _h.sha256(PDF).hexdigest()}
+    erg = await hochladen(kern)
+    d = dok(kern, erg)
+    assert d["paperless_id"] == 77 and d["duplikat"] and d["status"] == "wartet" and paperless.gesendet == []
+    assert d["schritte"]["paperless"]["gefunden_ueber"] == "pruefsumme"
+    assert d["drive_pfad"] in webdav.dateien  # in Drive trotzdem abgelegt

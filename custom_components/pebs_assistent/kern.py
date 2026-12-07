@@ -475,6 +475,17 @@ class Dokumentenimport:
                     dok.update(status="fehler", fehler="Die hochgeladene Datei ist nicht mehr vorhanden – bitte "
                                                        "neu hochladen.")
                     return
+                md5, sha = hashlib.md5(inhalt).hexdigest(), hashlib.sha256(inhalt).hexdigest()  # noqa: S324
+                s.update(md5=md5, sha256=sha)
+                try:
+                    vorhanden = await pl.suche_pruefsumme(sha, md5)
+                except QuellenFehler:
+                    vorhanden = None
+                if vorhanden:  # schon in Paperless – nicht doppelt ablegen, dort nichts ändern
+                    dok.update(paperless_id=vorhanden, duplikat=True)
+                    s.update(ok=True, duplikat=True, fertig=_iso(), fehler="", gefunden_ueber="pruefsumme")
+                    await self._paperless_fertig(dok, pl)
+                    return
                 async with self._sem:
                     tags = []
                     if self.opt.get(CONF_IMPORT_TAG):
@@ -487,8 +498,7 @@ class Dokumentenimport:
                 s["versuche"] = int(s.get("versuche") or 0) + 1
                 dok.update(status="fehler", fehler=f"Paperless: {err}")
                 return
-            s.update(kennung=kennung, gesendet=_iso(), fehler="", md5=hashlib.md5(inhalt).hexdigest(),  # noqa: S324
-                     sha256=hashlib.sha256(inhalt).hexdigest())
+            s.update(kennung=kennung, gesendet=_iso(), fehler="")
             self._speichern()
         dok["status"] = "paperless"
         await self._paperless_warten(dok, pl)
@@ -563,15 +573,15 @@ class Dokumentenimport:
         seit = _zeit(s.get("gesendet") or dok.get("hochgeladen"))
         titel = dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0]
         for _versuch in range(3):
-            nr = None
+            nr, weg = None, ""
             try:
-                nr = await pl.suche_pruefsumme(s.get("sha256") or "", s.get("md5") or "")
+                nr, weg = await pl.suche_pruefsumme(s.get("sha256") or "", s.get("md5") or ""), "pruefsumme"
                 if nr is None and seit:
-                    nr = await pl.suche_neu(dok["name"], titel, seit - timedelta(minutes=2))
+                    nr, weg = await pl.suche_neu(dok["name"], titel, seit - timedelta(minutes=2)), "name"
             except QuellenFehler as err:
                 _LOGGER.debug("Suche nach dem Paperless-Dokument fehlgeschlagen: %s", err)
             if nr:
-                s["gefunden_ueber"] = "suche"
+                s["gefunden_ueber"] = weg
                 return nr
             await asyncio.sleep(self.warte_pause * 2)
         return None
