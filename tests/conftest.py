@@ -110,6 +110,11 @@ class FakePaperless:
         liste = self.aufgaben.get(kennung) or []
         return liste.pop(0) if len(liste) > 1 else (liste[0] if liste else None)
 
+    async def suche_neu(self, dateiname: str, titel: str, seit: str) -> int | None:
+        if not getattr(self, "titelsuche", False):
+            return None
+        return next((nr for nr, d in self.dokumente.items() if d.get("title") == titel), None)
+
     async def suche_pruefsumme(self, md5: str) -> int | None:
         self._pruefe()
         return next((nr for nr, d in self.dokumente.items() if d.get("md5") == md5), None)

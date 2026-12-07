@@ -1,0 +1,37 @@
+"""Diagnosedaten (Einstellungen → Geräte & Dienste → peBs Assistent → Diagnose herunterladen).
+
+Ohne Dokumenttexte und ohne Token: Stand je Dokument, Schritte (Drive, Paperless mit der Antwort der Verarbeitung)
+und Fehler – damit sich Probleme mit Paperless oder WebDAV nachvollziehen lassen.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from .const import VERSION
+
+
+async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
+    kern = entry.runtime_data
+    dokumente = []
+    for d in kern.daten["dokumente"].values():
+        a = d.get("auswertung") or {}
+        dokumente.append({
+            "id": d.get("id"), "datei": d.get("name"), "mime": d.get("mime"), "groesse": d.get("groesse"),
+            "hochgeladen": d.get("hochgeladen"), "status": d.get("status"), "fehler": d.get("fehler"),
+            "warnung": d.get("warnung"), "paperless_id": d.get("paperless_id"), "duplikat": d.get("duplikat"),
+            "drive_pfad": d.get("drive_pfad"), "schritte": d.get("schritte"), "ablage": d.get("ablage"),
+            "ausgewertet": a.get("stand"), "aufgaben": len(d.get("aufgaben") or []),
+            "lokal_vorhanden": bool(d.get("lokal")),
+        })
+    return {
+        "version": VERSION,
+        "optionen": dict(entry.options),
+        "sofort": kern.sofort_status(),
+        "lauf": kern.daten.get("lauf"),
+        "stapel": {k: {"anzahl": v.get("anzahl"), "teile": len(v.get("teile") or {})}
+                   for k, v in (kern.daten.get("stapel") or {}).items()},
+        "dokumente": dokumente,
+    }

@@ -325,3 +325,26 @@ async def test_wiederholen_findet_schon_angekommenes_dokument(hass, paperless, w
     await fertig(kern)
     assert d["status"] == "wartet" and d["paperless_id"] == 101 and len(paperless.gesendet) == 1
     assert d["lokal"] == ""
+
+
+@pytest.mark.asyncio
+async def test_suche_ueber_titel_und_diagnose(hass, paperless, webdav):
+    paperless.modus = "ohne_kennung"
+    kern = await einrichten(hass, paperless, webdav)
+    alt_suche = paperless.suche_pruefsumme
+
+    async def keine(md5):
+        return None
+
+    paperless.suche_pruefsumme = keine
+    paperless.text = "x"
+    paperless.titelsuche = True  # Dokument ist da, aber nur über den Titel zu finden
+    erg = await kern.async_hochladen(PDF, "a.pdf", titel="Brief", von="P")
+    await fertig(kern)
+    d = dok(kern, erg)
+    assert d["paperless_id"] == 101 and d["schritte"]["paperless"]["gefunden_ueber"] == "suche"
+    paperless.suche_pruefsumme = alt_suche
+    from custom_components.pebs_assistent import diagnostics
+    diag = await diagnostics.async_get_config_entry_diagnostics(hass, kern.entry)
+    assert diag["dokumente"][0]["schritte"]["paperless"]["antwort"]["status"] == "SUCCESS"
+    assert "text" not in str(diag["dokumente"][0]).lower().replace("text/plain", "")

@@ -560,13 +560,18 @@ class Dokumentenimport:
         if not md5 and dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
             md5 = hashlib.md5(await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])).hexdigest()  # noqa: S324
             s["md5"] = md5
+        seit = s.get("gesendet") or dok.get("hochgeladen") or ""
+        titel = dok.get("titel_eingabe") or os.path.splitext(dok["name"])[0]
         for _versuch in range(3):
+            nr = None
             try:
                 nr = await pl.suche_pruefsumme(md5 or "")
+                if nr is None and seit:
+                    nr = await pl.suche_neu(dok["name"], titel, _iso(_zeit(seit) - timedelta(minutes=2)))
             except QuellenFehler as err:
-                _LOGGER.debug("Suche über die Prüfsumme fehlgeschlagen: %s", err)
-                nr = None
-            if nr or not md5:
+                _LOGGER.debug("Suche nach dem Paperless-Dokument fehlgeschlagen: %s", err)
+            if nr:
+                s["gefunden_ueber"] = "suche"
                 return nr
             await asyncio.sleep(self.warte_pause * 2)
         return None

@@ -209,6 +209,18 @@ class Paperless:
         treffer = (daten or {}).get("results") if isinstance(daten, dict) else None
         return int(treffer[0]["id"]) if treffer else None
 
+    async def suche_neu(self, dateiname: str, titel: str, seit: str) -> int | None:
+        """Neuestes Dokument mit diesem Originalnamen oder Titel, das seit dem Zeitpunkt hinzugekommen ist."""
+        for feld, wert in (("original_filename__iexact", dateiname), ("title__iexact", titel)):
+            if not wert:
+                continue
+            _status, daten = await self._anfrage("GET", "/api/documents/", params={
+                feld: wert, "ordering": "-added", "page_size": 3, "fields": "id,added"})
+            for x in (daten or {}).get("results") or [] if isinstance(daten, dict) else []:
+                if str(x.get("added") or "") >= seit[:16]:
+                    return int(x["id"])
+        return None
+
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         _status, daten = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/")
         if not isinstance(daten, dict):
