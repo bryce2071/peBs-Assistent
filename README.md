@@ -1,4 +1,4 @@
-# peBs Assistent für Home Assistant
+# peBs Persönlicher Assistent für Home Assistant
 
 Briefe, Rechnungen und Bescheide einfach in Home Assistant hochladen – auch als Handyfoto mit mehreren Seiten – oder
 direkt in den Import-Ordner in Synology Drive legen. Die Datei landet in **Synology Drive** (Import-Ordner) und in
