@@ -11,7 +11,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.8.2";
+const VERSION = "1.9.0";
 const DOMAIN = "pebs_assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -96,7 +96,177 @@ const groesse = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace(".", "
 const zufall = (n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
 const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
 class PebsAssistentKarte extends HTMLElement {
+  // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
+  get _sp() {
+    if (!this.__sp) this.__sp = new PebsSpeichern(this.shadowRoot);
+    return this.__sp;
+  }
+
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -236,7 +406,8 @@ class PebsAssistentKarte extends HTMLElement {
       const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: name, service_data: daten, return_response: antwort });
       return antwort ? r?.response : r;
     } catch (err) {
-      this._meldung(`Fehler: ${err?.message || err}`, true);
+      this._letzterFehler = `Fehler: ${err?.message || err}`;
+      this._meldung(this._letzterFehler, true);
       return null;
     }
   }
@@ -770,6 +941,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
+      `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
     ]);
   }
 
@@ -988,24 +1160,32 @@ class PebsAssistentKarte extends HTMLElement {
     }
   }
 
+  // Ergebnis für die Rückmeldung am Knopf: true = gespeichert, Text = nicht gespeichert (mit Grund)
   async _tokenSpeichern() {
     const adresse = (this.shadowRoot.querySelector("input[name=adresse]")?.value || "").trim();
     const token = (this.shadowRoot.querySelector("input[name=token]")?.value || "").trim();
-    if (!adresse && !token) { this._meldung("Bitte Token und/oder Startadresse eintragen.", true); return; }
+    const nein = (text) => { this._meldung(text, true); return text; };
+    if (!adresse && !token) return nein("Bitte Token und/oder Startadresse eintragen.");
     const daten = {};
     if (adresse) daten.adresse = adresse;
+    this._letzterFehler = "";
     if (token) {
       const s = await this._dienst("schluessel_vorbereiten");
-      if (!s) return;
+      if (!s) return this._letzterFehler || false;
       const block = Uint8Array.from(atob(s.schluessel), (c) => c.charCodeAt(0));
       const t = new TextEncoder().encode(token);
-      if (t.length > block.length) { this._meldung("Der Token ist zu lang.", true); return; }
+      if (t.length > block.length) return nein("Der Token ist zu lang.");
       daten.id = s.id;
       daten.wert = btoa(String.fromCharCode(...t.map((b, i) => b ^ block[i])));
     }
     const r = await this._dienst("schluessel_setzen", daten);
-    if (r?.ok) { this._meldung(r.sofort?.aktiv ? "Gespeichert – neue Dokumente werden jetzt sofort ausgewertet." : "Gespeichert."); this._ladenBald(); }
-    else if (r) this._meldung(r.fehler || "Nicht gespeichert.", true);
+    if (r?.ok) {
+      this._meldung(r.sofort?.aktiv ? "Gespeichert – neue Dokumente werden jetzt sofort ausgewertet." : "Gespeichert.");
+      this._ladenBald();
+      return true;
+    }
+    if (r) return nein(r.fehler || "Nicht gespeichert.");
+    return this._letzterFehler || false;
   }
 
   async _aktion(el) {
@@ -1045,11 +1225,18 @@ class PebsAssistentKarte extends HTMLElement {
       // Was gerade getippt wurde, steht schon in this._form (Eingabe-Ereignis); zur Sicherheit noch einmal lesen
       (el.closest(".ent") || this.shadowRoot).querySelectorAll(".ent-form [data-feld]").forEach((x) => { (this._form[k] ||= {})[x.dataset.feld] = x.type === "checkbox" ? x.checked : x.value; });
       const w = this._entWerte(k);
-      if (w.fehler) { this._meldung(w.fehler, true); return; }
-      this._entTun(k, this._formAktion || "eintragen", { werte: w.werte });
+      // Der Knopf zeigt „Wird gespeichert …“, dann „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit Grund
+      await this._sp.speichern(el, async () => {
+        if (w.fehler) { this._meldung(w.fehler, true); return w.fehler; }
+        return this._entTun(k, this._formAktion || "eintragen", { werte: w.werte });
+      });
       return;
     }
-    if (a === "ent-trotzdem") { const fr = this._entsFrage; if (fr) this._entTun(fr.key, fr.aktion, { werte: fr.werte, trotzdem: true }); return; }
+    if (a === "ent-trotzdem") {
+      const fr = this._entsFrage;
+      if (fr) await this._sp.speichern(el, () => this._entTun(fr.key, fr.aktion, { werte: fr.werte, trotzdem: true }));
+      return;
+    }
     if (a === "ent-korrigieren") { this._entsFrage = null; this._render(); return; }
     if (a === "ent-tun") {
       const f = this._entFinden(el.dataset.key);
@@ -1180,7 +1367,7 @@ class PebsAssistentKarte extends HTMLElement {
       setTimeout(() => this._laden(), 1500);
       return;
     }
-    if (a === "token") { this._tokenSpeichern(); return; }
+    if (a === "token") { await this._sp.speichern(el, () => this._tokenSpeichern()); return; }
     if (a === "token-weg") { const r = await this._dienst("schluessel_setzen", { token_entfernen: true }); if (r?.ok) this._meldung("Token entfernt."); this._ladenBald(); return; }
     if (a === "test") {
       const r = await this._dienst("sofort_test");
@@ -1407,9 +1594,10 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   /* Entscheidung an die Integration schicken (assistent_entscheiden). */
+  // Ergebnis: true = gespeichert, null = Rückfrage („Stimmt das?“), Text = nicht gespeichert (mit Grund)
   async _entTun(key, aktion, extra = {}) {
     const f = this._entFinden(key);
-    if (!f) { this._meldung("Den Eintrag gibt es nicht mehr.", true); this._entsLaden(true); return; }
+    if (!f) { this._meldung("Den Eintrag gibt es nicht mehr.", true); this._entsLaden(true); return "Den Eintrag gibt es nicht mehr."; }
     this._entsBusy = key;
     this._bestaetigen = null;
     this._render();
@@ -1420,18 +1608,23 @@ class PebsAssistentKarte extends HTMLElement {
       r = { ok: false, fehler: err?.message || String(err) };
     }
     this._entsBusy = null;
+    let ergebnis;
     if (r?.ok) {
       this._entsFrage = null;
       if (this._formAuf === key) { this._formAuf = null; this._formAktion = null; }
       delete this._form[key];
       this._meldung(r.text || "Erledigt.");
+      ergebnis = true;
     } else if (r?.frage) {
       this._entsFrage = { key, aktion, text: r.fehler || "Stimmt das?", werte: extra.werte || {} };
       this._render();
+      ergebnis = null;
     } else {
       this._meldung(r?.fehler || "Nicht gespeichert.", true);
+      ergebnis = r?.fehler || "Nicht gespeichert.";
     }
     await this._entsLaden(true);
+    return ergebnis;
   }
 
   async _entAnsehen(key) {
