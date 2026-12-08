@@ -34,3 +34,6 @@
   im Tab Tanken, „Beleg hochladen“) und Krankenkassenleistungen („Hochladen“) – ändert sich `oeffnen`, dort mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
+  Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund
+  19.300): Neues knapp fassen, Antwortfelder nicht einzeln aufzählen; die planmäßige Aufgabe lässt sich per
+  `update_trigger` ändern, die Sofort-Aufgabe (im Web angelegt) nur vom Nutzer im Editor.
