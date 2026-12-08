@@ -71,9 +71,12 @@ insurance, insurance and utility documents). German user interface.*
   Antworten zu Dokumenten ohne offene Aufgabe nennt ein Hinweis in „Zu tun“, und „… neue Antworten von Claude“ oben in
   der Karte führt direkt zu ihnen.
 - **Rückfragen anderer peBs-Integrationen**: Dieselbe Claude-Aufgabe beantwortet auch die Rückfragen aus
-  [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht). Diese startet
-  die Aufgabe über `claude_starten` – mit dem Token, der Sammelpause und der Stundengrenze des Assistenten; läuft gerade
-  ein Lauf, startet sie direkt danach, und hat ein Lauf die Rückfragen inzwischen beantwortet, entfällt der Start.
+  [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht) und
+  [peBs Hausanalyse Live](https://github.com/bryce2071/peBs-hausanalyse-live-ha). Diese starten die Aufgabe über
+  `claude_starten` – mit dem Token, der Sammelpause und der Stundengrenze des Assistenten; läuft gerade ein Lauf,
+  startet sie direkt danach, und hat ein Lauf die Rückfragen inzwischen beantwortet, entfällt der Start (vorher fragt
+  der Assistent dort `offene_auftraege` mit `nur_anzahl`). Im Text des Starts steht je Integration eine Zeile wie
+  „hausanalyse-auftraege ids=…“.
 - **Zahlungsabgleich mit peBs Kontoauszüge**: Nach jedem Import dort und nach jeder Auswertung werden offene
   Zahlungsaufgaben mit den Abbuchungen verglichen. Passt genau eine (Betrag auf den Cent und Rechnungsnummer oder
   Empfänger), wird die Aufgabe abgehakt und an der Buchung „peBs Assistent: Zahlung zu … (automatisch zugeordnet)“

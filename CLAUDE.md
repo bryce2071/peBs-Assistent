@@ -23,8 +23,10 @@
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
-  Verträge“ startet so die Aufgabe für seine Rückfragen; vor dem Start fragt der Assistent dort `offene_auftraege` mit
-  `nur_anzahl` ab. Ändern sich diese Dienste, ihre Felder oder ihre Antwort, in deren `auftraege.py` mitziehen.
+  Verträge“ und „peBs Hausanalyse Live“ starten so die Aufgabe für ihre Rückfragen; vor dem Start fragt der Assistent
+  dort `offene_auftraege` mit `nur_anzahl` ab. Ändern sich diese Dienste, ihre Felder oder ihre Antwort, in deren
+  `auftraege.py` mitziehen. Die Schritte für deren Rückfragen (5 und 6) stehen in `docs/auswertung-vorlage.md`; die
+  Teile pflegen die Integrationen in ihrer `docs/rueckfragen-vorlage.md`.
 - Zentrale Stelle für andere peBs-Karten: `window.pebsAssistent.oeffnen` (in der Karte) springt mit `?pebs=…` zur
   Karte des Assistenten (Websocket `pebs_assistent/ort`, `posteingang.ort_assistent`); Upload-Felder `ziel`,
   `herkunft`, `herkunft_text`. „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden`
