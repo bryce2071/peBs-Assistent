@@ -780,3 +780,54 @@ async def test_claude_starten_fuer_andere_integration(hass, paperless, webdav):
     await kern._takt()  # noqa: SLF001
     await hass.spaeter_ausloesen()
     assert len(ha_attrappe.SITZUNG.aufrufe) == 2 and not kern.daten["sofort"].get("fremd")
+
+
+@pytest.mark.asyncio
+async def test_frage_aus_anderer_karte(hass, paperless, webdav):
+    """Knopf „Claude fragen“ in einer anderen peBs-Karte: Frage zu einem Eintrag (hier einer Buchung) – Claude bekommt
+    den Eintrag wie ein Dokument, die Antwort steht für die Karte bereit; weitere Fragen kommen zum selben Eintrag."""
+    kern = await einrichten(hass, paperless, webdav)
+    neu = dict(herkunft="peBs Kontoauszüge", schluessel="w1abc", titel="Buchung: Musterladen −27,43 €",
+               kontext="07.12.2026 · Musterladen · −27,43 €\nMUSTERLADEN FILIALE 12", text="Was ist das?",
+               wann="lauf", pfad="/finanzen/kontoauszuege")
+    for falsch, fehler in ((dict(neu, text=""), "Frage"), (dict(neu, schluessel="!"), "Schlüssel"),
+                           (dict(neu, titel="", kontext=""), "Text"), (dict(neu, wann="mittag"), "vorbei")):
+        antwort = await dienst(hass, "frage", **falsch)
+        assert not antwort["ok"] and fehler in antwort["fehler"], antwort
+    antwort = await dienst(hass, "frage", **neu)
+    assert antwort["ok"] and antwort["frage"].startswith("f") and "nächsten geplanten Lauf" in antwort["hinweis"]
+    kennung = antwort["auftrag"]
+    f = kern.daten["fragen"][antwort["frage"]]
+    assert f["pfad"] == "/finanzen/kontoauszuege" and f["auftraege"][0]["status"] == "faellig"
+    assert (await dienst(hass, "offene_dokumente"))["auftraege_offen"] == 1
+    assert kern.zaehler()["rueckfragen"] == 1
+
+    # die Claude-Aufgabe sieht den Eintrag wie ein Dokument (ohne Paperless)
+    offen = await dienst(hass, "offene_auftraege")
+    eintrag = offen["auftraege"][0]
+    assert eintrag["auftrag"] == kennung and eintrag["dokument"]["art"] == "Frage aus peBs Kontoauszüge"
+    assert "MUSTERLADEN FILIALE 12" in eintrag["dokument"]["text"] and eintrag["dokument"]["aufgaben"] == []
+    assert eintrag["dokument"]["paperless_id"] is None and eintrag["frueher"] == []
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Ein Einkauf im Musterladen.")
+    assert gut["ok"], gut
+    assert kern.zaehler()["antworten_neu"] == 1
+
+    # Folgefrage zum selben Eintrag: dieselbe Frage, frühere Antwort geht mit
+    zwei = await dienst(hass, "frage", **dict(neu, text="Und wann genau?", wann="sofort", pfad="kaputt<"))
+    assert zwei["ok"] and zwei["frage"] == antwort["frage"] and len(f["auftraege"]) == 2
+    assert f["pfad"] == "/finanzen/kontoauszuege"  # ungültige Seite ändert den Link zurück nicht
+    offen = await dienst(hass, "offene_auftraege")
+    assert offen["auftraege"][0]["frueher"][0]["antwort"] == "Ein Einkauf im Musterladen."
+
+    # für die Karte, aus der gefragt wurde, und für die eigene Karte
+    sicht = kern.fragen_fuer("peBs Kontoauszüge")
+    assert [x["schluessel"] for x in sicht["fragen"]] == ["w1abc"] and len(sicht["fragen"][0]["auftraege"]) == 2
+    assert kern.fragen_fuer("peBs Strom & Wasser")["fragen"] == []
+    assert kern.ergebnis()["fragen"][0]["titel"] == "Buchung: Musterladen −27,43 €"
+
+    # gelesen, entfernen – ohne Rückfragen verschwindet der Eintrag
+    assert (await dienst(hass, "auftrag", auftrag=kennung, aktion="gelesen"))["ok"]
+    assert kern.zaehler()["antworten_neu"] == 0
+    for a in list(f["auftraege"]):
+        assert (await dienst(hass, "auftrag", auftrag=a["id"], aktion="entfernen"))["ok"]
+    assert kern.daten["fragen"] == {}

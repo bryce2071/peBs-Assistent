@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -17,6 +17,7 @@ VORSCHAU_URL = "/api/pebs_assistent/vorschau"
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
 WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus anderen peBs-Karten)
+WS_FRAGEN = f"{DOMAIN}/fragen"  # andere peBs-Karten: ihre Fragen an Claude mit den Antworten
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
 SIGNAL_NEU = f"{DOMAIN}_neu"
@@ -178,6 +179,7 @@ DIENST_KONTOAUSZUG_SUCHEN = "kontoauszug_suchen"  # Claude-Aufgabe: Buchungen in
 DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # offene Zahlungen mit peBs Kontoauszüge abgleichen
 DIENST_CLAUDE_STARTEN = "claude_starten"  # andere peBs-Integrationen: Aufgabe für ihre Rückfragen sofort starten
 DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Start möglich, Plan, Lauf unterwegs
+DIENST_FRAGE = "frage"  # andere peBs-Karten: Frage an Claude zu einem ihrer Einträge (Buchung, Hinweis …)
 NUR_ADMIN = (DIENST_IMPORTIEREN,)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS)
@@ -195,6 +197,9 @@ AUFTRAG_LAEUFT_S = 60 * 60  # so lange gilt eine abgeholte Rückfrage als in Arb
 MAX_AUFTRAG_VERSUCHE = 3  # so oft wird eine Rückfrage abgeholt, danach gilt sie als gescheitert
 MAX_SOFORT_JE_AUFTRAG = 2  # Sofort-Starts je Rückfrage, danach wartet sie auf den nächsten geplanten Lauf
 MAX_AUFTRAEGE_JE_DOKUMENT = 20
+# Fragen an Claude aus anderen peBs-Karten (Knopf „Claude fragen“): je Eintrag eine Frage mit ihren Rückfragen
+MAX_FRAGEN = 300  # gespeicherte Einträge; die ältesten ohne offene Rückfrage fallen zuerst weg
+MAX_KONTEXT = 4000  # Zeichen vom Text des Eintrags, den Claude dazu bekommt
 # Rückfragen anderer peBs-Integrationen (z. B. peBs Versicherungen & Verträge): dieselbe Claude-Aufgabe beantwortet sie
 FREMD_HALTEN_S = 2 * 3600  # so lange wartet eine Start-Bitte höchstens (danach übernimmt der geplante Lauf)
 PAPERLESS_SUCHE_MAX = 10  # Treffer je Suche

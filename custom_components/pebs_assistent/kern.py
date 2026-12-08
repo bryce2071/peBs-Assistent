@@ -48,6 +48,7 @@ from .const import (
     AUFTRAG_LAEUFT_S,
     AUFTRAG_STUNDEN,
     AUFTRAG_UHRZEITEN,
+    DIENST_FRAGE,
     BEOBACHTEN_S,
     CACHE_S,
     CONF_ABLAGE_WURZEL,
@@ -91,6 +92,8 @@ from .const import (
     KONTOAUSZUEGE_DOMAIN,
     KONTOAUSZUEGE_EREIGNIS,
     MAX_AUFTRAEGE_JE_DOKUMENT,
+    MAX_FRAGEN,
+    MAX_KONTEXT,
     MAX_AUFTRAG_VERSUCHE,
     MAX_JE_ABRUF,
     MAX_DATEI_BYTES,
@@ -236,7 +239,7 @@ class Dokumentenimport:
         self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
-                                      "beobachten": {}}
+                                      "beobachten": {}, "fragen": {}}
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
         self._laufend: dict[str, Any] = {}
@@ -851,6 +854,8 @@ class Dokumentenimport:
             return await self._importieren(daten)
         if name == DIENST_AUFTRAG:
             return self._auftrag(daten)
+        if name == DIENST_FRAGE:
+            return self._frage(daten)
         if name == DIENST_OFFENE_AUFTRAEGE:
             return await self._offene_auftraege(daten)
         if name == DIENST_AUFTRAG_SPEICHERN:
@@ -1374,8 +1379,13 @@ class Dokumentenimport:
     # ------------------------------------------------------------ Rückfragen an Claude (Aufträge je Dokument)
 
     def _auftraege(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-        """Alle Rückfragen mit ihrem Dokument."""
-        return [(a, d) for d in self._sortiert() for a in d.get("auftraege") or []]
+        """Alle Rückfragen mit ihrem Dokument – bzw. mit ihrer Frage aus einer anderen peBs-Karte."""
+        return ([(a, d) for d in self._sortiert() for a in d.get("auftraege") or []]
+                + [(a, f) for f in self._fragen() for a in f.get("auftraege") or []])
+
+    def _fragen(self) -> list[dict[str, Any]]:
+        """Fragen aus anderen peBs-Karten (je Eintrag eine), älteste zuerst."""
+        return sorted(self.daten["fragen"].values(), key=lambda f: f.get("erstellt") or "")
 
     def _auftrag_finden(self, kennung: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         k = str(kennung or "").strip()
@@ -1403,7 +1413,7 @@ class Dokumentenimport:
         naechster = self._naechster_lauf()
         return _iso(naechster) if naechster else ""
 
-    def _auftrag_hinweis(self, a: dict[str, Any]) -> str:
+    def _auftrag_hinweis(self, a: dict[str, Any], ort: str = "hier beim Dokument") -> str:
         jetzt = dt_util.now()
         lauf = self._naechster_lauf()
         beim_lauf = f"beim nächsten geplanten Lauf ({logik.zeit_text(lauf, jetzt)})" if lauf else \
@@ -1415,8 +1425,8 @@ class Dokumentenimport:
             frueh = "" if a["wann"] == "sofort" else f", frühestens {logik.zeit_text(zeitpunkt, jetzt)}"
             return f"Ohne Token für den Sofort-Start beantwortet Claude die Frage {beim_lauf}{frueh}."
         if a["wann"] == "sofort":
-            return "Claude kümmert sich gleich darum – die Antwort erscheint hier beim Dokument."
-        return f"Geplant für {logik.zeit_text(zeitpunkt, jetzt)} – die Antwort erscheint hier beim Dokument."
+            return f"Claude kümmert sich gleich darum – die Antwort erscheint {ort}."
+        return f"Geplant für {logik.zeit_text(zeitpunkt, jetzt)} – die Antwort erscheint {ort}."
 
     def _auftrag(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Karte: Rückfrage an Claude zu einem Dokument stellen (aktion neu) oder eine vorhandene abbrechen,
@@ -1455,6 +1465,8 @@ class Dokumentenimport:
             a.update(status="abgebrochen", beendet=_iso(jetzt))
         elif aktion == "entfernen":
             dok["auftraege"] = [x for x in dok.get("auftraege") or [] if x is not a]
+            if dok.get("frage") and not dok["auftraege"]:
+                self.daten["fragen"].pop(dok["id"], None)
         elif aktion == "gelesen":
             a["gelesen"] = _iso(jetzt)
         elif aktion == "uebernehmen":
@@ -1476,6 +1488,83 @@ class Dokumentenimport:
             return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
         self._speichern()
         return {"ok": True}
+
+    def _frage(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Andere peBs-Karte (Knopf „Claude fragen“): Frage an Claude zu einem Eintrag – etwa einer Buchung oder
+        einem Hinweis. Je Eintrag (herkunft + schluessel) eine Frage; weitere Fragen dazu kommen als Rückfragen
+        hinzu. Claude bekommt den Text des Eintrags (kontext) wie den Text eines Dokuments und antwortet über
+        dieselbe Aufgabe (offene_auftraege → auftrag_speichern)."""
+        herkunft = txt(daten.get("herkunft"), 60)
+        schluessel = txt(daten.get("schluessel") or daten.get("key"), 40).lower()
+        titel = txt(daten.get("titel"), 160)
+        kontext = mehrzeilig(daten.get("kontext"), MAX_KONTEXT)
+        text = mehrzeilig(daten.get("text"), 1000)
+        pfad = str(daten.get("pfad") or "").strip()
+        if not herkunft or not re.fullmatch(r"[a-z0-9:_-]{2,40}", schluessel):
+            return {"ok": False, "fehler": "Herkunft und Schlüssel des Eintrags fehlen."}
+        if not titel and not kontext:
+            return {"ok": False, "fehler": "Zum Eintrag fehlt der Text."}
+        if not text:
+            return {"ok": False, "fehler": "Bitte eine Frage oder einen Auftrag eingeben."}
+        if len(pfad) > 300 or not re.fullmatch(r"/[^\\\s<>\"'`]*", pfad):
+            pfad = ""
+        jetzt = dt_util.now()
+        wann, zeitpunkt, fehler = logik.auftrag_faellig(daten.get("wann"), daten.get("stunden"), jetzt,
+                                                       AUFTRAG_UHRZEITEN)
+        if fehler:
+            return {"ok": False, "fehler": fehler}
+        f = next((x for x in self.daten["fragen"].values()
+                  if x.get("herkunft") == herkunft and x.get("schluessel") == schluessel), None)
+        if f is None:
+            f = {"id": logik.neue_id("f"), "frage": True, "herkunft": herkunft, "schluessel": schluessel,
+                 "erstellt": _iso(jetzt), "auftraege": []}
+            self.daten["fragen"][f["id"]] = f
+        # der Eintrag kann sich inzwischen geändert haben: immer den aktuellen Stand nehmen
+        f.update(titel=titel or f.get("titel") or herkunft, kontext=kontext, pfad=pfad or f.get("pfad") or "",
+                 geaendert=_iso(jetzt))
+        auftrag: dict[str, Any] = {
+            "id": logik.neue_id("q"), "text": text, "wann": wann, "faellig": _iso(zeitpunkt) if zeitpunkt else "",
+            "status": "faellig" if wann in ("sofort", "lauf") else "geplant", "erstellt": _iso(jetzt),
+            "starts": 0, "versuche": 0,
+        }
+        f["auftraege"].append(auftrag)
+        del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
+        self._fragen_kuerzen()
+        self._speichern()
+        if wann == "sofort":
+            self._sofort_planen()
+        return {"ok": True, "frage": f["id"], "auftrag": auftrag["id"],
+                "hinweis": self._auftrag_hinweis(auftrag, "dort und im peBs Assistent")}
+
+    def _fragen_kuerzen(self) -> None:
+        """Höchstens MAX_FRAGEN Einträge: zuerst fallen die ältesten ohne offene Rückfrage weg."""
+        zu_viel = len(self.daten["fragen"]) - MAX_FRAGEN
+        if zu_viel <= 0:
+            return
+        offen = ("geplant", "faellig", "laeuft")
+        kandidaten = [f for f in self._fragen() if not any(a.get("status") in offen for a in f.get("auftraege") or [])]
+        for f in kandidaten[:zu_viel]:
+            self.daten["fragen"].pop(f["id"], None)
+
+    def fragen_fuer(self, herkunft: str = "") -> dict[str, Any]:
+        """Fragen aus anderen peBs-Karten mit Antworten – für die Karte, aus der gefragt wurde (Websocket)."""
+        liste = [self._frage_anzeige(f) for f in self._fragen() if not herkunft or f.get("herkunft") == herkunft]
+        return {"fragen": liste, "sofort": self.start.aktiv, "naechster_lauf": self.naechster_lauf_iso()}
+
+    @staticmethod
+    def _frage_anzeige(f: dict[str, Any]) -> dict[str, Any]:
+        return {k: f.get(k) for k in ("id", "herkunft", "schluessel", "titel", "pfad", "erstellt", "geaendert")} | {
+            "auftraege": list(f.get("auftraege") or [])}
+
+    def _frage_kontext(self, f: dict[str, Any]) -> dict[str, Any]:
+        """Wie ein Dokument für die Claude-Aufgabe: text ist der Eintrag aus der anderen Karte."""
+        return {
+            "id": f["id"], "datei": "", "hochgeladen": f.get("erstellt"), "titel": f.get("titel") or "",
+            "art": f"Frage aus {f.get('herkunft')}", "herkunft": f.get("herkunft") or "", "absender": "",
+            "datum": str(f.get("erstellt") or "")[:10], "fuer": "", "zusammenfassung": "", "handlung": {},
+            "eckdaten": [], "aufgaben": [], "paperless_id": None, "text": f.get("kontext") or "",
+            "text_gekuerzt": False,
+        }
 
     def _auftrag_kontext(self, dok: dict[str, Any]) -> dict[str, Any]:
         """Was die Claude-Aufgabe zum Dokument einer Rückfrage wissen muss (ohne Text)."""
@@ -1522,8 +1611,8 @@ class Dokumentenimport:
             antwort["paperless"] = {"korrespondenten": namen["correspondents"],
                                     "dokumenttypen": namen["document_types"], "tags": namen["tags"]}
         for a, dok in faellig[:maximal]:
-            kontext = self._auftrag_kontext(dok)
-            if pl is not None and dok.get("paperless_id"):
+            kontext = self._frage_kontext(dok) if dok.get("frage") else self._auftrag_kontext(dok)
+            if pl is not None and dok.get("paperless_id") and not dok.get("frage"):
                 try:
                     inhalt = str((await pl.dokument(dok["paperless_id"])).get("content") or "")
                     text, gekuerzt = logik.text_kuerzen(inhalt, TEXT_KOPF, TEXT_ENDE)
@@ -2022,10 +2111,10 @@ class Dokumentenimport:
             "sollte": sum(1 for a, _d in offen if a.get("stufe") != "muss"),
             "naechste_frist": fristen[0] if fristen else None,
             "dokumente": len(doks),
-            "rueckfragen": sum(1 for d in doks for a in d.get("auftraege") or []
-                               if a.get("status") in ("geplant", "faellig", "laeuft")),
-            "antworten_neu": sum(1 for d in doks for a in d.get("auftraege") or []
+            "rueckfragen": sum(1 for a, _d in self._auftraege() if a.get("status") in ("geplant", "faellig", "laeuft")),
+            "antworten_neu": sum(1 for a, _d in self._auftraege()
                                  if a.get("status") == "beantwortet" and not a.get("gelesen")),
+            "fragen": len(self.daten["fragen"]),
         }
 
     def _paperless_reihe(self) -> dict[str, int]:
@@ -2112,4 +2201,5 @@ class Dokumentenimport:
             "abgleich": self.daten["abgleich"],
             "zaehler": self.zaehler(),
             "dokumente": doks,
+            "fragen": [self._frage_anzeige(f) for f in reversed(self._fragen())],
         }

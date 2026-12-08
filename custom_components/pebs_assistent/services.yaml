@@ -332,3 +332,51 @@ claude_starten:
         text:
           multiple: true
 claude_status:
+frage:
+  fields:
+    herkunft:
+      required: true
+      example: "peBs Kontoauszüge"
+      selector:
+        text:
+    schluessel:
+      required: true
+      example: "w1a2b3c"
+      selector:
+        text:
+    titel:
+      example: "Buchung: Musterladen −27,43 €"
+      selector:
+        text:
+    kontext:
+      example: "07.12.2026 · Musterladen · −27,43 € …"
+      selector:
+        text:
+          multiline: true
+    text:
+      required: true
+      example: "Was ist das für eine Abbuchung?"
+      selector:
+        text:
+          multiline: true
+    wann:
+      selector:
+        select:
+          options:
+            - "sofort"
+            - "stunden"
+            - "mittag"
+            - "abend"
+            - "morgen"
+            - "lauf"
+          translation_key: auftrag_wann
+    stunden:
+      selector:
+        number:
+          min: 1
+          max: 48
+          mode: box
+    pfad:
+      example: "/finanzen/kontoauszuege"
+      selector:
+        text:

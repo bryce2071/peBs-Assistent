@@ -5,7 +5,8 @@ Hochladen in der Karte ``custom:pebs-assistent-karte`` (wird automatisch auf all
 werden keine eigenen Zugangsdaten gespeichert: Paperless und Synology Drive laufen über die Zugänge der Integrationen
 Paperless-ngx und WebDAV. Die Auswertung schreibt eine geplante Claude-Aufgabe über die Dienste zurück
 (``offene_dokumente`` → ``auswertung_speichern`` → ``lauf``); ein API-Token startet sie direkt nach dem Hochladen.
-Rückfragen zu einem Dokument stellt die Karte über ``auftrag``; die Aufgabe holt sie mit ``offene_auftraege``, sucht bei
+Rückfragen zu einem Dokument stellt die Karte über ``auftrag``, Fragen zu Einträgen anderer peBs-Karten (Knopf
+„Claude fragen“, z. B. zu einer Buchung) kommen über ``frage`` und werden wie Rückfragen beantwortet; die Aufgabe holt sie mit ``offene_auftraege``, sucht bei
 Bedarf mit ``kontoauszug_suchen`` (peBs Kontoauszüge) oder ``paperless_suchen`` (nur lesen) und antwortet mit
 ``auftrag_speichern``. Offene Zahlungen werden nach jedem Import in peBs Kontoauszüge abgeglichen. Andere
 peBs-Integrationen (z. B. peBs Versicherungen & Verträge) lassen ihre Rückfragen von derselben Aufgabe beantworten:
@@ -41,6 +42,7 @@ from .const import (
     DIENST_AUSWERTUNG,
     DIENST_CLAUDE_STARTEN,
     DIENST_CLAUDE_STATUS,
+    DIENST_FRAGE,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
     DIENST_IMPORTIEREN,
@@ -71,6 +73,7 @@ from .const import (
     VORSCHAU_URL,
     WS_ABO,
     WS_DATEN,
+    WS_FRAGEN,
     WS_ORT,
 )
 from .kern import Dokumentenimport, sofort_pfad
@@ -83,7 +86,7 @@ DIENSTE = (
     DIENST_WIEDERHOLEN, DIENST_ENTFERNEN, DIENST_EINSTELLUNGEN, DIENST_PRUEFEN, DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN, DIENST_AUFTRAG, DIENST_OFFENE_AUFTRAEGE,
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
-    DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS,
+    DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
@@ -124,6 +127,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)
     websocket_api.async_register_command(hass, ws_ort)
+    websocket_api.async_register_command(hass, ws_fragen)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -172,6 +176,22 @@ async def ws_ort(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     ort = await kern.post.ort_assistent()
     connection.send_result(msg["id"], {"pfad": (ort or {}).get("pfad") or "", "titel": (ort or {}).get("titel") or "",
                                        "darf": _darf(kern, connection.user)})
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_FRAGEN, vol.Optional("herkunft"): str})
+@callback
+def ws_fragen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Fragen an Claude aus anderen peBs-Karten (Knopf „Claude fragen“) mit den Antworten – für die Karte, aus der
+    gefragt wurde (herkunft = Name der Integration)."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED,
+                              "Fragen an Claude – in den Einstellungen nur für Administratoren freigegeben.")
+        return
+    connection.send_result(msg["id"], kern.fragen_fuer(str(msg.get("herkunft") or "")))
 
 
 # ---------------------------------------------------------------- HTTP: hochladen, Datei und Vorschau ansehen

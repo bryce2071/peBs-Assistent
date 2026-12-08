@@ -32,6 +32,13 @@
   `herkunft`, `herkunft_text`. „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden`
   (Fahrtenbuch: `assistent.py`); Aufbau der Antworten siehe README. Nutzer sind das Fahrtenbuch („+ Tanken“, Hinweise
   im Tab Tanken, „Beleg hochladen“) und Krankenkassenleistungen („Hochladen“) – ändert sich `oeffnen`, dort mitziehen.
+- Fragen aus anderen peBs-Karten (Knopf „Claude fragen“ im Baustein „Weitergeben“, der in allen peBs-Karten gleich
+  ist): Dienst `frage` (herkunft, schluessel, titel, kontext, text, wann, stunden, pfad) legt je Eintrag eine Frage in
+  `daten["fragen"]` an (weitere Fragen zum selben Eintrag kommen dazu). `offene_auftraege` gibt sie wie ein Dokument aus
+  (`dokument.art` = „Frage aus …“, `dokument.text` = der Eintrag, keine Aufgaben) – die Anweisung der Claude-Aufgabe
+  braucht dafür nichts Eigenes. Abbrechen, Entfernen, gelesen über `auftrag`. Der Websocket `pebs_assistent/fragen`
+  (herkunft) liefert sie der Karte, aus der gefragt wurde. Ändern sich Dienst, Felder oder Antwort: den Baustein
+  „Weitergeben“ in allen peBs-Karten mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
   Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund

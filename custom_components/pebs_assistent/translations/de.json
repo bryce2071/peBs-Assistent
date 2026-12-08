@@ -564,6 +564,44 @@
     "claude_status": {
       "name": "Stand der Claude-Aufgabe",
       "description": "Für andere peBs-Integrationen: ob ein Sofort-Start eingerichtet ist, die geplanten Läufe, ob gerade ein Lauf unterwegs ist und welche Start-Bitten warten – ohne Token."
+    },
+    "frage": {
+      "name": "Frage an Claude zu einem Eintrag",
+      "description": "Für andere peBs-Karten (Knopf „Claude fragen“): Frage zu einem Eintrag – etwa einer Buchung oder einem Hinweis – an die Claude-Aufgabe stellen. Die Antwort steht dort unter dem Eintrag und im peBs Assistent unter „Zu tun“.",
+      "fields": {
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Name der Integration, aus der gefragt wird."
+        },
+        "schluessel": {
+          "name": "Schlüssel",
+          "description": "Fester Schlüssel des Eintrags in der Karte (je Eintrag eine Frage, weitere kommen dazu)."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Kurzer Titel des Eintrags."
+        },
+        "kontext": {
+          "name": "Eintrag",
+          "description": "Text des Eintrags, den Claude dazu bekommt (höchstens 4000 Zeichen)."
+        },
+        "text": {
+          "name": "Frage oder Auftrag",
+          "description": "z. B. Was ist das für eine Abbuchung?"
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "sofort, stunden, mittag, abend, morgen oder lauf."
+        },
+        "stunden": {
+          "name": "Stunden",
+          "description": "Bei „In … Stunden“: 1–48."
+        },
+        "pfad": {
+          "name": "Seite",
+          "description": "Seite der Karte für den Link zurück."
+        }
+      }
     }
   }
 }

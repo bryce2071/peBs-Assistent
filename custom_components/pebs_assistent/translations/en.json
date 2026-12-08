@@ -564,6 +564,44 @@
     "claude_status": {
       "name": "State of the Claude task",
       "description": "For other peBs integrations: whether an instant start is set up, the scheduled runs, whether a run is in progress and which start requests are waiting – without the token."
+    },
+    "frage": {
+      "name": "Ask Claude about an entry",
+      "description": "For other peBs cards (button „Claude fragen“): ask the Claude task about an entry such as a booking or a hint. The answer appears below the entry and in peBs Assistent under „Zu tun“.",
+      "fields": {
+        "herkunft": {
+          "name": "Origin",
+          "description": "Name of the integration asking."
+        },
+        "schluessel": {
+          "name": "Key",
+          "description": "Stable key of the entry in the card (one question per entry, follow-ups are added)."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Short title of the entry."
+        },
+        "kontext": {
+          "name": "Entry",
+          "description": "Text of the entry Claude gets with the question (up to 4000 characters)."
+        },
+        "text": {
+          "name": "Question or task",
+          "description": "e.g. What is this debit?"
+        },
+        "wann": {
+          "name": "When",
+          "description": "sofort, stunden, mittag, abend, morgen or lauf."
+        },
+        "stunden": {
+          "name": "Hours",
+          "description": "For „in … hours“: 1–48."
+        },
+        "pfad": {
+          "name": "Page",
+          "description": "Page of the card for the link back."
+        }
+      }
     }
   }
 }
