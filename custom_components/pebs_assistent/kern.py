@@ -1534,7 +1534,7 @@ class Dokumentenimport:
         if wann == "sofort":
             self._sofort_planen()
         return {"ok": True, "frage": f["id"], "auftrag": auftrag["id"],
-                "hinweis": self._auftrag_hinweis(auftrag, "dort und im peBs Assistent")}
+                "hinweis": self._auftrag_hinweis(auftrag, "hier unter dem Eintrag und im peBs Assistent")}
 
     def _fragen_kuerzen(self) -> None:
         """Höchstens MAX_FRAGEN Einträge: zuerst fallen die ältesten ohne offene Rückfrage weg."""
