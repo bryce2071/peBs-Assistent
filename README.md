@@ -31,7 +31,15 @@ Gmail label and attachments to file as documents. German user interface.*
   nachlegen kannst. Ein **Unterordner wird ein Dokument**: Fotos und PDFs darin werden nach Namen sortiert zu einem
   PDF zusammengefügt (im Import-Ordner abgelegt), die Originale wandern nach `_Originale/<Ordner>`. Was beim
   Einschalten schon im Ordner liegt, bleibt liegen; eigene Kopien des Assistenten werden nie noch einmal importiert.
-  Hochladen in der Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
+  Ordner mit `_` vorne (`_Originale`, `_Unsortiert` von peBs Ordnerstruktur …) bleiben immer liegen. Hochladen in der
+  Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
+- **Import-Ordner wechseln** (Einstellungen der Integration): Der Inhalt des bisherigen Ordners zieht in den neuen um –
+  nichts wird überschrieben (gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie `_Originale` werden
+  zusammengeführt), die Dokumente behalten ihre Datei, und der bisherige Ordner wird gelöscht, wenn danach nichts mehr
+  darin liegt (Systemdateien wie `.DS_Store` zählen nicht). Was im neuen Ordner schon liegt, wird nicht importiert;
+  was im bisherigen noch auf den Import wartete, schon. Kein Umzug, wenn der neue Ordner im bisherigen liegt, der
+  bisherige die Ablage selbst ist oder mehr als 500 Einträge hat. Ist Synology Drive nicht erreichbar, versucht der
+  Assistent es jede Minute erneut; bis dahin sieht er keinen der beiden Ordner an.
 - **Weitergabe an andere peBs-Integrationen** (je Dokument steht in der Karte, was daraus wurde, mit Link zur Karte
   der Integration):
   - **Finanzguru-Export** (`…-Export-Alle_Buchungen.xlsx` oder eine Excel-Datei mit den Spalten des Exports): sofort an

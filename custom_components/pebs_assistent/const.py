@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.21.2"
+VERSION = "1.22.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -90,6 +90,9 @@ EIGENE_HALTEN_S = 15 * 60  # eigene Kopien gelten so lange als bekannt, auch wen
 MAX_DRIVE_BYTES = 50 * 1024 * 1024  # größere Dateien im Import-Ordner werden übersprungen
 MAX_DRIVE_VERSUCHE_IMPORT = 3  # so oft wird eine Datei aus dem Ordner versucht, dann übersprungen
 ORIGINALE = "_Originale"  # Unterordner im Import-Ordner für die Fotos eines zusammengefügten Unterordners
+MAX_UMZUG = 500  # Wechsel des Import-Ordners: höchstens so viele Einträge ziehen mit um, sonst bleibt alles liegen
+MAX_UMZUG_VERSUCHE = 30  # so oft (jede Minute) wird der Umzug versucht, wenn Synology Drive nicht erreichbar ist
+MAX_UMZUG_WEGE = 500  # so viele verschobene Einträge (alt → neu) bleiben zum Nachsehen gespeichert
 DRIVE_VON = "Synology Drive"  # „hochgeladen von …“ bei Dateien aus dem Import-Ordner
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)

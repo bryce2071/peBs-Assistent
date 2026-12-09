@@ -19,7 +19,7 @@
         "data_description": {
           "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
           "webdav_eintrag": "Zugang aus der Integration WebDAV. „nicht verwenden“: nur Paperless.",
-          "import_ordner": "Hierhin kommt jede hochgeladene Datei, z. B. /home/Drive/HA Dokumentenimport (wird angelegt).",
+          "import_ordner": "Hierhin kommt jede hochgeladene Datei, z. B. /home/Drive/00 Eingang (wird angelegt). Beim Wechsel zieht der Inhalt des bisherigen Ordners mit um; ist er danach leer, wird er gelöscht.",
           "ablage_wurzel": "Darunter wird einsortiert (Synology Drive: Meine Dateien = /home/Drive).",
           "einsortieren": "Aus: alles bleibt im Import-Ordner, die Ordner werden nicht angesehen. Vorschlag: auf Knopfdruck. Automatisch: direkt nach der Auswertung.",
           "umbenennen": "Dateiname nach dem Muster JJJJ-MM-TT Absender – Inhalt.",
@@ -87,7 +87,7 @@
         "data_description": {
           "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
           "webdav_eintrag": "Zugang aus der Integration WebDAV. „nicht verwenden“: nur Paperless.",
-          "import_ordner": "Hierhin kommt jede hochgeladene Datei, z. B. /home/Drive/HA Dokumentenimport (wird angelegt).",
+          "import_ordner": "Hierhin kommt jede hochgeladene Datei, z. B. /home/Drive/00 Eingang (wird angelegt). Beim Wechsel zieht der Inhalt des bisherigen Ordners mit um; ist er danach leer, wird er gelöscht.",
           "ablage_wurzel": "Darunter wird einsortiert (Synology Drive: Meine Dateien = /home/Drive).",
           "einsortieren": "Aus: alles bleibt im Import-Ordner, die Ordner werden nicht angesehen. Vorschlag: auf Knopfdruck. Automatisch: direkt nach der Auswertung.",
           "umbenennen": "Dateiname nach dem Muster JJJJ-MM-TT Absender – Inhalt.",

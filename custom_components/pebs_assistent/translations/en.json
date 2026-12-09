@@ -19,7 +19,7 @@
         "data_description": {
           "paperless_eintrag": "Access from the Paperless-ngx integration (the token is not copied).",
           "webdav_eintrag": "Access from the WebDAV integration. 'not used': Paperless only.",
-          "import_ordner": "Every uploaded file lands here, e.g. /home/Drive/HA Dokumentenimport (created if missing).",
+          "import_ordner": "Every uploaded file lands here, e.g. /home/Drive/00 Eingang (created if missing). When you change it, the contents of the previous folder move along; the previous folder is deleted once it is empty.",
           "ablage_wurzel": "Documents are filed below this folder (Synology Drive: My files = /home/Drive).",
           "einsortieren": "Off: everything stays in the import folder and other folders are not read. Suggest: on request. Automatic: right after the analysis.",
           "umbenennen": "File name like YYYY-MM-DD Sender – Subject.",
@@ -87,7 +87,7 @@
         "data_description": {
           "paperless_eintrag": "Access from the Paperless-ngx integration (the token is not copied).",
           "webdav_eintrag": "Access from the WebDAV integration. 'not used': Paperless only.",
-          "import_ordner": "Every uploaded file lands here, e.g. /home/Drive/HA Dokumentenimport (created if missing).",
+          "import_ordner": "Every uploaded file lands here, e.g. /home/Drive/00 Eingang (created if missing). When you change it, the contents of the previous folder move along; the previous folder is deleted once it is empty.",
           "ablage_wurzel": "Documents are filed below this folder (Synology Drive: My files = /home/Drive).",
           "einsortieren": "Off: everything stays in the import folder and other folders are not read. Suggest: on request. Automatic: right after the analysis.",
           "umbenennen": "File name like YYYY-MM-DD Sender – Subject.",

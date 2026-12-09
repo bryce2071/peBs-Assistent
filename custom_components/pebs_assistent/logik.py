@@ -1722,12 +1722,23 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
 _IGNORIEREN = re.compile(
     r"^[.#@~]|^_originale$|^(?:thumbs\.db|desktop\.ini)$|\.(?:tmp|temp|part|partial|crdownload|download|swp)$",
     re.IGNORECASE)
+# Systemdateien, die einen sonst leeren Ordner nicht am Löschen hindern (nicht „#recycle“ und keine Office-Sperren)
+_MUELL = re.compile(r"^[.@]|^(?:thumbs\.db|desktop\.ini)$", re.IGNORECASE)
 
 
-def ignorieren(name: Any) -> bool:
-    """Einträge im Import-Ordner, die nie importiert werden."""
+def ignorieren(name: Any, ordner: bool = False) -> bool:
+    """Einträge im Import-Ordner, die nie importiert werden: Systemdateien, halbe Übertragungen und Ordner mit „_“
+    vorne – „_Originale“ (Fotos zusammengefügter Unterordner), „_Unsortiert“ von peBs Ordnerstruktur und ähnliche.
+    Dateien mit „_“ vorne werden importiert."""
     n = str(name or "").strip()
-    return not n or bool(_IGNORIEREN.search(n))
+    return not n or bool(_IGNORIEREN.search(n)) or (ordner and n.startswith("_"))
+
+
+def muell(name: Any) -> bool:
+    """Systemdatei (z. B. „.DS_Store“, „@eaDir“, „Thumbs.db“): zieht beim Umzug nicht mit und hindert einen sonst
+    leeren Ordner nicht am Löschen."""
+    n = str(name or "").strip()
+    return not n or bool(_MUELL.search(n))
 
 
 def webdav_zeit(wert: Any) -> datetime | None:

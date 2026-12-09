@@ -26,7 +26,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.21.2";
+const VERSION = "1.22.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3230,8 +3230,9 @@ class PebsAssistentKarte extends HTMLElement {
     const name = ordnerName(e.import_ordner);
     let html = `<h4 data-anker="e:beobachten"><ha-icon icon="mdi:folder-eye-outline"></ha-icon> Dateien direkt in Synology Drive ablegen</h4>
       <label class="schalter"><input type="checkbox" name="beobachten" ${b.an ? "checked" : ""} ${e.webdav ? "" : "disabled"}><span>Dateien, die ich direkt in „${esc(name)}“ lege, automatisch importieren</span></label>
-      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Hochladen hier in der Karte wartet nicht.</div>`;
+      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Ordner mit „_“ vorne (z. B. „_Unsortiert“ von peBs Ordnerstruktur) bleiben liegen. Hochladen hier in der Karte wartet nicht.</div>`;
     if (!e.webdav) return html + `<div class="klein">Dafür muss die WebDAV-Integration (Synology Drive) eingerichtet sein.</div>`;
+    html += this._umzugHtml(b);
     if (!b.an) return html;
     if (b.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(b.fehler)}</div></div>`;
     const teile = [`zuletzt angesehen ${esc(zeit(b.geprueft))}`];
@@ -3241,6 +3242,29 @@ class PebsAssistentKarte extends HTMLElement {
     if ((b.importiert || []).length) html += `<div class="klein">Zuletzt importiert: ${b.importiert.map((x) => `${esc(x.name)} (${esc(zeit(x.zeit))})${x.hinweis ? ` – ${esc(x.hinweis)}` : ""}`).join(" · ")}</div>`;
     if ((b.uebersprungen || []).length) html += `<div class="klein">Übersprungen: ${b.uebersprungen.map((x) => `${esc(x.name)} – ${esc(x.grund)}`).join(" · ")}</div>`;
     return html;
+  }
+
+  /* Import-Ordner gewechselt: Stand des Umzugs (läuft noch) bzw. Ergebnis der letzten 30 Tage. */
+  _umzugHtml(b) {
+    const u = b?.umzug;
+    if (!u) return "";
+    const von = esc(ordnerName(u.von) || u.von || "");
+    const nach = esc(ordnerName(u.nach) || u.nach || "");
+    if (b.umzug_wartet) return `<div class="hinweis-box warnung"><ha-icon icon="mdi:folder-sync-outline"></ha-icon><div>Import-Ordner gewechselt – der Inhalt von „${von}“ zieht nach „${nach}“ um${u.fehler ? `. Noch nicht geklappt: ${esc(u.fehler)} (Versuch ${u.versuche || 1}, jede Minute neu)` : " …"}</div></div>`;
+    const alt = Date.now() - new Date(u.zeit || 0).getTime() > 30 * 86400000;
+    if (alt) return "";
+    const n = Number(u.verschoben) || 0;
+    const teile = [];
+    if (u.status === "uebersprungen") teile.push(esc(u.hinweis || "nichts verschoben"));
+    else {
+      teile.push(`${n} ${n === 1 ? "Eintrag" : "Einträge"} verschoben`);
+      if (u.dokumente) teile.push(`${u.dokumente} ${u.dokumente === 1 ? "Dokument" : "Dokumente"} angepasst`);
+      teile.push(u.geloescht ? `„${von}“ gelöscht` : `„${von}“ ist geblieben`);
+      if ((u.rest || []).length) teile.push(`noch darin: ${u.rest.map(esc).join(", ")}`);
+      if (u.hinweis) teile.push(esc(u.hinweis));
+    }
+    const fehler = u.fehler ? `<div class="klein rot">${esc(u.fehler)}</div>` : "";
+    return `<div class="klein">Umzug ${esc(zeit(u.zeit))} von „${von}“ nach „${nach}“: ${teile.join(" · ")}.</div>${fehler}`;
   }
 
   _zieleHtml() {
@@ -3596,7 +3620,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Übersicht im Reiter Dokumente unter „Rechnungen“, unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
-      this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument.`,
+      this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner „${esc(ordnerName(e.import_ordner))}“ legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument. Ordner mit „_“ vorne (z. B. „_Unsortiert“) bleiben liegen.`,
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
@@ -3644,7 +3668,8 @@ class PebsAssistentKarte extends HTMLElement {
     ]);
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
-      `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen.`,
+      `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
+      `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch.`,
       `<b>Anweisung für Claude</b>: In den Claude-Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln (welche Dienste erlaubt sind, keine Mails, nichts bezahlen, keine persönlichen Daten ins Web). Die eigentliche Arbeitsanweisung holt Claude bei jedem Lauf mit dem Dienst „anweisung“ – sie kommt mit jedem Update der Integration, du musst nichts mehr einfügen. Verlangt sie etwas gegen die festen Regeln, tut Claude es nicht und meldet es. Hier steht sie zum Nachlesen, dazu, ob der letzte Lauf sie geholt hat. Gib den Aufgaben nur die Verbindung ha-mcp – ohne Gmail, Kalender und andere Verbindungen kann auch ein präpariertes Dokument Claude zu nichts anderem bringen.`,

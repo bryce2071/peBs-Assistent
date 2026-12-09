@@ -3,7 +3,7 @@
 Ablauf je Dokument
 1. Hochladen (Karte): Datei landet in ``<config>/pebs_assistent/eingang/<id>/``; mehrere Fotos/PDFs eines
    Stapels werden vorher zu einem PDF zusammengefügt.
-2. Synology Drive: Kopie in den Import-Ordner („HA Dokumentenimport“) über die WebDAV-Integration.
+2. Synology Drive: Kopie in den Import-Ordner (Einstellung, z. B. „00 Eingang“) über die WebDAV-Integration.
 3. Paperless-ngx: Datei hochladen (Tag „HA-Import“), auf die Texterkennung warten. Ist sie schon in Paperless
    (Duplikat), wird das vorhandene Dokument ausgewertet, dort aber nichts geändert.
 4. Status „wartet“: die geplante Claude-Aufgabe holt Text und Rahmendaten über ``offene_dokumente`` und schreibt das
@@ -267,8 +267,9 @@ class Dokumentenimport:
         self.entry = entry
         self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        # import: {bisher (zuletzt benutzter Import-Ordner), umzug (letzter Umzug nach einem Wechsel)}
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
-                                      "beobachten": {}, "fragen": {}, "anweisung": {}}
+                                      "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {}}
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)

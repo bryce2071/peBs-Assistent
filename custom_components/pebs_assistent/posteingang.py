@@ -12,6 +12,16 @@ Import-Ordner beobachten
   importiert.
 - Beim ersten Ansehen (und nach dem Einschalten) gilt alles, was dann schon im Ordner liegt, als bekannt – es bleibt
   liegen. Neu ist nur, was danach dazukommt; eigene Kopien des Assistenten (Hochladen in der Karte) zählen nie.
+- Ordner mit „_“ vorne bleiben immer liegen: „_Originale“ (Fotos zusammengefügter Unterordner), „_Unsortiert“ von peBs
+  Ordnerstruktur und ähnliche.
+
+Import-Ordner wechseln (Einstellungen)
+- Der Inhalt des bisherigen Import-Ordners zieht in den neuen um: nichts wird überschrieben (gleiche Namen bekommen
+  „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt), die Pfade der Dokumente werden angepasst, und
+  der bisherige Ordner wird gelöscht, wenn danach nichts mehr darin liegt (Systemdateien wie „.DS_Store“ zählen nicht).
+- Was dort schon lag, gilt im neuen Ordner als bekannt; was noch auf den Import wartete, wird im neuen importiert.
+- Kein Umzug, wenn der neue Ordner im bisherigen liegt, der bisherige die Ablage selbst ist (oder darüber liegt) oder
+  mehr als 500 Einträge enthält. Ist Synology Drive nicht erreichbar, wird es jede Minute erneut versucht.
 
 Weitergeben
 - Finanzguru-Export: sofort an peBs Kontoauszüge – in deren Ordner legen und dort importieren. Er geht weder an
@@ -27,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterator
+import contextlib
 from datetime import datetime, timedelta
 from functools import partial
 import hashlib
@@ -47,6 +58,9 @@ from .const import (
     MAX_DRIVE_BYTES,
     MAX_DRIVE_VERSUCHE_IMPORT,
     MAX_STAPEL_TEILE,
+    MAX_UMZUG,
+    MAX_UMZUG_VERSUCHE,
+    MAX_UMZUG_WEGE,
     MAX_WEITERGABE_VERSUCHE,
     KARTE_TYP,
     ORIGINALE,
@@ -62,7 +76,7 @@ from .const import (
 )
 from .logik import ERLAUBTE_ENDUNGEN, txt, wahr
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
-from .quellen import QuellenFehler, WebDav
+from .quellen import QuellenFehler, WebDav, ZielExistiert
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +128,7 @@ class Posteingang:
         self._orte_zeit = 0.0
         self._orte_laeuft = False
         self._versuche: dict[tuple[str, str], int] = {}
+        self._nach_umzug: set[str] = set()  # wartete im bisherigen Import-Ordner – im neuen gleich wieder ansehen
         self.orte: dict[str, dict[str, str]] = {}
 
     def stoppen(self) -> None:
@@ -148,13 +163,25 @@ class Posteingang:
         return zeit is not None and time.monotonic() - zeit < EIGENE_HALTEN_S
 
     async def pruefen(self, _jetzt: Any = None) -> None:
-        """Import-Ordner ansehen (jede Minute) und fällige Dateien importieren."""
-        if self.k._stopp or self._laeuft or not self.an:
+        """Jede Minute: einen gewechselten Import-Ordner erst umziehen, dann den Import-Ordner ansehen und fällige
+        Dateien importieren."""
+        if self.k._stopp or self._laeuft:
             return
         wd = self.k._webdav()
         if wd is None:
             return
         self._laeuft = True
+        geaendert = False
+        try:
+            geaendert = await self._umzug_pruefen(wd)
+            if self.an and not self.umzug_wartet():
+                geaendert = await self._ansehen(wd) or geaendert
+        finally:
+            self._laeuft = False
+        if geaendert:
+            self.k._speichern()
+
+    async def _ansehen(self, wd: WebDav) -> bool:
         st = self.st
         fehler_vorher = st.get("fehler") or ""
         geaendert = False
@@ -166,11 +193,158 @@ class Posteingang:
         except Exception as err:  # noqa: BLE001 – der nächste Durchgang soll trotzdem laufen
             _LOGGER.exception("peBs Assistent: Import-Ordner ansehen fehlgeschlagen")
             st["fehler"] = f"Unerwarteter Fehler: {type(err).__name__}: {err}"[:300]
-        finally:
-            self._laeuft = False
         st["geprueft"] = _iso()
-        if geaendert or (st.get("fehler") or "") != fehler_vorher:
-            self.k._speichern()
+        return geaendert or (st.get("fehler") or "") != fehler_vorher
+
+    # ------------------------------------------------------------ Import-Ordner gewechselt: umziehen
+
+    @property
+    def imp(self) -> dict[str, Any]:
+        """{bisher: zuletzt benutzter Import-Ordner, umzug: letzter Umzug nach einem Wechsel}."""
+        return self.k.daten.setdefault("import", {})
+
+    def umzug_wartet(self) -> bool:
+        """Der Import-Ordner hat gewechselt, der Umzug ist aber noch nicht durch (Synology Drive nicht erreichbar)."""
+        bisher = str(self.imp.get("bisher") or "")
+        return bool(bisher) and bisher.rstrip("/") != self.k.import_ordner.rstrip("/")
+
+    async def _umzug_pruefen(self, wd: WebDav) -> bool:
+        """Hat der Import-Ordner gewechselt? Dann zieht der Inhalt des bisherigen um. Rückgabe: etwas geändert."""
+        d = self.imp
+        neu = self.k.import_ordner
+        bisher = str(d.get("bisher") or self.st.get("pfad") or "")
+        if not bisher or bisher.rstrip("/") == neu.rstrip("/"):
+            if d.get("bisher") != neu:
+                d["bisher"] = neu
+                return True
+            return False
+        u = d.get("umzug") or {}
+        if u.get("status") != "wartet" or u.get("von") != bisher or u.get("nach") != neu:
+            u = {"von": bisher, "nach": neu, "status": "wartet", "versuche": 0, "beginn": _iso(), "wege": []}
+            d["umzug"] = u
+        offen = set(self.st.get("kandidaten") or {}) if self.st.get("pfad") == bisher else set()
+        wege: list[tuple[str, str]] = [(w["von"], w["nach"]) for w in u.get("wege") or []]  # aus früheren Versuchen
+        try:
+            erg = await self._umziehen(wd, bisher, neu, wege)
+        except Exception as err:  # noqa: BLE001 – meist ist Synology Drive gerade nicht erreichbar
+            if not isinstance(err, QuellenFehler):
+                _LOGGER.exception("peBs Assistent: Umzug des Import-Ordners fehlgeschlagen")
+            u["wege"] = [{"von": q, "nach": z} for q, z in wege][-MAX_UMZUG_WEGE:]
+            u["versuche"] = int(u.get("versuche") or 0) + 1
+            u["fehler"] = (str(err) if isinstance(err, QuellenFehler) else
+                           f"Unerwarteter Fehler: {type(err).__name__}: {err}")[:300]
+            u["zeit"] = _iso()
+            if u["versuche"] < MAX_UMZUG_VERSUCHE:
+                return True
+            erg = {"status": "fehler", "hinweis": "Umzug aufgegeben – bitte den Rest selbst verschieben.",
+                   "verschoben": len(wege), "geloescht": False, "rest": []}
+        basis = bisher.rstrip("/")
+        self._nach_umzug = {z.rsplit("/", 1)[-1] for q, z in wege
+                            if q.rsplit("/", 1)[0] == basis and q.rsplit("/", 1)[-1] in offen}
+        d["umzug"] = {"von": bisher, "nach": neu, "beginn": u.get("beginn") or _iso(), "zeit": _iso(),
+                      "versuche": int(u.get("versuche") or 0), "fehler": "", "hinweis": "", **erg,
+                      "wege": [{"von": q, "nach": z} for q, z in wege][-MAX_UMZUG_WEGE:]}
+        d["bisher"] = neu
+        _LOGGER.info("peBs Assistent: Import-Ordner gewechselt – %s Einträge umgezogen, bisheriger Ordner %s",
+                     len(wege), "gelöscht" if erg.get("geloescht") else "geblieben")
+        return True
+
+    async def _umziehen(self, wd: WebDav, bisher: str, neu: str, wege: list[tuple[str, str]]) -> dict[str, Any]:
+        """Inhalt des bisherigen Import-Ordners in den neuen verschieben, Pfade der Dokumente anpassen und den
+        bisherigen Ordner löschen, wenn danach nichts mehr darin liegt. ``wege`` sammelt (alt, neu) – auch über
+        abgebrochene Versuche hinweg."""
+        basis = bisher.rstrip("/")
+        if logik.ist_unter(neu, bisher):
+            return {"status": "uebersprungen", "verschoben": 0, "geloescht": False, "rest": [],
+                    "hinweis": "Der neue Import-Ordner liegt im bisherigen – dort bleibt alles liegen."}
+        if logik.ist_unter(self.k.ablage_wurzel, bisher) or basis.count("/") < 2:
+            return {"status": "uebersprungen", "verschoben": 0, "geloescht": False, "rest": [],
+                    "hinweis": "Der bisherige Import-Ordner ist die Ablage selbst oder liegt darüber – dort bleibt "
+                               "alles liegen."}
+        eintraege = await wd.eintraege(bisher, "1")
+        if eintraege is None:  # schon weg (oder nie angelegt) – Pfade früherer Versuche sind schon angepasst
+            return {"status": "fertig", "verschoben": len(wege), "geloescht": False, "rest": [], "dokumente": 0,
+                    "hinweis": "" if wege else "Den bisherigen Import-Ordner gibt es nicht mehr."}
+        inhalt = [e for e in eintraege if e["pfad"].rstrip("/") != basis and not logik.muell(e["name"])]
+        if len(inhalt) > MAX_UMZUG:
+            return {"status": "uebersprungen", "verschoben": 0, "geloescht": False, "rest": [],
+                    "hinweis": f"Im bisherigen Import-Ordner liegen mehr als {MAX_UMZUG} Einträge – bitte selbst "
+                               "verschieben."}
+        fehler: list[str] = []
+        rest: list[str] = []
+        geloescht = False
+        vorher = len(wege)  # Pfade aus abgebrochenen Versuchen sind schon angepasst
+        dokumente = 0
+        try:
+            async with self.k._sem:
+                await wd.ordner_anlegen(neu)
+                await self._alle_verschieben(wd, inhalt, neu, wege, fehler, 0)
+                rest = [e["name"] for e in await wd.eintraege(bisher, "1") or []
+                        if e["pfad"].rstrip("/") != basis and not logik.muell(e["name"])]
+                if not rest:
+                    try:
+                        await wd.loeschen(bisher, ordner=True)
+                        geloescht = True
+                    except QuellenFehler as err:
+                        fehler.append(f"Bisherigen Ordner löschen: {err}")
+        finally:  # auch nach einem Abbruch: was verschoben ist, steht bei den Dokumenten richtig
+            dokumente = self._pfade_umschreiben(wege[vorher:])
+        return {"status": "teilweise" if fehler or rest else "fertig", "verschoben": len(wege),
+                "dokumente": dokumente, "geloescht": geloescht, "rest": rest[:20], "fehler": "; ".join(fehler)[:300]}
+
+    async def _alle_verschieben(self, wd: WebDav, eintraege: list[dict[str, Any]], ziel_ordner: str,
+                                wege: list[tuple[str, str]], fehler: list[str], tiefe: int) -> None:
+        """Einträge in den Zielordner verschieben; nichts wird überschrieben. Gibt es einen gleichnamigen Ordner schon,
+        kommt der Inhalt hinein (bis zur dritten Ebene)."""
+        ziel_basis = ziel_ordner.rstrip("/")
+        da = {e["name"]: bool(e["ordner"]) for e in await wd.eintraege(ziel_basis, "1") or []
+              if e["pfad"].rstrip("/") != ziel_basis}
+        for e in sorted(eintraege, key=lambda x: logik.natuerlich(x["name"])):
+            name, quelle = e["name"], e["pfad"].rstrip("/")
+            gleich = next((n for n in da if n.lower() == name.lower()), None)
+            if e["ordner"] and gleich is not None and da[gleich] and tiefe < 3:  # z. B. „_Originale“ in beiden
+                unter = [x for x in await wd.eintraege(quelle, "1") or []
+                         if x["pfad"].rstrip("/") != quelle and not logik.muell(x["name"])]
+                await self._alle_verschieben(wd, unter, f"{ziel_basis}/{gleich}", wege, fehler, tiefe + 1)
+                if not [x for x in await wd.eintraege(quelle, "1") or []
+                        if x["pfad"].rstrip("/") != quelle and not logik.muell(x["name"])]:
+                    with contextlib.suppress(QuellenFehler):
+                        await wd.loeschen(quelle, ordner=True)
+                continue
+            for _versuch in range(3):
+                frei = logik.frei_name(name, set(da))
+                ziel = f"{ziel_basis}/{frei}"
+                try:
+                    await wd.verschieben(quelle, ziel, ordner=bool(e["ordner"]))
+                except ZielExistiert:
+                    da[frei] = False
+                    continue
+                except QuellenFehler as err:
+                    await wd.existiert(quelle)  # Synology Drive gar nicht erreichbar? Dann abbrechen, später weiter
+                    fehler.append(f"„{name}“: {err}"[:200])
+                    break
+                da[frei] = bool(e["ordner"])
+                wege.append((quelle, ziel))
+                break
+
+    def _pfade_umschreiben(self, wege: list[tuple[str, str]]) -> int:
+        """Pfade der Dokumente (Datei in Drive, Herkunft vor dem Einsortieren) an verschobene Einträge anpassen.
+        Rückgabe: Zahl der angepassten Dokumente."""
+        if not wege:
+            return 0
+        anzahl = 0
+        for dok in self.k.daten["dokumente"].values():
+            ablage = dok.get("ablage") if isinstance(dok.get("ablage"), dict) else {}
+            for halter, schluessel in ((dok, "drive_pfad"), (ablage, "von")):
+                pfad = str(halter.get(schluessel) or "")
+                if not pfad:
+                    continue
+                for quelle, ziel in wege:
+                    if logik.ist_unter(pfad, quelle):
+                        halter[schluessel] = ziel + pfad[len(quelle.rstrip("/")):]
+                        anzahl += schluessel == "drive_pfad"
+                        break
+        return anzahl
 
     async def _pruefen(self, wd: WebDav) -> bool:
         st = self.st
@@ -188,13 +362,15 @@ class Posteingang:
                 return True
             return False
         basis = ordner.rstrip("/")
-        liste = [e for e in eintraege if e["pfad"].rstrip("/") != basis and not logik.ignorieren(e["name"])]
+        liste = [e for e in eintraege if e["pfad"].rstrip("/") != basis and not logik.ignorieren(e["name"], e["ordner"])]
         namen = {e["name"] for e in liste}
         geaendert = False
 
         if not st.get("grundstand"):  # erstes Ansehen: was schon da ist, bleibt liegen
+            frisch, self._nach_umzug = self._nach_umzug, set()
             for e in liste:
-                bekannt[e["name"]] = _iso(jetzt)
+                if e["name"] not in frisch:  # wartete im bisherigen Import-Ordner noch auf den Import
+                    bekannt[e["name"]] = _iso(jetzt)
             st["grundstand"] = _iso(jetzt)
             geaendert = True
 
@@ -365,6 +541,8 @@ class Posteingang:
             "import_um": _iso(letzte + timedelta(seconds=RUHE_S)) if kand and letzte else "",
             "importiert": list(reversed(st.get("importiert") or []))[:5],
             "uebersprungen": list(reversed(st.get("uebersprungen") or []))[:5],
+            "umzug": {k: v for k, v in (self.imp.get("umzug") or {}).items() if k != "wege"} or None,
+            "umzug_wartet": self.umzug_wartet(),
         }
 
     # ------------------------------------------------------------ Weitergabe: Hilfen

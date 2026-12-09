@@ -15,6 +15,7 @@ from conftest import AUSWERTUNG, dienst, einrichten, fertig
 
 PDF = b"%PDF-1.4\n% Testdokument\n"
 IMPORT = "/home/Drive/HA Dokumentenimport"
+NEU = "/home/Drive/00 Eingang"
 KA_ORDNER = "/Gemeinsame Dateien/Finanzen/finanzguru export"
 
 
@@ -50,6 +51,13 @@ def test_logik_hilfen():
                  "x.crdownload", ""):
         assert logik.ignorieren(name), name
     assert not logik.ignorieren("Brief Finanzamt.pdf") and not logik.ignorieren("_scan.pdf")
+    # Ordner mit „_“ vorne gehören dem System (z. B. „_Unsortiert“ von peBs Ordnerstruktur), Dateien nicht
+    assert logik.ignorieren("_Unsortiert", ordner=True) and logik.ignorieren("_Originale", ordner=True)
+    assert not logik.ignorieren("_scan.pdf", ordner=False) and not logik.ignorieren("Brief Finanzamt", ordner=True)
+    for name in (".DS_Store", "@eaDir", "Thumbs.db", "desktop.ini", ""):
+        assert logik.muell(name), name
+    for name in ("#recycle", "~$Brief.docx", "Brief.pdf", "_Originale"):
+        assert not logik.muell(name), name
 
     assert logik.finanzguru_erkennen("20261207-Export-Alle_Buchungen.xlsx")
     assert logik.finanzguru_erkennen("Kontoauszug.xlsx", FINANZGURU)
@@ -493,3 +501,118 @@ async def test_upload_aus_der_krankenkasse_geht_gleich_dorthin(hass, paperless, 
     # unbekannte Ziele werden nicht gemerkt
     erg = await kern.async_hochladen(PDF, "Brief.pdf", von="Peter", ziel="irgendwas")
     assert "ziel_hinweis" not in kern.daten["dokumente"][erg["id"]]
+
+
+# ---------------------------------------------------------------- Import-Ordner wechseln: Umzug
+
+
+@pytest.mark.asyncio
+async def test_import_ordner_wechseln_zieht_um(hass, paperless, webdav):
+    from custom_components.pebs_assistent.const import CONF_IMPORT_ORDNER
+
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")  # Kopie im bisherigen Import-Ordner
+    await fertig(kern)
+    webdav.ablegen(f"{IMPORT}/Alt.pdf", b"%PDF-1.4 alt", stunden_alt=48)
+    webdav.ablegen(f"{IMPORT}/_Originale/Brief/Seite 1.jpg", foto())
+    webdav.ablegen(f"{IMPORT}/.DS_Store", b"x")
+    await kern.post.pruefen()  # Grundstand; der Ordner wird gemerkt
+    assert kern.daten["import"]["bisher"] == IMPORT
+    webdav.ablegen(f"{IMPORT}/Wartet.pdf", b"%PDF-1.4 wartet")  # noch in der Ruhezeit
+    await kern.post.pruefen()
+    assert set(kern.daten["beobachten"]["kandidaten"]) == {"Wartet.pdf"}
+
+    # im neuen Ordner liegt schon etwas: Unsortiertes von peBs Ordnerstruktur, ein gleichnamiges PDF, eigene Originale
+    webdav.ablegen(f"{NEU}/_Unsortiert/Alte Scans/a.pdf", PDF + b"a", stunden_alt=24)
+    webdav.ablegen(f"{NEU}/Alt.pdf", b"%PDF-1.4 anderes", stunden_alt=24)
+    webdav.ablegen(f"{NEU}/_Originale/Anderes/Seite 1.jpg", foto((10, 10, 10)), stunden_alt=24)
+
+    kern.opt[CONF_IMPORT_ORDNER] = NEU  # wie nach dem Ändern der Einstellungen
+    await kern.post.pruefen()
+    await fertig(kern)
+    u = kern.daten["import"]["umzug"]
+    assert (u["status"], u["von"], u["nach"], u["geloescht"], u["dokumente"]) == ("fertig", IMPORT, NEU, True, 1)
+    assert u["verschoben"] == 4 and kern.daten["import"]["bisher"] == NEU
+    assert IMPORT not in webdav.ordner and not [x for x in webdav.dateien if x.startswith(IMPORT + "/")]
+    assert webdav.dateien[f"{NEU}/Alt.pdf"] == b"%PDF-1.4 anderes"  # nichts überschrieben
+    assert webdav.dateien[f"{NEU}/Alt (2).pdf"] == b"%PDF-1.4 alt"
+    assert {f"{NEU}/Rechnung.pdf", f"{NEU}/Wartet.pdf", f"{NEU}/_Originale/Brief/Seite 1.jpg",
+            f"{NEU}/_Originale/Anderes/Seite 1.jpg", f"{NEU}/_Unsortiert/Alte Scans/a.pdf"} <= set(webdav.dateien)
+    assert kern.daten["dokumente"][erg["id"]]["drive_pfad"] == f"{NEU}/Rechnung.pdf"
+    st = kern.daten["beobachten"]
+    assert st["pfad"] == NEU and {"Rechnung.pdf", "Alt.pdf", "Alt (2).pdf"} <= set(st["bekannt"])
+    assert set(st["kandidaten"]) == {"Wartet.pdf"}  # wartete im bisherigen Ordner – wird im neuen importiert
+    status = kern.ergebnis()["beobachten"]
+    assert status["umzug"]["verschoben"] == 4 and "wege" not in status["umzug"] and not status["umzug_wartet"]
+
+    await warten(6)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert sorted(d["name"] for d in kern.daten["dokumente"].values()) == ["Rechnung.pdf", "Wartet.pdf"]
+
+    # Ordner mit „_“ vorne (z. B. Unsortiertes von peBs Ordnerstruktur) werden nie importiert
+    webdav.ablegen(f"{NEU}/_Unsortiert/Noch mehr/b.pdf", PDF + b"b")
+    webdav.ablegen(f"{NEU}/_Unsortiert/c.pdf", PDF + b"c")
+    await kern.post.pruefen()
+    await warten(10)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert len(kern.daten["dokumente"]) == 2 and not kern.daten["beobachten"]["kandidaten"]
+
+    # kein zweiter Umzug: der Ordner bleibt derselbe
+    await kern.post.pruefen()
+    assert kern.daten["import"]["umzug"]["zeit"] == u["zeit"]
+
+
+@pytest.mark.asyncio
+async def test_umzug_wartet_auf_drive_und_hat_grenzen(hass, paperless, webdav, monkeypatch):
+    from custom_components.pebs_assistent import posteingang
+    from custom_components.pebs_assistent.const import CONF_IMPORT_ORDNER
+
+    kern = await einrichten(hass, paperless, webdav)
+    webdav.ablegen(f"{IMPORT}/Alt.pdf", PDF, stunden_alt=48)
+    await kern.post.pruefen()
+    kern.opt[CONF_IMPORT_ORDNER] = NEU
+    webdav.kaputt = True  # Synology Drive nicht erreichbar: später erneut, solange wird nichts angesehen
+    await kern.post.pruefen()
+    u = kern.daten["import"]["umzug"]
+    assert u["status"] == "wartet" and u["versuche"] == 1 and "nicht erreichbar" in u["fehler"]
+    assert kern.post.umzug_wartet() and kern.ergebnis()["beobachten"]["umzug_wartet"]
+    assert kern.daten["beobachten"]["pfad"] == IMPORT
+    webdav.kaputt = False
+    await kern.post.pruefen()
+    u = kern.daten["import"]["umzug"]
+    assert u["status"] == "fertig" and u["versuche"] == 1 and f"{NEU}/Alt.pdf" in webdav.dateien
+    assert not kern.post.umzug_wartet() and kern.daten["beobachten"]["pfad"] == NEU
+
+    # mehr Einträge als erlaubt: nichts verschoben, nur gewechselt
+    monkeypatch.setattr(posteingang, "MAX_UMZUG", 1)
+    webdav.ablegen(f"{NEU}/b.pdf", PDF + b"b")
+    kern.opt[CONF_IMPORT_ORDNER] = "/home/Drive/Eingang neu"
+    await kern.post.pruefen()
+    u = kern.daten["import"]["umzug"]
+    assert u["status"] == "uebersprungen" and "mehr als 1" in u["hinweis"] and f"{NEU}/Alt.pdf" in webdav.dateien
+    assert kern.daten["import"]["bisher"] == "/home/Drive/Eingang neu"
+
+    # der neue Ordner liegt im bisherigen: dort bleibt alles liegen
+    webdav.ablegen("/home/Drive/Eingang neu/x.pdf", PDF + b"x")
+    kern.opt[CONF_IMPORT_ORDNER] = "/home/Drive/Eingang neu/Unterordner"
+    await kern.post.pruefen()
+    u = kern.daten["import"]["umzug"]
+    assert u["status"] == "uebersprungen" and "im bisherigen" in u["hinweis"]
+    assert "/home/Drive/Eingang neu/x.pdf" in webdav.dateien
+
+
+@pytest.mark.asyncio
+async def test_umzug_laesst_die_ablage_in_ruhe(hass, paperless, webdav):
+    from custom_components.pebs_assistent.const import CONF_IMPORT_ORDNER
+
+    kern = await einrichten(hass, paperless, webdav, {"import_ordner": "/home/Drive"})
+    webdav.ablegen("/home/Drive/Haus/Rechnung.pdf", PDF)
+    await kern.post.pruefen()
+    kern.opt[CONF_IMPORT_ORDNER] = "/Gemeinsam/Eingang"  # außerhalb der Ablage
+    await kern.post.pruefen()
+    u = kern.daten["import"]["umzug"]
+    assert u["status"] == "uebersprungen" and "Ablage selbst" in u["hinweis"]
+    assert "/home/Drive/Haus/Rechnung.pdf" in webdav.dateien and not webdav.verschoben
+
