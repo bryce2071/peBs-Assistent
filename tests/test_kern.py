@@ -717,6 +717,35 @@ async def test_zahlungsabgleich_nach_import(hass, paperless, webdav):
 
 
 @pytest.mark.asyncio
+async def test_tag_bezahlt_trotz_fehler_und_nach_dem_start(hass, paperless, webdav):
+    """Legt jemand den Tag gleichzeitig an (Paperless meldet Fehler), wird der vorhandene genommen; fehlt der Tag
+    trotzdem, zieht der Start ihn nach."""
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(2, "2026-12-05", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711")])
+    original = paperless.anlegen
+
+    async def gleichzeitig(art, name, *, auto):
+        if art == "tags" and name == "Bezahlt" and "Bezahlt" not in paperless.namen_daten["tags"]:
+            await original(art, name, auto=auto)  # ein anderer war schneller
+            raise paperless.quellen.QuellenFehler("Paperless antwortet mit Fehler 500")
+        return await original(art, name, auto=auto)
+
+    paperless.anlegen = gleichzeitig
+    d = await ausgewertet(hass, kern)
+    await hass.spaeter_ausloesen()
+    await hass.spaeter_ausloesen()
+    nr = paperless.namen_daten["tags"]["Bezahlt"]
+    assert nr in paperless.dokumente[d["paperless_id"]]["tags"] and d["zahlung"]["tag"] == "Bezahlt"
+    # Tag fehlt (z. B. Paperless war nicht erreichbar): nach dem Start wieder gesetzt
+    paperless.dokumente[d["paperless_id"]]["tags"].remove(nr)
+    d["zahlung"].pop("tag")
+    kern._abgleich_nach_start()
+    await hass.spaeter_ausloesen()
+    await hass.spaeter_ausloesen()
+    assert nr in paperless.dokumente[d["paperless_id"]]["tags"] and d["zahlung"]["tag"] == "Bezahlt"
+
+
+@pytest.mark.asyncio
 async def test_zahlungsabgleich_alte_kontoauszuege_mit_notiz(hass, paperless, webdav):
     """peBs Kontoauszüge vor 1.10.0 (ohne Dienst belege): wie bisher eine Notiz an der Buchung."""
     kern = await einrichten(hass, paperless, webdav)

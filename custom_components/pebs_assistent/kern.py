@@ -259,6 +259,7 @@ class Dokumentenimport:
         self._abgleich_timer: Callable[[], None] | None = None
         self._abgleich_sperre = asyncio.Lock()  # Abgleich und Knöpfe der Karte nicht gleichzeitig
         self._tag_timer: dict[str, Callable[[], None]] = {}
+        self._tag_sperre = asyncio.Lock()  # Tags nacheinander – sonst legen zwei Dokumente denselben Tag doppelt an
         self._schluessel: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
         self._stopp = False
@@ -393,7 +394,13 @@ class Dokumentenimport:
         if nr is None:
             nr = logik.name_finden(await self._namen(art, pl, neu=True), name)
         if nr is None and anlegen:
-            nr = await pl.anlegen(art, name, auto=auto)
+            try:
+                nr = await pl.anlegen(art, name, auto=auto)
+            except QuellenFehler:
+                # Gleichzeitig anderswo angelegt (Paperless lehnt den doppelten Namen ab)? Dann den vorhandenen nehmen.
+                nr = logik.name_finden(await self._namen(art, pl, neu=True), name)
+                if nr is None:
+                    raise
             self._cache.pop(art, None)
         return nr
 
@@ -1324,25 +1331,31 @@ class Dokumentenimport:
         """Tags in Paperless: „Zu erledigen“, solange Aufgaben offen sind; „Bezahlt“, sobald die Zahlung einer
         Rechnung in peBs Kontoauszüge gefunden ist (beide Namen in den Einstellungen, leer = keiner)."""
         self._tag_timer.pop(dok_id, None)
-        dok = self._dok(dok_id)
-        pl = self._paperless()
-        if dok is None or pl is None or not dok.get("paperless_id") or dok.get("duplikat") or not dok.get(
-                "auswertung"):
-            return
-        dazu: list[int] = []
-        weg: list[int] = []
-        try:
-            for name, an in ((self.opt.get(CONF_ERLEDIGEN_TAG), bool(offene_aufgaben(dok))),
-                             (self.opt.get(CONF_BEZAHLT_TAG), self._vollstaendig(dok))):
-                if not name:
-                    continue
-                nr = await self._name_id(pl, "tags", name, anlegen=an, auto=False)
-                if nr is not None:
-                    (dazu if an else weg).append(nr)
-            if dazu or weg:
-                await pl.tags_setzen(dok["paperless_id"], dazu, weg)
-        except QuellenFehler as err:
-            _LOGGER.warning("peBs Assistent: Tag in Paperless nicht angepasst: %s", err)
+        async with self._tag_sperre:
+            dok = self._dok(dok_id)
+            pl = self._paperless()
+            if dok is None or pl is None or not dok.get("paperless_id") or dok.get("duplikat") or not dok.get(
+                    "auswertung"):
+                return
+            dazu: list[int] = []
+            weg: list[int] = []
+            bezahlt = self.opt.get(CONF_BEZAHLT_TAG) or ""
+            try:
+                for name, an in ((self.opt.get(CONF_ERLEDIGEN_TAG), bool(offene_aufgaben(dok))),
+                                 (bezahlt, self._vollstaendig(dok))):
+                    if not name:
+                        continue
+                    nr = await self._name_id(pl, "tags", name, anlegen=an, auto=False)
+                    if nr is not None:
+                        (dazu if an else weg).append(nr)
+                if dazu or weg:
+                    await pl.tags_setzen(dok["paperless_id"], dazu, weg)
+            except QuellenFehler as err:
+                _LOGGER.warning("peBs Assistent: Tag in Paperless nicht angepasst: %s", err)
+                return
+            if self._vollstaendig(dok) and dok["zahlung"].get("tag") != bezahlt:
+                dok["zahlung"]["tag"] = bezahlt  # gesetzt – nach dem Start nicht noch einmal
+                self._speichern()
 
     @callback
     def _neu_auswerten(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -2041,6 +2054,10 @@ class Dokumentenimport:
     @callback
     def _abgleich_nach_start(self, _jetzt: Any = None) -> None:
         self._abgleich_planen()
+        if bezahlt := self.opt.get(CONF_BEZAHLT_TAG):
+            for dok in self._sortiert():
+                if self._vollstaendig(dok) and dok["zahlung"].get("tag") != bezahlt:
+                    self._tags_abgleichen_planen(dok["id"])
 
     @callback
     def _abgleich_planen(self) -> None:
