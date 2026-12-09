@@ -550,3 +550,9 @@ postfach_lesen:
           min: 200
           max: 20000
           mode: box
+    textart:
+      example: "einfach"
+      selector:
+        select:
+          options:
+            - "einfach"

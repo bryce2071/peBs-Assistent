@@ -73,6 +73,7 @@ class FakePostfach:
         self.labels = ["Finanzen", "Finanzen/Strom", "Verträge"]
         self.gesetzt: list[dict[str, Any]] = []
         self.abrufe: list[dict[str, Any]] = []
+        self.textarten: list[str] = []
         self.fehler: Exception | None = None
 
     def abrufen(self, zugang, *, seit, bekannte, max_neu, text_len, tz):
@@ -101,7 +102,17 @@ class FakePostfach:
             self.labels.append(label)
         return {"ok": True, "neu": neu}
 
-    def suchen(self, zugang, *, gmail_abfrage, absender, ab, bekannte, max_n, text_len, tz, nur_uids=None):
+    def suchen(self, zugang, *, gmail_abfrage, absender, ab, bekannte, max_n, text_len, tz, nur_uids=None,
+               textart=""):
+        self.textarten.append(textart)
+        if nur_uids:  # bestimmte Mails noch einmal lesen (z. B. vor der Übergabe an Dexcom)
+            mails = []
+            for u in nur_uids:
+                msg = __import__("email").message_from_bytes(self.mails[u][0])
+                text = ML.text_einfach(msg, text_len) if textart == "einfach" else ML.text_aus(msg, text_len)
+                mails.append({"uid": u, "datum": "2026-12-09T10:15+01:00", "von": ML.kopf(msg.get("From")),
+                              "betreff": ML.kopf(msg.get("Subject")), "text": text})
+            return {"uids": list(nur_uids), "mails": mails, "ordner": "[Gmail]/Alle Nachrichten", "gmail": True}
         return {"uids": ["102"], "mails": [{"uid": "102", "datum": "2026-12-09T10:15+01:00", "von": "noreply@dhl.de",
                                             "betreff": "Ihre Sendung von Dexcom kommt heute", "text": "…"}],
                 "ordner": "[Gmail]/Alle Nachrichten", "gmail": True, "abfrage": gmail_abfrage}
@@ -148,6 +159,14 @@ def test_mail_lesen_text_links_anhaenge():
     assert ML.mail_lesen(NEWSLETTER)["liste"]
     name, typ, inhalt = ML.anhang(__import__("email").message_from_bytes(RECHNUNG), 1)
     assert name == "Rechnung_4711.pdf" and typ == "application/pdf" and inhalt == PDF
+
+
+def test_text_einfach_wie_dexcom():
+    msg = __import__("email").message_from_bytes(RECHNUNG)
+    t = ML.text_einfach(msg)
+    assert "123,45 €" in t and "Zum Kundenportal" in t
+    assert "[Link:" not in t and "http" not in t  # Links fallen ganz weg
+    assert ML.text_einfach(msg, 10) == t[:10]
 
 
 def test_vorsortieren_und_dexcom_regel():
@@ -224,6 +243,7 @@ async def test_abruf_vorsortieren_dexcom_und_claude(hass, paperless, webdav, fac
     mails = {m["uid"]: m for m in kern.mail.daten["mails"].values()}
     assert mails["102"]["status"] == "zugeordnet" and mails["102"]["zuordnungen"][0]["status"] == "ok"
     assert erhalten[0]["mails"][0]["uid"] == "102" and "zwischen 10 und 14 Uhr" in erhalten[0]["mails"][0]["text"]
+    assert fach.textarten == ["einfach"]  # Dexcom bekommt den Text so, wie es ihn selbst liest
     assert mails["101"]["status"] == "wartet" and mails["103"]["kategorie"] == "werbung"
     assert mails["101"]["gesehen"]  # beim ersten Abruf gilt alles als gesehen
 
@@ -343,8 +363,9 @@ async def test_rueckfrage_zu_mail_und_postfach_lesen(hass, paperless, webdav, fa
     assert gespeichert["ok"] and m["auftraege"][0]["status"] == "beantwortet"
     assert kern.zaehler()["antworten_neu"] == 1
 
-    gelesen = await dienst(hass, "postfach_lesen", suche="from:dhl.de dexcom", ab="2026-01-01")
+    gelesen = await dienst(hass, "postfach_lesen", suche="from:dhl.de dexcom", ab="2026-01-01", textart="einfach")
     assert gelesen["ok"] and gelesen["mails"][0]["uid"] == "102" and gelesen["abfrage"] == "from:dhl.de dexcom"
+    assert fach.textarten[-1] == "einfach"
 
 
 @pytest.mark.asyncio

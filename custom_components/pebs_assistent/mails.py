@@ -390,13 +390,17 @@ class Mailkorb:
                     m["status"] = "wartet"
             self.speichern()
             return {"ok": False, "fehler": f"{info['name']} nimmt keine Mails an."}
-        daten = []
         for m in mails:
             self._zuordnung_setzen(m, ziel, "laeuft", f"Wird an {info['name']} übergeben …", von)
-            text = await self.text(m["id"])
-            daten.append({"uid": m["uid"], "datum": m.get("datum") or "", "von": _absender(m),
-                          "betreff": m.get("betreff") or "", "text": text[:8000], "id": m["id"]})
         self.speichern()
+        frisch = await self._frisch_lesen(mails, info.get("textart") or "")
+        daten = []
+        for m in mails:
+            f = frisch.get(str(m["uid"])) or {}
+            text = f.get("text") or await self.text(m["id"])
+            daten.append({"uid": m["uid"], "datum": f.get("datum") or m.get("datum") or "",
+                          "von": f.get("von") or _absender(m), "betreff": f.get("betreff") or m.get("betreff") or "",
+                          "text": text[:8000], "id": m["id"]})
         try:
             async with asyncio.timeout(180):
                 erg = await self.hass.services.async_call(info["domain"], info["dienst"], {"mails": daten},
@@ -427,6 +431,22 @@ class Mailkorb:
                     m["status"] = "wartet"  # dann wertet Claude sie aus
         self.speichern()
         return {"ok": True, "uebernommen": anzahl, "text": (erg or {}).get("text") if isinstance(erg, dict) else ""}
+
+    async def _frisch_lesen(self, mails: list[dict[str, Any]], textart: str) -> dict[str, dict[str, Any]]:
+        """Für Integrationen, deren Erkennung auf eine bestimmte Textart abgestimmt ist (Dexcom: „einfach“): die Mails
+        noch einmal aus dem Postfach lesen (eine Sitzung). Klappt das nicht, gilt der gespeicherte Text."""
+        zugang = self.zugang()
+        if not textart or zugang is None or not mails:
+            return {}
+        try:
+            r = await self.hass.async_add_executor_job(partial(
+                postfach.suchen, zugang, gmail_abfrage="", absender=[], ab=dt_util.now().date(), bekannte=[],
+                max_n=len(mails), text_len=8000, tz=dt_util.now().tzinfo,
+                nur_uids=[str(m["uid"]) for m in mails], textart=textart))
+        except Exception as err:  # noqa: BLE001 – dann der gespeicherte Text
+            _LOGGER.debug("peBs Assistent: Mails nicht neu gelesen (%s) – nehme den gespeicherten Text", err)
+            return {}
+        return {str(x.get("uid")): x for x in r.get("mails") or [] if isinstance(x, dict)}
 
     # ------------------------------------------------------------ Auswertung durch Claude
 
@@ -753,7 +773,8 @@ class Mailkorb:
                 postfach.suchen, zugang, gmail_abfrage=txt(daten.get("suche"), 400), absender=absender,
                 ab=datetime.fromisoformat(ab).date(), bekannte=[str(x) for x in daten.get("bekannte") or []][:5000],
                 max_n=max_n, text_len=text_len, tz=dt_util.now().tzinfo,
-                nur_uids=[str(x) for x in daten.get("uids") or []][:300] or None))
+                nur_uids=[str(x) for x in daten.get("uids") or []][:300] or None,
+                textart="einfach" if str(daten.get("textart") or "") == "einfach" else ""))
         except postfach.AnmeldungFehler:
             return {"ok": False, "fehler": "Anmeldung am Postfach fehlgeschlagen (bei Gmail ein App-Passwort)."}
         except Exception as err:  # noqa: BLE001

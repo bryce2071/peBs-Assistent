@@ -812,6 +812,10 @@
         "text_len": {
           "name": "Text length",
           "description": "200–20000"
+        },
+        "textart": {
+          "name": "Text style",
+          "description": "\"einfach\": text like a simple reader (HTML part preferred, links removed) – as peBs Dexcom reads its mails itself. Empty: like the assistant (links as [Link: domain])."
         }
       }
     }

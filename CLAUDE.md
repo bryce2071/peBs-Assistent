@@ -64,7 +64,9 @@
   `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
   text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und
   `pebs_assistent.postfach_lesen` (alles neu lesen nach geänderter Erkennung) auf – ändern sich Dienste, Felder oder
-  Antworten, im Dexcom-Repo (`kern.py`, Quelle „assistent“) mitziehen.
+  Antworten, im Dexcom-Repo (`kern.py`, Quelle „assistent“) mitziehen. Dexcom bekommt den Text in der Textart
+  „einfach“ (`MAIL_ZIELE[…]["textart"]`, `postfach_lesen` mit `textart`): `mail_logik.text_einfach` ist eine Kopie von
+  Dexcoms `mail._text_aus` und muss gleich bleiben, sonst erkennt Dexcom Mails anders als beim eigenen Abruf.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
   Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund

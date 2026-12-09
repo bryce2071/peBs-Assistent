@@ -324,9 +324,10 @@ def roh_holen(zugang: dict[str, Any], *, uid: str, gm_msgid: str = "", uidvalidi
 
 
 def suchen(zugang: dict[str, Any], *, gmail_abfrage: str, absender: list[str], ab: date, bekannte: list[str],
-           max_n: int, text_len: int, tz: Any, nur_uids: list[str] | None = None) -> dict[str, Any]:
+           max_n: int, text_len: int, tz: Any, nur_uids: list[str] | None = None, textart: str = "") -> dict[str, Any]:
     """Für andere peBs-Integrationen (z. B. Dexcom): bestimmte Mails seit „ab“ lesen – Rohfelder uid, datum, von,
-    betreff, text (wie deren eigener Abruf)."""
+    betreff, text (wie deren eigener Abruf; textart „einfach“: Text wie ein einfacher Leser, siehe
+    ``mail_logik.text_einfach``)."""
     bek = set(bekannte or [])
     with Sitzung(zugang) as s:
         if nur_uids:
@@ -351,9 +352,11 @@ def suchen(zugang: dict[str, Any], *, gmail_abfrage: str, absender: list[str], a
                 continue
             msg = email.message_from_bytes(roh)
             name, adr = ML.adresse(msg.get("From"))
+            text = (ML.text_einfach(msg, max(text_len, 200)) if textart == "einfach"
+                    else ML.text_aus(msg, max(text_len, 200)))
             mails.append({"uid": uid, "datum": _datum(str(msg.get("Date") or ""), tz),
                           "von": f"{name} <{adr}>".strip() if name else adr, "betreff": ML.kopf(msg.get("Subject")),
-                          "text": ML.text_aus(msg, max(text_len, 200))})
+                          "text": text})
         return {"uids": uids, "mails": mails, "ordner": s.ordner, "gmail": s.gmail}
 
 

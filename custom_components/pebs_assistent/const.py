@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.20.0"
+VERSION = "1.20.1"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -176,6 +176,8 @@ MAIL_ZIELE: dict[str, dict[str, str]] = {
         "dienst": "mails_uebernehmen", "karte": "custom:dexcom-karte",
         "was": "Mails von Dexcom, dem Dexcom-Support und DHL-Mails zu Dexcom-Sendungen (Ankündigung, Versand, "
                "Lieferung, Reklamation, Folgerezept) – die Integration wertet sie selbst aus",
+        # Text so, wie Dexcom ihn selbst gelesen hat (seine Erkennung ist darauf abgestimmt): mail_logik.text_einfach
+        "textart": "einfach",
     },
 }
 ZIEL_DOKUMENT = "dokument"  # nur als Dokument ablegen (Paperless, Drive) – ohne bestimmte Integration

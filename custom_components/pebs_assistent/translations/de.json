@@ -812,6 +812,10 @@
         "text_len": {
           "name": "Textlänge",
           "description": "200–20000"
+        },
+        "textart": {
+          "name": "Textart",
+          "description": "„einfach“: Text wie ein einfacher Leser (HTML-Teil bevorzugt, ohne Links) – so, wie peBs Dexcom seine Mails selbst liest. Leer: wie der Assistent (Links als [Link: Domain])."
         }
       }
     }

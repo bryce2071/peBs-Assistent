@@ -179,6 +179,38 @@ def text_aus(msg: Message, laenge: int = 20000) -> str:
     return t[:laenge].rstrip()
 
 
+def text_einfach(msg: Message, laenge: int = 8000) -> str:
+    """Text wie ein einfacher Leser – so liest peBs Dexcom seine Mails selbst (``mail._text_aus`` dort): der HTML-Teil,
+    sobald er etwas enthält, sonst der Textteil; Links fallen ganz weg. Für Integrationen, deren Erkennung auf diesen
+    Text abgestimmt ist (``MAIL_ZIELE[…]["textart"] = "einfach"``, ``postfach_lesen`` mit ``textart``)."""
+    plain: list[str] = []
+    htm: list[str] = []
+    for teil in msg.walk():
+        if teil.is_multipart() or teil.get_filename():
+            continue
+        typ = teil.get_content_type()
+        if typ not in ("text/plain", "text/html"):
+            continue
+        try:
+            t = (teil.get_payload(decode=True) or b"").decode(teil.get_content_charset() or "utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 – unbekannter Zeichensatz
+            continue
+        if typ == "text/plain":
+            plain.append(t)
+        else:
+            t = re.sub(r"(?is)<(script|style|head).*?</\1>", " ", t)
+            t = re.sub(r"(?is)<br\s*/?>|</p>|</tr>|</div>|</li>|</h\d>|</td>", "\n", t)
+            t = html_mod.unescape(re.sub(r"(?s)<[^>]+>", " ", t))
+            htm.append(t)
+    t = "\n".join(htm) if len("".join(htm).strip()) > 40 else "\n".join(plain)
+    t = html_mod.unescape(t)
+    t = re.sub("[\u200b-\u200f\u034f\u00ad\ufeff]", "", t).replace("\xa0", " ")
+    t = re.sub(r"https?://\S+", "", t)
+    t = re.sub(r"[ \t\r\f\v]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n", t)
+    return t.strip()[:laenge]
+
+
 def _anhang_teile(msg: Message) -> list[Message]:
     """Teile, die Anhänge sind – ohne kleine eingebettete Bilder (Logos, Signaturen) und ohne Signatur-Dateien."""
     aus = []
