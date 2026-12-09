@@ -93,6 +93,10 @@ insurance, insurance and utility documents). German user interface.*
 - **Einsortieren in Synology Drive**: „aus“ (Standard – alles bleibt im Import-Ordner, die übrigen Ordner werden nicht
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
+- **Ruhiges Aufklappen**: Was man aufklappt (ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu
+  entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
+  und trägt einen kräftigen Rahmen, solange es offen ist. Zuklappen lässt es stehen. Aktualisiert sich die Karte im
+  Hintergrund (neue Daten, Meldung oben), bleibt stehen, was man gerade liest; der Fokus bleibt auf dem angetippten Knopf.
 - Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist) und `sensor.pebs_assistent_in_arbeit`.
 
 ## So spielt alles zusammen

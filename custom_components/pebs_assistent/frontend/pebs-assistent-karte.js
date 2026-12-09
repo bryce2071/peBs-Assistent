@@ -6,6 +6,8 @@
  * Aufgabe in peBs Familienaufgaben (Baustein „Weitergeben“). Fragen aus anderen peBs-Karten (Knopf „Claude fragen“)
  * beantwortet dieselbe Claude-Aufgabe; sie stehen unter „Zu tun“ (Dienst frage, Websocket pebs_assistent/fragen).
  * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
+ * Ruhiges Aufklappen: Was aufgeklappt wird, bleibt erst stehen, gleitet dann an den oberen Rand und trägt einen
+ * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher).
  * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
  *
  * Zentrale Stelle für andere peBs-Karten:
@@ -14,7 +16,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.16.0";
+const VERSION = "1.17.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -64,6 +66,7 @@ const zahlLesen = (t, ganz = false) => {
   return Number.isFinite(x) ? x : NaN;
 };
 const MAX_BYTES = 15 * 1024 * 1024;
+const GLEITEN_STOPP = ["wheel", "touchstart", "pointerdown", "keydown"]; // beenden das sanfte Gleiten nach oben
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const datum = (iso) => {
@@ -1951,6 +1954,9 @@ class PebsAssistentKarte extends HTMLElement {
     if (!this._ortHoerer) this._ortHoerer = () => setTimeout(() => this._kontextLesen(), 0);
     window.addEventListener("location-changed", this._ortHoerer);
     window.addEventListener("popstate", this._ortHoerer);
+    // Wer selbst wischt, tippt oder eine Taste drückt, während ein Element nach oben gleitet, hat Vorrang
+    if (!this._gleitenStopp) this._gleitenStopp = (e) => { if (e.isTrusted && this._ziel && Date.now() - this._ziel.seit > 50) this._ziel = null; };
+    for (const art of GLEITEN_STOPP) window.addEventListener(art, this._gleitenStopp, { capture: true, passive: true });
     this._kontextLesen();
   }
 
@@ -1960,6 +1966,7 @@ class PebsAssistentKarte extends HTMLElement {
       window.removeEventListener("location-changed", this._ortHoerer);
       window.removeEventListener("popstate", this._ortHoerer);
     }
+    if (this._gleitenStopp) for (const art of GLEITEN_STOPP) window.removeEventListener(art, this._gleitenStopp, { capture: true });
   }
 
   /* Adresse mit ?pebs=… (Sprung aus einer anderen peBs-Karte): worum es geht und wohin „zurück“ führt. */
@@ -1992,8 +1999,8 @@ class PebsAssistentKarte extends HTMLElement {
       this._entsLaden(true);
     }
     if (this._hass) {
+      this._zielSetzen('[data-anker="kontext"]');
       this._render();
-      requestAnimationFrame(() => this.shadowRoot.querySelector(".kontext")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
   }
 
@@ -2017,10 +2024,9 @@ class PebsAssistentKarte extends HTMLElement {
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
     this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
     this._weiterSig = sig;
-    const verschoben = this._aufNachziehen();
+    // Steht das Dokument jetzt unter einer anderen Aufgabe, gleitet es dorthin mit
+    if (this._aufNachziehen()) this._zielSetzen(`[data-anker="block:${CSS.escape(this._aufAufgabe)}"]`);
     this._renderSchonend();
-    // Das Dokument steht jetzt unter der anderen Aufgabe – dorthin mitgehen
-    if (verschoben && !this._spaeter) requestAnimationFrame(() => this.shadowRoot.querySelector(".aufgabe.auf")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
   /* Nicht neu zeichnen, während in ein Feld der Karte getippt wird – sonst gingen Eingaben verloren. */
@@ -2031,6 +2037,141 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     this._render();
+  }
+
+  // ------------------------------------------------------------------ Ruhig bleiben beim Neuzeichnen
+  // Die Karte zeichnet mit innerHTML neu. Dabei verliert der Browser seinen Halt (Scroll-Verankerung) und den Fokus:
+  // Klappt weiter oben etwas zu oder erscheint oben eine Meldung, verrutscht sonst alles. Deshalb merkt sich _render(),
+  // was gerade angetippt wurde bzw. oben im Bild steht (Elemente mit data-anker), und rückt es vor dem nächsten Bild
+  // wieder an dieselbe Stelle – noch bevor etwas zu sehen ist. Ein gerade geöffnetes Element (_zielSetzen) gleitet danach
+  // sanft an den oberen Rand, unter die Kopfleiste von Home Assistant (scroll-margin-top). Tippen, Wischen oder eine Taste
+  // während des Gleitens beendet es; bei „Bewegung reduzieren“ (Bedienungshilfen) springt es ohne Gleiten.
+
+  /* Selektor, über den sich das Element nach dem Neuzeichnen wiederfindet: data-anker oder Aktion und Kennungen. */
+  _merkmal(el) {
+    const d = el?.dataset;
+    if (!d) return "";
+    if (d.anker) return `[data-anker="${CSS.escape(d.anker)}"]`;
+    if (!d.aktion) return "";
+    const teile = ["aktion", "dok", "key", "wert", "auftrag", "nr", "ent", "aufgabe", "pfad"]
+      .filter((k) => d[k] !== undefined).map((k) => `[data-${k}="${CSS.escape(d[k])}"]`);
+    const klasse = el.classList?.[0] ? `.${CSS.escape(el.classList[0])}` : "";
+    return `${el.localName}${klasse}${teile.join("")}`;
+  }
+
+  /* Das Element und seine Vorfahren mit data-anker samt Lage – in dieser Reihenfolge Halt nach dem Neuzeichnen. */
+  _kette(el) {
+    const aus = [];
+    const dazu = (n) => {
+      const sel = this._merkmal(n);
+      if (sel && !aus.some((x) => x.sel === sel)) aus.push({ sel, top: n.getBoundingClientRect().top });
+    };
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      if (n === el || n.dataset?.anker) dazu(n);
+      // Ein Rahmen, den es nach dem Zuklappen nicht mehr gibt, nennt, was dann an seiner Stelle steht
+      const ersatz = n.dataset?.ankerErsatz && this.shadowRoot.querySelector(`[data-anker="${CSS.escape(n.dataset.ankerErsatz)}"]`);
+      if (ersatz) dazu(ersatz);
+    }
+    return aus;
+  }
+
+  /* Oberkante des sichtbaren Bereichs: unter der Kopfleiste (dieselbe Höhe wie scroll-margin-top der Anker). */
+  _obenKante() {
+    const el = this.shadowRoot.querySelector("[data-anker]");
+    const m = el ? parseFloat(getComputedStyle(el).scrollMarginTop) : NaN;
+    return Number.isFinite(m) && m > 0 ? m : 66;
+  }
+
+  /* Was steht oben im Bild? Das tiefste Element mit data-anker an der Oberkante – oder das erste darunter. */
+  _obenAnker() {
+    const oben = this._obenKante();
+    const unten = window.innerHeight || document.documentElement.clientHeight || 0;
+    let best = null;
+    for (const el of this.shadowRoot.querySelectorAll("[data-anker]")) {
+      if (best && !best.contains(el)) break;
+      const r = el.getBoundingClientRect();
+      if (!r.height || r.bottom <= oben) continue;
+      if (r.top >= unten) break;
+      best = el;
+    }
+    return best;
+  }
+
+  /* Vor dem Neuzeichnen: Halt merken. Steht noch einer aus (kein Bild seit dem letzten Neuzeichnen), gilt der weiter. */
+  _ruhigVorher() {
+    const klick = this._klick;
+    this._klick = null;
+    if (this._ruhe || !this.isConnected || !this.shadowRoot.querySelector("ha-card")) return;
+    const liste = [];
+    const dazu = (el) => {
+      if (el?.isConnected) for (const x of this._kette(el)) if (!liste.some((y) => y.sel === x.sel)) liste.push(x);
+    };
+    const z = this._zielAktiv();
+    if (z) dazu(this.shadowRoot.querySelector(z.sel)); // gleitet gerade nach oben: dort halten, dann weitergleiten
+    if (klick) dazu(klick);
+    dazu(this._obenAnker());
+    const a = this.shadowRoot.activeElement;
+    const fokus = a && !["input", "textarea", "select"].includes(a.localName) ? this._merkmal(a) : "";
+    this._ruhe = { liste, fokus };
+  }
+
+  /* Nach dem Neuzeichnen, vor dem nächsten Bild (dann ist auch ha-card fertig): Halt anwenden, Fokus, Gleiten. */
+  _ruhigNachher() {
+    const r = this._ruhe;
+    if (r?.geplant) return;
+    if (r) r.geplant = true;
+    if (!r && !this._zielAktiv()) return;
+    requestAnimationFrame(() => {
+      if (this._ruhe === r) this._ruhe = null;
+      if (!this.isConnected) return;
+      let d = 0;
+      for (const x of r?.liste || []) {
+        const b = this.shadowRoot.querySelector(x.sel)?.getBoundingClientRect();
+        if (!b || (!b.height && !b.width)) continue;
+        d = b.top - x.top;
+        if (Math.abs(d) >= 1) this._scrollen(d);
+        break;
+      }
+      // Den angetippten Knopf wieder auswählen – nur wenn der Fokus sonst verloren wäre
+      const doc = document.activeElement;
+      if (r?.fokus && !this.shadowRoot.activeElement && (!doc || doc === document.body)) {
+        try { this.shadowRoot.querySelector(r.fokus)?.focus({ preventScroll: true }); } catch (_e) { /* nicht auswählbar */ }
+      }
+      const z = this._zielAktiv();
+      if (z && (!z.los || Math.abs(d) >= 1)) {
+        const el = this.shadowRoot.querySelector(z.sel);
+        if (el) { z.los = true; this._hinGleiten(el, z.block); }
+      }
+    });
+  }
+
+  /* Element nach dem nächsten Neuzeichnen sanft an den oberen Rand bringen (block wie bei scrollIntoView). */
+  _zielSetzen(sel, block = "start", dauer = 1600) {
+    this._ziel = { sel, block, seit: Date.now(), bis: Date.now() + dauer, los: false };
+  }
+
+  _zielAktiv() {
+    const z = this._ziel;
+    return z && Date.now() < z.bis ? z : null;
+  }
+
+  _hinGleiten(el, block = "start") {
+    let ruhig = false;
+    try { ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_e) { /* ältere Browser */ }
+    try { el.scrollIntoView({ behavior: ruhig ? "auto" : "smooth", block }); } catch (_e) { el.scrollIntoView(block !== "end"); }
+  }
+
+  /* Den Bereich, in dem die Karte rollt (in Home Assistant meist die ganze Seite), ohne Animation verschieben. */
+  _scrollen(dy) {
+    let s = null;
+    for (let n = this; n && !s;) {
+      n = n.assignedSlot || n.parentElement || n.parentNode?.host || null;
+      if (!n || n === document.body || n === document.documentElement) break;
+      const oy = getComputedStyle(n).overflowY;
+      if (["auto", "scroll", "overlay"].includes(oy) && n.scrollHeight > n.clientHeight + 1) s = n;
+    }
+    s = s || document.scrollingElement || document.documentElement;
+    try { s.scrollBy({ top: dy, behavior: "instant" }); } catch (_e) { s.scrollTop += dy; }
   }
 
   async _dienst(name, daten = {}, antwort = true) {
@@ -2115,6 +2256,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   _render() {
     if (this._mk.halten(() => this._render())) return;
+    this._ruhigVorher();
     this._spaeter = false;
     const z = this._d?.zaehler || {};
     const titel = this._config?.titel || "peBs Assistent";
@@ -2139,7 +2281,7 @@ class PebsAssistentKarte extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${this._css()}</style>
       <ha-card>
-        <div class="kopf">
+        <div class="kopf" data-anker="kopf">
           <div><div class="titel"><ha-icon icon="mdi:file-document-check-outline"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div></div>
           <div class="knoepfe"><button class="rund" data-aktion="laden" data-pebs-ak title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
         </div>
@@ -2148,7 +2290,7 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}</div>` : ""}
         ${this._d ? this._hilfeAllgemein() : ""}
         ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
-        ${this._d ? `<div class="tabs">${TABS.map(([k, n, i]) => {
+        ${this._d ? `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
           const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().length : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
@@ -2156,6 +2298,7 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="fuss">peBs Assistent ${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
+    this._ruhigNachher();
   }
 
   /* Im Sprung „entscheiden“ steht die Liste gleich unter dem Hinweis – hochladen nur für einen Eintrag. */
@@ -2182,7 +2325,7 @@ class PebsAssistentKarte extends HTMLElement {
     const ziel = this._hochladenZiel();
     const zielKopf = ziel ? `<div class="h-ziel"><ha-icon icon="${esc((HOCHLADEN_TEXT[ziel.ziel] || {}).icon || "mdi:file-upload-outline")}"></ha-icon><span>${esc(ziel.titel)}${ziel.ziel ? ` – geht an ${esc(this._zielName(ziel.ziel))}` : ""}</span>${this._hochZiel ? `<button class="mini" data-aktion="hoch-ziel-weg" title="Ohne Ziel hochladen"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>` : "";
     return `
-      <div class="hochladen ${n ? "aktiv" : ""} ${ziel ? "mit-ziel" : ""}">
+      <div class="hochladen ${n ? "aktiv" : ""} ${ziel ? "mit-ziel" : ""}" data-anker="hochladen">
         ${zielKopf}
         <div class="h-zeile">
           <label class="knopf gross"><ha-icon icon="mdi:file-upload-outline"></ha-icon><span>${n ? "Weitere Datei" : "Dokument hochladen"}</span><input type="file" name="dateien" accept="application/pdf,image/*,.txt,.eml,.docx,.xlsx,.odt" multiple hidden></label>
@@ -2208,8 +2351,10 @@ class PebsAssistentKarte extends HTMLElement {
     // Marker nur in der Liste – im aufgeklappten Dokument steht die Antwort selbst ganz oben
     const neu = mitDok && this._neueAntworten(d).length > 0;
     const wahl = AUFGABE_STATUS.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("");
-    return `
-      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${auf ? "auf" : ""}">
+    // Halt beim Neuzeichnen: offene und erledigte Zeilen getrennt, damit eine abgehakte Aufgabe nicht „mitwandert“
+    const anker = `${!mitDok ? "dok-aufgabe" : a.erledigt ? "erledigt" : "aufgabe"}:${schluessel}`;
+    const zeile = `
+      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${auf ? "auf" : ""}" data-anker="${esc(anker)}">
         <button class="haken ${a.erledigt ? "an" : ""}" data-aktion="haken" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${a.erledigt ? "0" : "1"}" title="${a.erledigt ? "wieder öffnen" : "erledigt"}"><ha-icon icon="${a.erledigt ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
         <div class="a-text">
           <div>${esc(a.text)}</div>
@@ -2225,8 +2370,11 @@ class PebsAssistentKarte extends HTMLElement {
           </div>
         </div>
         ${mitDok ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
-      </div>
-      ${auf ? `<div class="einbettung">${this._dokHtml(d, schluessel)}</div>` : ""}`;
+      </div>`;
+    if (!auf) return zeile;
+    // Aufgabe mit aufgeklapptem Dokument: beides in einem kräftigen Rahmen. Nach dem Zuklappen hält die Zeile allein.
+    return `<div class="auf-block" data-anker="block:${esc(schluessel)}" data-anker-ersatz="${esc(anker)}">${zeile}
+      <div class="einbettung">${this._dokHtml(d, schluessel)}</div></div>`;
   }
 
   _zuTunHtml() {
@@ -2249,11 +2397,11 @@ class PebsAssistentKarte extends HTMLElement {
       for (const [name, pruef] of gruppen) {
         const teil = offen.filter((x) => !vergeben.has(x) && pruef(x.a));
         teil.forEach((x) => vergeben.add(x));
-        if (teil.length) html += `<h4>${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
+        if (teil.length) html += `<h4 data-anker="gruppe:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
       }
     }
     if (erledigt.length) {
-      html += `<button class="aufklapp" data-aktion="erledigt-auf"><ha-icon icon="${this._erledigtAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Erledigt in den letzten 30 Tagen (${erledigt.length})</button>`;
+      html += `<button class="aufklapp" data-aktion="erledigt-auf" data-anker="aufklapp:erledigt"><ha-icon icon="${this._erledigtAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Erledigt in den letzten 30 Tagen (${erledigt.length})</button>`;
       if (this._erledigtAuf) html += erledigt.map((x) => this._aufgabeHtml(x.a, x.d)).join("");
     }
     return html;
@@ -2275,12 +2423,12 @@ class PebsAssistentKarte extends HTMLElement {
         }
       }
     }
-    const eintrag = (f) => `<div class="frage-eintrag" data-frage-id="${esc(f.id)}"><div class="fe-kopf"><ha-icon icon="mdi:chat-question-outline"></ha-icon><b>${esc(f.titel || "Eintrag")}</b><span class="chip">${esc(f.herkunft || "")}</span></div>
+    const eintrag = (f) => `<div class="frage-eintrag" data-frage-id="${esc(f.id)}" data-anker="frage:${esc(f.id)}"><div class="fe-kopf"><ha-icon icon="mdi:chat-question-outline"></ha-icon><b>${esc(f.titel || "Eintrag")}</b><span class="chip">${esc(f.herkunft || "")}</span></div>
       ${f.pfad ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(f.pfad)}"><ha-icon icon="mdi:arrow-left"></ha-icon>Zum Eintrag in ${esc(f.herkunft || "der Karte")}</button></div>` : ""}
       ${(f.auftraege || []).map((x) => this._auftragHtml(x, { ...f, frage: true })).join("")}</div>`;
-    let html = oben.length ? `<h4><ha-icon icon="mdi:chat-question-outline"></ha-icon> Fragen an Claude aus anderen Karten</h4>${oben.map(eintrag).join("")}` : "";
+    let html = oben.length ? `<h4 data-anker="fragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Fragen an Claude aus anderen Karten</h4>${oben.map(eintrag).join("")}` : "";
     if (rest.length) {
-      html += `<button class="aufklapp" data-aktion="fragen-auf"><ha-icon icon="${this._fragenAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Beantwortete Fragen aus anderen Karten (${rest.length})</button>`;
+      html += `<button class="aufklapp" data-aktion="fragen-auf" data-anker="aufklapp:fragen"><ha-icon icon="${this._fragenAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Beantwortete Fragen aus anderen Karten (${rest.length})</button>`;
       if (this._fragenAuf) html += rest.map(eintrag).join("");
     }
     return html;
@@ -2311,7 +2459,7 @@ class PebsAssistentKarte extends HTMLElement {
     const antworten = this._dokumente().some((d) => this._neueAntworten(d).length);
     const zeigen = (k) => (k === "import" ? this._d.einstellungen?.webdav : k === "antworten" ? antworten || this._filter === k : true);
     const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : n}</button>`).join("");
-    let html = `<div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div><div class="pchips">${filter}</div>`;
+    let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div><div class="pchips" data-anker="filter">${filter}</div>`;
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
     if (!liste.length) return html + `<div class="leer klein">${this._filter === "antworten" && !this._suche ? "Keine ungelesenen Antworten von Claude mehr." : "Keine Dokumente für diese Auswahl."}</div>`;
     html += `<div class="liste">${liste.slice(0, 150).map((d) => this._dokHtml(d)).join("")}</div>`;
@@ -2328,7 +2476,7 @@ class PebsAssistentKarte extends HTMLElement {
     const neu = this._neueAntworten(d).length > 0;
     const laeuft = (d.auftraege || []).some((x) => ["geplant", "faellig", "laeuft"].includes(x.status));
     return `
-      <div class="dok ${auf ? "auf" : ""}" data-id="${esc(d.id)}">
+      <div class="dok ${auf ? "auf" : ""}" data-id="${esc(d.id)}" data-anker="dok:${esc(d.id)}">
         <button class="d-kopf" ${klick}>
           <div class="d-bild">${vorschau ? `<img src="${esc(vorschau)}" alt="" loading="lazy">` : `<ha-icon icon="mdi:file-document-outline"></ha-icon>`}</div>
           <div class="d-text">
@@ -2369,7 +2517,7 @@ class PebsAssistentKarte extends HTMLElement {
     }[x.status] || x.status;
     const offen = ["geplant", "faellig", "laeuft"].includes(x.status);
     const neu = x.status === "beantwortet" && (!x.gelesen || this._neuGezeigt.has(x.id));
-    let html = `<div class="auftrag ${neu ? "neu" : ""}"><div class="q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div>${esc(x.text).replace(/\n/g, "<br>")}</div><div class="klein">${esc(stand)}</div></div></div>`;
+    let html = `<div class="auftrag ${neu ? "neu" : ""}" data-anker="auftrag:${esc(x.id)}"><div class="q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div>${esc(x.text).replace(/\n/g, "<br>")}</div><div class="klein">${esc(stand)}</div></div></div>`;
     if (x.antwort) {
       const pl = e.paperless_url;
       const quellen = (x.quellen || []).map((q) => (pl ? `<a href="${esc(pl)}/documents/${Number(q.paperless_id)}/details" target="_blank" rel="noopener">${esc(q.titel || `Paperless #${q.paperless_id}`)}</a>` : esc(q.titel || `Paperless #${q.paperless_id}`))).join(" · ");
@@ -2432,9 +2580,11 @@ class PebsAssistentKarte extends HTMLElement {
     const entwurf = this._entwurf[d.id] || {};
     const opt = this._wannOptionen();
     const wahl = opt.some(([k]) => k === entwurf.wann) ? entwurf.wann : "sofort";
-    let html = `<h4><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfrage an Claude</h4>`;
+    let html = `<h4 data-anker="rf:${esc(d.id)}"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfrage an Claude</h4>`;
     html += (d.auftraege || []).filter((x) => !oben.includes(x)).map((x) => this._auftragHtml(x, d)).join("");
-    html += `<textarea class="feld" name="frage" data-dok="${esc(d.id)}" rows="2" placeholder="Frage oder Auftrag, z. B. „Such in den Kontoauszügen, ob das bezahlt ist.“">${esc(entwurf.text || "")}</textarea>
+    // data-pebs-x="": ein normales Feld. Wegen „Such …“ im Beispieltext hielt der Baustein „✕ zum Leeren“ es sonst für
+    // ein Suchfeld und maß es aus, bevor die Karte fertig gezeichnet war – die Seite sprang dabei ganz nach oben.
+    html += `<textarea class="feld" name="frage" data-pebs-x="" data-dok="${esc(d.id)}" rows="2" placeholder="Frage oder Auftrag, z. B. „Such in den Kontoauszügen, ob das bezahlt ist.“">${esc(entwurf.text || "")}</textarea>
       <div class="frage-zeile"><select class="feld" name="wann" data-dok="${esc(d.id)}">${opt.map(([k, n]) => `<option value="${k}" ${k === wahl ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
       <button class="knopf klein" data-aktion="fragen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:send"></ha-icon>Senden</button></div>`;
     return html;
@@ -2447,10 +2597,10 @@ class PebsAssistentKarte extends HTMLElement {
     let html = `<div class="detail">`;
     // Neue Antworten zuerst – deretwegen wurde das Dokument meist aufgeklappt
     const neue = this._neueAntworten(d);
-    if (neue.length) html += `<div class="neue-antworten"><h4><ha-icon icon="mdi:robot-outline"></ha-icon> ${neue.length === 1 ? "Neue Antwort" : "Neue Antworten"} von Claude</h4>${neue.map((x) => this._auftragHtml(x, d)).join("")}</div>`;
+    if (neue.length) html += `<div class="neue-antworten" data-anker="neu:${esc(d.id)}"><h4><ha-icon icon="mdi:robot-outline"></ha-icon> ${neue.length === 1 ? "Neue Antwort" : "Neue Antworten"} von Claude</h4>${neue.map((x) => this._auftragHtml(x, d)).join("")}</div>`;
     if (d.herkunft?.pfad) html += `<div class="herkunft-zeile"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}"><ha-icon icon="mdi:arrow-left"></ha-icon>Zurück zu „${esc(d.herkunft.text)}“</button><span class="klein">dort hochgeladen</span></div>`;
     const ents = this._entsFuerDok(d);
-    if (ents.length) html += `<div class="ent-im-dok"><h4><ha-icon icon="mdi:scale-balance"></ha-icon> Jetzt entscheiden</h4>${ents.map((x) => this._entHtml(x.a, x.g, x.e)).join("")}</div>`;
+    if (ents.length) html += `<div class="ent-im-dok"><h4><ha-icon icon="mdi:scale-balance"></ha-icon> Jetzt entscheiden</h4>${ents.map((x) => this._entHtml(x.a, x.g, x.e, false, "dok-")).join("")}</div>`;
     else if (d.ziel_hinweis === "fahrtenbuch" && !(d.weitergaben || []).some((w) => w.ziel === "fahrtenbuch" && ["ok", "hinweis", "fehler"].includes(w.status))) html += `<div class="hinweis"><ha-icon icon="mdi:gas-station"></ha-icon>Sobald Paperless den Beleg gelesen hat, schlägt das Fahrtenbuch die Tankung vor – eintragen dann gleich hier (meist 1–2 Minuten).</div>`;
     if (d.status === "fehler" || d.fehler) html +=`<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
@@ -2461,11 +2611,11 @@ class PebsAssistentKarte extends HTMLElement {
     } else {
       if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
       html += this._vergleichHtml(d);
-      html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
+      html += `<p class="zusammenfassung" data-anker="zus:${esc(d.id)}">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
       html += this._handlungHtml(a.handlung || {}, d);
       const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht);
       if (aufgaben.length) html += aufgaben.map((x) => this._aufgabeHtml(x, d, false)).join("");
-      if ((a.eckdaten || []).length) html += `<table class="eck">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
+      if ((a.eckdaten || []).length) html += `<table class="eck" data-anker="eck:${esc(d.id)}">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
       if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
       if (d.zahlung) html += `<div class="hinweis-box gut"><ha-icon icon="mdi:bank-check"></ha-icon><div><b>Bezahlt am ${esc(datum(d.zahlung.datum))}</b><div>${esc(d.zahlung.gegenpartei)}, ${esc(euro(d.zahlung.betrag))} – automatisch in peBs Kontoauszüge gefunden${d.zahlung.grund ? ` (${esc(d.zahlung.grund)})` : ""}${d.zahlung.im_kontoauszug ? ", dort an der Buchung vermerkt" : ""}.</div></div></div>`;
@@ -2474,7 +2624,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     // Ablage in Drive
     if (d.drive_pfad || d.drive_aus === false) {
-      html += `<h4><ha-icon icon="mdi:folder-outline"></ha-icon> Synology Drive</h4><div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
+      html += `<h4 data-anker="drive:${esc(d.id)}"><ha-icon icon="mdi:folder-outline"></ha-icon> Synology Drive</h4><div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
       if (ab.erledigt) html += `<div class="klein">Einsortiert ${esc(zeit(ab.erledigt))}${(ab.neue_ordner || []).length ? ` · neuer Ordner: ${esc(ab.neue_ordner.join(", "))}` : ""}</div>`;
       else if (e.einsortieren !== "aus" && d.auswertung && d.drive_ok) {
         html += `<div class="ablage-zeile"><input class="feld" name="ordner-${esc(d.id)}" value="${esc(ab.vorschlag || "")}" placeholder="Ordner unter ${esc(e.ablage_wurzel)}, z. B. Versicherungen/Auto"><button class="knopf klein" data-aktion="ablegen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:folder-move-outline"></ha-icon>Einsortieren</button></div>`;
@@ -2482,7 +2632,7 @@ class PebsAssistentKarte extends HTMLElement {
         if (ab.fehler) html += `<div class="klein rot">${esc(ab.fehler)}</div>`;
       } else if (e.einsortieren === "aus" && d.im_import) html += `<div class="klein">Bleibt im Import-Ordner, bis „Einsortieren“ eingeschaltet ist.</div>`;
     }
-    html += `<div class="meta">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? " (war schon vorher dort – dort nichts geändert)" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
+    html += `<div class="meta" data-anker="meta:${esc(d.id)}">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? " (war schon vorher dort – dort nichts geändert)" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
     html += `<div class="knoepfe">
       ${d.art_fest !== "finanzguru" ? `<button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>` : ""}
       ${d.paperless_url ? `<a class="knopf klein flach" href="${esc(d.paperless_url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Paperless</a>` : ""}
@@ -2527,7 +2677,7 @@ class PebsAssistentKarte extends HTMLElement {
         ${unten ? `<div class="vg-quelle">${unten}</div>` : ""}
       </div>`;
     }).join("");
-    return `<div class="vergleich">${posten}</div>`;
+    return `<div class="vergleich" data-anker="vergleich:${esc(d.id)}">${posten}</div>`;
   }
 
   /* Farbiges Kästchen in der Liste und bei den Aufgaben: Unterschied des ersten Vergleichs mit bekanntem Vorher. */
@@ -2550,7 +2700,7 @@ class PebsAssistentKarte extends HTMLElement {
       stufe = [`Pflicht erledigt – noch ${n} ${n === 1 ? "Empfehlung" : "Empfehlungen"} offen`, "gut", "mdi:check-circle-outline"];
       vorbei = true;
     }
-    return `<div class="hinweis-box ${stufe[1]}"><ha-icon icon="${stufe[2]}"></ha-icon><div><b>${esc(stufe[0])}</b><div${vorbei ? ` class="vorbei"` : ""}>${esc(h.text)}</div></div></div>`;
+    return `<div class="hinweis-box ${stufe[1]}" data-anker="handlung:${esc(d.id)}"><ha-icon icon="${stufe[2]}"></ha-icon><div><b>${esc(stufe[0])}</b><div${vorbei ? ` class="vorbei"` : ""}>${esc(h.text)}</div></div></div>`;
   }
 
   _beob() { return this._d?.beobachten || null; }
@@ -2580,7 +2730,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d.einstellungen || {};
     const b = this._beob() || {};
     const name = ordnerName(e.import_ordner);
-    let html = `<h4><ha-icon icon="mdi:folder-eye-outline"></ha-icon> Dateien direkt in Synology Drive ablegen</h4>
+    let html = `<h4 data-anker="e:beobachten"><ha-icon icon="mdi:folder-eye-outline"></ha-icon> Dateien direkt in Synology Drive ablegen</h4>
       <label class="schalter"><input type="checkbox" name="beobachten" ${b.an ? "checked" : ""} ${e.webdav ? "" : "disabled"}><span>Dateien, die ich direkt in „${esc(name)}“ lege, automatisch importieren</span></label>
       <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Hochladen hier in der Karte wartet nicht.</div>`;
     if (!e.webdav) return html + `<div class="klein">Dafür muss die WebDAV-Integration (Synology Drive) eingerichtet sein.</div>`;
@@ -2598,7 +2748,7 @@ class PebsAssistentKarte extends HTMLElement {
   _zieleHtml() {
     const ziele = this._d.ziele || [];
     if (!ziele.length) return "";
-    return `<h4><ha-icon icon="mdi:share-variant-outline"></ha-icon> Weitergabe an andere peBs-Integrationen</h4>
+    return `<h4 data-anker="e:ziele"><ha-icon icon="mdi:share-variant-outline"></ha-icon> Weitergabe an andere peBs-Integrationen</h4>
       <div class="klein">Erkennt der Assistent ein Dokument für eine dieser Integrationen, gibt er es weiter und schreibt am Dokument dazu, was daraus wurde.</div>
       <ul class="klein-liste">${ziele.map((z) => `<li>${z.da ? "✓" : "–"} <b>${esc(z.name)}</b>${z.ort ? ` <button class="link" data-aktion="ort" data-pfad="${esc(z.ort.pfad)}">(${esc(z.ort.titel)})</button>` : ""}: ${esc(z.was)}${z.da ? "" : " – nicht eingerichtet"}</li>`).join("")}</ul>`;
   }
@@ -2610,7 +2760,7 @@ class PebsAssistentKarte extends HTMLElement {
     const p = this._pruefung;
     const modus = EINSORTIEREN.map(([k, n, t]) => `<button class="wahl ${e.einsortieren === k ? "an" : ""}" data-aktion="einsortieren" data-wert="${k}"><b>${n}</b><small>${t}</small></button>`).join("");
     return `
-      <h4><ha-icon icon="mdi:folder-move-outline"></ha-icon> Einsortieren in Synology Drive</h4>
+      <h4 data-anker="e:einsortieren"><ha-icon icon="mdi:folder-move-outline"></ha-icon> Einsortieren in Synology Drive</h4>
       <div class="wahlen">${modus}</div>
       <label class="schalter"><input type="checkbox" name="umbenennen" ${e.umbenennen ? "checked" : ""}><span>Beim Einsortieren umbenennen (JJJJ-MM-TT Absender – Inhalt)</span></label>
       ${e.einsortieren !== "aus" && this._dokumente().some((d) => d.im_import && d.auswertung) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="alle-ablage"><ha-icon icon="mdi:folder-search-outline"></ha-icon>Ordner für alle Dokumente im Import-Ordner bestimmen</button></div>` : ""}
@@ -2620,7 +2770,7 @@ class PebsAssistentKarte extends HTMLElement {
 
       ${this._zieleHtml()}
 
-      <h4><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
+      <h4 data-anker="e:claude"><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
       <div class="kacheln">
         <div class="kachel"><div class="k-titel">Sofort nach dem Hochladen</div><div class="k-wert ${s.aktiv ? "gruen" : ""}">${s.aktiv ? "an" : "aus"}</div><div class="k-unter">${s.token ? `Token seit ${esc(datum(s.token_seit))}` : "kein Token"}${s.url ? "" : " · keine Aufgabe"}</div></div>
         <div class="kachel"><div class="k-titel">Geplante Läufe</div><div class="k-wert">${esc((e.plan || []).join(" · ") || "–")}</div><div class="k-unter">täglich${e.naechster_lauf ? ` · nächster ${esc(zeit(e.naechster_lauf))}` : ""}</div></div>
@@ -2628,7 +2778,7 @@ class PebsAssistentKarte extends HTMLElement {
       </div>
       ${s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(s.fehler)}<div class="klein">${esc(zeit(s.fehler_stand))}</div></div></div>` : ""}
       ${s.letzter_start ? `<div class="klein">Zuletzt gestartet ${esc(zeit(s.letzter_start))}${s.session_url ? ` · <a href="${esc(s.session_url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ""}</div>` : ""}
-      <details class="token" ${s.aktiv ? "" : "open"}><summary>Token und Aufgabe eintragen</summary>
+      <details class="token" data-anker="e:token" ${s.aktiv ? "" : "open"}><summary>Token und Aufgabe eintragen</summary>
         <ol class="klein">
           <li>Im Browser <a href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> öffnen und die Aufgabe „peBs Assistent – Dokumente auswerten“ anklicken. Die Chat-Ansicht (claude.ai/scheduled-task/…) bietet keinen API-Auslöser.</li>
           <li>Menü ⋯ neben dem Namen → <b>Bearbeiten</b> (Edit) → in der Zeile <b>Auslöser</b> (Trigger) auf <b>+</b> → <b>API</b>. Es erscheinen „Fire URL“ und „Token“.</li>
@@ -2643,12 +2793,12 @@ class PebsAssistentKarte extends HTMLElement {
         ${s.token ? `<button class="knopf klein flach rot" data-aktion="token-weg">Token entfernen</button>` : ""}</div>
       </details>
 
-      <h4><ha-icon icon="mdi:bank-check"></ha-icon> Zahlungen (peBs Kontoauszüge)</h4>
+      <h4 data-anker="e:zahlungen"><ha-icon icon="mdi:bank-check"></ha-icon> Zahlungen (peBs Kontoauszüge)</h4>
       ${e.kontoauszuege ? `<div class="klein">Nach jedem Import in peBs Kontoauszüge und nach jeder Auswertung werden offene Zahlungsaufgaben mit den Abbuchungen abgeglichen. Passt genau eine (Betrag auf den Cent und Rechnungsnummer oder Empfänger), wird die Aufgabe abgehakt und die Buchung dort als zugeordnet notiert.</div>
       ${this._d.abgleich?.zeit ? `<div class="klein">Zuletzt ${esc(zeit(this._d.abgleich.zeit))}: ${esc(this._d.abgleich.text || "")}</div>` : ""}
       <div class="knoepfe"><button class="knopf klein flach" data-aktion="abgleichen"><ha-icon icon="mdi:bank-transfer"></ha-icon>Jetzt abgleichen</button></div>` : `<div class="klein">peBs Kontoauszüge ist nicht eingerichtet – ohne die Integration werden Zahlungen nicht automatisch erkannt.</div>`}
 
-      <h4><ha-icon icon="mdi:lan-connect"></ha-icon> Verbindungen</h4>
+      <h4 data-anker="e:verbindungen"><ha-icon icon="mdi:lan-connect"></ha-icon> Verbindungen</h4>
       <div class="knoepfe"><button class="knopf klein flach" data-aktion="pruefen"><ha-icon icon="mdi:check-network-outline"></ha-icon>Paperless und Drive prüfen</button></div>
       ${p ? `<ul class="klein-liste">
         <li>${p.paperless?.ok ? "✓" : "✗"} Paperless ${p.paperless?.ok ? `erreichbar (${esc(p.paperless.url || "")})` : esc(p.paperless?.fehler || "")}</li>
@@ -2673,7 +2823,7 @@ class PebsAssistentKarte extends HTMLElement {
         if (d?.dataset?.hilfe) { if (d.open) this._hilfeOffen.add(d.dataset.hilfe); else this._hilfeOffen.delete(d.dataset.hilfe); }
       }, true);
     }
-    return `<details class="pebs-hilfe" data-hilfe="${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+    return `<details class="pebs-hilfe" data-hilfe="${key}" data-anker="hilfe:${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
   }
 
   _hilfeAllgemein() {
@@ -2695,6 +2845,8 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
       `<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.`,
       `<b>Neu laden und Neu auswerten:</b> Drückst du das ⟳ oben, dreht es sich mit pulsierendem Ring, bis Dokumente und Entscheidungen neu geladen sind – danach kurz ein grünes ✓. „Neu auswerten“ an einem Dokument dreht sein ⟳ mit Lichtstreifen, bis die neue Auswertung angefordert ist („Angefordert“ mit ✓, sonst rot mit dem Grund).`,
+      `<b>Ruhiges Aufklappen:</b> Was du aufklappst – ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu entscheiden“ oder „Erledigt“ –, bleibt erst an seinem Platz und gleitet dann sanft an den oberen Rand, direkt unter die Kopfleiste. Solange es offen ist, trägt es einen kräftigen farbigen Rahmen. Zuklappen lässt es stehen, wo es ist; ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt. Wischst oder tippst du während des Gleitens, hört es auf. Ist am Gerät „Bewegung reduzieren“ an, springt es ohne Gleiten nach oben.`,
+      `<b>Nichts verrutscht:</b> Aktualisiert sich die Karte, während du liest (neue Daten, eine Meldung oben, eine Antwort von Claude), bleibt stehen, was du gerade siehst. Der Fokus bleibt auf dem Knopf, den du angetippt hast – mit der Tastatur geht es dort weiter.`,
     ]);
   }
 
@@ -2705,7 +2857,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
-      `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
+      `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft an den oberen Rand. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch. „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `Grün markiert „neue Antwort von Claude“ ist eine ungelesene Antwort auf deine Rückfrage – antippen zeigt sie.`,
@@ -2726,6 +2878,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
       `<b>Vorher → nachher</b> bei Beitrags- oder Preisanpassung, neuem Abschlag, neuer Miete oder Rente: ganz oben im Dokument alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – <b class="rot">rot</b> = teurer bzw. weniger Einnahme, <b class="gruen">grün</b> = günstiger bzw. mehr Einnahme, mit Prozent und aufs Jahr gerechnet. Dasselbe farbige Kästchen steht in der Liste und bei den Aufgaben, die Zeile auch beim Kopieren, Teilen, in der To-do-Liste und in der Notiz in Paperless.`,
       `Steht der alte Betrag nicht im Schreiben, sucht Claude die letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“). Fehlt er trotzdem oder stimmt etwas nicht, per Rückfrage nachhaken, z. B. „Such die letzte Abbuchung und trag vorher/nachher ein“ – die Antwort trägt den Vergleich oben ein. Ältere Dokumente bekommen ihn mit „Neu auswerten“.`,
       `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp.`,
@@ -2740,7 +2893,11 @@ class PebsAssistentKarte extends HTMLElement {
 
   _verdrahten() {
     const r = this.shadowRoot;
-    r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => { ev.preventDefault(); this._aktion(el); }));
+    r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      this._klick = el; // was angetippt wurde, bleibt beim Neuzeichnen an seinem Platz (nur im selben Durchlauf)
+      try { this._aktion(el); } finally { this._klick = null; }
+    }));
     r.querySelectorAll("input[type=file]").forEach((el) => el.addEventListener("change", () => { this._dateienDazu([...(el.files || [])]); el.value = ""; }));
     const zone = r.querySelector(".hochladen");
     if (zone) {
@@ -2873,13 +3030,16 @@ class PebsAssistentKarte extends HTMLElement {
       this._filter = "alle";
       this._suche = "";
       this._hochZiel = null;
-      // Mit Ziel bzw. aus einer anderen Karte: das neue Dokument gleich aufklappen – dort geht es weiter
-      if (ziel && ids.length) this._offen = ids[ids.length - 1];
+      // Mit Ziel bzw. aus einer anderen Karte: das neue Dokument gleich aufklappen – dort geht es weiter. Es steht erst
+      // nach dem Neuladen in der Liste; dann gleitet es nach oben.
+      if (ziel && ids.length) {
+        this._offen = ids[ids.length - 1];
+        this._zielSetzen(`[data-anker="dok:${CSS.escape(this._offen)}"]`, "start", 6000);
+      }
       if (k?.art === "hochladen" && ids.length) k.hochgeladen = true;
     }
     this._render();
     this._ladenBald();
-    if (ziel && this._offen) setTimeout(() => this.shadowRoot.querySelector(`.dok[data-id="${CSS.escape(this._offen)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 600);
   }
 
   /* Neue Antworten als gelesen melden – in der Karte bleiben sie markiert, bis das Dokument wieder zu ist. */
@@ -2905,9 +3065,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._entfernenFrage = null;
     this._antwortenGelesen(dok);
     this._gezeigteAufraeumen();
+    // Die neue Antwort steht oben im aufgeklappten Dokument – Aufgabe bzw. Dokument gleiten an den oberen Rand
+    this._zielSetzen(key ? `[data-anker="block:${CSS.escape(key)}"]` : `[data-anker="dok:${CSS.escape(dok)}"]`);
     this._render();
-    const ziel = key ? this.shadowRoot.querySelector(".einbettung .neue-antworten") : this.shadowRoot.querySelector(`.dok[data-id="${CSS.escape(dok)}"]`);
-    ziel?.scrollIntoView({ behavior: "smooth", block: key ? "nearest" : "start" });
   }
 
   async _oeffnen(id) {
@@ -2967,21 +3127,32 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "kontext-alle") { if (this._kontext) this._kontext.alle = true; this._render(); return; }
     if (a === "ents-zeigen") {
       this._tab = "zu_tun";
+      this._zielSetzen('[data-anker="ents"], .ent-gruppe');
       this._render();
-      requestAnimationFrame(() => this.shadowRoot.querySelector(".ents, .ent-gruppe")?.scrollIntoView({ behavior: "smooth", block: "start" }));
       return;
     }
-    if (a === "verworfen-auf") { const k = el.dataset.key; if (this._verworfenAuf.has(k)) this._verworfenAuf.delete(k); else this._verworfenAuf.add(k); this._render(); return; }
+    if (a === "verworfen-auf") {
+      const k = el.dataset.key;
+      if (this._verworfenAuf.has(k)) this._verworfenAuf.delete(k);
+      else { this._verworfenAuf.add(k); this._zielSetzen(`[data-anker="aufklapp:verworfen:${CSS.escape(k)}"]`); }
+      this._render();
+      return;
+    }
     if (a === "ent-form") {
       const k = el.dataset.key;
       const zu = this._formAuf === k;
       this._formAuf = zu ? null : k;
       this._formAktion = zu ? null : el.dataset.ent;
       this._entsFrage = null;
+      // der Eintrag, in dem getippt wurde (er kann auch im aufgeklappten Dokument stehen), gleitet nach oben
+      const anker = el.closest("[data-anker]")?.dataset.anker;
+      if (!zu && anker) this._zielSetzen(`[data-anker="${CSS.escape(anker)}"]`);
       this._render();
       if (!zu) requestAnimationFrame(() => {
-        const feld = [...this.shadowRoot.querySelectorAll(".ent.auf input.feld")].find((x) => !x.value) || this.shadowRoot.querySelector(".ent.auf input.feld");
-        feld?.focus();
+        const ent = anker && this.shadowRoot.querySelector(`[data-anker="${CSS.escape(anker)}"]`);
+        const felder = [...(ent ? ent.querySelectorAll("input.feld") : this.shadowRoot.querySelectorAll(".ent.auf input.feld"))];
+        const feld = felder.find((x) => !x.value) || felder[0];
+        feld?.focus({ preventScroll: true }); // nicht selbst hinrollen – das Gleiten übernimmt das
       });
       return;
     }
@@ -3018,16 +3189,39 @@ class PebsAssistentKarte extends HTMLElement {
       if (!f) return;
       const ziel = this._zielVonDomain(f.a.domain);
       this._hochZiel = { ziel, titel: `Beleg zu ${f.e.titel || "Eintrag"} vom ${datum(f.e.datum)}${Number.isFinite(Number(f.e.betrag)) ? ` (${euro(f.e.betrag)})` : ""}` };
+      this._zielSetzen('[data-anker="hochladen"]', "center");
       this._render();
-      requestAnimationFrame(() => this.shadowRoot.querySelector(".hochladen")?.scrollIntoView({ behavior: "smooth", block: "center" }));
       return;
     }
     if (a === "hoch-ziel-weg") { this._hochZiel = null; this._render(); return; }
     if (a === "filter") { this._filter = el.dataset.wert; this._render(); return; }
     if (a === "suche-leer") { this._suche = ""; this._render(); return; }
-    if (a === "fragen-auf") { this._fragenAuf = !this._fragenAuf; this._render(); return; }
-    if (a === "dok") { this._offen = this._offen === dok ? null : dok; this._entfernenFrage = null; if (this._offen) this._antwortenGelesen(dok); this._gezeigteAufraeumen(); this._render(); return; }
-    if (a === "aufgabe-auf") { const k = el.dataset.key; this._aufAufgabe = this._aufAufgabe === k ? null : k; this._entfernenFrage = null; if (this._aufAufgabe) this._antwortenGelesen(dok); this._gezeigteAufraeumen(); this._render(); return; }
+    if (a === "fragen-auf") {
+      this._fragenAuf = !this._fragenAuf;
+      if (this._fragenAuf) this._zielSetzen('[data-anker="aufklapp:fragen"]');
+      this._render();
+      return;
+    }
+    // Aufklappen: das Dokument bleibt erst stehen, wo es angetippt wurde, und gleitet dann an den oberen Rand
+    if (a === "dok") {
+      const auf = this._offen !== dok;
+      this._offen = auf ? dok : null;
+      this._entfernenFrage = null;
+      if (auf) { this._antwortenGelesen(dok); this._zielSetzen(`[data-anker="dok:${CSS.escape(dok)}"]`); }
+      this._gezeigteAufraeumen();
+      this._render();
+      return;
+    }
+    if (a === "aufgabe-auf") {
+      const k = el.dataset.key;
+      const auf = this._aufAufgabe !== k;
+      this._aufAufgabe = auf ? k : null;
+      this._entfernenFrage = null;
+      if (auf) { this._antwortenGelesen(dok); this._zielSetzen(`[data-anker="block:${CSS.escape(k)}"]`); }
+      this._gezeigteAufraeumen();
+      this._render();
+      return;
+    }
     if (a === "antwort") { this._antwortZeigen(dok, el.dataset.key); return; }
     if (a === "antworten") {
       const doks = this._dokumente().filter((d) => this._neueAntworten(d).length);
@@ -3068,7 +3262,12 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "zeige") { this._filter = "alle"; this._suche = ""; this._antwortZeigen(dok); return; }
-    if (a === "erledigt-auf") { this._erledigtAuf = !this._erledigtAuf; this._render(); return; }
+    if (a === "erledigt-auf") {
+      this._erledigtAuf = !this._erledigtAuf;
+      if (this._erledigtAuf) this._zielSetzen('[data-anker="aufklapp:erledigt"]');
+      this._render();
+      return;
+    }
     if (a === "hoch") { const i = Number(el.dataset.nr); [this._stapel[i - 1], this._stapel[i]] = [this._stapel[i], this._stapel[i - 1]]; this._render(); return; }
     if (a === "weg") { const [s] = this._stapel.splice(Number(el.dataset.nr), 1); if (s?.vorschau) URL.revokeObjectURL(s.vorschau); this._render(); return; }
     if (a === "verwerfen") { this._stapel.forEach((s) => s.vorschau && URL.revokeObjectURL(s.vorschau)); this._stapel = []; this._titel = ""; this._fortschritt = []; this._render(); return; }
@@ -3159,13 +3358,13 @@ class PebsAssistentKarte extends HTMLElement {
       const t = HOCHLADEN_TEXT[k.ziel] || {};
       const text = t.text || "Datei oder Foto wählen und hochladen – danach wertet Claude sie aus. Was zu tun ist, erledigst du gleich hier.";
       const fertig = k.hochgeladen ? `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> Hochgeladen – unten im Dokument geht es weiter${k.ziel === "fahrtenbuch" ? ": Sobald das Fahrtenbuch die Tankung vorschlägt, trägst du dort den km-Stand ein." : "."}</div>` : "";
-      return `<div class="kontext ${k.hochgeladen ? "fertig" : ""}"><div class="k-titel"><ha-icon icon="${esc(t.icon || "mdi:file-upload-outline")}"></ha-icon><b>${esc(k.titel || t.titel || "Dokument hochladen")}</b></div>
+      return `<div class="kontext ${k.hochgeladen ? "fertig" : ""}" data-anker="kontext"><div class="k-titel"><ha-icon icon="${esc(t.icon || "mdi:file-upload-outline")}"></ha-icon><b>${esc(k.titel || t.titel || "Dokument hochladen")}</b></div>
         <div class="k-text">${esc(text)}${k.herkunft ? ` Den Link zurück zu „${esc(k.herkunft)}“ hat das Dokument danach auch.` : ""}</div>${fertig}${zurueck ? `<div class="knoepfe">${zurueck}</div>` : ""}</div>`;
     }
     const g = this._entGruppe(k.ziel, k.gruppe);
     const n = g ? (g.eintraege || []).filter((e) => !e.art).length : null;
     const name = this._ents?.find((a) => a.domain === k.ziel)?.name || this._zielName(k.ziel) || "";
-    return `<div class="kontext ${n === 0 ? "fertig" : ""}"><div class="k-titel"><ha-icon icon="${esc(g?.icon || "mdi:scale-balance")}"></ha-icon><b>${esc(g?.titel || "Entscheidungen")}</b>${n ? `<span class="zahl">${n}</span>` : ""}${name ? `<small>${esc(name)}</small>` : ""}</div>
+    return `<div class="kontext ${n === 0 ? "fertig" : ""}" data-anker="kontext"><div class="k-titel"><ha-icon icon="${esc(g?.icon || "mdi:scale-balance")}"></ha-icon><b>${esc(g?.titel || "Entscheidungen")}</b>${n ? `<span class="zahl">${n}</span>` : ""}${name ? `<small>${esc(name)}</small>` : ""}</div>
       <div class="k-text"><b>Hier triffst du die Entscheidungen.</b> ${g ? this._entWieText(g) : this._ents ? "Dazu gibt es gerade nichts." : "Lade …"}</div>
       ${g?.text ? this._hilfe(`ent-${k.ziel}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)]) : ""}
       ${n === 0 ? `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> ${esc(g.leer || "Alles entschieden.")}</div>` : ""}
@@ -3265,12 +3464,12 @@ class PebsAssistentKarte extends HTMLElement {
         const weg = g.verworfen || [];
         if (!liste.length && !k) continue;
         const gk = `${a.domain}|${g.key}`;
-        html += `<div class="ent-gruppe">
+        html += `<div class="ent-gruppe" data-anker="entgruppe:${esc(gk)}">
           ${k ? "" : `<h4><ha-icon icon="${esc(g.icon || "mdi:scale-balance")}"></ha-icon>${esc(g.titel)}${liste.length ? ` <span class="zahl">${liste.length}</span>` : ""}<small class="von">${esc(a.name)}</small></h4>`}
           ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)])}
           ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
           ${liste.map((e) => this._entHtml(a, g, e)).join("")}
-          ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${this._verworfenText(weg)}</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
+          ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}" data-anker="aufklapp:verworfen:${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${this._verworfenText(weg)}</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
         </div>`;
       }
     }
@@ -3278,7 +3477,7 @@ class PebsAssistentKarte extends HTMLElement {
       const zurueck = k.zurueck && this._entGruppe(k.ziel, k.gruppe)?.eintraege?.length > 2 ? `<div class="knoepfe"><button class="knopf klein" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${esc(k.zurueckText || "Zurück")}</span></button></div>` : "";
       return html + zurueck;
     }
-    return html ? `<div class="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden</h3>${html}</div>` : "";
+    return html ? `<div class="ents" data-anker="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden</h3>${html}</div>` : "";
   }
 
   _verworfenText(weg) {
@@ -3288,7 +3487,8 @@ class PebsAssistentKarte extends HTMLElement {
     return `${teile.join(" · ")} – ${n ? "wiederherstellen" : ""}${n && r ? " oder " : ""}${r ? "löschen" : ""}`;
   }
 
-  _entHtml(a, g, e, verworfen = false) {
+  /* praefix: „dok-“ für den Eintrag im aufgeklappten Dokument (derselbe Eintrag steht dann auch oben in der Liste). */
+  _entHtml(a, g, e, verworfen = false, praefix = "") {
     const key = this._entSchluessel(a, g, e);
     const auf = !verworfen && this._formAuf === key;
     const tag = String(e.datum || "");
@@ -3302,7 +3502,7 @@ class PebsAssistentKarte extends HTMLElement {
     }).join("");
     const offeneFrage = this._bestaetigen?.startsWith(`${key}§`) ? (e.aktionen || []).find((x) => `${key}§${x.key}` === this._bestaetigen) : null;
     const art = e.art === "vorschlag" ? "vorschlag" : e.art === "regel" ? "regel" : "";
-    return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}">
+    return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
       <div class="ent-zeile">
         ${bild ? `<img class="ent-bild" src="${esc(bild)}" alt="" loading="lazy" data-aktion="ent-ansehen" data-key="${esc(key)}" title="Beleg ansehen">` : ""}
         ${art ? `<ha-icon class="ent-art" icon="${art === "vorschlag" ? "mdi:lightbulb-on-outline" : "mdi:filter-check-outline"}"></ha-icon>` : tag ? `<div class="ent-datum"><b>${esc(kurzDatum(tag))}</b><span>${esc(tag.slice(0, 4))}</span></div>` : ""}
@@ -3475,7 +3675,7 @@ class PebsAssistentKarte extends HTMLElement {
       .hinweis-box.muss, .hinweis-box.fehler { border-left-color: var(--rot); } .hinweis-box.muss > ha-icon, .hinweis-box.fehler > ha-icon { color: var(--rot); }
       .hinweis-box.sollte, .hinweis-box.warnung { border-left-color: var(--orange); } .hinweis-box.sollte > ha-icon, .hinweis-box.warnung > ha-icon { color: var(--orange); }
       .hinweis-box.gut { border-left-color: var(--gruen); } .hinweis-box.gut > ha-icon { color: var(--gruen); } .hinweis-box .vorbei { color: var(--ink2); }
-      .aufgabe.auf { scroll-margin-top: 64px; }
+      [data-anker], .ent-gruppe { scroll-margin-top: calc(var(--header-height, 56px) + var(--safe-area-inset-top, 0px) + 10px); }
       .aufgabe { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--rand); }
       .aufgabe.erledigt .a-text > div:first-child { text-decoration: line-through; color: var(--ink2); }
       .haken { border: 0; background: none; cursor: pointer; padding: 0; color: var(--ink2); } .haken ha-icon { --mdc-icon-size: 24px; } .haken.an { color: var(--gruen); }
@@ -3497,7 +3697,12 @@ class PebsAssistentKarte extends HTMLElement {
       .pchip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 16px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
       .pchip.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); font-weight: 600; }
       .liste { display: flex; flex-direction: column; gap: 6px; }
-      .dok { border: 1px solid var(--rand); border-radius: 12px; overflow: hidden; } .dok.auf { border-color: color-mix(in srgb, var(--akzent) 50%, var(--rand)); }
+      .dok { border: 1px solid var(--rand); border-radius: 12px; overflow: hidden; }
+      /* Geöffnetes Element: kräftiger Rahmen in der Akzentfarbe mit leichtem Schein – als Schatten gezeichnet, damit
+         beim Öffnen nichts verrutscht */
+      .dok.auf, .ent.auf, .auf-block { border-color: var(--akzent); box-shadow: 0 0 0 3px var(--akzent), 0 0 0 7px color-mix(in srgb, var(--akzent) 18%, transparent); }
+      .liste > .dok.auf { margin: 4px 0; } .ent.auf { margin: 10px 0; }
+      .dok.auf > .d-kopf { background: color-mix(in srgb, var(--akzent) 8%, transparent); }
       .d-kopf { display: flex; gap: 10px; align-items: center; width: 100%; border: 0; background: none; color: var(--ink); text-align: left; padding: 8px 10px; cursor: pointer; font: inherit; }
       .d-kopf:hover { background: var(--wash); }
       .d-bild { width: 42px; height: 56px; flex: none; border-radius: 6px; overflow: hidden; background: var(--wash); display: flex; align-items: center; justify-content: center; }
@@ -3546,7 +3751,9 @@ class PebsAssistentKarte extends HTMLElement {
       ol.klein, ul.klein-liste { padding-left: 18px; margin: 6px 0; font-size: 12px; } ul.klein-liste { color: var(--ink); }
       .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }
       .aufgabe.auf { border-bottom-color: transparent; } .pfeil-a { align-self: center; }
-      .einbettung { margin: 0 0 8px 32px; } .einbettung .dok { border-color: color-mix(in srgb, var(--akzent) 50%, var(--rand)); }
+      .auf-block { border: 1px solid var(--akzent); border-radius: 14px; margin: 10px -9px; padding: 0 8px 2px; }
+      .auf-block > .aufgabe { border-bottom: 0; }
+      .einbettung { margin: 0 0 8px 32px; } .auf-block .einbettung .dok.auf { border-color: var(--rand); box-shadow: none; }
       .a-notiz { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--ink2); margin-top: 2px; } .a-notiz ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
       .st-wahl { border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 11px; padding: 0 4px; height: 20px; cursor: pointer; }
       .st-wahl option { color: initial; }
@@ -3589,7 +3796,7 @@ class PebsAssistentKarte extends HTMLElement {
       .h-ziel { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin: 0 2px 8px; } .h-ziel ha-icon { --mdc-icon-size: 18px; color: var(--akzent); } .h-ziel span { flex: 1; }
       .ents h3 { font-size: 14px; margin: 8px 0 2px; display: flex; align-items: center; gap: 6px; } .ents h3 ha-icon { --mdc-icon-size: 18px; color: var(--akzent); }
       .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 { flex-wrap: wrap; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; margin-left: auto; }
-      .ent { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; } .ent.auf { border-color: color-mix(in srgb, var(--akzent) 55%, var(--rand)); }
+      .ent { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
       .ent.verworfen { opacity: .75; border-style: dashed; }
       .ent.ent-vorschlag { border-color: color-mix(in srgb, var(--orange) 55%, var(--rand)); background: color-mix(in srgb, var(--orange) 7%, transparent); }
       .ent.ent-regel { opacity: 1; }
