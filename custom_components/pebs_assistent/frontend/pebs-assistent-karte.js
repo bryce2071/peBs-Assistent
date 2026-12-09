@@ -26,7 +26,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.21.0";
+const VERSION = "1.21.1";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3319,7 +3319,7 @@ class PebsAssistentKarte extends HTMLElement {
   async _mailsLaden(zeigen = null) {
     if (!this._hass) return;
     try {
-      this._mailListe = await this._hass.callWS({ type: `${DOMAIN}/mails`, filter: this._mailFilter, suche: this._mailSuche.trim(), anzahl: this._mailAnzahl, ...(zeigen ? { id: zeigen } : {}) });
+      this._mailListe = await this._hass.callWS({ type: `${DOMAIN}/mails`, filter: this._mailFilter, suche: this._mailSuche.trim(), anzahl: this._mailAnzahl, ...(zeigen ? { mail: zeigen } : {}) });
       this._mailFehler = null;
     } catch (err) {
       this._mailFehler = err?.message || String(err);
@@ -4000,7 +4000,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "mails-gesehen") { await this._dienst("mail", { aktion: "gesehen", alle: true }, false); await this._laden(); return; }
     if (a === "mail-text") {
       try {
-        const r = await this._hass.callWS({ type: `${DOMAIN}/mail_text`, id: mailId });
+        const r = await this._hass.callWS({ type: `${DOMAIN}/mail_text`, mail: mailId });
         this._mailText.set(mailId, r?.text || "");
       } catch (err) {
         this._meldung(`Text nicht geladen: ${err?.message || err}`, true);

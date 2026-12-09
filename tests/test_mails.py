@@ -451,3 +451,15 @@ async def test_aufgaben_gehen_mit_dem_dokument(hass, paperless, webdav, fach):
     mail = next(x for x in (await dienst(hass, "offene_dokumente"))["mails"] if x["id"] == m["id"])
     assert mail["als_dokument"][0]["titel"] == "Stromrechnung Dezember 2026"
     assert mail["als_dokument"][0]["aufgaben"][0].startswith("123,45 €")
+
+
+@pytest.mark.asyncio
+async def test_websocket_befehle_ohne_feld_id(hass, paperless, webdav, fach):
+    """„id“ ist in Home Assistant die Nummer jeder Websocket-Nachricht – ein eigenes Feld „id“ ließe jeden Aufruf
+    scheitern („expected str at 'id'“)."""
+    await mit_postfach(hass, paperless, webdav)
+    assert hass.ws_befehle
+    for befehl in hass.ws_befehle:
+        felder = {str(k) for k in getattr(befehl, "ws_schema", {})}
+        assert "id" not in felder, befehl.__name__
+

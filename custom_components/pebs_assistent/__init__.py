@@ -219,7 +219,7 @@ def ws_fragen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
 
 @websocket_api.websocket_command({
     vol.Required("type"): WS_MAILS, vol.Optional("filter"): str, vol.Optional("suche"): str,
-    vol.Optional("anzahl"): int, vol.Optional("ab"): int, vol.Optional("id"): str,
+    vol.Optional("anzahl"): int, vol.Optional("ab"): int, vol.Optional("mail"): str,  # „id“ ist die Nachrichtennummer
 })
 @callback
 def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
@@ -235,10 +235,10 @@ def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
         return
     connection.send_result(msg["id"], kern.mail.liste(str(msg.get("filter") or "alle"), str(msg.get("suche") or ""),
                                                       int(msg.get("anzahl") or 50), int(msg.get("ab") or 0),
-                                                      str(msg.get("id") or "")))
+                                                      str(msg.get("mail") or "")))
 
 
-@websocket_api.websocket_command({vol.Required("type"): WS_MAIL_TEXT, vol.Required("id"): str})
+@websocket_api.websocket_command({vol.Required("type"): WS_MAIL_TEXT, vol.Required("mail"): str})
 @websocket_api.async_response
 async def ws_mail_text(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Ganzer Text einer Mail (wie gespeichert – Links nur als Domain)."""
@@ -249,7 +249,7 @@ async def ws_mail_text(hass: HomeAssistant, connection: websocket_api.ActiveConn
     if not _darf(kern, connection.user):
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
         return
-    m = kern.mail.mail(msg["id"])
+    m = kern.mail.mail(msg["mail"])
     if m is None:
         connection.send_error(msg["id"], "unbekannt", "Diese Mail ist nicht mehr in der Liste.")
         return

@@ -588,7 +588,10 @@ def _konfig(**werte: Any) -> dict[str, Any]:
 
 
 def _ws_befehl(schema: Any) -> Callable[[Any], Any]:
-    return lambda funktion: funktion
+    def merken(funktion: Any) -> Any:
+        funktion.ws_schema = schema  # für den Test: „id“ ist in Home Assistant die Nummer der Nachricht
+        return funktion
+    return merken
 
 
 def installieren() -> None:
