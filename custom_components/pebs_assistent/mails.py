@@ -48,6 +48,7 @@ from .const import (
     MAIL_SPEICHER,
     MAIL_TEXT_MAX,
     MAIL_UEBERLAPPUNG_S,
+    MAIL_VOR_PLAN_S,
     MAIL_WERBUNG_TAGE,
     MAIL_ZIELE,
     MAX_DATEI_BYTES,
@@ -794,6 +795,9 @@ class Mailkorb:
             return [m["id"] for m in wartend]
         if art == "lauf" or in_ruhe(jetzt):
             return []
+        naechster = self.k._naechster_lauf()  # noqa: SLF001
+        if naechster is not None and timedelta(0) <= naechster - jetzt <= timedelta(seconds=MAIL_VOR_PLAN_S):
+            return []  # der geplante Lauf kommt gleich und nimmt die Mails mit
         letzter = _zeit(self.daten["stand"].get("sofort_start"))
         if art == "sofort":
             aelteste = min((_zeit(m.get("geholt")) or jetzt) for m in wartend)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.21.1"
+VERSION = "1.21.2"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -164,6 +164,7 @@ MAIL_TEXT_MAX = 20000  # Zeichen je Mailtext
 MAIL_JE_CLAUDE_ABRUF = 8  # Mails je Abruf der Claude-Aufgabe (offene_dokumente)
 MAIL_RUHE = ("22:00", "06:30")  # nachts keine Sofort-Starts für Mails (der Lauf um 06:33 übernimmt)
 MAIL_SOFORT_PAUSE_S = 10 * 60  # „sofort“: so lange sammeln
+MAIL_VOR_PLAN_S = 45 * 60  # so kurz vor einem geplanten Lauf startet kein eigener Lauf für Mails
 MAX_SOFORT_JE_MAIL = 2  # Sofort-Starts je Mail, danach wartet sie auf den geplanten Lauf
 MAIL_WERBUNG_TAGE = 14  # Werbung und Newsletter ohne Aufgaben fallen danach aus der Liste
 MAIL_MAX = 3000  # höchstens so viele Mails in der Liste

@@ -390,6 +390,11 @@ async def test_sofort_start_fuer_mails(hass, paperless, webdav, fach):
     # nachts nicht
     ha_attrappe.UHR.stellen(ha_attrappe.UHR.jetzt.replace(hour=23, minute=0) + timedelta(days=1))
     assert kern.mail.sofort_ids() == []
+    # kurz vor einem geplanten Lauf (19:33) nimmt der die Mails mit – sonst ein eigener Lauf
+    ha_attrappe.UHR.stellen(ha_attrappe.UHR.jetzt.replace(hour=19, minute=0) + timedelta(days=1))
+    assert kern.mail.sofort_ids() == []
+    ha_attrappe.UHR.stellen(ha_attrappe.UHR.jetzt.replace(hour=17, minute=0))
+    assert kern.mail.sofort_ids()
 
 
 @pytest.mark.asyncio
