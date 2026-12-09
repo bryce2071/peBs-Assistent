@@ -4,6 +4,7 @@
 - ``<config>/pebs_assistent/eingang/stapel-<kennung>/`` – Seiten, die zu einem Dokument zusammengefügt werden.
 - ``<config>/pebs_assistent/sofort.json`` – Token und Adresse der geplanten Aufgabe (Rechte 600).
 - ``<config>/pebs_assistent/mails/<id>.txt`` – Text einer Mail aus dem Postfach (fällt mit der Mail aus der Liste).
+- ``anweisung/`` im Paket – kurzer Text für die Claude-Aufgaben und Arbeitsanweisung (Dienst ``anweisung``).
 """
 
 from __future__ import annotations
@@ -107,3 +108,15 @@ def dateien_in(ordner: str) -> list[str]:
     if not os.path.isdir(ordner):
         return []
     return [n for n in os.listdir(ordner) if os.path.isfile(os.path.join(ordner, n))]
+
+
+ANWEISUNG_ORDNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anweisung")
+
+
+def anweisung_lesen() -> dict[str, str]:
+    """Kurzer Text für die Claude-Aufgaben (aufgabe.md) und Arbeitsanweisung (arbeitsanweisung.md) aus dem Paket."""
+    aus = {}
+    for name in ("aufgabe", "arbeitsanweisung"):
+        with open(os.path.join(ANWEISUNG_ORDNER, f"{name}.md"), encoding="utf-8") as datei:
+            aus[name] = datei.read().strip()
+    return aus

@@ -556,3 +556,13 @@ postfach_lesen:
         select:
           options:
             - "einfach"
+anweisung:
+  fields:
+    name:
+      example: "Max"
+      selector:
+        text:
+    bundesland:
+      example: "Baden-Württemberg"
+      selector:
+        text:

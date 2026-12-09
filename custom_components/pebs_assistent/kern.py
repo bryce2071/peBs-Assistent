@@ -74,6 +74,7 @@ from .const import (
     CONF_UMBENENNEN,
     CONF_WEBDAV,
     DIENST_ABLEGEN,
+    DIENST_ANWEISUNG,
     DIENST_ABSCHLIESSEN,
     DIENST_AUFGABE,
     DIENST_AUFTRAG,
@@ -267,7 +268,8 @@ class Dokumentenimport:
         self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
-                                      "beobachten": {}, "fragen": {}}
+                                      "beobachten": {}, "fragen": {}, "anweisung": {}}
+        self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
         self._laufend: dict[str, Any] = {}
@@ -950,6 +952,8 @@ class Dokumentenimport:
             return self.claude_status()
         if name == DIENST_VERGLEICH:
             return self._vergleich_setzen(daten)
+        if name == DIENST_ANWEISUNG:
+            return await self._anweisung_abholen(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1367,10 +1371,14 @@ class Dokumentenimport:
     @callback
     def _lauf(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Rückmeldung der geplanten Aufgabe nach jedem Lauf."""
+        abgeholt = self.daten["anweisung"]
         self.daten["lauf"] = {
             "zeit": _iso(), "text": txt(daten.get("text"), 300), "fehler": txt(daten.get("fehler"), 300),
             "anzahl": int(daten.get("anzahl") or 0) if str(daten.get("anzahl") or "0").isdigit() else 0,
             "sofort": wahr(daten.get("sofort")),
+            # Hat der Lauf die Arbeitsanweisung aus der Integration geholt (kurzer Text in der Aufgabe)?
+            "anweisung": abgeholt.get("version") if logik.anweisung_im_lauf(abgeholt.get("abgeholt"),
+                                                                           dt_util.now()) else None,
         }
         sofort = self.daten["sofort"]
         sofort["gemeldet"] = _iso()
@@ -1380,6 +1388,41 @@ class Dokumentenimport:
                 self.start.aktiv:
             self._sofort_planen()
         return {"ok": True}
+
+    # ------------------------------------------------------------ Anweisung für die Claude-Aufgabe
+
+    async def _anweisung_texte(self) -> dict[str, str]:
+        if self._anweisung is None:
+            self._anweisung = await self.hass.async_add_executor_job(dateien.anweisung_lesen)
+        return self._anweisung
+
+    async def _anweisung_abholen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für die Claude-Aufgabe (kurzer Text): die Arbeitsanweisung dieser Version, mit Name und Bundesland."""
+        texte = await self._anweisung_texte()
+        name, bundesland = txt(daten.get("name"), 60), txt(daten.get("bundesland"), 60)
+        alt = self.daten["anweisung"]
+        self.daten["anweisung"] = {"abgeholt": _iso(), "version": VERSION, "name": name or alt.get("name") or "",
+                                   "bundesland": bundesland or alt.get("bundesland") or ""}
+        self._speichern()
+        text = logik.anweisung_einsetzen(texte["arbeitsanweisung"], name, bundesland)
+        antwort: dict[str, Any] = {"ok": True, "version": VERSION, "text": text}
+        if not name or not bundesland:
+            antwort["hinweis"] = "name und bundesland fehlen – <Name> und <Bundesland> bleiben im Text stehen."
+        return antwort
+
+    async def anweisung_anzeige(self) -> dict[str, Any]:
+        """Für die Karte (Einstellungen): kurzer Text zum Einfügen, Arbeitsanweisung zum Nachlesen, wann abgeholt."""
+        texte = await self._anweisung_texte()
+        a = self.daten["anweisung"]
+        name, bundesland = a.get("name") or "", a.get("bundesland") or ""
+        lauf = self.daten["lauf"]
+        return {
+            "version": VERSION,
+            "aufgabe": logik.anweisung_einsetzen(texte["aufgabe"], name, bundesland),
+            "text": logik.anweisung_einsetzen(texte["arbeitsanweisung"], name, bundesland),
+            "abgeholt": a.get("abgeholt"), "abgeholt_version": a.get("version"),
+            "lauf_zeit": lauf.get("zeit"), "lauf_anweisung": lauf.get("anweisung"),
+        }
 
     @callback
     def aufgabe_aendern(self, daten: dict[str, Any]) -> dict[str, Any]:

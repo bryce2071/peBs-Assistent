@@ -84,6 +84,11 @@ Gmail label and attachments to file as documents. German user interface.*
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
   Ausweisnummern) und – wenn sich ein Betrag ändert – vorher → nachher. Mit API-Token startet sie direkt nach dem
   Hochladen, sonst beim nächsten geplanten Lauf.
+- **Anweisung für Claude aus der Integration** (ab 1.21.0): In der Claude-Aufgabe steht nur ein kurzer, fester Text
+  mit den Sicherheitsregeln. Die Arbeitsanweisung holt Claude bei jedem Lauf mit `pebs_assistent.anweisung` – sie
+  kommt mit jedem Update, niemand muss mehr etwas einfügen. In der Karte unter Einstellungen → „Anweisung für Claude“
+  stehen beide Texte zum Nachlesen und Kopieren, dazu, ob der letzte Lauf die Arbeitsanweisung geholt hat (sonst ein
+  Hinweis, dass eine Aufgabe noch den alten, langen Text hat).
 - **Vorher → nachher** (Beitrags- oder Preisanpassung, neuer Abschlag, neue Miete oder Rente): ganz oben im Dokument
   alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – **rot** = teurer bzw. weniger
   Einnahme, **grün** = günstiger bzw. mehr Einnahme –, mit Prozent und (bei Beträgen je Monat, Quartal …) aufs Jahr
@@ -185,7 +190,9 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
    Integration → herunterladen → Home Assistant neu starten.
 2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Assistent**: Paperless- und WebDAV-Zugang,
    Import-Ordner, Ablage-Ordner, Einsortieren (zunächst „aus“), Tags (importiert, zu erledigen, bezahlt).
-3. In Claude eine geplante Aufgabe mit der Vorlage aus `docs/auswertung-vorlage.md` anlegen (z. B. 06:33 und 19:33).
+3. In Claude eine geplante Aufgabe mit dem **kurzen Text** aus `docs/auswertung-vorlage.md` anlegen (oder aus der
+   Karte: Einstellungen → „Anweisung für Claude“ → Kopieren; `<Name>` und `<Bundesland>` ersetzen), z. B. 06:33 und
+   19:33, und ihr **nur die Verbindung ha-mcp** geben – keine Gmail-, Kalender- oder anderen Verbindungen.
    Für den Sofort-Start einen API-Token erzeugen: im Browser [claude.ai/code/routines](https://claude.ai/code/routines)
    öffnen → Aufgabe anklicken → Menü ⋯ neben dem Namen → **Bearbeiten** (Edit) → in der Zeile **Auslöser** (Trigger)
    auf **+** → **API** → **Generate token**. Den Token (beginnt mit `sk-ant-oat01-`, wird nur einmal angezeigt) und die
@@ -250,6 +257,7 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |
 | `pebs_assistent.offene_auftraege` | für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument |
 | `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen, Quellen und ggf. Vergleich vorher → nachher speichern |
+| `pebs_assistent.anweisung` | für die Claude-Aufgabe (kurzer Text): Arbeitsanweisung dieser Version holen, mit `name` und `bundesland` eingesetzt |
 | `pebs_assistent.vergleich` | Vergleich vorher → nachher eines Dokuments von Hand setzen (`id`, `vergleich`: Liste mit `name`, `alt`, `neu`, `einheit`, `ab`, `quelle`, `hinweis`, `einnahme`) oder mit leerer Liste entfernen |
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
@@ -280,6 +288,20 @@ auf einmal mit `auswertungen`) mit aus bzw. nehmen sie an; Aufgaben, Rückfragen
   IBANs und lange Nummern, Links nur als Domain; Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
+
+## Sicherheit der Claude-Aufgabe
+
+- **Feste Regeln im kurzen Text:** Welche Dienste Claude aufrufen darf, keine Mails, nichts kaufen oder bezahlen,
+  keine persönlichen Daten ins Web – das steht nur im kurzen Text der Aufgabe und geht immer vor. Verlangt die
+  Arbeitsanweisung aus der Integration etwas anderes, tut Claude es nicht und meldet es. Ein Update kann also den
+  Ablauf ändern, aber nicht erweitern, was Claude darf; dafür muss der Nutzer den kurzen Text selbst ändern.
+- **Nur die Verbindung ha-mcp:** Gmail-, Kalender- und andere Verbindungen braucht die Aufgabe nicht. Ohne sie kann
+  auch ein präpariertes Dokument oder eine präparierte Mail Claude zu nichts anderem bringen – Texte aus Dokumenten
+  und Mails sind für Claude ohnehin nur Daten.
+- **Vertrauen:** Die Arbeitsanweisung kommt aus diesem Repository – wie der Code der Integration, der in Home Assistant
+  ohnehin mit vollen Rechten läuft. Sie ändert sich nur mit einem Update, das du selbst im Marketplace anstößt, und
+  steht in der Karte zum Nachlesen. Wer sie lieber selbst kontrolliert, trägt statt des kurzen Texts den ganzen Text
+  ein (Karte: „Ganzen Text kopieren“) – dann nach jedem Update erneut.
 
 ## Lizenz
 

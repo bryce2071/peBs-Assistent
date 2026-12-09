@@ -563,3 +563,14 @@ def test_auswertung_mit_vergleich_und_notiz():
             "+120,00 € im Jahr)") in notiz
     ohne, _, _ = pruefen(AUSWERTUNG)
     assert ohne["vergleich"] == [] and ohne["vergleich_von"] == "" and "Vorher" not in logik.notiz_text(ohne, [], HEUTE)
+
+
+def test_anweisung_einsetzen_und_lauf():
+    text = "Dokumente von <Name> – Feiertage in <Bundesland>."
+    assert logik.anweisung_einsetzen(text, "Max", "Bayern") == "Dokumente von Max – Feiertage in Bayern."
+    assert logik.anweisung_einsetzen(text) == text  # ohne Angaben bleiben die Platzhalter
+    jetzt = datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
+    assert logik.anweisung_im_lauf("2026-12-07T19:30:00+00:00", jetzt)
+    assert not logik.anweisung_im_lauf("2026-12-07T17:00:00+00:00", jetzt)  # zu lange her
+    assert not logik.anweisung_im_lauf("2026-12-07T20:30:00+00:00", jetzt)  # nach der Meldung
+    assert not logik.anweisung_im_lauf(None, jetzt) and not logik.anweisung_im_lauf("quatsch", jetzt)

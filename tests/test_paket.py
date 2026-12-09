@@ -89,3 +89,58 @@ def test_keine_kernpakete_in_den_voraussetzungen():
     """hassfest: Pakete, die Home Assistant selbst mitbringt (z. B. Pillow), nicht im Manifest aufführen."""
     manifest = json.loads((PAKET / "manifest.json").read_text())
     assert not [r for r in manifest["requirements"] if r.lower().startswith(("pillow", "aiohttp", "yarl"))]
+
+
+# ---------------------------------------------------------------- Anweisung für die Claude-Aufgabe
+
+ANWEISUNG = PAKET / "anweisung"
+
+
+def _erlaubte_dienste(text):
+    """Dienste aus „pebs_assistent: a, b; pebs_versicherungen: c …“ im kurzen Text (feste Regeln)."""
+    zeile = re.search(r"In Home Assistant nur diese Dienste – (.+?)\. Keine anderen", text, re.S).group(1)
+    erlaubt = set()
+    for teil in zeile.split(";"):
+        domain, _, namen = teil.strip().partition(":")
+        erlaubt |= {f"{domain.strip()}.{n.strip()}" for n in namen.split(",") if n.strip()}
+    return erlaubt
+
+
+def test_kurzer_text_erlaubt_alle_dienste_der_arbeitsanweisung():
+    kurz = (ANWEISUNG / "aufgabe.md").read_text(encoding="utf-8")
+    voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8")
+    mail = (PAKET / "mail_logik.py").read_text(encoding="utf-8")  # mail_anleitung kommt mit offene_dokumente
+    erlaubt = _erlaubte_dienste(kurz)
+    assert "pebs_assistent.anweisung" in erlaubt
+    genutzt = set(re.findall(r"\b(pebs_(?:assistent|versicherungen|hausanalyse)\.[a-z_]+)", voll + mail))
+    # die Liste am Anfang der Arbeitsanweisung muss ebenfalls in den festen Regeln stehen
+    genutzt |= _erlaubte_liste_voll(voll)
+    assert genutzt <= erlaubt, f"In den festen Regeln fehlen: {sorted(genutzt - erlaubt)}"
+    # alle erlaubten Dienste des Assistenten gibt es wirklich
+    dienste = set(yaml.safe_load((PAKET / "services.yaml").read_text()))
+    assert {d.split(".", 1)[1] for d in erlaubt if d.startswith("pebs_assistent.")} <= dienste
+
+
+def _erlaubte_liste_voll(voll):
+    zeile = re.search(r"In Home Assistant rufst du nur diese Dienste auf – (.+?)\. Keine anderen", voll, re.S).group(1)
+    erlaubt = set()
+    for teil in zeile.split(";"):
+        domain, _, namen = teil.strip().partition(":")
+        erlaubt |= {f"{domain.strip()}.{n.strip()}" for n in namen.split(",") if n.strip()}
+    return erlaubt
+
+
+def test_arbeitsanweisung_laesst_sich_selbst_einfuegen():
+    """Unter 20.000 Zeichen – auch wenn der Editor auf claude.ai Zeilenumbrüche doppelt zählt."""
+    voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8").strip()
+    voll = voll.replace("<Name>", "Mustermann").replace("<Bundesland>", "Baden-Württemberg")
+    assert len(voll) + voll.count("\n") < 20000
+    assert voll.rstrip().endswith("Keine weiteren Nachrichten.")
+
+
+def test_vorlage_enthaelt_den_kurzen_text():
+    kurz = (ANWEISUNG / "aufgabe.md").read_text(encoding="utf-8").strip()
+    vorlage = (PAKET.parent.parent / "docs" / "auswertung-vorlage.md").read_text(encoding="utf-8")
+    assert kurz in vorlage
+    for platzhalter in ("<Name>", "<Bundesland>"):
+        assert platzhalter in kurz

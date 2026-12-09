@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.20.1"
+VERSION = "1.21.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -20,6 +20,7 @@ WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus ande
 WS_FRAGEN = f"{DOMAIN}/fragen"  # andere peBs-Karten: ihre Fragen an Claude mit den Antworten
 WS_MAILS = f"{DOMAIN}/mails"  # Reiter E-Mails: Liste mit Filter, Suche und Seiten
 WS_MAIL_TEXT = f"{DOMAIN}/mail_text"  # ganzer Text einer Mail
+WS_ANWEISUNG = f"{DOMAIN}/anweisung"  # Einstellungen: kurzer Text für die Claude-Aufgaben, Arbeitsanweisung
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
 SIGNAL_NEU = f"{DOMAIN}_neu"
@@ -229,13 +230,14 @@ DIENST_CLAUDE_STARTEN = "claude_starten"  # andere peBs-Integrationen: Aufgabe f
 DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Start möglich, Plan, Lauf unterwegs
 DIENST_FRAGE = "frage"  # andere peBs-Karten: Frage an Claude zu einem ihrer Einträge (Buchung, Hinweis …)
 DIENST_VERGLEICH = "vergleich"  # Vergleich vorher → nachher eines Dokuments von Hand setzen oder entfernen
+DIENST_ANWEISUNG = "anweisung"  # Claude-Aufgabe (kurzer Text): Arbeitsanweisung dieser Version holen
 DIENST_MAILS_ABRUFEN = "mails_abrufen"  # Postfach jetzt ansehen (Karte, peBs Dexcom „Mails holen“)
 DIENST_MAIL = "mail"  # Karte: Mail zuordnen, als Dokument übernehmen, in Gmail ablegen, gesehen, ausblenden …
 DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte Mails lesen (z. B. Dexcom neu)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
-               DIENST_POSTFACH_LESEN)
+               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;

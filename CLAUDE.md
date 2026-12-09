@@ -25,7 +25,7 @@
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
   Verträge“ und „peBs Hausanalyse Live“ starten so die Aufgabe für ihre Rückfragen; vor dem Start fragt der Assistent
   dort `offene_auftraege` mit `nur_anzahl` ab. Ändern sich diese Dienste, ihre Felder oder ihre Antwort, in deren
-  `auftraege.py` mitziehen. Die Schritte für deren Rückfragen (5 und 6) stehen in `docs/auswertung-vorlage.md`; die
+  `auftraege.py` mitziehen. Die Schritte für deren Rückfragen (5 und 6) stehen in `anweisung/arbeitsanweisung.md`; die
   Teile pflegen die Integrationen in ihrer `docs/rueckfragen-vorlage.md`.
 - Zentrale Stelle für andere peBs-Karten: `window.pebsAssistent.oeffnen` (in der Karte) springt mit `?pebs=…` zur
   Karte des Assistenten (Websocket `pebs_assistent/ort`, `posteingang.ort_assistent`); Upload-Felder `ziel`,
@@ -68,11 +68,19 @@
   „einfach“ (`MAIL_ZIELE[…]["textart"]`, `postfach_lesen` mit `textart`): `mail_logik.text_einfach` ist eine Kopie von
   Dexcoms `mail._text_aus` und muss gleich bleiben, sonst erkennt Dexcom Mails anders als beim eigenen Abruf.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
-- Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
-  Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund
-  19.800 Zeichen, Absätze und Listenpunkte ohne Zeilenumbrüche in einer Zeile, falls der Editor Umbrüche doppelt zählt
-  – vor der nächsten Ergänzung an anderer Stelle kürzen): Neues knapp fassen, Antwortfelder nicht einzeln aufzählen; die planmäßige Aufgabe lässt sich per `update_trigger` ändern, die Sofort-Aufgabe (im Web angelegt) nur
-  vom Nutzer im Editor.
+- Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
+  `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die
+  Arbeitsanweisung“); er steht wörtlich auch in `docs/auswertung-vorlage.md`. Die Arbeitsanweisung
+  `anweisung/arbeitsanweisung.md` liefert der Dienst `anweisung` (mit Name und Bundesland eingesetzt) – sie kommt mit
+  jedem Update. Ändern sich Dienste, Felder oder der Ablauf (auch die Schritte 5 und 6 für Versicherungen und
+  Hausanalyse, die deren `docs/rueckfragen-vorlage.md` beschreibt): nur `arbeitsanweisung.md` anpassen, kein
+  Einfügen nötig. Braucht Claude einen **neuen Dienst**, muss er zusätzlich in die Liste der festen Regeln in
+  `aufgabe.md` (und in die Liste am Anfang der Arbeitsanweisung) – dann muss der Nutzer den kurzen Text in beide
+  Aufgaben neu einfügen (`tests/test_paket.py` prüft, dass jeder genutzte Dienst erlaubt ist). Die Arbeitsanweisung
+  bleibt unter 20.000 Zeichen (auch mit doppelt gezählten Zeilenumbrüchen, Test), damit man sie auch selbst einfügen
+  kann; Absätze in einer Zeile. Die planmäßige Aufgabe lässt sich per `update_trigger` ändern (mit ausdrücklicher
+  Zustimmung des Nutzers), die Sofort-Aufgabe (im Web angelegt) nur vom Nutzer im Editor. Ob der letzte Lauf die
+  Arbeitsanweisung geholt hat, zeigt die Karte (Einstellungen; `lauf.anweisung`).
 - Vorher → nachher: `auswertung.vergleich` (Liste mit name, alt, neu, einheit, ab, quelle, hinweis, einnahme) und
   `auswertung.vergleich_von` (auswertung | rueckfrage | hand). Prüfen und Anzeigetexte in `logik.vergleich_pruefen`
   und `logik.vergleich_anzeige` (Karte, Notiz in Paperless, To-do-Liste, Weitergeben nehmen die fertigen Texte); setzen

@@ -1029,3 +1029,34 @@ async def test_vergleich_vorher_nachher(hass, paperless, webdav):
     assert (await dienst(hass, "vergleich", id=d["id"], vergleich=[]))["ok"]
     assert d["auswertung"]["vergleich"] == [] and d["auswertung"]["vergleich_von"] == ""
     assert not (await dienst(hass, "vergleich", id="dgibtsnicht1", vergleich=[]))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_anweisung_abholen_und_lauf(hass, paperless, webdav):
+    from custom_components.pebs_assistent.const import VERSION  # noqa: PLC0415
+
+    kern = await einrichten(hass, paperless, webdav)
+    # Lauf mit eingefügtem langem Text (ohne Abruf): keine Version
+    await dienst(hass, "lauf", text="fertig")
+    assert kern.daten["lauf"]["anweisung"] is None
+
+    ohne = await dienst(hass, "anweisung")
+    assert ohne["ok"] and ohne["version"] == VERSION and "<Name>" in ohne["text"] and "name" in ohne["hinweis"]
+    antwort = await hass.services.async_call("pebs_assistent", "anweisung", {"name": "Max", "bundesland": "Bayern"},
+                                             blocking=True, return_response=True)  # „name“ ist bei dienst() belegt
+    assert "hinweis" not in antwort and "<Name>" not in antwort["text"] and "Feiertag in Bayern" in antwort["text"]
+    assert antwort["text"].rstrip().endswith("Keine weiteren Nachrichten.")
+    assert kern.daten["anweisung"]["name"] == "Max" and kern.daten["anweisung"]["version"] == VERSION
+
+    await dienst(hass, "lauf", text="2 Dokumente ausgewertet")
+    assert kern.daten["lauf"]["anweisung"] == VERSION
+    assert kern.ergebnis()["lauf"]["anweisung"] == VERSION
+
+    anzeige = await kern.anweisung_anzeige()
+    assert anzeige["version"] == VERSION and anzeige["abgeholt_version"] == VERSION
+    assert "Max" in anzeige["aufgabe"] and "<Name>" not in anzeige["aufgabe"]
+    assert 'service="anweisung"' in anzeige["aufgabe"] and "Bayern" in anzeige["text"]
+
+    ha_attrappe.UHR.vor(hours=3)  # später ein Lauf ohne neuen Abruf
+    await dienst(hass, "lauf", text="fertig")
+    assert kern.daten["lauf"]["anweisung"] is None

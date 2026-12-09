@@ -818,6 +818,20 @@
           "description": "\"einfach\": text like a simple reader (HTML part preferred, links removed) – as peBs Dexcom reads its mails itself. Empty: like the assistant (links as [Link: domain])."
         }
       }
+    },
+    "anweisung": {
+      "name": "Get working instructions",
+      "description": "For the Claude task with the short text: the working instructions of this version of the integration – with name and federal state filled in. They come with every update and can be read in the card under Einstellungen.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "First name as it should appear in the instructions."
+        },
+        "bundesland": {
+          "name": "Federal state",
+          "description": "For public holidays in deadlines."
+        }
+      }
     }
   }
 }

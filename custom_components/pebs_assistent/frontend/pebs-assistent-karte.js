@@ -26,7 +26,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.20.1";
+const VERSION = "1.21.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -2819,6 +2819,52 @@ class PebsAssistentKarte extends HTMLElement {
     return html + `</div>`;
   }
 
+  /* Anweisung für Claude (Einstellungen): In den Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln;
+     die Arbeitsanweisung holt Claude bei jedem Lauf mit dem Dienst „anweisung“ – sie kommt mit jedem Update. */
+  _anweisungHtml() {
+    const a = this._anw;
+    const l = this._d?.lauf || {};
+    // laden, wenn noch nicht da (nach einem Fehler höchstens jede Minute) oder wenn ein neuer Lauf gemeldet wurde
+    if ((!a && !(this._anwFehler && Date.now() - (this._anwFehlerZeit || 0) < 60000)) || (a && l.zeit && a.lauf_zeit !== l.zeit)) this._anweisungLaden();
+    let html = `<h4 data-anker="e:anweisung"><ha-icon icon="mdi:script-text-outline"></ha-icon> Anweisung für Claude</h4>`;
+    if (!a) return html + `<div class="klein">${this._anwFehler ? "Nicht verfügbar – bitte Home Assistant neu starten." : "Lade …"}</div>`;
+    html += `<div class="klein">In den Claude-Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln. Die Arbeitsanweisung (Version ${esc(a.version)}) holt Claude bei jedem Lauf aus der Integration – sie kommt mit jedem Update.</div>`;
+    if (l.zeit && l.anweisung) {
+      html += `<div class="klein gruen">✓ Letzter Lauf (${esc(zeit(l.zeit))}) mit der Arbeitsanweisung ${esc(l.anweisung)}${l.anweisung !== a.version ? " – inzwischen gibt es eine neuere, der nächste Lauf holt sie" : ""}.</div>`;
+    } else if (l.zeit) {
+      html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>Der letzte Lauf (${esc(zeit(l.zeit))}) hat die Arbeitsanweisung nicht geholt.</b><div>Die Aufgabe hat wohl noch einen eingefügten langen Text – neue Funktionen kommen dann nicht an. Den kurzen Text unten in beide Claude-Aufgaben eintragen (geplant und Sofort).</div></div></div>`;
+    }
+    if (a.abgeholt) html += `<div class="klein">Zuletzt von Claude geholt: ${esc(zeit(a.abgeholt))} (Version ${esc(a.abgeholt_version || "?")})</div>`;
+    html += `<details class="anw" data-anker="e:anweisung-kurz"><summary>Kurzer Text für die Claude-Aufgaben</summary>
+        <div class="klein">Als Anweisung in beide Aufgaben eintragen (claude.ai/code/routines → Aufgabe → ⋯ → Bearbeiten) und der Aufgabe <b>nur die Verbindung ha-mcp</b> geben – keine Gmail-, Kalender- oder anderen Verbindungen.${a.aufgabe.includes("<Name>") || a.aufgabe.includes("<Bundesland>") ? " &lt;Name&gt; und &lt;Bundesland&gt; vorher ersetzen." : ""}</div>
+        <pre class="anw-text">${esc(a.aufgabe)}</pre>
+        <div class="knoepfe"><button class="knopf klein flach" data-aktion="anw-kopieren" data-wert="aufgabe"><ha-icon icon="mdi:content-copy"></ha-icon>Kopieren</button></div>
+      </details>
+      <details class="anw" data-anker="e:anweisung-voll"><summary>Arbeitsanweisung zum Nachlesen (${a.text.length.toLocaleString("de-DE")} Zeichen)</summary>
+        <div class="klein">So arbeitet Claude mit dieser Version. Wer sie lieber selbst kontrolliert, trägt statt des kurzen Texts diesen ganzen Text in die Aufgaben ein – dann aber nach jedem Update neu.</div>
+        <pre class="anw-text">${esc(a.text)}</pre>
+        <div class="knoepfe"><button class="knopf klein flach" data-aktion="anw-kopieren" data-wert="text"><ha-icon icon="mdi:content-copy"></ha-icon>Ganzen Text kopieren</button></div>
+      </details>`;
+    return html;
+  }
+
+  async _anweisungLaden() {
+    if (this._anwLaedt || !this._hass) return;
+    this._anwLaedt = true;
+    try {
+      this._anw = await this._hass.callWS({ type: `${DOMAIN}/anweisung` });
+      this._anwFehler = false;
+    } catch (_err) {
+      this._anwFehler = true;
+      this._anwFehlerZeit = Date.now();
+      if (!this._anw) { this._anwLaedt = false; this._renderSchonend(); return; }
+    }
+    // nach einem neuen Lauf erst wieder laden, wenn sich lauf.zeit ändert (sonst Schleife bei Fehlern)
+    if (this._anw) this._anw.lauf_zeit = this._d?.lauf?.zeit || this._anw.lauf_zeit;
+    this._anwLaedt = false;
+    this._renderSchonend();
+  }
+
   /* Vorher → nachher (Beitrag, Preis, Abschlag …) ganz oben im Dokument: rot = teurer bzw. weniger Einnahme, grün =
      günstiger bzw. mehr Einnahme. Texte und Farbe kommen fertig aus der Integration (logik.vergleich_anzeige). */
   _vergleichHtml(d) {
@@ -3237,7 +3283,7 @@ class PebsAssistentKarte extends HTMLElement {
           <li>Im Browser <a href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> öffnen und die Aufgabe „peBs Assistent – Dokumente auswerten“ anklicken. Die Chat-Ansicht (claude.ai/scheduled-task/…) bietet keinen API-Auslöser.</li>
           <li>Menü ⋯ neben dem Namen → <b>Bearbeiten</b> (Edit) → in der Zeile <b>Auslöser</b> (Trigger) auf <b>+</b> → <b>API</b>. Es erscheinen „Fire URL“ und „Token“.</li>
           <li><b>Generate token</b> → den Token sofort kopieren. Er beginnt mit sk-ant-oat01- und wird nur einmal angezeigt; Speichern ist nicht nötig.</li>
-          <li>Steht die Aufgabe dort nicht (sie wurde im Chat angelegt): dort eine neue Aufgabe „peBs Assistent – Sofort auswerten“ mit derselben Anweisung, Auslöser <b>API</b> und nur dem Konnektor ha-mcp anlegen – der Token erscheint beim Erstellen. Die bisherige Aufgabe läuft weiter nach Zeitplan.</li>
+          <li>Steht die Aufgabe dort nicht (sie wurde im Chat angelegt): dort eine neue Aufgabe „peBs Assistent – Sofort auswerten“ mit dem kurzen Text aus „Anweisung für Claude“ (unten), Auslöser <b>API</b> und nur dem Konnektor ha-mcp anlegen – der Token erscheint beim Erstellen. Die bisherige Aufgabe läuft weiter nach Zeitplan.</li>
           <li>Token hier eintragen, dazu die Fire URL (…/routines/trig_…/fire) als Startadresse${s.url ? ", wenn sie zu einer anderen Aufgabe gehört als die eingetragene" : ""}.</li>
         </ol>
         <input class="feld" name="adresse" placeholder="${s.url ? "Startadresse ist eingetragen – nur zum Ändern" : "Startadresse (Fire URL) oder trig_…"}" autocomplete="off">
@@ -3246,6 +3292,8 @@ class PebsAssistentKarte extends HTMLElement {
         ${s.aktiv ? `<button class="knopf klein flach" data-aktion="test"><ha-icon icon="mdi:play-outline"></ha-icon>Testen</button>` : ""}
         ${s.token ? `<button class="knopf klein flach rot" data-aktion="token-weg">Token entfernen</button>` : ""}</div>
       </details>
+
+      ${this._anweisungHtml()}
 
       <h4 data-anker="e:zahlungen"><ha-icon icon="mdi:bank-check"></ha-icon> Zahlungen (peBs Kontoauszüge)</h4>
       ${e.kontoauszuege ? `<div class="klein">Jede Rechnung (auch Lastschrift, Beitragsrechnung, Kaufbeleg oder Erstattung) wird nach jedem Import in peBs Kontoauszüge, nach jeder Auswertung und nach dem Start mit den Buchungen abgeglichen. Sicher gefundene Zahlungen werden zugeordnet: Zahlungsaufgaben abgehakt, die Rechnung an die Buchung gehängt${e.bezahlt_tag ? `, in Paperless Tag „${esc(e.bezahlt_tag)}“` : ""}. Unsichere stehen beim Dokument zum Bestätigen. Übersicht: Reiter Dokumente › Filter „Rechnungen“.</div>
@@ -3599,6 +3647,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts nie extra. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch.`,
+      `<b>Anweisung für Claude</b>: In den Claude-Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln (welche Dienste erlaubt sind, keine Mails, nichts bezahlen, keine persönlichen Daten ins Web). Die eigentliche Arbeitsanweisung holt Claude bei jedem Lauf mit dem Dienst „anweisung“ – sie kommt mit jedem Update der Integration, du musst nichts mehr einfügen. Verlangt sie etwas gegen die festen Regeln, tut Claude es nicht und meldet es. Hier steht sie zum Nachlesen, dazu, ob der letzte Lauf sie geholt hat. Gib den Aufgaben nur die Verbindung ha-mcp – ohne Gmail, Kalender und andere Verbindungen kann auch ein präpariertes Dokument Claude zu nichts anderem bringen.`,
       `<b>Auswertung sofort</b>: Mit Token und Startadresse der Claude-Aufgabe beginnt die Auswertung direkt nach dem Hochladen, sonst zu den geplanten Zeiten. Der Token wird verschlüsselt übertragen und nirgends angezeigt.`,
       `Dieselbe Claude-Aufgabe beantwortet auch die <b>Rückfragen an Claude</b> aus peBs Versicherungen &amp; Verträge und peBs Hausanalyse Live. Für „sofort“ bitten diese Integrationen den Assistenten, sie zu starten – mit diesem Token, der kurzen Sammelpause und der Grenze an Starts je Stunde; läuft gerade ein Lauf, kommt der Start direkt danach. Ohne Token beantwortet Claude sie beim nächsten geplanten Lauf. Die Antworten stehen in der Karte der jeweiligen Integration. Ebenso die Fragen aus allen anderen peBs-Karten (Knopf „Claude fragen“) – die laufen über den Assistenten selbst.`,
       `<b>Zahlungen</b>: Nach jedem Import in peBs Kontoauszüge, nach jeder Auswertung, nach dem Start und spätestens alle 6 Stunden werden alle Rechnungen mit den Buchungen verglichen; „Jetzt abgleichen“ startet das sofort. Gefundene Rechnungen bekommen in Paperless den Tag „${esc(e.bezahlt_tag || "Bezahlt")}“ (Name oder aus: Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren, leer = kein Tag).`,
@@ -3892,6 +3941,12 @@ class PebsAssistentKarte extends HTMLElement {
   async _aktion(el) {
     const a = el.dataset.aktion;
     const dok = el.dataset.dok;
+    if (a === "anw-kopieren") {
+      const text = (this._anw || {})[el.dataset.wert] || "";
+      const ok = text && await PebsWeitergeben.kopieren(text);
+      this._meldung(ok ? "Kopiert – jetzt in die Claude-Aufgabe einfügen." : "Kopieren ging nicht – Text lange antippen und markieren.", !ok);
+      return;
+    }
     if (a === "tab") {
       this._tab = el.dataset.wert;
       this._ebenZu.clear();
@@ -4726,6 +4781,8 @@ class PebsAssistentKarte extends HTMLElement {
       .pfeil { color: var(--ink2); flex: none; }
       .detail { padding: 2px 12px 10px; border-top: 1px solid var(--rand); }
       .zusammenfassung { font-size: 14px; line-height: 1.45; margin: 8px 0; }
+      details.anw { margin: 6px 0; } details.anw > summary { cursor: pointer; font-size: 13px; color: var(--akzent); padding: 4px 0; }
+      .anw-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 12px; line-height: 1.45; background: var(--wash); border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; max-height: 340px; overflow: auto; margin: 6px 0; user-select: text; }
       .vergleich { container-type: inline-size; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--rand); border-radius: 12px; padding: 10px 12px; margin: 10px 0 6px; background: var(--wash); }
       .vg-posten + .vg-posten { border-top: 1px solid var(--rand); padding-top: 10px; }
       .vg-name { font-size: 12px; font-weight: 600; color: var(--ink2); margin-bottom: 4px; }

@@ -415,6 +415,31 @@ def auswertung_pruefen(
     return aus, fehler, hinweise
 
 
+# ---------------------------------------------------------------- Anweisung für die Claude-Aufgabe
+
+ANWEISUNG_FRISCH = timedelta(hours=2)  # so lange nach dem Abholen zählt ein gemeldeter Lauf als „mit dieser Anweisung“
+
+
+def anweisung_einsetzen(text: str, name: str = "", bundesland: str = "") -> str:
+    """<Name> und <Bundesland> im kurzen Text bzw. in der Arbeitsanweisung einsetzen – nur, wenn bekannt."""
+    if name:
+        text = text.replace("<Name>", name)
+    if bundesland:
+        text = text.replace("<Bundesland>", bundesland)
+    return text
+
+
+def anweisung_im_lauf(abgeholt: Any, gemeldet: datetime) -> bool:
+    """Hat der gerade gemeldete Lauf die Arbeitsanweisung aus der Integration geholt? (Abruf kurz davor)"""
+    try:
+        zeit = datetime.fromisoformat(str(abgeholt))
+    except (TypeError, ValueError):
+        return False
+    if zeit.tzinfo is None:
+        zeit = zeit.replace(tzinfo=gemeldet.tzinfo)
+    return timedelta(0) <= gemeldet - zeit <= ANWEISUNG_FRISCH
+
+
 # ---------------------------------------------------------------- Vergleich vorher → nachher (Beitrag, Preis …)
 
 MAX_VERGLEICH = 4

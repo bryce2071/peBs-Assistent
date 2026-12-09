@@ -68,6 +68,7 @@ from .const import (
     DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SOFORT_TEST,
     DIENST_VERGLEICH,
+    DIENST_ANWEISUNG,
     DIENST_WIEDERHOLEN,
     DIENST_ZAHLUNG,
     DIENST_ZAHLUNGEN_ABGLEICHEN,
@@ -90,6 +91,7 @@ from .const import (
     WS_DATEN,
     WS_FRAGEN,
     WS_MAIL_TEXT,
+    WS_ANWEISUNG,
     WS_MAILS,
     WS_ORT,
 )
@@ -104,7 +106,7 @@ DIENSTE = (
     DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN, DIENST_AUFTRAG, DIENST_OFFENE_AUFTRAEGE,
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
-    DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN,
+    DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
@@ -148,6 +150,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_fragen)
     websocket_api.async_register_command(hass, ws_mails)
     websocket_api.async_register_command(hass, ws_mail_text)
+    websocket_api.async_register_command(hass, ws_anweisung)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -252,6 +255,20 @@ async def ws_mail_text(hass: HomeAssistant, connection: websocket_api.ActiveConn
         return
     connection.send_result(msg["id"], {"id": m["id"], "text": await kern.mail.text(m["id"]),
                                        "anhaenge": m.get("anhaenge") or []})
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_ANWEISUNG})
+@websocket_api.async_response
+async def ws_anweisung(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Einstellungen: kurzer Text für die Claude-Aufgaben, Arbeitsanweisung zum Nachlesen, wann Claude sie holte."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
+        return
+    connection.send_result(msg["id"], await kern.anweisung_anzeige())
 
 
 # ---------------------------------------------------------------- HTTP: hochladen, Datei und Vorschau ansehen

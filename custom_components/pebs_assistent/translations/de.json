@@ -818,6 +818,20 @@
           "description": "„einfach“: Text wie ein einfacher Leser (HTML-Teil bevorzugt, ohne Links) – so, wie peBs Dexcom seine Mails selbst liest. Leer: wie der Assistent (Links als [Link: Domain])."
         }
       }
+    },
+    "anweisung": {
+      "name": "Arbeitsanweisung holen",
+      "description": "Für die Claude-Aufgabe mit dem kurzen Text: die Arbeitsanweisung dieser Version der Integration – mit Name und Bundesland eingesetzt. Kommt mit jedem Update, steht in der Karte unter Einstellungen zum Nachlesen.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Vorname, wie er in der Anweisung stehen soll."
+        },
+        "bundesland": {
+          "name": "Bundesland",
+          "description": "Für Feiertage bei Fristen."
+        }
+      }
     }
   }
 }
