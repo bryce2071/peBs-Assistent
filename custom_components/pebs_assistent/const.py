@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -41,6 +41,7 @@ CONF_EINSORTIEREN = "einsortieren"
 CONF_UMBENENNEN = "umbenennen"
 CONF_IMPORT_TAG = "import_tag"
 CONF_ERLEDIGEN_TAG = "erledigen_tag"
+CONF_BEZAHLT_TAG = "bezahlt_tag"  # Tag in Paperless an Rechnungen, deren Zahlung gefunden wurde
 CONF_NUR_ADMINS = "nur_admins"
 CONF_PLAN = "plan"
 CONF_BEOBACHTEN = "ordner_beobachten"  # Dateien, die direkt in den Import-Ordner gelegt werden, importieren
@@ -61,6 +62,7 @@ STANDARD = {
     CONF_UMBENENNEN: True,
     CONF_IMPORT_TAG: "HA-Import",
     CONF_ERLEDIGEN_TAG: "Zu erledigen",
+    CONF_BEZAHLT_TAG: "Bezahlt",
     CONF_NUR_ADMINS: True,
     CONF_PLAN: "06:33, 19:33",
     CONF_BEOBACHTEN: True,
@@ -178,7 +180,8 @@ DIENST_OFFENE_AUFTRAEGE = "offene_auftraege"  # Claude-Aufgabe: fällige Rückfr
 DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort speichern
 DIENST_PAPERLESS_SUCHEN = "paperless_suchen"  # Claude-Aufgabe: in Paperless suchen (nur lesen)
 DIENST_KONTOAUSZUG_SUCHEN = "kontoauszug_suchen"  # Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen
-DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # offene Zahlungen mit peBs Kontoauszüge abgleichen
+DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # alle Rechnungen mit peBs Kontoauszüge abgleichen
+DIENST_ZAHLUNG = "zahlung"  # Karte: Zahlung bestätigen (zuordnen), Vorschlag ablehnen, Zuordnung lösen
 DIENST_CLAUDE_STARTEN = "claude_starten"  # andere peBs-Integrationen: Aufgabe für ihre Rückfragen sofort starten
 DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Start möglich, Plan, Lauf unterwegs
 DIENST_FRAGE = "frage"  # andere peBs-Karten: Frage an Claude zu einem ihrer Einträge (Buchung, Hinweis …)
@@ -188,11 +191,16 @@ NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIE
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
-# peBs Kontoauszüge (eigene Integration): Buchungen suchen, Notiz an einer Buchung, Meldung nach jedem Import
+# peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;
+# vorher Notiz über den Dienst buchung), Meldung nach jedem Import
 KONTOAUSZUEGE_DOMAIN = "pebs_kontoauszuege"
 KONTOAUSZUEGE_EREIGNIS = "pebs_kontoauszuege_import"
 ABGLEICH_PAUSE_S = 15  # nach einem Import oder einer Auswertung kurz sammeln, dann abgleichen
 ABGLEICH_ALLE_S = 6 * 3600  # spätestens so oft abgleichen
+ABGLEICH_START_S = 120  # nach dem Start (z. B. nach einem Update) einmal abgleichen
+ABGLEICH_VORLAUF_TAGE = 120  # Buchungen so weit vor der ältesten Rechnung mitlesen (wiederkehrende Nummern erkennen)
+ABGLEICH_MAX_TAGE = 3 * 365  # höchstens so weit zurück
+MAX_ABGELEHNT = 30  # verworfene Buchungen je Dokument
 
 # Rückfragen an Claude (Aufträge je Dokument)
 AUFTRAG_UHRZEITEN = {"mittag": "12:00", "abend": "18:00", "morgen": "07:00"}  # heute Mittag, heute Abend, morgen früh

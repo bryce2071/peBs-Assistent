@@ -351,6 +351,25 @@ kontoauszug_suchen:
           max: 50
           mode: box
 zahlungen_abgleichen:
+zahlung:
+  fields:
+    aktion:
+      required: true
+      selector:
+        select:
+          options:
+            - "zuordnen"
+            - "ablehnen"
+            - "loesen"
+            - "pruefen"
+    id:
+      example: "d1a2b3c4d5e"
+      selector:
+        text:
+    buchung:
+      example: "fg:123456"
+      selector:
+        text:
 claude_starten:
   fields:
     quelle:

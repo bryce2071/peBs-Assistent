@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 from datetime import date, datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 import io
 import math
@@ -1136,18 +1137,80 @@ def zeit_text(t: datetime | None, jetzt: datetime) -> str:
     return f"{tag} {t:%H:%M}"
 
 
-# ---------------------------------------------------------------- Zahlungsabgleich mit peBs Kontoauszüge
+# ---------------------------------------------------------------- Rechnungen und Zahlungsabgleich mit peBs Kontoauszüge
+#
+# Jede Rechnung (auch Lastschrift, Beitragsrechnung, Kaufbeleg oder Erstattung) wird mit den Buchungen in peBs
+# Kontoauszüge verglichen. Sicher zugeordnet wird automatisch, unsichere Treffer werden als Vorschlag gezeigt.
+#   sicher:   Betrag auf den Cent und Rechnungsnummer, Empfänger oder Vertragsnummer im Text – eindeutig;
+#             Rechnungsnummer im Verwendungszweck und Empfänger (oder lange Nummer) bei abweichendem Betrag
+#             (Mahngebühr, Skonto, Teilzahlungen);
+#             Betrag mit Cent auf den Cent, am selben Tag und ähnlicher Empfänger (Kartenzahlung beim Arzt).
+#   Vorschlag: Betrag auf den Cent ohne weitere Merkmale (bei runden Beträgen nur mit ähnlichem Empfänger), mehrere
+#             gleich gute Abbuchungen, Rechnungsnummer mit ganz anderem Betrag, Empfänger mit anderem Betrag.
 
 _ZAHLUNGS_AUFGABE = re.compile(r"überweis|ueberweis|bezahl|begleich|\bzahlen\b|\bzahlung\b|lastschrift", re.IGNORECASE)
-_BETRAG_NAME = re.compile(r"betrag|summe|zu zahlen|forderung", re.IGNORECASE)
+# … aber nicht, wenn es um die Steuererklärung, das Einreichen oder Aufheben eines Belegs geht
+_KEINE_ZAHLUNGS_AUFGABE = re.compile(r"steuer|vormerk|einreich|absetz|aufbewahr|aufheben|notier", re.IGNORECASE)
+_RECHNUNG_ART = re.compile(r"rechnung|mahnung|zahlungserinnerung|zahlungsaufforderung|kostennote|liquidation|"
+                           r"geb(?:ü|ue)hrenbescheid|kostenbescheid|beitragsbescheid|kaufbeleg|kassenbon|quittung",
+                           re.IGNORECASE)
+_KEINE_RECHNUNG_ART = re.compile(r"tank|kraftstoff|patientenquittung|leistungs|information|angebot|werbung|"
+                                 r"kontoauszug|preis(?:erh(?:ö|oe)hung|anpassung)|beitragsanpassung|\bvertrag\b|lohn|"
+                                 r"gehalt|entgelt|bez(?:ü|ue)ge", re.IGNORECASE)
+_ABRECHNUNG_ART = re.compile(r"abrechnung", re.IGNORECASE)
+_GUTSCHRIFT_ART = re.compile(r"gutschrift|erstattung", re.IGNORECASE)
+_BELEG_ART = re.compile(r"kaufbeleg|kassenbon|quittung", re.IGNORECASE)
+# Eckdaten mit dem Betrag – in dieser Reihenfolge; „Beitrag“ zuletzt (Beitragsrechnungen)
+_BETRAG_NAMEN = (
+    re.compile(r"zu zahlen|zahlbetrag|offener betrag|restbetrag|forderung|mahnbetrag|nachzahlung", re.IGNORECASE),
+    re.compile(r"rechnungsbetrag|endbetrag|gesamtbetrag|bruttobetrag|brutto|gesamt", re.IGNORECASE),
+    re.compile(r"betrag|summe|zuzahlung|eigenanteil|kosten|preis", re.IGNORECASE),
+    re.compile(r"beitrag", re.IGNORECASE),
+)
+_GUTSCHRIFT_NAMEN = re.compile(r"guthaben|erstattung|gutschrift|auszahlung|r(?:ü|ue)ckzahlung", re.IGNORECASE)
+_ABRECHNUNG_NAMEN = re.compile(r"zu zahlen|nachzahlung|forderung|offener betrag|restbetrag", re.IGNORECASE)
+_BETRAG_NICHT = re.compile(r"netto|mwst|\bust\b|umsatzsteuer|steuer|rabatt|skonto|bisher|\balt\b|vorher|vorjahr|"
+                           r"abschl(?:ä|ae)ge|bereits|gezahlt|bezahlt|zeitraum|stichtag|\bab\b", re.IGNORECASE)
+_FAELLIG_NAMEN = re.compile(r"f(?:ä|ae)llig|zahlbar|zahlungsziel|zahlung bis|zahlungsfrist|abbuchung|einzug|"
+                            r"lastschrift", re.IGNORECASE)
 _REFERENZ_NAME = re.compile(r"rechnung|kunden|vertrag|versicherung|police|aktenzeichen|mandat|referenz|beleg|"
-                            r"buchungszeichen|bestell|vorgang|verwendungszweck", re.IGNORECASE)
-_EMPFAENGER_NAME = re.compile(r"im auftrag|empfänger|gläubiger|zahlungsempfänger", re.IGNORECASE)
-_EMPFAENGER_STOPP = {"gmbh", "mbh", "co", "kg", "ag", "ev", "und", "der", "die", "das", "fuer", "für", "von",
-                     "deutschland", "germany", "service", "services", "versicherung", "versicherungen", "bank",
-                     "praxis", "zahnarztpraxis", "dr", "med", "gesellschaft", "stadt", "gemeinde", "zahnarzt"}
+                            r"buchungszeichen|kassenzeichen|bestell|vorgang|verwendungszweck|auftrag|mitglied|"
+                            r"transaktion", re.IGNORECASE)
+# Nummern, die bei jeder Zahlung an denselben Empfänger wiederkommen (keine bestimmte Rechnung)
+_DAUER_NAME = re.compile(r"kunden|vertrag|versicherung|police|mandat|mitglied|teilnehmer|\babo|konto|z(?:ä|ae)hler|"
+                         r"marktlokation|objekt", re.IGNORECASE)
+_EMPFAENGER_NAME = re.compile(r"im auftrag|empf(?:ä|ae)nger|gl(?:ä|ae)ubiger|zahlungsempf|praxis|firma|h(?:ä|ae)ndler|"
+                              r"verk(?:ä|ae)ufer", re.IGNORECASE)
+_LASTSCHRIFT_TEXT = re.compile(r"lastschrift|abgebucht|abbuchung|bankeinzug|eingezogen|sepa-mandat|einzug",
+                               re.IGNORECASE)
+_UEBERWEISUNG_TEXT = re.compile(r"(?:ü|ue)berweis", re.IGNORECASE)
+# Allgemeine Wörter in Namen – sie allein zeigen keinen bestimmten Empfänger
+_EMPFAENGER_STOPP = {
+    "gmbh", "mbh", "co", "kg", "ag", "ev", "eg", "se", "ug", "gbr", "ohg", "kgaa", "inc", "ltd", "sarl", "sa", "nv",
+    "bv", "und", "der", "die", "das", "fuer", "von", "im", "auftrag", "deutschland", "germany", "europe", "service",
+    "services", "versicherung", "versicherungen", "krankenversicherung", "lebensversicherung", "bank", "sparkasse",
+    "bausparkasse", "praxis", "zahnarztpraxis", "arztpraxis", "gemeinschaftspraxis", "zahnarzt", "zahnaerztin",
+    "apotheke", "klinik", "krankenhaus", "dr", "med", "dent", "gesellschaft", "stadt", "gemeinde", "zentrale",
+    "dienstleistung", "dienstleistungen", "dienstleistungszentrale", "verwaltung", "online", "shop", "handel",
+    "markt", "zahlung", "rechnung", "sepa", "lastschrift", "gutschrift", "ueberweisung", "kartenzahlung", "paypal",
+    "klarna", "sumup", "stripe", "adyen", "visa", "mastercard", "herr", "frau", "familie", "kasse", "krankenkasse",
+}
+# Zahlungsdienste: ihr Name passt zu keiner Rechnung (der Händler steht im Verwendungszweck)
+_ZAHLDIENSTE = {"paypal", "klarna", "sumup", "stripe", "adyen", "visa", "mastercard", "sepa", "lastschrift",
+                "kartenzahlung", "zahlung", "rechnung", "ueberweisung", "gutschrift", "online"}
 _ZAHL_MUSTER = (r"\d{1,3}(?:[.\s']\d{3})+,\d{2}(?!\d)|\d+,\d{2}(?!\d)", r"(?<![\d.,])\d+\.\d{2}(?!\d)",
                 r"\d{1,3}(?:\.\d{3})+(?![\d,])|\d+")
+_DATUM_IM_TEXT = re.compile(r"(\d{1,2}\.\d{1,2}\.\d{4})|(\d{4}-\d{2}-\d{2})")
+_UMLAUTE = (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"))
+
+TOLERANZ_SKONTO = 0.03  # so viel weniger darf eine Zahlung mit Rechnungsnummer sein (Skonto, Rundung)
+TOLERANZ_MEHR_EURO = 25.0  # so viel mehr (Mahngebühr, Zinsen) – mindestens dieser Betrag …
+TOLERANZ_MEHR_ANTEIL = 0.25  # … oder dieser Anteil der Rechnung
+FENSTER_VORHER_TAGE = 10  # Zahlungen frühestens so viele Tage vor dem Rechnungsdatum
+FENSTER_OHNE_NUMMER_TAGE = 180  # ohne Rechnungsnummer: höchstens so lange nach Rechnungsdatum bzw. Fälligkeit
+NAH_TAGE = 3  # „am selben Tag“ (Kartenzahlung, Lastschrift zum Fälligkeitstag)
+WIEDERKEHREND_TAGE = 10  # wiederkehrende Zahlung: nur so nah an der Fälligkeit
+MAX_VORSCHLAEGE = 3
 
 
 def betrag_zahl(wert: Any) -> float | None:
@@ -1169,104 +1232,463 @@ def betrag_zahl(wert: Any) -> float | None:
     return None
 
 
+def euro_text(betrag: Any) -> str:
+    """„1.234,56 €“."""
+    try:
+        wert = float(betrag)
+    except (TypeError, ValueError):
+        return ""
+    return f"{wert:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".") + " €"
+
+
 def zahlungs_aufgabe(text: Any) -> bool:
     """Geht es in der Aufgabe ums Bezahlen (überweisen, begleichen, prüfen ob bezahlt …)?"""
-    return bool(_ZAHLUNGS_AUFGABE.search(str(text or "")))
+    s = str(text or "")
+    return bool(_ZAHLUNGS_AUFGABE.search(s)) and not _KEINE_ZAHLUNGS_AUFGABE.search(s)
+
+
+def _norm_text(s: Any) -> str:
+    t = str(s or "").lower()
+    for a, b in _UMLAUTE:
+        t = t.replace(a, b)
+    return t
 
 
 def _kompakt(s: Any) -> str:
-    return re.sub(r"[^0-9a-zäöüß]", "", str(s or "").lower())
+    return re.sub(r"[^0-9a-z]", "", _norm_text(s))
 
 
 def _woerter(s: Any) -> set[str]:
-    return {w for w in re.split(r"[^0-9a-zäöüß]+", str(s or "").lower()) if w}
+    return {w for w in re.split(r"[^0-9a-z]+", _norm_text(s)) if w}
 
 
-def zahlung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
-    """Was zu einer offenen Zahlung gehört: Betrag, Empfänger, Referenzen (Rechnungs-, Kunden-, Vertragsnummer …),
-    Datum und die Kennungen der Zahlungsaufgaben. Aus der Auswertung (zahlung), sonst aus Eckdaten und Aufgabentext;
-    None, wenn es keine offene Zahlungsaufgabe oder keinen Betrag gibt."""
+def _datum_im_text(s: Any) -> str:
+    m = _DATUM_IM_TEXT.search(str(s or ""))
+    return datum_sauber(m.group(0)) if m else ""
+
+
+def _tag(iso: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(iso or "")[:10])
+    except ValueError:
+        return None
+
+
+def _plus(iso: str, tage: int) -> str:
+    t = _tag(iso)
+    return (t + timedelta(days=tage)).isoformat() if t else ""
+
+
+def _abstand(a: Any, b: Any) -> int | None:
+    ta, tb = _tag(a), _tag(b)
+    return abs((ta - tb).days) if ta and tb else None
+
+
+def _gueltige_nummer(k: str) -> bool:
+    return len(k) >= 4 and sum(c.isdigit() for c in k) >= 4 and not re.fullmatch(r"(19|20)\d\d", k)
+
+
+def _betrag_aus_eckdaten(eckdaten: list[dict[str, Any]], namen: tuple[re.Pattern[str], ...]
+                         ) -> tuple[float | None, str]:
+    for muster in namen:
+        for e in eckdaten:
+            name = str(e.get("name") or "")
+            if muster.search(name) and not _BETRAG_NICHT.search(name):
+                if (betrag := betrag_zahl(e.get("wert"))) is not None:
+                    return betrag, name
+    return None, ""
+
+
+def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
+    """Was eine Rechnung (oder Gutschrift) für den Abgleich ausmacht – None, wenn das Dokument keine Zahlung
+    erwartet. Grundlage: „zahlung“ der Auswertung, sonst Art des Dokuments, Eckdaten und Zahlungsaufgaben.
+
+    betrag, richtung (aus = Abbuchung, ein = Gutschrift), art (ueberweisung, lastschrift, gutschrift, beleg oder ""),
+    empfaenger (Namen), referenzen ([{wert, fest}] – fest = Rechnungs-, Vorgangs- oder Belegnummer; sonst Kunden- oder
+    Vertragsnummer), datum, faellig, aufgaben (offene Zahlungsaufgaben) und zahlungsaufgaben (alle)."""
     aus = dok.get("auswertung") or {}
-    offen = [a for a in dok.get("aufgaben") or [] if not a.get("erledigt") and not a.get("geloescht")
-             and zahlungs_aufgabe(a.get("text"))]
-    if not offen:
+    if not aus:
         return None
     z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
     eckdaten = [e for e in aus.get("eckdaten") or [] if isinstance(e, dict)]
+    alle_aufgaben = [a for a in dok.get("aufgaben") or [] if not a.get("geloescht") and zahlungs_aufgabe(a.get("text"))]
+    offen = [a for a in alle_aufgaben if not a.get("erledigt")]
+    art = f"{aus.get('art') or ''} {(aus.get('paperless') or {}).get('dokumenttyp') or ''}"
+    if _KEINE_RECHNUNG_ART.search(str(aus.get("art") or "")) and not z.get("betrag") and not offen:
+        return None
+    if "fahrtenbuch" in (aus.get("ziel") or []) and not z.get("betrag"):
+        return None  # Tankbelege gehören dem Fahrtenbuch
+    ist_rechnung = bool(_RECHNUNG_ART.search(art))
+    abrechnung = bool(_ABRECHNUNG_ART.search(art))
+    gutschrift_art = bool(_GUTSCHRIFT_ART.search(art)) and not ist_rechnung
+    if not (z.get("betrag") or alle_aufgaben or ist_rechnung or gutschrift_art):
+        return None
+
+    richtung = "aus"
     betrag = betrag_zahl(z.get("betrag"))
-    for e in eckdaten:
-        if not betrag and _BETRAG_NAME.search(str(e.get("name") or "")):
-            betrag = betrag_zahl(e.get("wert"))
-    for a in offen:
-        if not betrag and (m := re.search(r"(\d[\d.\s]*(?:,\d{2})?)\s*(?:€|EUR\b|Euro\b)", str(a.get("text") or ""))):
-            betrag = betrag_zahl(m.group(1))
+    if betrag:
+        richtung = "ein" if str(z.get("art") or "").lower() == "gutschrift" else "aus"
+    else:
+        if abrechnung:  # bei Abrechnungen nur Nachzahlung oder Guthaben – nicht die Jahreskosten
+            betrag, _name = _betrag_aus_eckdaten(eckdaten, (_ABRECHNUNG_NAMEN,))
+        if not betrag and (abrechnung or gutschrift_art):
+            betrag, _name = _betrag_aus_eckdaten(eckdaten, (_GUTSCHRIFT_NAMEN,))
+            richtung = "ein" if betrag else richtung
+        if not betrag and not abrechnung:
+            betrag, _name = _betrag_aus_eckdaten(eckdaten, _BETRAG_NAMEN)
+        for a in offen or alle_aufgaben:
+            m = re.search(r"(\d[\d.\s]*(?:,\d{2})?)\s*(?:€|EUR\b|Euro\b)", str(a.get("text") or ""))
+            if not betrag and m:
+                betrag = betrag_zahl(m.group(1))
     if not betrag:
         return None
-    referenzen: list[str] = []
-    kandidaten = [z.get("referenz")] + [e.get("wert") for e in eckdaten if _REFERENZ_NAME.search(str(e.get("name")
-                                                                                                          or ""))]
-    kandidaten += [t for a in offen for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{3,}[0-9]", str(a.get("text")))]
-    for wert in kandidaten:
+
+    texte = " ".join([str(aus.get("zusammenfassung") or ""), str((aus.get("handlung") or {}).get("text") or "")]
+                     + [f"{e.get('name')} {e.get('wert')}" for e in eckdaten])
+    zart = str(z.get("art") or "").lower().replace("ü", "ue")
+    if zart in ("ueberweisung", "lastschrift", "gutschrift"):
+        zahlart = zart
+    elif richtung == "ein":
+        zahlart = "gutschrift"
+    elif _BELEG_ART.search(art):
+        zahlart = "beleg"  # Kaufbeleg, Quittung: vor Ort bezahlt
+    elif _LASTSCHRIFT_TEXT.search(texte) and not _UEBERWEISUNG_TEXT.search(" ".join(a.get("text") or ""
+                                                                                    for a in offen)):
+        zahlart = "lastschrift"
+    elif _UEBERWEISUNG_TEXT.search(texte) or offen:
+        zahlart = "ueberweisung"
+    else:
+        zahlart = ""
+
+    faellig = datum_sauber(z.get("faellig")) if z.get("faellig") else ""
+    for e in eckdaten:
+        if not faellig and _FAELLIG_NAMEN.search(str(e.get("name") or "")):
+            faellig = _datum_im_text(e.get("wert"))
+    if not faellig:
+        fristen = sorted(a["bis"] for a in offen or alle_aufgaben if a.get("bis"))
+        faellig = fristen[0] if fristen else ""
+
+    dauer_werte = {_kompakt(e.get("wert")) for e in eckdaten if _DAUER_NAME.search(str(e.get("name") or ""))}
+    referenzen: list[dict[str, Any]] = []
+
+    def nummer(wert: Any, fest: bool) -> None:
         k = _kompakt(wert)
-        if len(k) >= 4 and sum(c.isdigit() for c in k) >= 4 and not re.fullmatch(r"(19|20)\d\d", k) \
-                and k not in referenzen:
-            referenzen.append(k)
-    empfaenger = [txt(x, 100) for x in [z.get("empfaenger"), aus.get("absender")] +
-                  [e.get("wert") for e in eckdaten if _EMPFAENGER_NAME.search(str(e.get("name") or ""))] if txt(x)]
-    return {"betrag": betrag, "empfaenger": empfaenger, "referenzen": referenzen[:8],
-            "datum": aus.get("datum") or str(dok.get("hochgeladen") or "")[:10], "aufgaben": [a["id"] for a in offen]}
+        if _gueltige_nummer(k) and not any(x["wert"] == k for x in referenzen):
+            referenzen.append({"wert": k, "fest": fest and k not in dauer_werte})
+
+    nummer(z.get("referenz"), True)
+    for e in eckdaten:
+        name = str(e.get("name") or "")
+        if _REFERENZ_NAME.search(name):
+            nummer(e.get("wert"), not _DAUER_NAME.search(name))
+    for a in alle_aufgaben:
+        for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{3,}[0-9]", str(a.get("text") or "")):
+            nummer(t, True)
+    empfaenger: list[str] = []
+    for x in [z.get("empfaenger"), aus.get("absender"), (aus.get("paperless") or {}).get("korrespondent")] + [
+            e.get("wert") for e in eckdaten if _EMPFAENGER_NAME.search(str(e.get("name") or ""))]:
+        if (t := txt(x, 100)) and t not in empfaenger:
+            empfaenger.append(t)
+    return {
+        "betrag": betrag, "richtung": richtung, "art": zahlart, "empfaenger": empfaenger,
+        "referenzen": referenzen[:8], "datum": datum_sauber(aus.get("datum")) or "", "faellig": faellig or "",
+        "hochgeladen": str(dok.get("hochgeladen") or "")[:10], "aufgaben": [a["id"] for a in offen],
+        "zahlungsaufgaben": [a["id"] for a in alle_aufgaben],
+    }
 
 
-def buchung_bewerten(zahlung: dict[str, Any], buchung: dict[str, Any]) -> tuple[int, str]:
-    """Wie gut eine Abbuchung mit passendem Betrag zur Zahlung passt: Referenz im Verwendungszweck 3 Punkte,
-    Empfänger in Gegenpartei oder Verwendungszweck 2 Punkte."""
-    text = f"{buchung.get('gegenpartei') or ''} {buchung.get('zweck') or ''}"
-    kompakt, woerter = _kompakt(text), _woerter(text)
-    punkte, gruende = 0, []
-    if any(ref in kompakt for ref in zahlung.get("referenzen") or []):
-        punkte += 3
-        gruende.append("Nummer im Verwendungszweck")
-    for name in zahlung.get("empfaenger") or []:
-        teile = [w for w in _woerter(name) if len(w) >= 3 and w not in _EMPFAENGER_STOPP]
-        if teile and any(t in woerter for t in teile):
-            punkte += 2
-            gruende.append("Empfänger passt")
-            break
-    return punkte, " und ".join(gruende)
+def zahlung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
+    """Kurzform für offene Zahlungsaufgaben (wie bis 1.14): None, wenn keine offen ist."""
+    r = rechnung_aus_dokument(dok)
+    return r if r and r["aufgaben"] else None
 
 
-def zahlung_waehlen(zahlung: dict[str, Any], buchungen: list[dict[str, Any]], vergeben: set[str]
-                    ) -> tuple[dict[str, Any] | None, str, str]:
-    """Die passende Abbuchung – nur wenn sie eindeutig ist: (Buchung, Grund, "") oder (None, "", keine | unsicher |
-    mehrdeutig). Betrag auf den Cent, frühestens zehn Tage vor dem Datum des Dokuments, keine Umbuchung, nicht schon
-    einem anderen Dokument zugeordnet; dazu Nummer oder Empfänger im Text – und keine zweite Abbuchung, die genauso
-    gut passt."""
+def fenster(r: dict[str, Any], heute: date) -> tuple[str, str]:
+    """Ab wann eine Zahlung zur Rechnung passen kann – und der Tag, an dem sie am ehesten kommt (Fälligkeit, sonst
+    Rechnungsdatum)."""
+    basis = r.get("datum") or ""
+    if basis:
+        start = _plus(basis, -FENSTER_VORHER_TAGE)
+    elif r.get("faellig"):
+        start = _plus(r["faellig"], -60)
+    else:
+        start = _plus(r.get("hochgeladen") or heute.isoformat(), -120)
+    return start or (heute - timedelta(days=120)).isoformat(), r.get("faellig") or basis
+
+
+def buchung_vorbereiten(b: dict[str, Any]) -> dict[str, Any] | None:
+    """Buchung aus peBs Kontoauszüge mit den Feldern für den Abgleich (_kompakt, _woerter, _betrag, _richtung)."""
     try:
-        frueheste = (date.fromisoformat(str(zahlung.get("datum"))[:10]) - timedelta(days=10)).isoformat()
-    except ValueError:
-        frueheste = ""
-    kandidaten = []
-    for b in buchungen:
-        try:
-            wert = float(b.get("betrag") or 0)
-        except (TypeError, ValueError):
-            continue
-        if wert >= 0 or abs(abs(wert) - zahlung["betrag"]) > 0.005 or b.get("umbuchung"):
-            continue
-        if str(b.get("id")) in vergeben or (frueheste and str(b.get("datum") or "") < frueheste):
-            continue
-        punkte, grund = buchung_bewerten(zahlung, b)
-        kandidaten.append((punkte, b, grund))
-    if not kandidaten:
-        return None, "", "keine"
-    kandidaten.sort(key=lambda k: (-k[0], str(k[1].get("datum") or "")))
-    beste = kandidaten[0]
-    gleich = [k for k in kandidaten if k[0] == beste[0]]
-    if len(gleich) > 1 and beste[0] > 0:
-        return None, "", "mehrdeutig"
-    if beste[0] >= 2:  # Nummer oder Empfänger passt – und keine andere Abbuchung passt genauso gut
-        return beste[1], beste[2], ""
-    return None, "", "unsicher"
+        wert = float(b.get("betrag") or 0)
+    except (TypeError, ValueError):
+        return None
+    if not wert or not b.get("id") or not _tag(b.get("datum")):
+        return None
+    text = f"{b.get('gegenpartei') or ''} {b.get('zweck') or ''}"
+    return {**b, "id": str(b["id"]), "datum": str(b["datum"])[:10], "_kompakt": _kompakt(text),
+            "_text": " " + re.sub(r"[^0-9a-z]+", " ", _norm_text(text)) + " ", "_woerter": _woerter(text),
+            "_namen": _woerter(b.get("gegenpartei")), "_betrag": round(abs(wert), 2),
+            "_richtung": "ein" if wert > 0 else "aus"}
+
+
+def haeufige_nummern(rechnungen: list[dict[str, Any]], buchungen: list[dict[str, Any]], ab: int = 3) -> set[str]:
+    """Nummern, die in mindestens drei Buchungen stehen – Kunden- oder Vertragsnummern, keine bestimmte Rechnung."""
+    alle = {x["wert"] for r in rechnungen for x in r.get("referenzen") or []}
+    return {n for n in alle if sum(1 for b in buchungen if n in b["_kompakt"]) >= ab}
+
+
+def _namen_woerter(namen: list[str]) -> tuple[set[str], set[str]]:
+    """(besondere Wörter, alle längeren Wörter) der Empfängernamen einer Rechnung."""
+    besonders: set[str] = set()
+    lang: set[str] = set()
+    for name in namen:
+        for w in _woerter(name):
+            if w.isdigit():
+                continue
+            if len(w) >= 3 and w not in _EMPFAENGER_STOPP:
+                besonders.add(w)
+            if len(w) >= 5 and w not in _ZAHLDIENSTE:
+                lang.add(w)
+    return besonders, lang
+
+
+def _aehnlich(a: str, b: str, grenze: float) -> bool:
+    return a == b or (len(a) >= 5 and len(b) >= 5 and SequenceMatcher(None, a, b).ratio() >= grenze)
+
+
+def _empfaenger_passt(woerter: tuple[set[str], set[str]], b: dict[str, Any]) -> tuple[bool, bool]:
+    """(passt, ähnlich): passt = ein besonderes Wort des Namens steht in Gegenpartei oder Verwendungszweck (lange
+    Wörter auch leicht anders geschrieben); ähnlich = ein längeres Wort der Gegenpartei ähnelt einem des Namens."""
+    besonders, lang = woerter
+    passt = any(w in b["_woerter"] for w in besonders) or any(
+        _aehnlich(w, x, 0.88) for w in besonders if len(w) >= 6 for x in b["_woerter"] if len(x) >= 6)
+    aehnlich = passt or any(_aehnlich(w, x, 0.8) for w in lang for x in b["_namen"] if x not in _ZAHLDIENSTE)
+    return passt, aehnlich
+
+
+def _vorschlag(b: dict[str, Any], grund: str) -> dict[str, Any]:
+    return {"buchung": b, "grund": grund}
+
+
+def _nummer_in(n: str, b: dict[str, Any]) -> bool:
+    """Steht die Nummer im Text der Buchung? Lange Nummern auch mit anderen Trennzeichen („12345-678901“ wie
+    „12345678901“); kurze (bis 5 Zeichen) nur, wenn keine Ziffer direkt davor oder danach steht – sonst stecken sie
+    zufällig in langen Nummern oder Datumsangaben."""
+    if len(n) >= 6:
+        return n in b["_kompakt"]
+    return re.search(rf"(?<!\d){re.escape(n)}(?!\d)", b.get("_text") or "") is not None
+
+
+def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeben: set[str], abgelehnt: set[str],
+                   haeufig: set[str], fremde_nummern: set[str], dok_id: str = "", heute: date | None = None
+                   ) -> dict[str, Any]:
+    """Die Zahlung zu einer Rechnung unter den vorbereiteten Buchungen (buchung_vorbereiten).
+
+    vergeben: Buchungen anderer Rechnungen; abgelehnt: hier schon verworfene; haeufig: Nummern, die in vielen
+    Buchungen stehen; fremde_nummern: Rechnungsnummern der anderen Rechnungen.
+    Antwort: stand „bezahlt“ (buchungen, grund, hinweis), „teilweise“ (buchungen, summe, grund), „vorschlag“
+    (vorschlaege mit buchung und grund) oder „keine“."""
+    start, ziel = fenster(r, heute or date.today())
+    betrag = r["betrag"]
+    fest = [x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in haeufig]
+    dauer = [x["wert"] for x in r["referenzen"] if not x["fest"] or x["wert"] in haeufig]
+    fremd = {n for n in fremde_nummern if len(n) >= 6 and n not in fest}
+    namen = _namen_woerter(r["empfaenger"])
+    basis = r.get("faellig") or r.get("datum") or ""
+    ende_ohne_nummer = _plus(basis, FENSTER_OHNE_NUMMER_TAGE) if basis else ""
+
+    def frei(b: dict[str, Any]) -> bool:
+        if b["_richtung"] != r["richtung"] or b.get("umbuchung") or b["id"] in vergeben or b["id"] in abgelehnt:
+            return False
+        if b["datum"] < start:
+            return False
+        if any(x.get("quelle") == "pebs_assistent" and x.get("id") != dok_id for x in b.get("belege") or []):
+            return False  # schon einer anderen Rechnung zugeordnet
+        # Steht die Nummer einer anderen Rechnung im Text (und nicht die eigene), gehört die Zahlung dorthin
+        return not (any(n in b["_kompakt"] for n in fremd) and not any(_nummer_in(n, b) for n in fest))
+
+    kandidaten = [b for b in buchungen if frei(b)]
+    merk: dict[str, dict[str, Any]] = {}
+
+    def m(b: dict[str, Any]) -> dict[str, Any]:
+        if b["id"] not in merk:
+            passt, aehnlich = _empfaenger_passt(namen, b)
+            nr_fest = next((n for n in fest if _nummer_in(n, b)), "")
+            merk[b["id"]] = {
+                "fest": nr_fest, "dauer": any(_nummer_in(n, b) for n in dauer), "empf": passt, "aehnlich": aehnlich,
+                "nah": any(a is not None and a <= NAH_TAGE for a in (_abstand(b["datum"], r.get("datum")),
+                                                                      _abstand(b["datum"], r.get("faellig")))),
+                "abstand": _abstand(b["datum"], ziel) if ziel else None,
+            }
+        return merk[b["id"]]
+
+    def grund_von(x: dict[str, Any], exakt: bool = True) -> str:
+        teile = ["Betrag auf den Cent"] if exakt else []
+        if x["fest"]:
+            teile.append("Rechnungsnummer im Verwendungszweck")
+        if x["empf"]:
+            teile.append("Empfänger passt")
+        if x["dauer"] and not x["fest"]:
+            teile.append("Kunden- bzw. Vertragsnummer im Text")
+        return ", ".join(teile)
+
+    exakt = [b for b in kandidaten if abs(b["_betrag"] - betrag) <= 0.005]
+    # Wiederkehrend (gleicher Betrag an denselben Empfänger mehrmals): nur die Zahlung nahe der Fälligkeit
+    stark_alle = [b for b in buchungen if b["_richtung"] == r["richtung"] and abs(b["_betrag"] - betrag) <= 0.005
+                  and (m(b)["empf"] or m(b)["dauer"]) and not m(b)["fest"]]
+    tage_alle = sorted(b["datum"] for b in stark_alle)
+    # mehrere Monate (nicht zwei Zahlungen am selben oder nächsten Tag) – das ist ein laufender Beitrag
+    wiederkehrend = len(tage_alle) >= 2 and not fest and (_abstand(tage_alle[0], tage_alle[-1]) or 0) >= 20
+
+    def zeit_ok(b: dict[str, Any]) -> bool:
+        """Ohne Rechnungsnummer: nicht zu lange nach der Rechnung; bei wiederkehrenden Zahlungen nur nahe der
+        Fälligkeit (sonst wäre es die Zahlung eines anderen Monats)."""
+        if wiederkehrend:
+            bezug = r.get("faellig") or r.get("datum")
+            return bool(bezug) and (_abstand(b["datum"], bezug) or 0) <= WIEDERKEHREND_TAGE
+        return not ende_ohne_nummer or b["datum"] <= ende_ohne_nummer
+
+    def stark_ok(b: dict[str, Any]) -> bool:
+        x = m(b)
+        return bool(x["empf"] or x["dauer"]) and zeit_ok(b)
+
+    def doppelt(weitere: list[dict[str, Any]]) -> str:
+        if not weitere:
+            return ""
+        return "Mit derselben Rechnungsnummer gibt es noch " + ", ".join(
+            f"{euro_text(b['_betrag'])} am {datum_de(b['datum'])}" for b in weitere[:2]) + " – vielleicht doppelt bezahlt."
+
+    # 1. Rechnungsnummer im Text – das stärkste Merkmal: mit genauem Betrag immer; mit anderem Betrag (Mahngebühr,
+    #    Skonto, Teilzahlungen), wenn auch der Empfänger passt oder die Nummer lang genug ist, um nicht zufällig zu passen
+    untere = round(betrag * (1 - TOLERANZ_SKONTO) - 0.01, 2)
+    obere = round(betrag + max(TOLERANZ_MEHR_EURO, betrag * TOLERANZ_MEHR_ANTEIL), 2)
+    nummer_exakt = sorted((b for b in exakt if m(b)["fest"]), key=lambda b: b["datum"])
+    if nummer_exakt:
+        erste = nummer_exakt[0]
+        return {"stand": "bezahlt", "buchungen": [erste], "grund": grund_von(m(erste)),
+                "hinweis": doppelt(nummer_exakt[1:])}
+    mit_nummer = sorted((b for b in kandidaten if m(b)["fest"] and (m(b)["empf"] or len(m(b)["fest"]) >= 8)),
+                        key=lambda b: b["datum"])
+    if mit_nummer:
+        einzeln = [b for b in mit_nummer if untere <= b["_betrag"] <= obere]
+        if einzeln:
+            return {"stand": "bezahlt", "buchungen": [einzeln[0]], "grund": grund_von(m(einzeln[0]), exakt=False),
+                    "hinweis": doppelt(einzeln[1:])}
+        summe = round(sum(b["_betrag"] for b in mit_nummer), 2)
+        if untere <= summe <= obere:
+            return {"stand": "bezahlt", "buchungen": mit_nummer, "hinweis": "",
+                    "grund": f"{len(mit_nummer)} Zahlungen mit der Rechnungsnummer im Verwendungszweck"}
+        if summe < untere:
+            return {"stand": "teilweise", "buchungen": mit_nummer, "summe": summe,
+                    "grund": "Rechnungsnummer im Verwendungszweck, bisher weniger als der Rechnungsbetrag"}
+        vorschlaege = [_vorschlag(b, "Rechnungsnummer im Verwendungszweck, aber ein ganz anderer Betrag")
+                       for b in mit_nummer[:MAX_VORSCHLAEGE]]
+        return {"stand": "vorschlag", "vorschlaege": vorschlaege}
+
+    # 2. genauer Betrag mit Empfänger oder Kunden- bzw. Vertragsnummer
+    stark = [b for b in exakt if stark_ok(b)]
+    if stark:
+        def punkte(b: dict[str, Any]) -> int:
+            x = m(b)
+            return 2 * x["empf"] + 2 * x["dauer"] + x["nah"]
+
+        stark.sort(key=lambda b: (-punkte(b), m(b)["abstand"] if m(b)["abstand"] is not None else 9999, b["datum"]))
+        gleich = [b for b in stark if punkte(b) == punkte(stark[0])]
+        if len(gleich) == 1:
+            return {"stand": "bezahlt", "buchungen": [gleich[0]], "grund": grund_von(m(gleich[0])), "hinweis": ""}
+        a0, a1 = m(gleich[0])["abstand"], m(gleich[1])["abstand"]
+        if a0 is not None and a1 is not None and a0 + 5 <= a1 and a0 <= 45:
+            return {"stand": "bezahlt", "buchungen": [gleich[0]], "grund": grund_von(m(gleich[0])) +
+                    ", am nächsten an der Fälligkeit", "hinweis": ""}
+        return {"stand": "vorschlag", "vorschlaege": [
+            _vorschlag(b, grund_von(m(b)) + " – mehrere Abbuchungen passen") for b in gleich[:MAX_VORSCHLAEGE]]}
+
+    # 3. genauer Betrag ohne Nummer und ohne Empfänger: Kartenzahlung vor Ort, anderer Name im Kontoauszug
+    krumm = round(betrag * 100) % 100 != 0
+    schwach = [b for b in exakt if not b.get("vertrag") and zeit_ok(b) and (krumm or m(b)["aehnlich"])]
+    sicher = [b for b in schwach if krumm and m(b)["nah"] and m(b)["aehnlich"]]
+    if len(sicher) == 1 and len(schwach) == 1:
+        return {"stand": "bezahlt", "buchungen": sicher, "hinweis": "",
+                "grund": "Betrag auf den Cent, am selben Tag, Empfänger ähnlich"}
+    vorschlaege = [_vorschlag(b, "Betrag auf den Cent" + (", Empfänger ähnlich" if m(b)["aehnlich"] else "") +
+                              (", am selben Tag" if m(b)["nah"] else "")) for b in sorted(
+        schwach, key=lambda b: (not m(b)["aehnlich"], not m(b)["nah"], m(b)["abstand"] or 0))]
+    # 4. passender Empfänger, aber anderer Betrag (z. B. Mahngebühr ohne Rechnungsnummer im Verwendungszweck)
+    if not wiederkehrend:
+        anders = [b for b in kandidaten if b not in exakt and (m(b)["empf"] or m(b)["dauer"])
+                  and untere <= b["_betrag"] <= obere and zeit_ok(b)]
+        vorschlaege += [_vorschlag(b, f"Empfänger passt, Betrag {euro_text(b['_betrag'])} statt {euro_text(betrag)}")
+                        for b in sorted(anders, key=lambda b: (m(b)["abstand"] or 0))]
+    if vorschlaege:
+        return {"stand": "vorschlag", "vorschlaege": vorschlaege[:MAX_VORSCHLAEGE]}
+    return {"stand": "keine"}
+
+
+def differenz_text(differenz: Any, richtung: str = "aus") -> str:
+    """„3,50 € mehr als die Rechnung (z. B. Mahngebühr)“ bzw. „3,00 € weniger (z. B. Skonto)“."""
+    try:
+        d = round(float(differenz or 0), 2)
+    except (TypeError, ValueError):
+        return ""
+    if abs(d) < 0.005:
+        return ""
+    if richtung == "ein":
+        return f"{euro_text(abs(d))} {'mehr' if d > 0 else 'weniger'} als erwartet"
+    return f"{euro_text(d)} mehr als die Rechnung (z. B. Mahngebühr)" if d > 0 else \
+        f"{euro_text(-d)} weniger als die Rechnung (z. B. Skonto)"
+
+
+def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "") -> dict[str, Any] | None:
+    """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, vorschlag, erwartet (Lastschrift oder
+    Gutschrift noch nicht da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (Aufgabe abgehakt),
+    ueberfaellig oder offen – mit Text. bis: Datum der neuesten Buchung in peBs Kontoauszüge."""
+    z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else None
+    if r is None and not z:
+        return None
+    r = r or {"betrag": z.get("rechnung") or z.get("betrag"), "richtung": z.get("richtung") or "aus", "art": "",
+              "faellig": "", "zahlungsaufgaben": [], "aufgaben": []}
+    status: dict[str, Any] = {"betrag": r.get("betrag"), "richtung": r.get("richtung"), "art": r.get("art"),
+                              "faellig": r.get("faellig") or "", "tage": tage_bis(r.get("faellig"), heute)}
+    ein = r.get("richtung") == "ein"
+    if z:
+        vollstaendig = z.get("vollstaendig", True)
+        teile = [f"{'Eingegangen' if ein else 'Bezahlt'} am {datum_de(z.get('datum'))}" if vollstaendig else
+                 f"Teilweise {'eingegangen' if ein else 'bezahlt'}: {euro_text(z.get('betrag'))} von "
+                 f"{euro_text(r.get('betrag'))}"]
+        if vollstaendig and z.get("betrag") is not None:
+            teile.append(euro_text(z.get("betrag")) + (f" in {len(z.get('buchungen') or [])} Zahlungen"
+                                                       if len(z.get("buchungen") or []) > 1 else ""))
+        if vollstaendig and (d := differenz_text(z.get("differenz"), r.get("richtung") or "aus")):
+            teile.append(d)
+        status.update(stand="bezahlt" if vollstaendig else "teilweise", text=" · ".join(teile))
+        return status
+    if dok.get("zahlung_vorschlaege"):
+        status.update(stand="vorschlag", text="Mögliche Zahlung gefunden – bitte bestätigen")
+        return status
+    alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
+    noch_nicht = bool(bis and r.get("faellig") and r["faellig"] > bis)
+    if r.get("art") == "lastschrift" or ein:
+        was = "Gutschrift" if ein else "Lastschrift"
+        text = f"{was} {'am ' + datum_de(r['faellig']) + ' ' if r.get('faellig') else ''}erwartet"
+        if bis and not noch_nicht:
+            text += f" – bis {datum_de(bis)} nicht in den Kontoauszügen"
+        status.update(stand="erwartet", text=text)
+        return status
+    if r.get("art") == "beleg":
+        status.update(stand="beleg", text="Laut Beleg bezahlt – Buchung nicht gefunden")
+        return status
+    if alle and all(a.get("erledigt") for a in alle):
+        status.update(stand="erledigt", text="Als erledigt abgehakt – keine Abbuchung gefunden")
+        return status
+    tage = status["tage"]
+    if tage is not None and tage < 0:
+        status.update(stand="ueberfaellig", text=f"Offen – fällig seit {datum_de(r['faellig'])}")
+    else:
+        faellig = f" – fällig am {datum_de(r['faellig'])}" if r.get("faellig") else ""
+        status.update(stand="offen", text=f"Offen{faellig}")
+    if bis and status["stand"] in ("offen", "ueberfaellig"):
+        status["text"] += f" (Kontoauszüge bis {datum_de(bis)})"
+    return status
 
 
 # ---------------------------------------------------------------- Posteingang: Import-Ordner und Weitergabe

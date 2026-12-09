@@ -66,7 +66,8 @@ insurance, insurance and utility documents). German user interface.*
   dem Dienst `vergleich`. Eine neue Auswertung ohne Vergleich behält einen aus einer Rückfrage oder von Hand.
 - **Paperless**: Titel, Korrespondent und Dokumenttyp (vorhandene bevorzugt, sonst neu), passende vorhandene Tags,
   Ausstellungsdatum und eine Notiz mit Zusammenfassung, vorher → nachher und Aufgaben. Solange etwas zu tun ist,
-  trägt das Dokument den Tag „Zu erledigen“.
+  trägt das Dokument den Tag „Zu erledigen“; ist die Zahlung einer Rechnung gefunden, den Tag „Bezahlt“ (beide Namen
+  einstellbar).
 - **Zu tun**: Aufgaben nach Fälligkeit (überfällig, nächste 7 Tage, später, ohne Frist) in der Karte und in der
   To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen. Jede Aufgabe hat einen Zustand (offen,
   zu prüfen, zu klären, wartet auf Antwort, erledigt) und eine Notiz; aufgeklappt zeigt sie das ganze Dokument.
@@ -86,10 +87,27 @@ insurance, insurance and utility documents). German user interface.*
   startet sie direkt danach, und hat ein Lauf die Rückfragen inzwischen beantwortet, entfällt der Start (vorher fragt
   der Assistent dort `offene_auftraege` mit `nur_anzahl`). Im Text des Starts steht je Integration eine Zeile wie
   „hausanalyse-auftraege ids=…“.
-- **Zahlungsabgleich mit peBs Kontoauszüge**: Nach jedem Import dort und nach jeder Auswertung werden offene
-  Zahlungsaufgaben mit den Abbuchungen verglichen. Passt genau eine (Betrag auf den Cent und Rechnungsnummer oder
-  Empfänger), wird die Aufgabe abgehakt und an der Buchung „peBs Assistent: Zahlung zu … (automatisch zugeordnet)“
-  notiert.
+- **Zahlungsabgleich mit peBs Kontoauszüge – für jede Rechnung**: Nach jedem Import dort, nach jeder Auswertung,
+  nach dem Start und spätestens alle 6 Stunden wird jede Rechnung mit den Buchungen verglichen – auch Lastschriften,
+  Beitragsrechnungen, Kaufbelege und Erstattungen, schon abgehakte und solche ohne Zahlungsaufgabe (nicht aber
+  Preiserhöhungen oder reine Informationen). **Sicher** zugeordnet wird bei
+  - Rechnungsnummer im Verwendungszweck – mit genauem Betrag immer, mit anderem Betrag, wenn auch der Empfänger passt
+    (oder die Nummer lang ist): Mahngebühr und Zinsen (bis 25 € bzw. 25 % mehr), Skonto (bis 3 % weniger),
+    Teilzahlungen (zusammengezählt; bis dahin „teilweise bezahlt“),
+  - Betrag auf den Cent und Empfänger oder Kunden-/Vertragsnummer – eindeutig; bei wiederkehrenden Beiträgen nur die
+    Abbuchung nahe der Fälligkeit (nicht die des Vormonats),
+  - Betrag mit Cent auf den Cent, am selben Tag und ähnlicher Name (Kartenzahlung vor Ort, z. B. „Zahnpraxis“).
+
+  Dann werden offene Zahlungsaufgaben abgehakt („Automatisch: bezahlt am …“), die Rechnung hängt in peBs
+  Kontoauszüge (ab 1.11.0) an der Buchung – mit Link zurück zum Dokument – und bekommt in Paperless den Tag
+  „Bezahlt“. **Unsichere** Treffer (nur der Betrag, mehrere gleich gute Abbuchungen, Empfänger mit anderem Betrag)
+  stehen beim Dokument als „Mögliche Zahlung gefunden“ mit „Ja, das ist die Zahlung“ / „Nein“ und als Hinweis unter
+  „Zu tun“. Eine falsche Zuordnung nimmt „Zuordnung lösen“ wieder weg (auch in peBs Kontoauszüge); automatisch
+  abgehakte Aufgaben werden dann wieder offen, und diese Buchung wird der Rechnung nicht noch einmal zugeordnet.
+  Eine Buchung mit der Nummer einer anderen Rechnung oder schon einer anderen Rechnung zugeordnet bleibt außen vor.
+- **Rechnungen** (Filter im Reiter Dokumente): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen,
+  überfällig, offen, Lastschrift erwartet, teilweise oder bezahlt (mit Datum, Betrag und Differenz) –, wann zuletzt
+  abgeglichen wurde und bis wann die Kontoauszüge reichen. „In den Kontoauszügen ansehen“ springt zur Buchung.
 - **Einsortieren in Synology Drive**: „aus“ (Standard – alles bleibt im Import-Ordner, die übrigen Ordner werden nicht
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
 - **Ablage & Abschluss** in jedem Dokument: eine Leiste zeigt den Ablauf (hochgeladen → Paperless → ausgewertet →
@@ -109,7 +127,8 @@ insurance, insurance and utility documents). German user interface.*
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
   und trägt einen kräftigen Rahmen, solange es offen ist. Zuklappen lässt es stehen. Aktualisiert sich die Karte im
   Hintergrund (neue Daten, Meldung oben), bleibt stehen, was man gerade liest; der Fokus bleibt auf dem angetippten Knopf.
-- Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist) und `sensor.pebs_assistent_in_arbeit`.
+- Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen) und
+  `sensor.pebs_assistent_in_arbeit`.
 
 ## So spielt alles zusammen
 
@@ -136,7 +155,7 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 1. Marketplace (HACS) → Benutzerdefinierte Repositories → `https://github.com/bryce2071/peBs-Assistent`, Kategorie
    Integration → herunterladen → Home Assistant neu starten.
 2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Assistent**: Paperless- und WebDAV-Zugang,
-   Import-Ordner, Ablage-Ordner, Einsortieren (zunächst „aus“), Tags.
+   Import-Ordner, Ablage-Ordner, Einsortieren (zunächst „aus“), Tags (importiert, zu erledigen, bezahlt).
 3. In Claude eine geplante Aufgabe mit der Vorlage aus `docs/auswertung-vorlage.md` anlegen (z. B. 06:33 und 19:33).
    Für den Sofort-Start einen API-Token erzeugen: im Browser [claude.ai/code/routines](https://claude.ai/code/routines)
    öffnen → Aufgabe anklicken → Menü ⋯ neben dem Namen → **Bearbeiten** (Edit) → in der Zeile **Auslöser** (Trigger)
@@ -166,9 +185,11 @@ const ok = await window.pebsAssistent.oeffnen(hass, {
 // false: Assistent nicht eingerichtet, Karte auf keinem Dashboard oder nicht freigegeben – eigener Weg
 ```
 
-Gesprungen wird zur ersten Karte des Assistenten (Websocket `pebs_assistent/ort`) mit `?pebs=hochladen|entscheiden`
-und `pebs_ziel`, `pebs_gruppe`, `pebs_titel`, `pebs_zurueck`, `pebs_zurueck_text`, `pebs_herkunft`. Der Upload nimmt
-dazu die Felder `ziel`, `herkunft` und `herkunft_text` an.
+Gesprungen wird zur ersten Karte des Assistenten (Websocket `pebs_assistent/ort`) mit
+`?pebs=hochladen|entscheiden|dokument` und `pebs_ziel`, `pebs_gruppe`, `pebs_dok`, `pebs_titel`, `pebs_zurueck`,
+`pebs_zurueck_text`, `pebs_herkunft`. Der Upload nimmt dazu die Felder `ziel`, `herkunft` und `herkunft_text` an.
+Mit `ansicht: "dokument"` und `dokument: "d…"` klappt der Assistent ein Dokument auf – so öffnet peBs Kontoauszüge
+die Rechnung zu einer Buchung.
 
 **Entscheidungen** liefert eine Integration über `<domain>.assistent_offen` (Antwort `{ok, name, gruppen: [{key,
 titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `titel`, `unter`, `betrag`, `hinweis`,
@@ -200,7 +221,8 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.vergleich` | Vergleich vorher → nachher eines Dokuments von Hand setzen (`id`, `vergleich`: Liste mit `name`, `alt`, `neu`, `einheit`, `ab`, `quelle`, `hinweis`, `einnahme`) oder mit leerer Liste entfernen |
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
-| `pebs_assistent.zahlungen_abgleichen` | offene Zahlungen jetzt mit peBs Kontoauszüge abgleichen |
+| `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
+| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 

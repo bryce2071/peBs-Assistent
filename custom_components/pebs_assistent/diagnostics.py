@@ -27,6 +27,12 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
             "lokal_vorhanden": bool(d.get("lokal")), "quelle": d.get("quelle"), "art_fest": d.get("art_fest"),
             "weitergaben": [{"ziel": w.get("ziel"), "status": w.get("status"), "zeit": w.get("zeit")}
                             for w in d.get("weitergaben") or []],
+            # Zahlungsabgleich ohne Beträge und Namen
+            "zahlung": {k: (d.get("zahlung") or {}).get(k) for k in ("automatisch", "manuell", "vollstaendig", "beleg",
+                                                                     "im_kontoauszug", "grund")}
+            if d.get("zahlung") else None,
+            "zahlung_vorschlaege": len(d.get("zahlung_vorschlaege") or []),
+            "zahlung_abgelehnt": len(d.get("zahlung_abgelehnt") or []),
         })
     st = kern.daten.get("beobachten") or {}
     return {
@@ -34,6 +40,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
         "optionen": dict(entry.options),
         "sofort": kern.sofort_status(),
         "lauf": kern.daten.get("lauf"),
+        "abgleich": {k: (kern.daten.get("abgleich") or {}).get(k) for k in ("zeit", "bis", "rechnungen", "vorschlaege")},
         "stapel": {k: {"anzahl": v.get("anzahl"), "teile": len(v.get("teile") or {})}
                    for k, v in (kern.daten.get("stapel") or {}).items()},
         "dokumente": dokumente,

@@ -43,6 +43,14 @@
   Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). `ablage.von` ist der Pfad im Import-Ordner vor
   dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene
   löscht `_leere_ordner_weg` – nur diese, nur ganz leere. `ordner` listet Ordner nur, wenn Einsortieren an ist.
+- Zahlungsabgleich (jede Rechnung): Erkennen und Zuordnen in `logik.py` (`rechnung_aus_dokument`, `zahlung_finden`,
+  `rechnung_status` – Reihenfolge: Rechnungsnummer, dann Betrag mit Empfänger, dann schwache Merkmale als Vorschlag),
+  Ablauf in `kern.py` (`_abgleichen`, Dienst `zahlung`: zuordnen, ablehnen, loesen, pruefen). Die Rechnung hängt
+  über `pebs_kontoauszuege.belege` (ab Kontoauszüge 1.11.0, sonst wie bis 1.14 eine Notiz über `buchung`) an der
+  Buchung; deren Karte zeigt sie mit Link (`window.pebsAssistent.oeffnen` mit `ansicht: "dokument"`) und ruft für
+  „Zuordnung lösen“ `pebs_assistent.zahlung` (`loesen`) auf. „In den Kontoauszügen ansehen“ springt mit
+  `?pebs_suche=` in die Karte von peBs Kontoauszüge. Ändern sich diese Dienste, Felder oder Parameter, in peBs
+  Kontoauszüge mitziehen. Echte Kontoauszüge und Rechnungen nie als Testfälle ins Repo – nur erfundene.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
   Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund

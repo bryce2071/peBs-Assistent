@@ -13,6 +13,7 @@
           "umbenennen": "Rename when filing",
           "import_tag": "Tag for imported documents",
           "erledigen_tag": "Tag while something is to do",
+          "bezahlt_tag": "Tag for paid invoices",
           "nur_admins": "Administrators only"
         },
         "data_description": {
@@ -24,6 +25,7 @@
           "umbenennen": "File name like YYYY-MM-DD Sender – Subject.",
           "import_tag": "Created in Paperless if missing. Empty = none.",
           "erledigen_tag": "Set on the document in Paperless while a task is open. Empty = none.",
+          "bezahlt_tag": "Set on an invoice in Paperless once its payment is found in peBs Kontoauszüge. Empty = none.",
           "nur_admins": "Documents can be confidential – other users cannot see the card."
         }
       },
@@ -79,6 +81,7 @@
           "umbenennen": "Rename when filing",
           "import_tag": "Tag for imported documents",
           "erledigen_tag": "Tag while something is to do",
+          "bezahlt_tag": "Tag for paid invoices",
           "nur_admins": "Administrators only"
         },
         "data_description": {
@@ -90,6 +93,7 @@
           "umbenennen": "File name like YYYY-MM-DD Sender – Subject.",
           "import_tag": "Created in Paperless if missing. Empty = none.",
           "erledigen_tag": "Set on the document in Paperless while a task is open. Empty = none.",
+          "bezahlt_tag": "Set on an invoice in Paperless once its payment is found in peBs Kontoauszüge. Empty = none.",
           "nur_admins": "Documents can be confidential – other users cannot see the card."
         }
       },
@@ -595,7 +599,25 @@
     },
     "zahlungen_abgleichen": {
       "name": "Match payments",
-      "description": "Match open payment tasks with the debits in peBs Kontoauszüge and tick off the ones found unambiguously."
+      "description": "Match all invoices with the bookings in peBs Kontoauszüge: assign payments found for sure (tick off tasks, attach the invoice to the booking), show uncertain ones as suggestions."
+    },
+    "zahlung": {
+      "name": "Assign payment",
+      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), remove an assignment (loesen) or match now (pruefen).",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "zuordnen, ablehnen, loesen or pruefen."
+        },
+        "id": {
+          "name": "Document",
+          "description": "Document id (d…)."
+        },
+        "buchung": {
+          "name": "Booking",
+          "description": "Booking id in peBs Kontoauszüge (for zuordnen and ablehnen)."
+        }
+      }
     },
     "claude_starten": {
       "name": "Start the Claude task for another integration",

@@ -12,6 +12,7 @@ from homeassistant.helpers import selector
 from . import logik
 from .const import (
     CONF_ABLAGE_WURZEL,
+    CONF_BEZAHLT_TAG,
     CONF_EINSORTIEREN,
     CONF_ERLEDIGEN_TAG,
     CONF_IMPORT_ORDNER,
@@ -37,7 +38,7 @@ from .kern import StartDaten, async_start_daten_lesen, async_start_daten_schreib
 from .quellen import Paperless, QuellenFehler, WebDav, paperless_zugang, webdav_zugang
 
 ALLGEMEIN = (CONF_PAPERLESS, CONF_WEBDAV, CONF_IMPORT_ORDNER, CONF_ABLAGE_WURZEL, CONF_EINSORTIEREN, CONF_UMBENENNEN,
-             CONF_IMPORT_TAG, CONF_ERLEDIGEN_TAG, CONF_NUR_ADMINS)
+             CONF_IMPORT_TAG, CONF_ERLEDIGEN_TAG, CONF_BEZAHLT_TAG, CONF_NUR_ADMINS)
 _TEXT = selector.TextSelector()
 _GEHEIM = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
 

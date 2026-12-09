@@ -268,46 +268,209 @@ def test_paperless_suchtext():
     assert logik.paperless_suchtext("") == "" and logik.paperless_suchtext(None) == ""
 
 
-def test_betraege_und_zahlungsabgleich():
+def test_betraege_und_zahlungsaufgaben():
     assert logik.betrag_zahl("30,00 €") == 30.0 and logik.betrag_zahl("1.234,56 EUR") == 1234.56
     assert logik.betrag_zahl("123.45") == 123.45 and logik.betrag_zahl("1.234 €") == 1234.0
     assert logik.betrag_zahl(-12.5) == 12.5 and logik.betrag_zahl("kein Betrag") is None and logik.betrag_zahl(True) is None
-    assert logik.zahlungs_aufgabe("102,44 € an die Praxis überweisen")
+    assert logik.zahlungs_aufgabe("87,63 € an die Praxis überweisen")
     assert logik.zahlungs_aufgabe("Prüfen, ob die Rechnung bezahlt ist")
     assert not logik.zahlungs_aufgabe("Zuzahlung als Krankheitskosten vormerken")
+    assert not logik.zahlungs_aufgabe("Zahlung als Handwerkerleistung für die Steuererklärung vormerken")
+    assert not logik.zahlungs_aufgabe("Lastschrift-Beleg bei der Krankenkasse einreichen")
+    assert logik.euro_text(1234.5) == "1.234,50 €" and logik.euro_text("x") == ""
+    assert logik.differenz_text(3.5) == "3,50 € mehr als die Rechnung (z. B. Mahngebühr)"
+    assert logik.differenz_text(-0.9) == "0,90 € weniger als die Rechnung (z. B. Skonto)"
+    assert logik.differenz_text(0.001) == "" and logik.differenz_text(2, "ein") == "2,00 € mehr als erwartet"
 
-    dok = {"hochgeladen": "2026-12-07T15:00:00+01:00",
-           "auswertung": {"absender": "Stadtwerke Musterstadt", "datum": "2026-11-20",
-                          "eckdaten": [{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "RE-2026-4711"},
-                                       {"name": "Abrechnungsjahr", "wert": "2026"}]},
-           "aufgaben": [{"id": "a1", "text": "123,45 € überweisen"}, {"id": "a2", "text": "Zählerstand melden"},
-                        {"id": "a3", "text": "Bezahlt? Prüfen", "erledigt": "2026-12-01"}]}
-    z = logik.zahlung_aus_dokument(dok)
-    assert z["betrag"] == 123.45 and z["aufgaben"] == ["a1"] and "re20264711" in z["referenzen"]
-    assert "2026" not in z["referenzen"] and z["empfaenger"] == ["Stadtwerke Musterstadt"] and z["datum"] == "2026-11-20"
-    assert logik.zahlung_aus_dokument({**dok, "aufgaben": [{"id": "a2", "text": "Zählerstand melden"}]}) is None
-    mit_zahlung = {**dok, "auswertung": {**dok["auswertung"], "zahlung": {"betrag": 99.0, "empfaenger": "Muster AG",
-                                                                         "referenz": "K-778899"}}}
-    z2 = logik.zahlung_aus_dokument(mit_zahlung)
-    assert z2["betrag"] == 99.0 and z2["referenzen"][0] == "k778899" and z2["empfaenger"][0] == "Muster AG"
 
-    def b(nr, datum, betrag, gegen, zweck, **x):
-        return {"id": f"fg:{nr}", "datum": datum, "betrag": betrag, "gegenpartei": gegen, "zweck": zweck, **x}
+def rechnung(**auswertung):
+    aufgaben = auswertung.pop("aufgaben", [])
+    return {"id": "d0000000001", "hochgeladen": "2026-12-07T15:00:00+01:00", "aufgaben": aufgaben,
+            "auswertung": {"art": "Rechnung", "absender": "Stadtwerke Musterstadt", "datum": "2026-11-20",
+                           "eckdaten": [], **auswertung}}
 
+
+def test_rechnung_aus_dokument():
+    dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "RE-2026-4711"},
+                             {"name": "Kundennummer", "wert": "K 998877"}, {"name": "Abrechnungsjahr", "wert": "2026"},
+                             {"name": "Zahlbar bis", "wert": "05.12.2026"}],
+                   aufgaben=[{"id": "a1", "text": "123,45 € überweisen"}, {"id": "a2", "text": "Zählerstand melden"},
+                             {"id": "a3", "text": "Bezahlt? Prüfen", "erledigt": "2026-12-01"}])
+    r = logik.rechnung_aus_dokument(dok)
+    assert r["betrag"] == 123.45 and r["richtung"] == "aus" and r["art"] == "ueberweisung"
+    assert r["aufgaben"] == ["a1"] and r["zahlungsaufgaben"] == ["a1", "a3"] and r["faellig"] == "2026-12-05"
+    assert r["referenzen"] == [{"wert": "re20264711", "fest": True}, {"wert": "k998877", "fest": False}]
+    assert r["empfaenger"] == ["Stadtwerke Musterstadt"] and r["datum"] == "2026-11-20"
+    assert logik.zahlung_aus_dokument(dok)["aufgaben"] == ["a1"]
+    # auch ohne Zahlungsaufgabe: jede Rechnung – nur ohne Betrag nicht
+    assert logik.rechnung_aus_dokument({**dok, "aufgaben": []})["zahlungsaufgaben"] == []
+    assert logik.zahlung_aus_dokument({**dok, "aufgaben": []}) is None
+    assert logik.rechnung_aus_dokument(rechnung()) is None
+    # Angaben der Auswertung („zahlung“) gehen vor
+    mit = rechnung(zahlung={"betrag": 99.0, "empfaenger": "Muster AG", "referenz": "K-778899", "art": "lastschrift",
+                            "faellig": "2026-12-15"})
+    r2 = logik.rechnung_aus_dokument(mit)
+    assert (r2["betrag"], r2["art"], r2["faellig"], r2["empfaenger"][0]) == (99.0, "lastschrift", "2026-12-15", "Muster AG")
+    assert r2["referenzen"][0] == {"wert": "k778899", "fest": True}
+    # keine Rechnungen: Preiserhöhung, Information, Tankbeleg, Lohnabrechnung
+    for art in ("Preiserhöhung", "Information", "Tankquittung", "Gehaltsabrechnung", "Vertrag"):
+        assert logik.rechnung_aus_dokument(rechnung(art=art, eckdaten=[{"name": "Betrag", "wert": "86,61 €"}])) is None, art
+    # Beitragsrechnung per Lastschrift: Beitrag als Betrag, Fälligkeit aus dem Text, Vertragsnummer wiederkehrend
+    beitrag = logik.rechnung_aus_dokument(rechnung(
+        art="Beitragsrechnung", absender="Muster Versicherung", datum="",
+        handlung={"text": "Der Beitrag wird automatisch abgebucht."},
+        eckdaten=[{"name": "Vertragsnummer", "wert": "1234567-8"}, {"name": "Beitrag", "wert": "19,87 € monatlich"},
+                  {"name": "Fälligkeit", "wert": "11.12.2026 (Lastschrift)"}],
+        aufgaben=[{"id": "s1", "text": "Beitrag (19,87 €) für die Steuererklärung vormerken"}]))
+    assert (beitrag["betrag"], beitrag["art"], beitrag["faellig"]) == (19.87, "lastschrift", "2026-12-11")
+    assert beitrag["referenzen"] == [{"wert": "12345678", "fest": False}] and beitrag["aufgaben"] == []
+    # Abrechnung: Nachzahlung bzw. Guthaben, nicht die Jahreskosten
+    nach = logik.rechnung_aus_dokument(rechnung(art="Jahresabrechnung", eckdaten=[
+        {"name": "Gesamtbetrag", "wert": "1.234,00 €"}, {"name": "Nachzahlung", "wert": "56,78 €"}]))
+    assert (nach["betrag"], nach["richtung"]) == (56.78, "aus")
+    gut = logik.rechnung_aus_dokument(rechnung(art="Jahresabrechnung", eckdaten=[
+        {"name": "Gesamtbetrag", "wert": "1.234,00 €"}, {"name": "Guthaben", "wert": "40,10 €"}]))
+    assert (gut["betrag"], gut["richtung"], gut["art"]) == (40.1, "ein", "gutschrift")
+    assert logik.rechnung_aus_dokument(rechnung(art="Jahresabrechnung", eckdaten=[
+        {"name": "Gesamtbetrag", "wert": "1.234,00 €"}])) is None
+    erst = logik.rechnung_aus_dokument(rechnung(art="Erstattung", absender="Musterkasse",
+                                                eckdaten=[{"name": "Erstattung", "wert": "45,60 €"}]))
+    assert (erst["betrag"], erst["richtung"]) == (45.6, "ein")
+    beleg = logik.rechnung_aus_dokument(rechnung(art="Kaufbeleg", eckdaten=[{"name": "Summe", "wert": "19,99 €"}]))
+    assert beleg["art"] == "beleg"
+
+
+def b(nr, datum, betrag, gegen, zweck="", **x):
+    return logik.buchung_vorbereiten({"id": f"fg:{nr}", "datum": datum, "betrag": betrag, "gegenpartei": gegen,
+                                      "zweck": zweck, "konto": "Girokonto", **x})
+
+
+def finden(r, buchungen, **x):
+    vor = {"vergeben": set(), "abgelehnt": set(), "haeufig": set(), "fremde_nummern": set(),
+           "heute": date(2026, 12, 9), **x}
+    return logik.zahlung_finden(r, [y for y in buchungen if y], **vor)
+
+
+def ids(erg):
+    return [y["id"] for y in erg.get("buchungen") or []] or [v["buchung"]["id"] for v in erg.get("vorschlaege") or []]
+
+
+def test_zahlung_finden_sicher():
+    r = logik.rechnung_aus_dokument(rechnung(
+        eckdaten=[{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "RE-2026-4711"}],
+        aufgaben=[{"id": "a1", "text": "123,45 € überweisen"}]))
     passend = b(1, "2026-11-28", -123.45, "Stadtwerke Musterstadt", "RE-2026-4711")
     nur_name = b(2, "2026-11-29", -123.45, "Stadtwerke Musterstadt GmbH", "Abschlag")
     fremd = b(3, "2026-11-30", -123.45, "Elektromarkt", "Kartenzahlung")
-    assert logik.zahlung_waehlen(z, [fremd, passend, nur_name], set())[0] is passend
-    assert logik.zahlung_waehlen(z, [fremd, nur_name], set())[0] is nur_name
-    assert logik.zahlung_waehlen(z, [nur_name, b(4, "2026-11-30", -123.45, "Stadtwerke Musterstadt", "x")],
-                                 set())[2] == "mehrdeutig"
-    assert logik.zahlung_waehlen(z, [fremd], set())[2] == "unsicher"
-    assert logik.zahlung_waehlen(z, [passend], {"fg:1"})[2] == "keine"
-    assert logik.zahlung_waehlen(z, [b(5, "2026-11-01", -123.45, "Stadtwerke Musterstadt", "RE-2026-4711")],
-                                 set())[2] == "keine"  # mehr als zehn Tage vor der Rechnung
-    assert logik.zahlung_waehlen(z, [b(6, "2026-11-28", 123.45, "Stadtwerke Musterstadt", "RE-2026-4711")],
-                                 set())[2] == "keine"  # Gutschrift
-    assert logik.zahlung_waehlen(z, [{**passend, "umbuchung": True}], set())[2] == "keine"
+    erg = finden(r, [fremd, passend, nur_name])
+    assert erg["stand"] == "bezahlt" and ids(erg) == ["fg:1"] and "Rechnungsnummer" in erg["grund"]
+    assert ids(finden(r, [fremd, nur_name])) == ["fg:2"]
+    assert finden(r, [passend], vergeben={"fg:1"})["stand"] == "keine"
+    assert finden(r, [passend], abgelehnt={"fg:1"})["stand"] == "keine"
+    assert finden(r, [b(5, "2026-11-01", -123.45, "Stadtwerke Musterstadt", "RE-2026-4711")])["stand"] == "keine"
+    assert finden(r, [b(6, "2026-11-28", 123.45, "Stadtwerke Musterstadt", "RE-2026-4711")])["stand"] == "keine"
+    assert finden(r, [{**passend, "umbuchung": True}])["stand"] == "keine"
+    # schon einer anderen Rechnung des Assistenten zugeordnet bzw. die Nummer einer anderen Rechnung im Text
+    belegt = {**passend, "belege": [{"quelle": "pebs_assistent", "id": "d0000000002"}]}
+    assert finden(r, [belegt], dok_id="d0000000001")["stand"] == "keine"
+    assert finden(r, [{**passend, "belege": [{"quelle": "pebs_assistent", "id": "d0000000001"}]}],
+                  dok_id="d0000000001")["stand"] == "bezahlt"
+    andere = b(7, "2026-11-28", -123.45, "Stadtwerke Musterstadt", "RE-2026-5555")
+    assert finden(r, [andere], fremde_nummern={"re20265555"})["stand"] == "keine"
+    # Mahngebühr: Rechnungsnummer und Empfänger, 5 € mehr; Skonto: 2 % weniger
+    mahnung = b(8, "2026-12-03", -128.45, "Stadtwerke Musterstadt", "Mahnung RE-2026-4711")
+    erg = finden(r, [mahnung])
+    assert erg["stand"] == "bezahlt" and ids(erg) == ["fg:8"] and "Betrag auf den Cent" not in erg["grund"]
+    assert finden(r, [b(9, "2026-11-25", -120.98, "Stadtwerke Musterstadt", "RE-2026-4711 Skonto")])["stand"] == "bezahlt"
+    # kurze Nummern nur als eigene Zahl, nicht mitten in einer langen
+    kurz = logik.rechnung_aus_dokument(rechnung(absender="Praxis Muster", eckdaten=[
+        {"name": "Betrag", "wert": "80,00 €"}, {"name": "Rechnungsnummer", "wert": "4711"}]))
+    assert finden(kurz, [b(10, "2026-11-25", -80.0, "Irgendwer", "Ref 9947112233")])["stand"] == "keine"
+    assert finden(kurz, [b(11, "2026-11-25", -80.0, "Irgendwer", "Rg. 4711")])["stand"] == "bezahlt"
+    # die Rechnungsnummer schlägt den genauen Betrag mit Empfänger (z. B. Mahnung bezahlt, Abschlag zufällig gleich)
+    erg = finden(r, [b(13, "2026-11-30", -123.45, "Stadtwerke Musterstadt", "Abschlag"), mahnung])
+    assert ids(erg) == ["fg:8"]
+    # zweimal dieselbe Rechnungsnummer: die erste zählt, Hinweis auf doppelte Zahlung
+    doppelt = finden(r, [passend, b(12, "2026-12-02", -123.45, "Stadtwerke Musterstadt", "RE-2026-4711")])
+    assert ids(doppelt) == ["fg:1"] and "doppelt" in doppelt["hinweis"]
+
+
+def test_zahlung_finden_teilzahlungen():
+    r = logik.rechnung_aus_dokument(rechnung(absender="Autohaus Muster", eckdaten=[
+        {"name": "Rechnungsbetrag", "wert": "300,00 €"}, {"name": "Rechnungsnummer", "wert": "R-77001"}]))
+    erste = b(1, "2026-11-25", -100.0, "Autohaus Muster", "Rate 1 R-77001")
+    zweite = b(2, "2026-12-01", -100.0, "Autohaus Muster", "Rate 2 R-77001")
+    erg = finden(r, [erste, zweite])
+    assert erg["stand"] == "teilweise" and erg["summe"] == 200.0 and ids(erg) == ["fg:1", "fg:2"]
+    erg = finden(r, [erste, zweite, b(3, "2026-12-05", -100.0, "Autohaus Muster", "Rate 3 R-77001")])
+    assert erg["stand"] == "bezahlt" and len(erg["buchungen"]) == 3 and "3 Zahlungen" in erg["grund"]
+    # ganz anderer Betrag mit der Nummer: nur Vorschlag
+    erg = finden(r, [b(4, "2026-11-25", -950.0, "Autohaus Muster", "R-77001")])
+    assert erg["stand"] == "vorschlag" and "ganz anderer Betrag" in erg["vorschlaege"][0]["grund"]
+
+
+def test_zahlung_finden_kartenzahlung_und_vorschlaege():
+    praxis = logik.rechnung_aus_dokument(rechnung(absender="Zahnarztpraxis Erika Muster", datum="2026-11-24",
+                                                  eckdaten=[{"name": "Betrag", "wert": "87,63 €"},
+                                                            {"name": "Rechnungsnummer", "wert": "40815"}]))
+    karte = b(1, "2026-11-24", -87.63, "Zahnpraxis", "Kartenterminal")
+    erg = finden(praxis, [karte])
+    assert erg["stand"] == "bezahlt" and "am selben Tag" in erg["grund"]
+    # Betrag mit Cent, aber Wochen später und anderer Name: nur Vorschlag
+    spaeter = b(2, "2026-12-08", -87.63, "Online-Shop", "Bestellung")
+    assert finden(praxis, [spaeter])["stand"] == "vorschlag"
+    assert finden(praxis, [{**spaeter, "vertrag": "v1"}])["stand"] == "keine"  # Teil eines Vertrags
+    # runder Betrag ohne Namen oder Nummer: nichts (z. B. ein Sparplan über 25 €)
+    rund = logik.rechnung_aus_dokument(rechnung(absender="Musterzentrale", eckdaten=[{"name": "Betrag", "wert": "25,00 €"}]))
+    assert finden(rund, [b(3, "2026-12-01", -25.0, "Musterbank Oberdorf", "Sparplan")])["stand"] == "keine"
+    # mehrere gleich gute Abbuchungen weit weg von der Fälligkeit: Vorschläge
+    strom = logik.rechnung_aus_dokument(rechnung(eckdaten=[{"name": "Betrag", "wert": "50,00 €"}]))
+    zwei = finden(strom, [b(4, "2026-11-25", -50.0, "Stadtwerke Musterstadt", "A"),
+                          b(5, "2026-11-26", -50.0, "Stadtwerke Musterstadt", "B")])
+    assert zwei["stand"] == "vorschlag" and ids(zwei) == ["fg:4", "fg:5"]
+    # Empfänger passt, anderer Betrag ohne Nummer: Vorschlag
+    anders = finden(strom, [b(6, "2026-11-30", -55.0, "Stadtwerke Musterstadt", "Mahnung")])
+    assert anders["stand"] == "vorschlag" and "Betrag 55,00 € statt 50,00 €" in anders["vorschlaege"][0]["grund"]
+
+
+def test_zahlung_finden_wiederkehrend():
+    """Monatliche Lastschrift: nur die Abbuchung zur Fälligkeit, nicht die des Vormonats."""
+    r = logik.rechnung_aus_dokument(rechnung(art="Beitragsrechnung", absender="Muster Versicherung", datum="",
+                                             eckdaten=[{"name": "Vertragsnummer", "wert": "1234567-8"},
+                                                       {"name": "Beitrag", "wert": "19,87 €"},
+                                                       {"name": "Fälligkeit", "wert": "11.12.2026 (Lastschrift)"}]))
+    monate = [b(m, f"2026-{m:02d}-11", -19.87, "Muster Versicherung AG", "Vertrag 1234567-8", vertrag="v1")
+              for m in (9, 10, 11)]
+    assert finden(r, monate)["stand"] == "keine"
+    erg = finden(r, monate + [b(12, "2026-12-11", -19.87, "Muster Versicherung AG", "Vertrag 1234567-8", vertrag="v1")])
+    assert erg["stand"] == "bezahlt" and ids(erg) == ["fg:12"]
+    assert logik.haeufige_nummern([r], monate) == {"12345678"}
+
+
+def test_rechnung_status():
+    heute = date(2026, 12, 9)
+    dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "03.10.2026"}],
+                   aufgaben=[{"id": "a1", "text": "42,50 € überweisen"}])
+    r = logik.rechnung_aus_dokument(dok)
+    assert logik.rechnung_status(dok, r, heute, "2026-12-07")["text"] == \
+        "Offen – fällig seit 03.10.2026 (Kontoauszüge bis 07.12.2026)"
+    st = logik.rechnung_status({**dok, "zahlung": {"datum": "2026-10-22", "betrag": 46.0, "differenz": 3.5,
+                                                   "buchungen": ["fg:1"]}}, r, heute)
+    assert st["stand"] == "bezahlt" and st["text"] == \
+        "Bezahlt am 22.10.2026 · 46,00 € · 3,50 € mehr als die Rechnung (z. B. Mahngebühr)"
+    st = logik.rechnung_status({**dok, "zahlung": {"datum": "2026-10-22", "betrag": 15.0, "vollstaendig": False}}, r, heute)
+    assert st["stand"] == "teilweise" and st["text"] == "Teilweise bezahlt: 15,00 € von 42,50 €"
+    assert logik.rechnung_status({**dok, "zahlung_vorschlaege": [{"buchung": "fg:1"}]}, r, heute)["stand"] == "vorschlag"
+    erledigt = {**dok, "aufgaben": [{"id": "a1", "text": "42,50 € überweisen", "erledigt": "2026-12-01"}]}
+    assert logik.rechnung_status(erledigt, logik.rechnung_aus_dokument(erledigt), heute)["stand"] == "erledigt"
+    spaeter = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "28.12.2026"}])
+    assert logik.rechnung_status(spaeter, logik.rechnung_aus_dokument(spaeter), heute)["text"] == \
+        "Offen – fällig am 28.12.2026"
+    lastschrift = rechnung(art="Beitragsrechnung", eckdaten=[{"name": "Beitrag", "wert": "19,87 €"},
+                                                             {"name": "Fälligkeit", "wert": "11.12.2026 (Lastschrift)"}])
+    st = logik.rechnung_status(lastschrift, logik.rechnung_aus_dokument(lastschrift), heute, "2026-12-07")
+    assert st["stand"] == "erwartet" and st["text"] == "Lastschrift am 11.12.2026 erwartet"
+    assert logik.rechnung_status(rechnung(art="Information"), None, heute) is None
 
 
 def test_auswertung_mit_zahlung():

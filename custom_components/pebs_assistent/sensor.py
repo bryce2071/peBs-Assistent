@@ -66,6 +66,7 @@ class ZuTunSensor(_Basis):
         offen.sort(key=lambda a: (a.get("bis") or "9999-99-99", 0 if a.get("stufe") == "muss" else 1))
         return {
             "muss": z["muss"], "sollte": z["sollte"], "naechste_frist": z["naechste_frist"],
+            "zahlungen_zu_bestaetigen": z["zahlung_vorschlaege"],
             "aufgaben": [{"text": a["text"], "bis": a.get("bis"), "stufe": a.get("stufe"), "dokument": a["dok_titel"]}
                          for a in offen[:15]],
         }

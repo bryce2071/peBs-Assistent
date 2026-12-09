@@ -13,6 +13,7 @@
           "umbenennen": "Beim Einsortieren umbenennen",
           "import_tag": "Tag für importierte Dokumente",
           "erledigen_tag": "Tag, solange etwas zu tun ist",
+          "bezahlt_tag": "Tag für bezahlte Rechnungen",
           "nur_admins": "Nur Administratoren"
         },
         "data_description": {
@@ -24,6 +25,7 @@
           "umbenennen": "Dateiname nach dem Muster JJJJ-MM-TT Absender – Inhalt.",
           "import_tag": "Wird in Paperless angelegt, falls es ihn nicht gibt. Leer = keiner.",
           "erledigen_tag": "Steht in Paperless am Dokument, solange eine Aufgabe offen ist. Leer = keiner.",
+          "bezahlt_tag": "Steht in Paperless an einer Rechnung, sobald ihre Zahlung in peBs Kontoauszüge gefunden ist. Leer = keiner.",
           "nur_admins": "Dokumente können vertraulich sein – andere Benutzer sehen die Karte dann nicht."
         }
       },
@@ -79,6 +81,7 @@
           "umbenennen": "Beim Einsortieren umbenennen",
           "import_tag": "Tag für importierte Dokumente",
           "erledigen_tag": "Tag, solange etwas zu tun ist",
+          "bezahlt_tag": "Tag für bezahlte Rechnungen",
           "nur_admins": "Nur Administratoren"
         },
         "data_description": {
@@ -90,6 +93,7 @@
           "umbenennen": "Dateiname nach dem Muster JJJJ-MM-TT Absender – Inhalt.",
           "import_tag": "Wird in Paperless angelegt, falls es ihn nicht gibt. Leer = keiner.",
           "erledigen_tag": "Steht in Paperless am Dokument, solange eine Aufgabe offen ist. Leer = keiner.",
+          "bezahlt_tag": "Steht in Paperless an einer Rechnung, sobald ihre Zahlung in peBs Kontoauszüge gefunden ist. Leer = keiner.",
           "nur_admins": "Dokumente können vertraulich sein – andere Benutzer sehen die Karte dann nicht."
         }
       },
@@ -595,7 +599,25 @@
     },
     "zahlungen_abgleichen": {
       "name": "Zahlungen abgleichen",
-      "description": "Offene Zahlungsaufgaben mit den Abbuchungen in peBs Kontoauszüge abgleichen und eindeutig gefundene als erledigt abhaken."
+      "description": "Alle Rechnungen mit den Buchungen in peBs Kontoauszüge abgleichen: sicher gefundene Zahlungen zuordnen (Aufgaben abhaken, Rechnung an die Buchung hängen), unsichere als Vorschlag zeigen."
+    },
+    "zahlung": {
+      "name": "Zahlung zuordnen",
+      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen oder jetzt abgleichen (pruefen).",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "zuordnen, ablehnen, loesen oder pruefen."
+        },
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung des Dokuments (d…)."
+        },
+        "buchung": {
+          "name": "Buchung",
+          "description": "Kennung der Buchung in peBs Kontoauszüge (bei zuordnen und ablehnen)."
+        }
+      }
     },
     "claude_starten": {
       "name": "Claude-Aufgabe für eine andere Integration starten",

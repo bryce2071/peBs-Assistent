@@ -8,7 +8,8 @@ Paperless-ngx und WebDAV. Die Auswertung schreibt eine geplante Claude-Aufgabe �
 Rückfragen zu einem Dokument stellt die Karte über ``auftrag``, Fragen zu Einträgen anderer peBs-Karten (Knopf
 „Claude fragen“, z. B. zu einer Buchung) kommen über ``frage`` und werden wie Rückfragen beantwortet; die Aufgabe holt sie mit ``offene_auftraege``, sucht bei
 Bedarf mit ``kontoauszug_suchen`` (peBs Kontoauszüge) oder ``paperless_suchen`` (nur lesen) und antwortet mit
-``auftrag_speichern``. Offene Zahlungen werden nach jedem Import in peBs Kontoauszüge abgeglichen. Andere
+``auftrag_speichern``. Jede Rechnung wird nach jedem Import in peBs Kontoauszüge mit den Buchungen abgeglichen
+(``zahlung`` bestätigt, verwirft oder löst eine Zuordnung). Andere
 peBs-Integrationen (z. B. peBs Versicherungen & Verträge) lassen ihre Rückfragen von derselben Aufgabe beantworten:
 ``claude_status`` (Sofort-Start möglich, Plan, Lauf unterwegs) und ``claude_starten`` (Aufgabe für sie starten).
 """
@@ -60,6 +61,7 @@ from .const import (
     DIENST_SOFORT_TEST,
     DIENST_VERGLEICH,
     DIENST_WIEDERHOLEN,
+    DIENST_ZAHLUNG,
     DIENST_ZAHLUNGEN_ABGLEICHEN,
     DOMAIN,
     HOCHLADEN_URL,
@@ -90,7 +92,7 @@ DIENSTE = (
     DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN, DIENST_AUFTRAG, DIENST_OFFENE_AUFTRAEGE,
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
-    DIENST_ORDNER,
+    DIENST_ORDNER, DIENST_ZAHLUNG,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)

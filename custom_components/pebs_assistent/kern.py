@@ -42,7 +42,10 @@ from homeassistant.util import dt as dt_util
 from . import dateien, logik
 from .const import (
     ABGLEICH_ALLE_S,
+    ABGLEICH_MAX_TAGE,
     ABGLEICH_PAUSE_S,
+    ABGLEICH_START_S,
+    ABGLEICH_VORLAUF_TAGE,
     ANTHROPIC_VERSION,
     AUFBEWAHREN_TAGE,
     AUFTRAG_LAEUFT_S,
@@ -53,6 +56,7 @@ from .const import (
     CACHE_S,
     CONF_ABLAGE_WURZEL,
     CONF_BEOBACHTEN,
+    CONF_BEZAHLT_TAG,
     CONF_EINSORTIEREN,
     CONF_ERLEDIGEN_TAG,
     CONF_IMPORT_ORDNER,
@@ -85,7 +89,9 @@ from .const import (
     DIENST_SOFORT_TEST,
     DIENST_VERGLEICH,
     DIENST_WIEDERHOLEN,
+    DIENST_ZAHLUNG,
     DIENST_ZAHLUNGEN_ABGLEICHEN,
+    DOMAIN,
     EINSORTIEREN_ARTEN,
     EINSORTIEREN_AUS,
     EINSORTIEREN_AUTO,
@@ -94,6 +100,7 @@ from .const import (
     KEIN,
     KONTOAUSZUEGE_DOMAIN,
     KONTOAUSZUEGE_EREIGNIS,
+    MAX_ABGELEHNT,
     MAX_AUFTRAEGE_JE_DOKUMENT,
     MAX_FRAGEN,
     MAX_KONTEXT,
@@ -250,6 +257,7 @@ class Dokumentenimport:
         self._abmelden: list[Callable[[], None]] = []
         self._sofort_timer: Callable[[], None] | None = None
         self._abgleich_timer: Callable[[], None] | None = None
+        self._abgleich_sperre = asyncio.Lock()  # Abgleich und Knöpfe der Karte nicht gleichzeitig
         self._tag_timer: dict[str, Callable[[], None]] = {}
         self._schluessel: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
@@ -282,8 +290,9 @@ class Dokumentenimport:
         self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_S)))
         # nach dem Start: liegengebliebene Schritte fortsetzen, wenn Paperless und WebDAV geladen sind
         self._abmelden.append(async_call_later(self.hass, 45, self._takt))
-        # nach jedem Import in peBs Kontoauszüge offene Zahlungen abgleichen
+        # nach jedem Import in peBs Kontoauszüge alle Rechnungen abgleichen – und einmal kurz nach dem Start
         self._abmelden.append(self.hass.bus.async_listen(KONTOAUSZUEGE_EREIGNIS, self._kontoauszug_importiert))
+        self._abmelden.append(async_call_later(self.hass, ABGLEICH_START_S, self._abgleich_nach_start))
         # Import-Ordner in Synology Drive jede Minute ansehen; Karten der anderen Integrationen in den Dashboards finden
         self._abmelden.append(async_track_time_interval(self.hass, self.post.pruefen,
                                                         timedelta(seconds=BEOBACHTEN_S)))
@@ -874,6 +883,8 @@ class Dokumentenimport:
             return await self._kontoauszug_suchen(daten)
         if name == DIENST_ZAHLUNGEN_ABGLEICHEN:
             return await self._zahlungen_abgleichen()
+        if name == DIENST_ZAHLUNG:
+            return await self._zahlung_dienst(daten)
         if name == DIENST_CLAUDE_STARTEN:
             return self._claude_starten(daten)
         if name == DIENST_CLAUDE_STATUS:
@@ -1047,7 +1058,7 @@ class Dokumentenimport:
         # an andere peBs-Integrationen weitergeben (Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser)
         ergebnis["weitergabe"] = self.post.nach_auswertung(dok)
         self._speichern()
-        if logik.zahlung_aus_dokument(dok) is not None:  # vielleicht schon bezahlt – in peBs Kontoauszüge nachsehen
+        if logik.rechnung_aus_dokument(dok) is not None:  # vielleicht schon bezahlt – in peBs Kontoauszüge nachsehen
             self._abgleich_planen()
         return ergebnis
 
@@ -1303,25 +1314,33 @@ class Dokumentenimport:
 
     @callback
     def _tags_abgleichen_planen(self, dok_id: str) -> None:
-        if not self.opt.get(CONF_ERLEDIGEN_TAG):
+        if not self.opt.get(CONF_ERLEDIGEN_TAG) and not self.opt.get(CONF_BEZAHLT_TAG):
             return
         if alt := self._tag_timer.pop(dok_id, None):
             alt()
         self._tag_timer[dok_id] = async_call_later(self.hass, 5, partial(self._tags_abgleichen, dok_id))
 
     async def _tags_abgleichen(self, dok_id: str, _jetzt: Any = None) -> None:
-        """Tag „Zu erledigen“ in Paperless setzen, solange Aufgaben offen sind, sonst entfernen."""
+        """Tags in Paperless: „Zu erledigen“, solange Aufgaben offen sind; „Bezahlt“, sobald die Zahlung einer
+        Rechnung in peBs Kontoauszüge gefunden ist (beide Namen in den Einstellungen, leer = keiner)."""
         self._tag_timer.pop(dok_id, None)
         dok = self._dok(dok_id)
         pl = self._paperless()
         if dok is None or pl is None or not dok.get("paperless_id") or dok.get("duplikat") or not dok.get(
                 "auswertung"):
             return
-        offen = bool(offene_aufgaben(dok))
+        dazu: list[int] = []
+        weg: list[int] = []
         try:
-            nr = await self._name_id(pl, "tags", self.opt[CONF_ERLEDIGEN_TAG], anlegen=offen, auto=False)
-            if nr is not None:
-                await pl.tags_setzen(dok["paperless_id"], [nr] if offen else [], [] if offen else [nr])
+            for name, an in ((self.opt.get(CONF_ERLEDIGEN_TAG), bool(offene_aufgaben(dok))),
+                             (self.opt.get(CONF_BEZAHLT_TAG), self._vollstaendig(dok))):
+                if not name:
+                    continue
+                nr = await self._name_id(pl, "tags", name, anlegen=an, auto=False)
+                if nr is not None:
+                    (dazu if an else weg).append(nr)
+            if dazu or weg:
+                await pl.tags_setzen(dok["paperless_id"], dazu, weg)
         except QuellenFehler as err:
             _LOGGER.warning("peBs Assistent: Tag in Paperless nicht angepasst: %s", err)
 
@@ -1537,6 +1556,8 @@ class Dokumentenimport:
                 aufgabe.cancel()
         if dok.get("lokal"):
             await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
+        if dok.get("zahlung"):
+            await self._belege_loesen(dok["id"])  # die Rechnung hängt dann auch nicht mehr an der Buchung
         self.daten["dokumente"].pop(dok["id"], None)
         self._speichern()
         return {"ok": True, "hinweise": hinweise}
@@ -1693,6 +1714,8 @@ class Dokumentenimport:
                 return ergebnis
             v["uebernommen"] = _iso(jetzt)
             a["gelesen"] = a.get("gelesen") or _iso(jetzt)
+            if not dok.get("frage") and logik.zahlungs_aufgabe(v.get("aufgabe_text")):
+                self._abgleich_planen()
         else:
             return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
         self._speichern()
@@ -1789,6 +1812,10 @@ class Dokumentenimport:
                           "status": logik.aufgabe_status(x), "notiz": x.get("notiz") or ""}
                          for x in dok.get("aufgaben") or [] if not x.get("geloescht")],
             "paperless_id": dok.get("paperless_id"),
+            # Stand des automatischen Zahlungsabgleichs (z. B. „Bezahlt am 22.10.2026 · 46,00 €“)
+            "zahlung": (logik.rechnung_status(dok, logik.rechnung_aus_dokument(dok), dt_util.now().date(),
+                                              str(self.daten.get("abgleich", {}).get("bis") or "")) or {}).get("text",
+                                                                                                                ""),
         }
 
     async def _offene_auftraege(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1857,6 +1884,8 @@ class Dokumentenimport:
         if vergleich:
             dok["auswertung"].update(vergleich=vergleich, vergleich_von="rueckfrage")
         self._speichern()
+        if not dok.get("frage") and not self._vollstaendig(dok) and logik.rechnung_aus_dokument(dok) is not None:
+            self._abgleich_planen()
         return {"ok": True, **({"hinweise": hinweise} if hinweise else {})}
 
     @callback
@@ -1997,6 +2026,8 @@ class Dokumentenimport:
             "gegenpartei": maskieren(txt(b.get("gegenpartei"), 120)), "zweck": maskieren(txt(b.get("zweck"), 300)),
             "kategorie": "/".join(x for x in (b.get("kategorie"), b.get("unterkategorie")) if x),
             "notiz": maskieren(txt(b.get("notiz"), 200)),
+            # schon einer Rechnung zugeordnet (vom Zahlungsabgleich des Assistenten)
+            "rechnung": "; ".join(txt(x.get("titel"), 100) for x in b.get("belege") or [] if isinstance(x, dict)),
         } for b in erg.get("buchungen") or [] if isinstance(b, dict)]
         return {"ok": True, "anzahl": int(erg.get("anzahl") or len(buchungen)), "gezeigt": len(buchungen),
                 "von": erg.get("von"), "bis": erg.get("bis"), "buchungen": buchungen,
@@ -2008,93 +2039,337 @@ class Dokumentenimport:
         self._abgleich_planen()
 
     @callback
+    def _abgleich_nach_start(self, _jetzt: Any = None) -> None:
+        self._abgleich_planen()
+
+    @callback
     def _abgleich_planen(self) -> None:
-        """Kurz sammeln (mehrere Auswertungen oder ein Import), dann offene Zahlungen abgleichen."""
+        """Kurz sammeln (mehrere Auswertungen oder ein Import), dann alle Rechnungen abgleichen."""
         if self._stopp or self._abgleich_timer is not None or not self._kontoauszuege_da():
             return
         self._abgleich_timer = async_call_later(self.hass, ABGLEICH_PAUSE_S, self._abgleich_ausloesen)
 
     async def _abgleich_ausloesen(self, _jetzt: Any = None) -> None:
         self._abgleich_timer = None
-        await self._zahlungen_abgleichen()
+        if not self._stopp:
+            await self._zahlungen_abgleichen()
+
+    def _rechnungen(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        """Alle ausgewerteten Dokumente, die eine Zahlung erwarten (Rechnung, Lastschrift, Erstattung …)."""
+        aus = []
+        for dok in self._sortiert():
+            if not dok.get("auswertung") or dok.get("warte_auf_neu") or dok.get("frage"):
+                continue
+            if (r := logik.rechnung_aus_dokument(dok)) is not None:
+                aus.append((dok, r))
+        return aus
+
+    @staticmethod
+    def _zahlung_ids(dok: dict[str, Any]) -> list[str]:
+        z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else {}
+        ids = [str(x) for x in z.get("buchungen") or [] if x]
+        return ids or ([str(z["buchung"])] if z.get("buchung") else [])
+
+    @staticmethod
+    def _vollstaendig(dok: dict[str, Any]) -> bool:
+        z = dok.get("zahlung")
+        return isinstance(z, dict) and z.get("vollstaendig", True) is not False
+
+    async def _alle_buchungen(self, von: str, bis: str) -> list[dict[str, Any]]:
+        """Alle Buchungen eines Zeitraums aus peBs Kontoauszüge (seitenweise, ohne Umbuchungen)."""
+        alle: list[dict[str, Any]] = []
+        for seite in range(1, 31):
+            erg = await self._buchungen({"von": von, "bis": bis, "umbuchungen": False, "pro_seite": 1000,
+                                         "seite": seite, "sortierung": "datum_auf"})
+            alle += [b for b in erg.get("buchungen") or [] if isinstance(b, dict)]
+            if seite >= int(erg.get("seiten") or 1):
+                break
+        return alle
 
     async def _zahlungen_abgleichen(self) -> dict[str, Any]:
-        """Offene Zahlungsaufgaben mit den Abbuchungen in peBs Kontoauszüge abgleichen. Passt genau eine Abbuchung
-        (Betrag auf den Cent und Rechnungsnummer oder Empfänger), wird die Aufgabe als erledigt abgehakt und die
-        Buchung dort als zugeordnet notiert."""
+        """Alle Rechnungen mit den Buchungen in peBs Kontoauszüge abgleichen (logik.zahlung_finden). Sicher Gefundenes
+        wird zugeordnet: Zahlungsaufgaben abgehakt, die Rechnung an die Buchung gehängt, in Paperless „Bezahlt“.
+        Unsichere Treffer stehen als Vorschlag zum Bestätigen beim Dokument."""
         if not self._kontoauszuege_da():
             return {"ok": False, "fehler": "peBs Kontoauszüge ist in Home Assistant nicht eingerichtet."}
+        async with self._abgleich_sperre:
+            return await self._abgleichen()
+
+    async def _abgleichen(self) -> dict[str, Any]:
         heute = dt_util.now().date()
-        vergeben = {str(d["zahlung"]["buchung"]) for d in self.daten["dokumente"].values()
-                    if isinstance(d.get("zahlung"), dict) and d["zahlung"].get("buchung")}
-        geprueft, bezahlt, unklar, unsicher = 0, [], 0, 0
-        for dok in self._sortiert():
-            if dok.get("zahlung") or not dok.get("auswertung"):
-                continue
-            zahlung = logik.zahlung_aus_dokument(dok)
-            if zahlung is None:
-                continue
-            geprueft += 1
+        rechnungen = self._rechnungen()
+        pruefen = [(d, r) for d, r in rechnungen if not self._vollstaendig(d)]
+        # schon zugeordnet, aber die Rechnung hängt noch nicht an der Buchung (z. B. aus 1.14 mit Notiz)
+        hat_belege = self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege")
+        belege_fehlen = [(d, r) for d, r in rechnungen if self._vollstaendig(d) and not d["zahlung"].get("beleg")
+                         and (hat_belege or not d["zahlung"].get("im_kontoauszug"))]
+        starts = [logik.fenster(r, heute)[0] for _d, r in pruefen]
+        starts += [str(d["zahlung"].get("erste") or d["zahlung"].get("datum") or "")[:10] for d, _r in belege_fehlen]
+        starts = [s for s in starts if datum_sauber(s, heute)]
+        buchungen: list[dict[str, Any]] = []
+        bis = ""
+        if starts:
+            grenze = (heute - timedelta(days=ABGLEICH_MAX_TAGE)).isoformat()
+            von = max(grenze, (date.fromisoformat(min(starts)) - timedelta(days=ABGLEICH_VORLAUF_TAGE)).isoformat())
             try:
-                von = (date.fromisoformat(zahlung["datum"]) - timedelta(days=10)).isoformat()
-            except ValueError:
-                von = (heute - timedelta(days=120)).isoformat()
-            try:
-                erg = await self._buchungen({"richtung": "aus", "min": round(zahlung["betrag"] - 0.005, 3),
-                                             "max": round(zahlung["betrag"] + 0.005, 3), "von": von,
-                                             "bis": heute.isoformat(), "pro_seite": 50, "sortierung": "datum_auf"})
-            except Exception as err:  # noqa: BLE001
+                roh = await self._alle_buchungen(von, heute.isoformat())
+            except Exception as err:  # noqa: BLE001 – peBs Kontoauszüge kann gerade starten oder fehlen
                 _LOGGER.warning("peBs Assistent: peBs Kontoauszüge nicht abfragbar: %s", err)
-                self.daten["abgleich"] = {"zeit": _iso(), "text": f"peBs Kontoauszüge nicht abfragbar: {err}"[:200]}
+                self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "zeit": _iso(),
+                                          "text": f"peBs Kontoauszüge nicht abfragbar: {err}"[:200]}
                 self._speichern()
                 return {"ok": False, "fehler": f"peBs Kontoauszüge: {err}"}
-            buchung, grund, ergebnis = logik.zahlung_waehlen(zahlung, erg.get("buchungen") or [], vergeben)
-            if buchung is None:
-                unklar += ergebnis == "mehrdeutig"
-                # nur bei krummen Beträgen erwähnen – runde (30,00 €) passen fast immer auf irgendeine Abbuchung
-                unsicher += ergebnis == "unsicher" and round(zahlung["betrag"] * 100) % 100 != 0
-                continue
-            vergeben.add(str(buchung.get("id")))
-            await self._zahlung_zuordnen(dok, zahlung, buchung, grund)
-            bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
-        teile = [f"{len(bezahlt)} von {geprueft} offenen Zahlungen gefunden" if geprueft else "keine offenen Zahlungen"]
-        if unklar:
-            teile.append(f"{unklar} nicht eindeutig")
-        if unsicher:
-            teile.append(f"{unsicher} mit genau passendem Betrag, aber ohne Rechnungsnummer oder Empfänger im "
-                         "Kontoauszug – bitte selbst prüfen oder Claude fragen")
-        self.daten["abgleich"] = {"zeit": _iso(), "text": ", ".join(teile), "bezahlt": bezahlt[-10:]}
+            buchungen = [b for b in (logik.buchung_vorbereiten(x) for x in roh) if b]
+            bis = max((b["datum"] for b in buchungen), default="")
+            if not buchungen:  # peBs Kontoauszüge startet noch oder hat keine Buchungen: Vorschläge nicht verwerfen
+                self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "zeit": _iso(),
+                                          "text": "peBs Kontoauszüge hat (noch) keine Buchungen für den Zeitraum"}
+                self._speichern()
+                return {"ok": True, "geprueft": 0, "bezahlt": [], "teilweise": 0, "vorschlaege": 0, "unklar": 0,
+                        "bis": "", "text": self.daten["abgleich"]["text"]}
+        nach_id = {b["id"]: b for b in buchungen}
+        haeufig = logik.haeufige_nummern([r for _d, r in rechnungen], buchungen)
+        nummern = {d["id"]: {x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in haeufig}
+                   for d, r in rechnungen}
+        vergeben = {i for d, _r in rechnungen for i in self._zahlung_ids(d)}
+        bezahlt: list[str] = []
+        vorschlaege = teilweise = 0
+        neu_belege: list[dict[str, Any]] = []
+        for dok, r in sorted(pruefen, key=lambda x: (not nummern.get(x[0]["id"]), x[1]["datum"] or "9999")):
+            eigene = set(self._zahlung_ids(dok))
+            fremde = {n for k, v in nummern.items() if k != dok["id"] for n in v}
+            erg = logik.zahlung_finden(r, buchungen, vergeben=vergeben - eigene,
+                                       abgelehnt=set(dok.get("zahlung_abgelehnt") or []), haeufig=haeufig,
+                                       fremde_nummern=fremde, dok_id=dok["id"], heute=heute)
+            if erg["stand"] in ("bezahlt", "teilweise"):
+                neu_belege += self._zahlung_setzen(dok, r, erg["buchungen"], grund=erg.get("grund") or "",
+                                                   hinweis=erg.get("hinweis") or "",
+                                                   vollstaendig=erg["stand"] == "bezahlt")
+                vergeben |= {b["id"] for b in erg["buchungen"]}
+                if erg["stand"] == "bezahlt":
+                    bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
+                else:
+                    teilweise += 1
+            elif erg["stand"] == "vorschlag":
+                dok["zahlung_vorschlaege"] = [self._vorschlag_eintrag(v["buchung"], v["grund"])
+                                              for v in erg["vorschlaege"]]
+                vorschlaege += 1
+            else:
+                dok.pop("zahlung_vorschlaege", None)
+        # Zahlungen, die schon zugeordnet sind, aber noch nicht als Beleg an der Buchung stehen (z. B. aus 1.14)
+        for dok, r in belege_fehlen:
+            neu_belege += self._beleg_eintraege(dok, r, [nach_id.get(i) or {"id": i} for i in self._zahlung_ids(dok)])
+        await self._belege_schreiben(neu_belege, nach_id)
+        offen = sum(1 for d, _r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege"))
+        teile = [f"{len(pruefen)} offene Rechnung{'en' if len(pruefen) != 1 else ''} geprüft" if pruefen
+                 else "keine offenen Rechnungen"]
+        if bezahlt:
+            teile.append(f"{len(bezahlt)} bezahlt gefunden")
+        if teilweise:
+            teile.append(f"{teilweise} teilweise bezahlt")
+        if vorschlaege:
+            teile.append(f"{vorschlaege} mit möglicher Zahlung zum Bestätigen")
+        if offen and pruefen:
+            teile.append(f"{offen} noch ohne Zahlung")
+        if bis:
+            teile.append(f"Kontoauszüge bis {logik.datum_de(bis)}")
+        self.daten["abgleich"] = {"zeit": _iso(), "text": ", ".join(teile), "bezahlt": bezahlt[-10:],
+                                  "bis": bis or self.daten.get("abgleich", {}).get("bis", ""),
+                                  "rechnungen": len(rechnungen), "vorschlaege": vorschlaege}
         self._speichern()
         if bezahlt:
-            _LOGGER.info("peBs Assistent: %s Zahlungen in peBs Kontoauszüge gefunden", len(bezahlt))
-        return {"ok": True, "geprueft": geprueft, "bezahlt": bezahlt, "unklar": unklar, "unsicher": unsicher,
-                "text": ", ".join(teile)}
+            _LOGGER.info("peBs Assistent: %s Rechnungen in peBs Kontoauszüge bezahlt gefunden", len(bezahlt))
+        return {"ok": True, "geprueft": len(pruefen), "bezahlt": bezahlt, "teilweise": teilweise,
+                "vorschlaege": vorschlaege, "unklar": vorschlaege, "bis": bis, "text": ", ".join(teile)}
 
-    async def _zahlung_zuordnen(self, dok: dict[str, Any], zahlung: dict[str, Any], buchung: dict[str, Any],
-                                grund: str) -> None:
-        """Zahlungsaufgaben abhaken, die Zahlung am Dokument merken und die Buchung in peBs Kontoauszüge notieren."""
-        gegenpartei = txt(buchung.get("gegenpartei"), 80) or "Abbuchung"
-        betrag = f"{zahlung['betrag']:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
-        notiz = f"Automatisch: bezahlt am {logik.datum_de(str(buchung.get('datum')))} – {gegenpartei}, {betrag} € " \
-                "(peBs Kontoauszüge)"
-        for aufgabe_id in zahlung["aufgaben"]:
-            self.aufgabe_aendern({"id": dok["id"], "aufgabe": aufgabe_id, "status": "erledigt", "notiz": notiz})
+    @staticmethod
+    def _vorschlag_eintrag(b: dict[str, Any], grund: str) -> dict[str, Any]:
+        """Mögliche Zahlung für die Karte – ohne IBAN und lange Nummern."""
+        return {"buchung": str(b.get("id")), "datum": b.get("datum"), "betrag": b.get("_betrag") or abs(
+            float(b.get("betrag") or 0)), "gegenpartei": maskieren(txt(b.get("gegenpartei"), 80)),
+                "zweck": maskieren(txt(b.get("zweck"), 140)), "konto": txt(b.get("konto"), 60),
+                "grund": txt(grund, 200)}
+
+    def _zahlung_setzen(self, dok: dict[str, Any], r: dict[str, Any], buchungen: list[dict[str, Any]], *,
+                        grund: str, hinweis: str = "", vollstaendig: bool = True, manuell: bool = False
+                        ) -> list[dict[str, Any]]:
+        """Zahlung am Dokument merken und – wenn vollständig – offene Zahlungsaufgaben abhaken. Antwort: Einträge
+        für den Dienst belege von peBs Kontoauszüge."""
+        buchungen = sorted(buchungen, key=lambda b: str(b.get("datum") or ""))
+        summe = round(sum(abs(float(b.get("_betrag") or b.get("betrag") or 0)) for b in buchungen), 2)
+        erste, letzte = buchungen[0], buchungen[-1]
+        differenz = round(summe - float(r["betrag"]), 2) if vollstaendig else 0.0
+        alt = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else {}
+        abgehakt = list(alt.get("abgehakt") or [])
+        if vollstaendig:
+            ein = r.get("richtung") == "ein"
+            teile = [f"{'Zugeordnet' if manuell else 'Automatisch'}: {'eingegangen' if ein else 'bezahlt'} am "
+                     f"{logik.datum_de(str(letzte.get('datum')))} – {txt(erste.get('gegenpartei'), 60) or 'Buchung'}, "
+                     f"{logik.euro_text(summe)}"]
+            if d := logik.differenz_text(differenz, r.get("richtung") or "aus"):
+                teile.append(f"({d})")
+            notiz = " ".join(teile) + " (peBs Kontoauszüge)"
+            for aufgabe_id in r.get("aufgaben") or []:
+                erg = self.aufgabe_aendern({"id": dok["id"], "aufgabe": aufgabe_id, "status": "erledigt",
+                                            "notiz": notiz})
+                if erg.get("ok") and aufgabe_id not in abgehakt:
+                    abgehakt.append(aufgabe_id)
         dok["zahlung"] = {
-            "buchung": str(buchung.get("id")), "datum": buchung.get("datum"), "betrag": zahlung["betrag"],
-            "gegenpartei": gegenpartei, "konto": txt(buchung.get("konto"), 60), "grund": grund, "automatisch": True,
-            "zeit": _iso(), "im_kontoauszug": False,
+            "buchung": str(erste.get("id")), "buchungen": [str(b.get("id")) for b in buchungen],
+            "datum": letzte.get("datum"), "erste": erste.get("datum"), "betrag": summe, "rechnung": r["betrag"],
+            "differenz": differenz, "richtung": r.get("richtung") or "aus",
+            "gegenpartei": txt(erste.get("gegenpartei"), 80) or "Buchung", "konto": txt(erste.get("konto"), 60),
+            "grund": txt(grund, 200), "hinweis": txt(hinweis, 300), "automatisch": not manuell, "manuell": manuell,
+            "vollstaendig": vollstaendig, "zeit": _iso(), "abgehakt": abgehakt, "beleg": False,
+            "im_kontoauszug": False,
         }
-        alt = txt(buchung.get("notiz"), 300)
-        if "peBs Assistent" in alt or not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "buchung"):
+        dok.pop("zahlung_vorschlaege", None)
+        self._tags_abgleichen_planen(dok["id"])
+        return self._beleg_eintraege(dok, r, buchungen)
+
+    def _beleg_eintraege(self, dok: dict[str, Any], r: dict[str, Any], buchungen: list[dict[str, Any]]
+                         ) -> list[dict[str, Any]]:
+        """Für peBs Kontoauszüge: die Rechnung an jede ihrer Buchungen hängen (Titel, Art, Datum, Betrag, Hinweis)."""
+        aus = dok.get("auswertung") or {}
+        z = dok.get("zahlung") or {}
+        if z.get("vollstaendig", True) is False:
+            hinweis = f"Teilzahlung – bisher {logik.euro_text(z.get('betrag'))} von {logik.euro_text(r['betrag'])}"
+        else:
+            hinweis = logik.differenz_text(z.get("differenz"), r.get("richtung") or "aus")
+            if len(buchungen) > 1:
+                hinweis = f"in {len(buchungen)} Zahlungen" + (f", {hinweis}" if hinweis else "")
+        return [{"buchung": str(b.get("id")), "quelle": DOMAIN, "id": dok["id"],
+                 "titel": txt(aus.get("titel") or dok.get("name"), 160), "art": txt(aus.get("art") or "Rechnung", 60),
+                 "datum": aus.get("datum") or "", "betrag": r["betrag"], "hinweis": txt(hinweis, 200)}
+                for b in buchungen if b.get("id")]
+
+    async def _belege_schreiben(self, eintraege: list[dict[str, Any]], nach_id: dict[str, dict[str, Any]]) -> None:
+        """Rechnungen an die Buchungen in peBs Kontoauszüge hängen (Dienst belege, ab 1.11.0); ältere Versionen
+        bekommen wie bisher eine Notiz an der Buchung."""
+        if not eintraege:
             return
-        titel = (dok.get("auswertung") or {}).get("titel") or dok["name"]
-        neu = (f"{alt} · " if alt else "") + f"peBs Assistent: Zahlung zu „{titel}“ (automatisch zugeordnet)"
+        dok_ids = {e["id"] for e in eintraege}
+        if self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege"):
+            try:
+                erg = await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "belege", {"eintraege": eintraege},
+                                                          blocking=True, return_response=True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("peBs Assistent: Rechnung nicht an die Buchung gehängt: %s", err)
+                return
+            fehlend = set((erg or {}).get("fehlend") or []) if isinstance(erg, dict) else set()
+            for dok_id in dok_ids:
+                if (dok := self._dok(dok_id)) and isinstance(dok.get("zahlung"), dict):
+                    dok["zahlung"].update(beleg=True, im_kontoauszug=not set(self._zahlung_ids(dok)) <= fehlend)
+            await self._alte_notizen_aufraeumen(eintraege, nach_id)
+            return
+        if not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "buchung"):
+            return
+        for e in eintraege:  # peBs Kontoauszüge vor 1.11.0: Notiz an der Buchung
+            alt = txt((nach_id.get(e["buchung"]) or {}).get("notiz"), 300)
+            if "peBs Assistent" in alt:
+                continue
+            neu = (f"{alt} · " if alt else "") + f"peBs Assistent: Zahlung zu „{e['titel']}“ (automatisch zugeordnet)"
+            try:
+                await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "buchung", {"id": e["buchung"],
+                                                                                     "notiz": neu[:500]},
+                                                    blocking=True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("peBs Assistent: Notiz in peBs Kontoauszüge nicht gesetzt: %s", err)
+                continue
+            if (dok := self._dok(e["id"])) and isinstance(dok.get("zahlung"), dict):
+                dok["zahlung"]["im_kontoauszug"] = True
+
+    async def _alte_notizen_aufraeumen(self, eintraege: list[dict[str, Any]], nach_id: dict[str, dict[str, Any]]
+                                       ) -> None:
+        """Notizen „peBs Assistent: Zahlung zu …“ (bis 1.14) entfernen – die Rechnung steht jetzt als Beleg da."""
+        for e in eintraege:
+            notiz = str((nach_id.get(e["buchung"]) or {}).get("notiz") or "")
+            if "peBs Assistent: Zahlung zu" not in notiz:
+                continue
+            rest = " · ".join(t for t in re.split(r"\s·\s", notiz) if not t.startswith("peBs Assistent: Zahlung zu"))
+            try:
+                await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "buchung",
+                                                    {"id": e["buchung"], "notiz": rest.strip() or None}, blocking=True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("peBs Assistent: alte Notiz nicht entfernt: %s", err)
+
+    async def _belege_loesen(self, dok_id: str) -> None:
+        if not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege"):
+            return
         try:
-            await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "buchung", {"id": buchung.get("id"),
-                                                                                 "notiz": neu[:500]}, blocking=True)
-            dok["zahlung"]["im_kontoauszug"] = True
+            await self.hass.services.async_call(KONTOAUSZUEGE_DOMAIN, "belege", {"eintraege": [
+                {"quelle": DOMAIN, "id": dok_id, "entfernen": True}]}, blocking=True, return_response=True)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("peBs Assistent: Notiz in peBs Kontoauszüge nicht gesetzt: %s", err)
+            _LOGGER.warning("peBs Assistent: Rechnung nicht von der Buchung gelöst: %s", err)
+
+    async def _zahlung_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte (und peBs Kontoauszüge): mögliche Zahlung bestätigen (zuordnen), verwerfen (ablehnen), eine
+        Zuordnung lösen oder jetzt abgleichen (pruefen)."""
+        aktion = str(daten.get("aktion") or "").strip().lower()
+        if aktion == "pruefen":
+            return await self._zahlungen_abgleichen()
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        buchung = str(daten.get("buchung") or "").strip()
+        async with self._abgleich_sperre:
+            if aktion == "zuordnen":
+                v = next((x for x in dok.get("zahlung_vorschlaege") or [] if x.get("buchung") == buchung), None)
+                r = logik.rechnung_aus_dokument(dok)
+                if v is None or r is None:
+                    return {"ok": False, "fehler": "Diese Zahlung steht nicht mehr zur Auswahl – bitte neu laden."}
+                b = {"id": v["buchung"], "datum": v.get("datum"), "_betrag": v.get("betrag"),
+                     "gegenpartei": v.get("gegenpartei"), "konto": v.get("konto")}
+                dok["zahlung_abgelehnt"] = [x for x in dok.get("zahlung_abgelehnt") or [] if x != buchung]
+                belege = self._zahlung_setzen(dok, r, [b], grund="von dir bestätigt", manuell=True)
+                self._speichern()
+                await self._belege_schreiben(belege, {})
+                self._speichern()
+                return {"ok": True, "text": "Zahlung zugeordnet."}
+            if aktion == "ablehnen":
+                dok["zahlung_vorschlaege"] = [x for x in dok.get("zahlung_vorschlaege") or []
+                                              if x.get("buchung") != buchung]
+                if not dok["zahlung_vorschlaege"]:
+                    dok.pop("zahlung_vorschlaege")
+                self._ablehnen(dok, [buchung])
+                self._speichern()
+                return {"ok": True, "text": "Vorschlag verworfen."}
+            if aktion == "loesen":
+                z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else None
+                if z is None:
+                    if buchung:
+                        self._ablehnen(dok, [buchung])
+                        self._speichern()
+                    await self._belege_loesen(dok["id"])  # z. B. aus peBs Kontoauszüge: dort sicher lösen
+                    return {"ok": True, "text": "Keine Zuordnung mehr vorhanden."}
+                self._ablehnen(dok, self._zahlung_ids(dok))
+                for aufgabe in dok.get("aufgaben") or []:  # automatisch abgehakte Aufgaben wieder öffnen
+                    if aufgabe.get("id") in (z.get("abgehakt") or []) and aufgabe.get("erledigt") and str(
+                            aufgabe.get("notiz") or "").startswith(("Automatisch:", "Zugeordnet:")):
+                        aufgabe.update(erledigt=None, status="offen", notiz="")
+                dok.pop("zahlung", None)
+                self._tags_abgleichen_planen(dok["id"])
+                self._speichern()
+                await self._belege_loesen(dok["id"])
+                return {"ok": True, "text": "Zuordnung gelöst."}
+        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ (zuordnen, ablehnen, loesen, pruefen)."}
+
+    @staticmethod
+    def _ablehnen(dok: dict[str, Any], ids: list[str]) -> None:
+        alt = [x for x in dok.get("zahlung_abgelehnt") or [] if x not in ids]
+        dok["zahlung_abgelehnt"] = (alt + [i for i in ids if i])[-MAX_ABGELEHNT:]
+
+    def rechnungen_uebersicht(self) -> dict[str, Any]:
+        """Zahlen für den Filter „Rechnungen“ in der Karte (ohne abgeschlossene Dokumente, wie die Liste)."""
+        heute = dt_util.now().date()
+        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
+        staende: dict[str, int] = {}
+        for dok, r in self._rechnungen():
+            if dok.get("abgeschlossen"):
+                continue
+            if st := logik.rechnung_status(dok, r, heute, bis):
+                staende[st["stand"]] = staende.get(st["stand"], 0) + 1
+        return {"anzahl": sum(staende.values()), **staende}
 
     # ------------------------------------------------------------ Sofort-Start der geplanten Aufgabe
 
@@ -2349,6 +2624,8 @@ class Dokumentenimport:
                                  if a.get("status") == "beantwortet" and not a.get("gelesen")),
             "fragen": len(self.daten["fragen"]),
             "abgeschlossen": sum(1 for d in doks if d.get("abgeschlossen")),
+            "zahlung_vorschlaege": sum(1 for d in doks if d.get("zahlung_vorschlaege") and not d.get("zahlung")
+                                       and not d.get("abgeschlossen")),
         }
 
     def _paperless_reihe(self) -> dict[str, int]:
@@ -2383,6 +2660,7 @@ class Dokumentenimport:
         pl_url = (zugang or {}).get("url") or ""
         heute = dt_util.now().date()
         reihe = self._paperless_reihe()
+        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
         doks = []
         for dok in sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "",
                           reverse=True):
@@ -2409,7 +2687,10 @@ class Dokumentenimport:
                 drive_aus=bool((s.get("drive") or {}).get("aus")),
                 paperless_ok=bool((s.get("paperless") or {}).get("ok")),
                 im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
+                rechnung=logik.rechnung_status(dok, logik.rechnung_aus_dokument(dok) if dok.get("auswertung") and
+                                               not dok.get("warte_auf_neu") else None, heute, bis),
             )
+            eintrag.pop("zahlung_abgelehnt", None)
             doks.append(eintrag)
         return {
             "version": VERSION,
@@ -2429,6 +2710,7 @@ class Dokumentenimport:
                     self.hass, self.opt.get(CONF_WEBDAV) or None) is not None,
                 "import_tag": self.opt.get(CONF_IMPORT_TAG) or "",
                 "erledigen_tag": self.opt.get(CONF_ERLEDIGEN_TAG) or "",
+                "bezahlt_tag": self.opt.get(CONF_BEZAHLT_TAG) or "",
                 "hochladen_url": HOCHLADEN_URL,
             },
             "beobachten": self.post.status(),
@@ -2436,6 +2718,7 @@ class Dokumentenimport:
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],
             "abgleich": self.daten["abgleich"],
+            "rechnungen": self.rechnungen_uebersicht(),
             "zaehler": self.zaehler(),
             "dokumente": doks,
             "fragen": [self._frage_anzeige(f) for f in reversed(self._fragen())],
