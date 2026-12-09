@@ -61,6 +61,8 @@ class ZuTunListe(TodoListEntity):
             beschreibung += " · " + ("muss" if a.get("stufe") == "muss" else "sollte")
             if a.get("status") in ("zu_pruefen", "zu_klaeren", "wartet"):
                 beschreibung += " · " + AUFGABE_STATUS_TEXT[a["status"]]
+            if a.get("dok_vergleich"):  # Beitrag, Preis, Abschlag: vorher → nachher
+                beschreibung += f"\n{a['dok_vergleich']}"
             if a.get("notiz"):
                 beschreibung += f"\n{a['notiz']}"
             eintrag = TodoItem(

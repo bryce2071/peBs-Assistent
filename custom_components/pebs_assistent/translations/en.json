@@ -460,6 +460,10 @@
         "quellen": {
           "name": "Sources",
           "description": "List with paperless_id and titel."
+        },
+        "vergleich": {
+          "name": "Comparison",
+          "description": "Optional: if the answer clarifies the old or new amount – list as in the field vergleich of the analysis; replaces the document's comparison."
         }
       }
     },
@@ -600,6 +604,20 @@
         "pfad": {
           "name": "Page",
           "description": "Page of the card for the link back."
+        }
+      }
+    },
+    "vergleich": {
+      "name": "Set before → after comparison",
+      "description": "Set the comparison of a document by hand (premium, price, instalment …): before, from when and new – the card shows the difference in red (more expensive) or green (cheaper). An empty list removes it.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "ID d…"
+        },
+        "vergleich": {
+          "name": "Comparison",
+          "description": "List with name, alt, neu, einheit (e.g. €/Monat), ab, quelle, hinweis and einnahme (true if more is better)."
         }
       }
     }

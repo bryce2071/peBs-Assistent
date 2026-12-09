@@ -12,6 +12,7 @@ import base64
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import io
+import math
 import os
 import re
 import secrets
@@ -386,6 +387,10 @@ def auswertung_pruefen(
         ziel, ziel_hinweise = ziele_pruefen(roh.get("ziel"), ziele_erlaubt)
         hinweise += ziel_hinweise
 
+    # Vergleich vorher → nachher (Beitragsanpassung, Preiserhöhung, neuer Abschlag …)
+    vergleich, v_hinweise = vergleich_pruefen(roh.get("vergleich"), heute)
+    hinweise += v_hinweise
+
     sicherheit = str(roh.get("sicherheit") or "").strip().lower()
     aus = {
         "ziel": ziel,
@@ -401,10 +406,182 @@ def auswertung_pruefen(
         "paperless": paperless,
         "ablage": ablage,
         "zahlung": zahlung,
+        "vergleich": vergleich,
+        "vergleich_von": "auswertung" if vergleich else "",
         "sicherheit": sicherheit if sicherheit in SICHERHEIT else "mittel",
         "hinweis": maskieren(txt(roh.get("hinweis"), 500)),
     }
     return aus, fehler, hinweise
+
+
+# ---------------------------------------------------------------- Vergleich vorher → nachher (Beitrag, Preis …)
+
+MAX_VERGLEICH = 4
+VERGLEICH_VON = ("auswertung", "rueckfrage", "hand")  # woher der Vergleich stammt
+_ZAHL_LESEN = re.compile(r"([-−–]?)\s?(\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d.])|\d+(?:[.,]\d+)?)")
+_ZAHL_IM_TEXT = re.compile(r"(?<!\w)[-−–+]?\d[\d.,]*")
+_JE_ZEITRAUM = (  # Zeitraum einer Einheit („€/Monat“) und Faktor aufs Jahr – Reihenfolge zählt (halbjährlich ≠ jährlich)
+    (re.compile(r"monat|\bmtl\b|\bmon\b|/\s*m\b|\bp\.?\s*m\b"), "Monat", 12),
+    (re.compile(r"quartal|viertelj"), "Quartal", 4),
+    (re.compile(r"halbj"), "Halbjahr", 2),
+    (re.compile(r"woche|wöch|woech"), "Woche", 52),
+    (re.compile(r"jahr|jährl|jaehrl|\bp\.?\s*a\b|/\s*a\b"), "Jahr", 1),
+)
+_JAHR_FAKTOR = {name: faktor for _muster, name, faktor in _JE_ZEITRAUM}
+_JE_MENGE = {"kwh": "kWh", "m³": "m³", "m3": "m³", "cbm": "m³", "l": "Liter", "liter": "Liter", "kg": "kg",
+             "stück": "Stück", "stk": "Stück", "tag": "Tag", "person": "Person", "qm": "m²", "m²": "m²", "m2": "m²"}
+
+
+def zahl_lesen(wert: Any) -> float | None:
+    """Zahl mit Vorzeichen aus 80.5, „80,50 €“, „1.234,56“, „−3,5 %“ oder „32,451 ct“; None, wenn keine da ist."""
+    if wert is None or isinstance(wert, bool):
+        return None
+    if isinstance(wert, (int, float)):
+        return round(float(wert), 4) if math.isfinite(wert) else None
+    m = _ZAHL_LESEN.search(str(wert))
+    if not m:
+        return None
+    zahl = m.group(2)
+    if "," in zahl:  # deutsch: Punkt trennt Tausender
+        zahl = zahl.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+", zahl):  # „1.234“ = Tausender (aber „0.123“ bleibt)
+        zahl = zahl.replace(".", "")
+    try:
+        x = float(zahl)
+    except ValueError:
+        return None
+    return round(-x if m.group(1) else x, 4)
+
+
+def einheit_sauber(wert: Any) -> str:
+    """Einheit eines Vergleichs aus freier Schreibweise: „€/Monat“, „€/Jahr“, „ct/kWh“, „€/m³“, „%“ …; ohne Angabe
+    „€“. Zahlen darin („80,50 € mtl.“) werden übergangen; Unbekanntes (z. B. „kWh“) bleibt, wie es ist."""
+    roh = _LEER.sub(" ", _ZAHL_IM_TEXT.sub(" ", str(wert or ""))).strip()
+    s = roh.lower()
+    if re.search(r"%|prozent", s):
+        return "%"
+    zeichen = "ct" if re.search(r"\bct\b|cent", s) else "€" if (not s or re.search(r"€|\beur", s)) else ""
+    je = next((name for muster, name, _faktor in _JE_ZEITRAUM if muster.search(s)), "")
+    if not je and (m := re.search(r"(?:/|\bje\b|\bpro\b)\s*([a-zäöüß²³0-9]+)", s)):
+        je = _JE_MENGE.get(m.group(1), "")
+    if not zeichen and je in _JAHR_FAKTOR and not re.search(r"kwh|m³|m3|liter|\bl\b|kg|stück|stk", s):
+        zeichen = "€"  # „monatlich“ allein meint Euro (nicht „kWh pro Monat“)
+    if not zeichen:
+        return txt(roh, 20)
+    return zeichen + (f"/{je}" if je else "")
+
+
+def vergleich_pruefen(roh: Any, heute: date) -> tuple[list[dict[str, Any]], list[str]]:
+    """Vergleich vorher → nachher prüfen (Beitragsanpassung, Preiserhöhung, neuer Abschlag, neue Miete …).
+
+    Je Posten: name, alt, neu (Zahlen oder Text wie „80,50 €“), einheit („€/Monat“), ab (Datum), quelle (woher der
+    alte Wert stammt, wenn nicht aus dem Dokument), hinweis, einnahme (true: mehr ist gut – Rente, Erstattung, Zinsen).
+    Posten ohne lesbaren neuen Wert fallen weg. Rückgabe (posten, hinweise)."""
+    if roh is None or roh in ("", [], {}):
+        return [], []
+    if isinstance(roh, dict):
+        roh = [roh]
+    if not isinstance(roh, list):
+        return [], ["„vergleich“ ist keine Liste – weggelassen."]
+    aus: list[dict[str, Any]] = []
+    hinweise: list[str] = []
+    for p in roh:
+        if not isinstance(p, dict):
+            continue
+        name = txt(p.get("name"), 40) or "Betrag"
+        neu, alt = zahl_lesen(p.get("neu")), zahl_lesen(p.get("alt"))
+        if neu is None:
+            hinweise.append(f"Vergleich „{name}“ ohne lesbaren neuen Wert – weggelassen.")
+            continue
+        if len(aus) >= MAX_VERGLEICH:
+            hinweise.append(f"Mehr als {MAX_VERGLEICH} Vergleiche – die übrigen weggelassen.")
+            break
+        einheit = p.get("einheit") or " ".join(str(p[k]) for k in ("neu", "alt") if isinstance(p.get(k), str))
+        ab = datum_sauber(p.get("ab"), heute)
+        if p.get("ab") and not ab:
+            hinweise.append(f"Vergleich „{name}“: Datum „{txt(p.get('ab'), 30)}“ nicht lesbar – ohne Datum übernommen.")
+        aus.append({
+            "name": name, "alt": alt, "neu": neu, "einheit": einheit_sauber(einheit), "ab": ab or None,
+            "quelle": maskieren(txt(p.get("quelle"), 100)), "hinweis": maskieren(txt(p.get("hinweis"), 200)),
+            "einnahme": wahr(p.get("einnahme")),
+        })
+    return aus, hinweise
+
+
+def zahl_de(x: float, stellen_min: int = 2, stellen_max: int = 2, vorzeichen: bool = False) -> str:
+    """Deutsch geschrieben („1.234,56“), so viele Nachkommastellen wie nötig zwischen min und max; mit vorzeichen
+    „+6,50“ bzw. „−3,20“ (echtes Minuszeichen)."""
+    stellen = stellen_min
+    while stellen < stellen_max and round(x, stellen) != round(x, stellen_max):
+        stellen += 1
+    s = f"{abs(x):,.{stellen}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+    if round(abs(x), stellen) == 0:
+        return s
+    if vorzeichen and x > 0:
+        return "+" + s
+    return ("−" if x < 0 else "") + s
+
+
+def vergleich_anzeige(liste: Any) -> list[dict[str, Any]]:
+    """Vergleich für Karte, Paperless-Notiz, To-do-Liste und Weitergeben: Werte deutsch geschrieben, Unterschied
+    absolut, in Prozent und aufs Jahr gerechnet. farbe: „rot“ (teurer bzw. weniger Einnahme), „gruen“ (günstiger bzw.
+    mehr Einnahme), „grau“ (unverändert) oder „offen“ (alter Wert unbekannt)."""
+    aus: list[dict[str, Any]] = []
+    for p in liste if isinstance(liste, list) else []:
+        if not isinstance(p, dict) or (neu := zahl_lesen(p.get("neu"))) is None:
+            continue
+        alt = zahl_lesen(p.get("alt"))
+        einheit = str(p.get("einheit") or "€")
+        zeichen, _, je = einheit.partition("/")
+        smin, smax = (2, 4) if zeichen in ("€", "ct") else (0, 2)
+        hinter = f" {zeichen}" if zeichen else ""
+        e: dict[str, Any] = {
+            "name": txt(p.get("name"), 40) or "Betrag", "alt": alt, "neu": neu, "einheit": einheit, "zeichen": zeichen,
+            "je": je, "ab": p.get("ab") or None, "quelle": p.get("quelle") or "", "hinweis": p.get("hinweis") or "",
+            "einnahme": bool(p.get("einnahme")),
+            "neu_text": zahl_de(neu, smin, smax) + hinter, "alt_text": "" if alt is None else zahl_de(alt, smin, smax) +
+            hinter, "ab_text": datum_de(p["ab"]) if p.get("ab") else "",
+            "diff": None, "diff_text": "", "prozent_text": "", "jahr_text": "", "kurz": "", "farbe": "offen", "wort": "",
+        }
+        if alt is not None:
+            diff = round(neu - alt, smax)
+            e["diff"] = diff
+            if diff == 0:
+                e.update(farbe="grau", wort="unverändert")
+            else:
+                mehr = diff > 0
+                e["farbe"] = "gruen" if mehr == e["einnahme"] else "rot"
+                e["wort"] = ("mehr" if mehr else "weniger") if e["einnahme"] else ("teurer" if mehr else "günstiger")
+                if zeichen == "%":
+                    e["diff_text"] = zahl_de(diff, 0, 2, vorzeichen=True) + " Prozentpunkte"
+                    e["kurz"] = zahl_de(diff, 0, 2, vorzeichen=True) + " %-Punkte"
+                else:
+                    e["diff_text"] = zahl_de(diff, smin, smax, vorzeichen=True) + hinter
+                    e["kurz"] = e["diff_text"] + (f"/{je}" if je else "")
+                    if alt > 0:
+                        e["prozent_text"] = zahl_de(diff / alt * 100, 1, 1, vorzeichen=True) + " %"
+                    if zeichen == "€" and _JAHR_FAKTOR.get(je, 1) > 1:
+                        e["jahr_text"] = zahl_de(diff * _JAHR_FAKTOR[je], 2, 2, vorzeichen=True) + " € im Jahr"
+        e["zeile"] = _vergleich_zeile(e)
+        aus.append(e)
+    return aus
+
+
+def _vergleich_zeile(e: dict[str, Any]) -> str:
+    """Eine Zeile zum Kopieren, für die Notiz in Paperless und die To-do-Liste."""
+    je = f" je {e['je']}" if e.get("je") else ""
+    ab = f" ab {e['ab_text']}" if e.get("ab_text") else ""
+    if e.get("alt_text"):
+        s = f"{e['name']}: {e['alt_text']} → {e['neu_text']}{je}{ab}"
+        teile = [t for t in (e.get("diff_text"), e.get("prozent_text"), e.get("jahr_text")) if t] or [e.get("wort")]
+        s += f" ({', '.join(t for t in teile if t)})" if any(teile) else ""
+    else:
+        s = f"{e['name']}{ab}: {e['neu_text']}{je} (vorher unbekannt)"
+    if e.get("quelle"):
+        s += f" – vorher: {e['quelle']}"
+    if e.get("hinweis"):
+        s += f" – {e['hinweis']}"
+    return s
 
 
 # ---------------------------------------------------------------- Aufgaben
@@ -612,6 +789,8 @@ def notiz_text(auswertung: dict[str, Any], aufgaben: list[dict[str, Any]], stand
     """Notiz für Paperless: Zusammenfassung, was zu tun ist und Eckdaten."""
     zeilen = [f"peBs Assistent – Auswertung vom {datum_de(stand.isoformat())}", "",
               auswertung.get("zusammenfassung") or ""]
+    if vergleich := vergleich_anzeige(auswertung.get("vergleich")):
+        zeilen += ["", "Vorher → nachher:"] + [f"• {v['zeile']}" for v in vergleich]
     h = auswertung.get("handlung") or {}
     stufe = {"muss": "Muss erledigt werden", "sollte": "Sollte erledigt werden", "nein": "Nichts zu tun"}.get(
         h.get("stufe"), "")

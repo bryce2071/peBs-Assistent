@@ -14,7 +14,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.15.0";
+const VERSION = "1.16.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -2219,7 +2219,7 @@ class PebsAssistentKarte extends HTMLElement {
             <span class="chip ${a.stufe === "muss" ? "muss" : "sollte"}">${a.stufe === "muss" ? "muss" : "sollte"}</span>
             ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
             ${a.erledigt ? `<span class="chip">erledigt ${esc(zeit(a.erledigt))}</span>` : ""}
-            ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>` : ""}
+            ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>${this._vergleichChip(d)}` : ""}
             ${mitDok && d.herkunft?.pfad ? `<button class="chip herkunft" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}" title="Zurück, wo hochgeladen wurde"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(d.herkunft.text)}</button>` : ""}
             <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" title="Zustand ändern">${wahl}</select>
           </div>
@@ -2334,7 +2334,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -2374,7 +2374,8 @@ class PebsAssistentKarte extends HTMLElement {
       const pl = e.paperless_url;
       const quellen = (x.quellen || []).map((q) => (pl ? `<a href="${esc(pl)}/documents/${Number(q.paperless_id)}/details" target="_blank" rel="noopener">${esc(q.titel || `Paperless #${q.paperless_id}`)}</a>` : esc(q.titel || `Paperless #${q.paperless_id}`))).join(" · ");
       const vorschlaege = (x.vorschlaege || []).map((v, i) => `<div class="vorschlag"><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon><div><div>„${esc(v.aufgabe_text)}“ → <b>${esc(STATUS_NAME[v.status] || v.status)}</b>${v.notiz ? ` – ${esc(v.notiz)}` : ""}</div>${v.uebernommen ? `<div class="klein gruen">übernommen ${esc(zeit(v.uebernommen))}</div>` : `<button class="knopf klein" data-aktion="uebernehmen" data-auftrag="${esc(x.id)}" data-nr="${i}"><ha-icon icon="mdi:check"></ha-icon>Übernehmen</button>`}</div></div>`).join("");
-      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vorschlaege}</div></div>`;
+      const vg = x.vergleich && d && !d.frage ? `<div class="klein gruen">Vorher → nachher oben im Dokument eingetragen.</div>` : "";
+      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vg}${vorschlaege}</div></div>`;
       html += this._antwortWg(x, d);
     }
     html += `<div class="knoepfe"><button class="knopf klein flach ${offen ? "" : "rot"}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
@@ -2392,8 +2393,10 @@ class PebsAssistentKarte extends HTMLElement {
     const stufe = { muss: "Du musst etwas tun", sollte: "Du solltest etwas tun", nein: "Nichts zu tun" }[h.stufe] || "";
     const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.stufe ? ` (${x.stufe}${x.bis ? `, bis ${datum(x.bis)}` : ""})` : x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? " – erledigt" : ""}${x.notiz ? ` – ${x.notiz}` : ""}`);
     const eck = (a.eckdaten || []).map((x) => `• ${x.name}: ${x.wert}`);
+    const vergleich = (d.vergleich || []).map((v) => `• ${v.zeile}`);
     const text = [
       kopf,
+      vergleich.length ? `Vorher → nachher:\n${vergleich.join("\n")}` : "",
       a.zusammenfassung,
       h.text ? `${stufe ? `${stufe}: ` : ""}${h.text}` : "",
       aufgaben.length ? `Aufgaben:\n${aufgaben.join("\n")}` : "",
@@ -2457,6 +2460,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (d.art_fest !== "finanzguru") html += `<div class="hinweis"><ha-icon icon="${statusIcon(d)}"></ha-icon>${esc(d.status_text)}${reihe}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
     } else {
       if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
+      html += this._vergleichHtml(d);
       html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
       html += this._handlungHtml(a.handlung || {}, d);
       const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht);
@@ -2493,6 +2497,44 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="entfernen" data-dok="${esc(d.id)}">Entfernen</button><button class="knopf klein flach" data-aktion="entfernen-nein">Abbrechen</button></div></div>`;
     }
     return html + `</div>`;
+  }
+
+  /* Vorher → nachher (Beitrag, Preis, Abschlag …) ganz oben im Dokument: rot = teurer bzw. weniger Einnahme, grün =
+     günstiger bzw. mehr Einnahme. Texte und Farbe kommen fertig aus der Integration (logik.vergleich_anzeige). */
+  _vergleichHtml(d) {
+    const liste = d.vergleich || [];
+    if (!liste.length) return "";
+    const posten = liste.map((v) => {
+      const je = v.je ? `<span class="vg-je">/${esc(v.je)}</span>` : "";
+      let diff;
+      if (v.farbe === "rot" || v.farbe === "gruen") {
+        const unter = [v.wort, v.prozent_text, v.jahr_text].filter(Boolean).map(esc).join(" · ");
+        diff = `<div class="vg-diff ${v.farbe}"><ha-icon icon="${v.diff > 0 ? "mdi:arrow-up-bold" : "mdi:arrow-down-bold"}"></ha-icon><div><b>${esc(v.diff_text)}${v.zeichen === "%" ? "" : je}</b><small>${unter}</small></div></div>`;
+      } else if (v.farbe === "grau") {
+        diff = `<div class="vg-diff grau"><ha-icon icon="mdi:equal"></ha-icon><div><b>unverändert</b></div></div>`;
+      } else {
+        diff = `<div class="vg-diff offen"><ha-icon icon="mdi:help-circle-outline"></ha-icon><div><b>vorher unbekannt</b><small>Rückfrage unten, z. B. „Such die letzte Abbuchung“</small></div></div>`;
+      }
+      const unten = [v.quelle ? `vorher: ${esc(v.quelle)}` : "", v.hinweis ? esc(v.hinweis) : ""].filter(Boolean).join(" · ");
+      return `<div class="vg-posten">
+        <div class="vg-name">${esc(v.name)}</div>
+        <div class="vg-zeile">
+          <div class="vg-wert alt"><small>vorher</small><b>${v.alt_text ? `${esc(v.alt_text)}${je}` : "?"}</b></div>
+          <ha-icon class="vg-pfeil" icon="mdi:arrow-right"></ha-icon>
+          <div class="vg-wert neu"><small>${v.ab_text ? `ab ${esc(v.ab_text)}` : "neu"}</small><b>${esc(v.neu_text)}${je}</b></div>
+          ${diff}
+        </div>
+        ${unten ? `<div class="vg-quelle">${unten}</div>` : ""}
+      </div>`;
+    }).join("");
+    return `<div class="vergleich">${posten}</div>`;
+  }
+
+  /* Farbiges Kästchen in der Liste und bei den Aufgaben: Unterschied des ersten Vergleichs mit bekanntem Vorher. */
+  _vergleichChip(d) {
+    const v = (d.vergleich || []).find((x) => x.kurz && (x.farbe === "rot" || x.farbe === "gruen"));
+    if (!v) return "";
+    return `<span class="chip vg ${v.farbe}" title="${esc(v.zeile)}"><ha-icon icon="${v.diff > 0 ? "mdi:arrow-up-bold" : "mdi:arrow-down-bold"}"></ha-icon>${esc(v.kurz)}</span>`;
   }
 
   /* Was laut Auswertung zu tun ist. Sind die Aufgaben dazu inzwischen erledigt, nicht mehr rot oder orange: d.handlung
@@ -2661,6 +2703,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
       `Hier stehen die Aufgaben aus allen Dokumenten, nach Fälligkeit geordnet: überfällig, nächste 7 Tage, später, ohne Frist. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
+      `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch. „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
@@ -2683,8 +2726,10 @@ class PebsAssistentKarte extends HTMLElement {
       `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `<b>Vorher → nachher</b> bei Beitrags- oder Preisanpassung, neuem Abschlag, neuer Miete oder Rente: ganz oben im Dokument alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – <b class="rot">rot</b> = teurer bzw. weniger Einnahme, <b class="gruen">grün</b> = günstiger bzw. mehr Einnahme, mit Prozent und aufs Jahr gerechnet. Dasselbe farbige Kästchen steht in der Liste und bei den Aufgaben, die Zeile auch beim Kopieren, Teilen, in der To-do-Liste und in der Notiz in Paperless.`,
+      `Steht der alte Betrag nicht im Schreiben, sucht Claude die letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“). Fehlt er trotzdem oder stimmt etwas nicht, per Rückfrage nachhaken, z. B. „Such die letzte Abbuchung und trag vorher/nachher ein“ – die Antwort trägt den Vergleich oben ein. Ältere Dokumente bekommen ihn mit „Neu auswerten“.`,
       `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp.`,
-      `<b>Kopieren, Teilen, Als Aufgabe</b> unter der Auswertung: mit Absender, Datum, Art, Zusammenfassung, was zu tun ist, allen Aufgaben (mit muss/sollte und Frist), Eckdaten, Hinweis und Zahlung. Als Aufgabe: Titel = Dokument und was zu tun ist, Notiz = alles davon, Tag #Dokumente.`,
+      `<b>Kopieren, Teilen, Als Aufgabe</b> unter der Auswertung: mit Absender, Datum, Art, vorher → nachher, Zusammenfassung, was zu tun ist, allen Aufgaben (mit muss/sollte und Frist), Eckdaten, Hinweis und Zahlung. Als Aufgabe: Titel = Dokument und was zu tun ist, Notiz = alles davon, Tag #Dokumente.`,
       `Unter jeder <b>Antwort von Claude</b> dieselben Knöpfe: Kopieren nimmt nur die Antwort, Teilen und Als Aufgabe auch Dokument, Frage, Vorschläge und Quellen. Nach dem Anlegen steht in der Leiste „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät (die Aufgabe merkt sich in peBs Familienaufgaben ab 1.13.0, aus welchem Eintrag sie kommt; erledigt mit „erledigt“ dahinter, gelöscht ohne Hinweis; vorher angelegte nur auf dem Gerät, mit dem sie angelegt wurden).`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen, „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ nimmt das Dokument nur aus der Liste – in Paperless oder Drive wird es nur gelöscht, wenn du das dabei ankreuzt.`,
@@ -3385,7 +3430,7 @@ class PebsAssistentKarte extends HTMLElement {
       :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
         --rand: ${dunkel ? "rgba(255,255,255,.12)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --wash: ${dunkel ? "rgba(255,255,255,.05)" : "rgba(11,11,11,.03)"};
         --rot: ${dunkel ? "#eb6263" : "#c62828"}; --orange: ${dunkel ? "#f2a66f" : "#b35400"}; --gruen: ${dunkel ? "#53c556" : "#1b7f1f"}; --gelb: ${dunkel ? "#e8c34a" : "#8a6d00"};
-        --auf-gruen: ${dunkel ? "#0b1f0c" : "#ffffff"}; }
+        --auf-gruen: ${dunkel ? "#0b1f0c" : "#ffffff"}; --auf-rot: ${dunkel ? "#2b0808" : "#ffffff"}; }
       ha-card { padding: 12px 16px 8px; color: var(--ink); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
       .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
       .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
@@ -3461,6 +3506,31 @@ class PebsAssistentKarte extends HTMLElement {
       .pfeil { color: var(--ink2); flex: none; }
       .detail { padding: 2px 12px 10px; border-top: 1px solid var(--rand); }
       .zusammenfassung { font-size: 14px; line-height: 1.45; margin: 8px 0; }
+      .vergleich { container-type: inline-size; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--rand); border-radius: 12px; padding: 10px 12px; margin: 10px 0 6px; background: var(--wash); }
+      .vg-posten + .vg-posten { border-top: 1px solid var(--rand); padding-top: 10px; }
+      .vg-name { font-size: 12px; font-weight: 600; color: var(--ink2); margin-bottom: 4px; }
+      .vg-zeile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+      .vg-wert { display: flex; flex-direction: column; min-width: 7.5em; }
+      .vg-wert small { font-size: 11px; color: var(--ink2); }
+      .vg-wert b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .vg-wert.alt b { color: var(--ink2); font-weight: 500; }
+      .vg-je { font-size: 12px; font-weight: 400; color: var(--ink2); margin-left: 1px; }
+      .vg-pfeil { --mdc-icon-size: 20px; color: var(--ink2); }
+      .vg-diff { margin-left: 6px; display: flex; align-items: center; gap: 8px; border-radius: 10px; padding: 6px 12px; border: 1px solid var(--rand); }
+      .vg-diff > ha-icon { --mdc-icon-size: 22px; flex: none; }
+      .vg-diff > div { display: flex; flex-direction: column; }
+      .vg-diff b { font-size: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .vg-diff small { font-size: 12px; }
+      .vg-diff .vg-je { color: inherit; opacity: .85; }
+      .vg-diff.rot { background: color-mix(in srgb, var(--rot) 14%, transparent); border-color: color-mix(in srgb, var(--rot) 55%, transparent); color: var(--rot); }
+      .vg-diff.gruen { background: color-mix(in srgb, var(--gruen) 14%, transparent); border-color: color-mix(in srgb, var(--gruen) 55%, transparent); color: var(--gruen); }
+      .vg-diff.grau, .vg-diff.offen { color: var(--ink2); } .vg-diff.offen { border-style: dashed; }
+      .vg-diff.grau b, .vg-diff.offen b { font-size: 14px; }
+      .vg-quelle { font-size: 12px; color: var(--ink2); margin-top: 4px; }
+      @container (max-width: 460px) { .vg-diff { margin-left: 0; flex-basis: 100%; box-sizing: border-box; } .vg-wert b { font-size: 18px; } }
+      .chip.vg { font-weight: 600; }
+      .chip.vg.rot { background: var(--rot); color: var(--auf-rot); border-color: var(--rot); }
+      .chip.vg.gruen { background: var(--gruen); color: var(--auf-gruen); border-color: var(--gruen); }
       table.eck { border-collapse: collapse; font-size: 13px; margin: 6px 0; width: 100%; } table.eck td { padding: 3px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; } table.eck td:first-child { color: var(--ink2); width: 40%; }
       .pfad { font-size: 12px; font-family: var(--code-font-family, monospace); overflow-wrap: anywhere; background: var(--wash); border-radius: 6px; padding: 4px 8px; }
       .ablage-zeile { display: flex; gap: 6px; align-items: center; } .ablage-zeile .feld { flex: 1; }

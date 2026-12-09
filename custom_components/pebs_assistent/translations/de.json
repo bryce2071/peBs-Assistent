@@ -460,6 +460,10 @@
         "quellen": {
           "name": "Quellen",
           "description": "Liste mit paperless_id und titel."
+        },
+        "vergleich": {
+          "name": "Vergleich",
+          "description": "Optional: klärt die Antwort alten oder neuen Betrag – Liste wie im Feld vergleich der Auswertung; ersetzt den bisherigen Vergleich des Dokuments."
         }
       }
     },
@@ -600,6 +604,20 @@
         "pfad": {
           "name": "Seite",
           "description": "Seite der Karte für den Link zurück."
+        }
+      }
+    },
+    "vergleich": {
+      "name": "Vergleich vorher → nachher setzen",
+      "description": "Vergleich eines Dokuments von Hand setzen (Beitrag, Preis, Abschlag …): vorher, ab wann und neu – die Karte zeigt den Unterschied rot (teurer) oder grün (günstiger). Eine leere Liste entfernt ihn.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "vergleich": {
+          "name": "Vergleich",
+          "description": "Liste mit name, alt, neu, einheit (z. B. €/Monat), ab, quelle, hinweis und einnahme (true, wenn mehr gut ist)."
         }
       }
     }

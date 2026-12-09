@@ -318,3 +318,85 @@ def test_auswertung_mit_zahlung():
     aus, _f, _h = pruefen({**AUSWERTUNG, "zahlung": {"betrag": 5, "referenz": "DE89 3704 0044 0532 0130 00"}})
     assert aus["zahlung"]["referenz"] == ""
     assert pruefen(AUSWERTUNG)[0]["zahlung"] == {}
+
+
+# ---------------------------------------------------------------- Vergleich vorher → nachher
+
+def test_zahl_lesen():
+    assert logik.zahl_lesen(86.5) == 86.5 and logik.zahl_lesen("86,50 €") == 86.5
+    assert logik.zahl_lesen("1.234,56") == 1234.56 and logik.zahl_lesen("1.234") == 1234
+    assert logik.zahl_lesen("0.123") == 0.123 and logik.zahl_lesen("12.5") == 12.5
+    assert logik.zahl_lesen("−3,5 %") == -3.5 and logik.zahl_lesen("32,451 ct") == 32.451
+    assert logik.zahl_lesen("abc") is None and logik.zahl_lesen(True) is None and logik.zahl_lesen(None) is None
+    assert logik.zahl_lesen(float("nan")) is None
+
+
+def test_einheit_sauber():
+    erwartet = {
+        "€/Monat": "€/Monat", "EUR monatlich": "€/Monat", "€/Mon.": "€/Monat", "monatlich": "€/Monat",
+        "€ halbjährlich": "€/Halbjahr", "vierteljährlich €": "€/Quartal", "€ p.a.": "€/Jahr", "Euro im Jahr": "€/Jahr",
+        "Cent pro kWh": "ct/kWh", "ct/kWh": "ct/kWh", "€/m3": "€/m³", "% p.a.": "%", "": "€", "kWh": "kWh",
+        "kWh pro Monat": "kWh pro Monat", "86,50 € mtl.": "€/Monat",
+    }
+    assert {e: logik.einheit_sauber(e) for e in erwartet} == erwartet
+
+
+def test_vergleich_pruefen():
+    posten, hinweise = logik.vergleich_pruefen([
+        {"name": "Monatsbeitrag", "alt": "80,00 €", "neu": 86.5, "einheit": "€ mtl.", "ab": "01.01.2027",
+         "quelle": "Abbuchung 01.12.2026 (DE89 3704 0044 0532 0130 00)"},
+        {"name": "ohne neu", "alt": 5},
+        {"name": "Abschlag", "neu": "45 €/Monat", "ab": "irgendwann"},
+        "Unsinn",
+    ], HEUTE)
+    assert posten[0] == {"name": "Monatsbeitrag", "alt": 80.0, "neu": 86.5, "einheit": "€/Monat", "ab": "2027-01-01",
+                         "quelle": "Abbuchung 01.12.2026 ([IBAN])", "hinweis": "", "einnahme": False}
+    assert posten[1]["name"] == "Abschlag" and posten[1]["alt"] is None and posten[1]["einheit"] == "€/Monat"
+    assert posten[1]["ab"] is None and len(posten) == 2
+    assert any("„ohne neu“ ohne lesbaren neuen Wert" in h for h in hinweise)
+    assert any("„irgendwann“ nicht lesbar" in h for h in hinweise)
+    assert logik.vergleich_pruefen("Text", HEUTE) == ([], ["„vergleich“ ist keine Liste – weggelassen."])
+    assert logik.vergleich_pruefen(None, HEUTE) == ([], []) and logik.vergleich_pruefen([], HEUTE) == ([], [])
+    assert logik.vergleich_pruefen({"neu": 5}, HEUTE)[0][0]["name"] == "Betrag"  # einzelnes Objekt geht auch
+    viele, hinweise = logik.vergleich_pruefen([{"neu": i + 1} for i in range(6)], HEUTE)
+    assert len(viele) == logik.MAX_VERGLEICH and any("übrigen weggelassen" in h for h in hinweise)
+
+
+def test_vergleich_anzeige_farben_und_texte():
+    posten, _ = logik.vergleich_pruefen([
+        {"name": "Monatsbeitrag", "alt": 80, "neu": 86.5, "einheit": "€/Monat", "ab": "2027-01-01",
+         "quelle": "Abbuchung 01.12.2026"},
+        {"name": "Arbeitspreis", "alt": "32,45 ct", "neu": "35,10 ct/kWh"},
+        {"name": "Grundpreis", "alt": 14.9, "neu": 12.5, "einheit": "€/Monat"},
+        {"name": "Rente", "alt": 1000, "neu": 1042.5, "einheit": "€/Monat", "einnahme": True},
+    ], HEUTE)
+    beitrag, arbeit, grund, rente = logik.vergleich_anzeige(posten)
+    assert (beitrag["farbe"], beitrag["wort"], beitrag["kurz"]) == ("rot", "teurer", "+6,50 €/Monat")
+    assert (beitrag["alt_text"], beitrag["neu_text"], beitrag["diff_text"], beitrag["prozent_text"],
+            beitrag["jahr_text"]) == ("80,00 €", "86,50 €", "+6,50 €", "+8,1 %", "+78,00 € im Jahr")
+    assert beitrag["zeile"] == ("Monatsbeitrag: 80,00 € → 86,50 € je Monat ab 01.01.2027 (+6,50 €, +8,1 %, "
+                                "+78,00 € im Jahr) – vorher: Abbuchung 01.12.2026")
+    assert (arbeit["kurz"], arbeit["neu_text"], arbeit["jahr_text"]) == ("+2,65 ct/kWh", "35,10 ct", "")
+    assert (grund["farbe"], grund["wort"], grund["kurz"]) == ("gruen", "günstiger", "−2,40 €/Monat")
+    assert (rente["farbe"], rente["wort"]) == ("gruen", "mehr")  # Einnahme: mehr ist gut
+
+    zins, gleich, offen = logik.vergleich_anzeige([
+        {"name": "Zins", "alt": 3, "neu": 2.5, "einheit": "%", "einnahme": True},
+        {"name": "Miete", "alt": 900, "neu": 900}, {"name": "Abschlag", "neu": 45, "einheit": "€/Monat"}])
+    assert (zins["farbe"], zins["diff_text"], zins["prozent_text"], zins["kurz"]) == (
+        "rot", "−0,5 Prozentpunkte", "", "−0,5 %-Punkte")
+    assert gleich["farbe"] == "grau" and gleich["kurz"] == "" and gleich["zeile"] == "Miete: 900,00 € → 900,00 € (unverändert)"
+    assert offen["farbe"] == "offen" and offen["kurz"] == "" and offen["zeile"] == "Abschlag: 45,00 € je Monat (vorher unbekannt)"
+    assert logik.vergleich_anzeige(None) == [] and logik.vergleich_anzeige([{"name": "kaputt"}]) == []
+
+
+def test_auswertung_mit_vergleich_und_notiz():
+    roh = {**AUSWERTUNG, "vergleich": [{"name": "Abschlag", "alt": 100, "neu": 110, "einheit": "€/Monat",
+                                        "ab": "2027-01-01"}]}
+    aus, fehler, _ = pruefen(roh)
+    assert fehler == [] and aus["vergleich_von"] == "auswertung" and aus["vergleich"][0]["neu"] == 110
+    notiz = logik.notiz_text(aus, [], HEUTE)
+    assert ("Vorher → nachher:\n• Abschlag: 100,00 € → 110,00 € je Monat ab 01.01.2027 (+10,00 €, +10,0 %, "
+            "+120,00 € im Jahr)") in notiz
+    ohne, _, _ = pruefen(AUSWERTUNG)
+    assert ohne["vergleich"] == [] and ohne["vergleich_von"] == "" and "Vorher" not in logik.notiz_text(ohne, [], HEUTE)

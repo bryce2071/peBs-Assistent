@@ -42,5 +42,10 @@
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
   Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund
-  19.500): Neues knapp fassen, Antwortfelder nicht einzeln aufzählen; die planmäßige Aufgabe lässt sich per
-  `update_trigger` ändern, die Sofort-Aufgabe (im Web angelegt) nur vom Nutzer im Editor.
+  19.900 – vor der nächsten Ergänzung an anderer Stelle kürzen): Neues knapp fassen, Antwortfelder nicht einzeln
+  aufzählen; die planmäßige Aufgabe lässt sich per `update_trigger` ändern, die Sofort-Aufgabe (im Web angelegt) nur
+  vom Nutzer im Editor.
+- Vorher → nachher: `auswertung.vergleich` (Liste mit name, alt, neu, einheit, ab, quelle, hinweis, einnahme) und
+  `auswertung.vergleich_von` (auswertung | rueckfrage | hand). Prüfen und Anzeigetexte in `logik.vergleich_pruefen`
+  und `logik.vergleich_anzeige` (Karte, Notiz in Paperless, To-do-Liste, Weitergeben nehmen die fertigen Texte); setzen
+  über `auswertung_speichern`, `auftrag_speichern` (Feld `vergleich`) und den Dienst `vergleich`.

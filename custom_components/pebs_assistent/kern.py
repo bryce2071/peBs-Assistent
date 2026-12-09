@@ -81,6 +81,7 @@ from .const import (
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SOFORT_TEST,
+    DIENST_VERGLEICH,
     DIENST_WIEDERHOLEN,
     DIENST_ZAHLUNGEN_ABGLEICHEN,
     EINSORTIEREN_ARTEN,
@@ -870,6 +871,8 @@ class Dokumentenimport:
             return self._claude_starten(daten)
         if name == DIENST_CLAUDE_STATUS:
             return self.claude_status()
+        if name == DIENST_VERGLEICH:
+            return self._vergleich_setzen(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -924,7 +927,8 @@ class Dokumentenimport:
                 "duplikat": bool(dok.get("duplikat")), "neu_auswerten": bool(dok.get("warte_auf_neu")),
             }
             if dok.get("warte_auf_neu") and dok.get("auswertung"):
-                eintrag["bisher"] = {k: dok["auswertung"].get(k) for k in ("titel", "art", "absender", "datum")}
+                eintrag["bisher"] = {k: dok["auswertung"].get(k) for k in ("titel", "art", "absender", "datum",
+                                                                           "vergleich")}
             try:
                 d = await pl.dokument(dok["paperless_id"])
             except QuellenFehler as err:
@@ -1012,6 +1016,10 @@ class Dokumentenimport:
         if fehler:
             return {"ok": False, "fehler": " ".join(fehler), "hinweise": hinweise}
         aus["stand"] = _iso()
+        bisher = dok.get("auswertung") or {}
+        if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
+            # Vergleich aus einer Rückfrage oder von Hand bleibt, wenn die neue Auswertung keinen hat
+            aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
         dok["aufgaben"] = logik.aufgaben_zusammenfuehren(dok.get("aufgaben") or [], aus.pop("aufgaben"))
         dok["auswertung"] = aus
         dok["warte_auf_neu"] = False
@@ -1575,6 +1583,7 @@ class Dokumentenimport:
             "art": aus.get("art") or "", "absender": aus.get("absender") or "", "datum": aus.get("datum") or "",
             "fuer": aus.get("fuer") or "", "zusammenfassung": aus.get("zusammenfassung") or "",
             "handlung": aus.get("handlung") or {}, "eckdaten": aus.get("eckdaten") or [],
+            "vergleich": aus.get("vergleich") or [],
             "aufgaben": [{"id": x["id"], "text": x["text"], "bis": x.get("bis"), "stufe": x.get("stufe"),
                           "status": logik.aufgabe_status(x), "notiz": x.get("notiz") or ""}
                          for x in dok.get("aufgaben") or [] if not x.get("geloescht")],
@@ -1639,9 +1648,32 @@ class Dokumentenimport:
         sauber, fehler = logik.auftrag_antwort_pruefen(daten, aufgaben)
         if fehler:
             return {"ok": False, "fehler": " ".join(fehler)}
-        a.update(sauber, status="beantwortet", beantwortet=_iso(), gelesen=None, fehler="")
+        # Klärt die Antwort alten oder neuen Betrag, ersetzt ihr Vergleich den bisherigen (nur bei Dokumenten)
+        vergleich, hinweise = [], []
+        if daten.get("vergleich") and dok.get("auswertung") and not dok.get("frage"):
+            vergleich, hinweise = logik.vergleich_pruefen(daten["vergleich"], dt_util.now().date())
+        a.update(sauber, status="beantwortet", beantwortet=_iso(), gelesen=None, fehler="", vergleich=len(vergleich))
+        if vergleich:
+            dok["auswertung"].update(vergleich=vergleich, vergleich_von="rueckfrage")
         self._speichern()
-        return {"ok": True}
+        return {"ok": True, **({"hinweise": hinweise} if hinweise else {})}
+
+    @callback
+    def _vergleich_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Vergleich vorher → nachher eines Dokuments von Hand setzen; eine leere Liste entfernt ihn."""
+        dok = self._dok(daten.get("id"))
+        if dok is None or not dok.get("auswertung"):
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung oder Dokument noch nicht ausgewertet."}
+        if "vergleich" not in daten:
+            return {"ok": False, "fehler": "„vergleich“ fehlt: Liste mit name, alt, neu, einheit, ab, quelle – leere "
+                                           "Liste entfernt den Vergleich."}
+        roh = daten.get("vergleich")
+        vergleich, hinweise = logik.vergleich_pruefen(roh, dt_util.now().date())
+        if roh not in (None, "", [], {}) and not vergleich:
+            return {"ok": False, "fehler": " ".join(hinweise) or "Kein gültiger Vergleich (neu fehlt)."}
+        dok["auswertung"].update(vergleich=vergleich, vergleich_von="hand" if vergleich else "")
+        self._speichern()
+        return {"ok": True, "vergleich": logik.vergleich_anzeige(vergleich), "hinweise": hinweise}
 
     @staticmethod
     def _treffer(d: dict[str, Any], rueck: dict[str, dict[int, str]]) -> dict[str, Any]:
@@ -2132,13 +2164,15 @@ class Dokumentenimport:
         aus = []
         for dok in self._sortiert():
             a_dok = dok.get("auswertung") or {}
+            vergleich = "\n".join(v["zeile"] for v in logik.vergleich_anzeige(a_dok.get("vergleich")))
             for a in dok.get("aufgaben") or []:
                 if a.get("geloescht"):
                     continue
                 aus.append({**a, "status": logik.aufgabe_status(a), "dok": dok["id"],
                             "dok_titel": a_dok.get("titel") or dok["name"],
                             "dok_absender": a_dok.get("absender") or "",
-                            "dok_zusammenfassung": a_dok.get("zusammenfassung") or ""})
+                            "dok_zusammenfassung": a_dok.get("zusammenfassung") or "",
+                            "dok_vergleich": vergleich})
         return aus
 
     def ergebnis(self) -> dict[str, Any]:
@@ -2163,6 +2197,7 @@ class Dokumentenimport:
             eintrag.update(
                 status_text=status_text,
                 paperless_stand=pl_stand or "",
+                vergleich=logik.vergleich_anzeige((dok.get("auswertung") or {}).get("vergleich")),
                 handlung=handlung_gesamt(dok),
                 frist=naechste_frist(dok),
                 frist_tage=logik.tage_bis(naechste_frist(dok), heute),

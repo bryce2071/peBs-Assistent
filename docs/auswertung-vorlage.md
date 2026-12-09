@@ -13,7 +13,7 @@ ein Lauf unterwegs ist und wann der nächste geplante Lauf kommt. Gibt es eine p
 der Text unten in beide.
 
 **Höchstens 20.000 Zeichen:** Der Editor auf claude.ai schneidet längere Anweisungen beim Einfügen ohne Hinweis ab
-(der Text unten hat rund 19.300). Neues deshalb knapp fassen, Antwortfelder der Dienste nicht einzeln aufzählen (die
+(der Text unten hat rund 19.900). Neues deshalb knapp fassen, Antwortfelder der Dienste nicht einzeln aufzählen (die
 Aufgabe sieht die Antwort ohnehin) und nach dem Einfügen prüfen, ob das Ende („## 8. Abschluss“) noch dasteht.
 
 ---
@@ -102,7 +102,7 @@ e) **handlung** und **aufgaben** – der Kern:
   ist offensichtlich.
 
 f) **eckdaten** – bis zu 8 Paare name/wert, die man zum Handeln braucht: Betrag, Fälligkeit, Zeitraum, Rechnungs-,
-Kunden-, Vertrags- oder Versicherungsnummer, Aktenzeichen, alter und neuer Beitrag. **Nie**: IBAN, Kontonummern, BIC,
+Kunden-, Vertrags- oder Versicherungsnummer, Aktenzeichen. **Nie**: IBAN, Kontonummern, BIC,
 Steuer-ID, Sozialversicherungs-, Renten- oder Krankenversichertennummern, Ausweisnummern, PIN, TAN, Passwörter.
 
 g) **paperless** – titel (wie b); korrespondent: einen vorhandenen nehmen, wenn er passt (auch bei etwas anderer
@@ -137,6 +137,11 @@ Nachtrag, Beitragsrechnung oder -anpassung, Spar-, Bauspar- oder Fondsvertrag, D
 „strom_wasser“ (Strom-, Gas- oder Wasserrechnung, Abschlag, Preisanpassung, Lieferantenwechsel, Grundsteuerbescheid,
 Rundfunk- oder Abfallbeitrag, Testament, Vorsorgevollmacht). Passt keiner, eine leere Liste. Eine Arztrechnung oder
 Zuzahlung ist kein Fall für „krankenkasse“, ein Kontoauszug keiner für „versicherungen“.
+
+n) **vergleich** – ändert sich ein Betrag (Beitrag, Preis, Abschlag, Miete, Rente …): je Posten name, alt, neu
+(Zahlen), einheit („€/Monat“, „ct/kWh“), ab (JJJJ-MM-TT), Gesamtbetrag zuerst; einnahme: true, wenn mehr gut ist.
+Steht alt nicht im Dokument: letzte Abbuchung mit kontoauszug_suchen (Schritt 4), dazu quelle („Abbuchung
+01.12.2026“). Sonst weglassen.
 
 ## 3. Speichern
 
@@ -191,6 +196,7 @@ Speichern: `pebs_assistent.auftrag_speichern {"auftrag": "<q…>", "antwort": "�
 - vorschlaege (optional, höchstens 5): nur für Aufgaben aus dokument.aufgaben; status „erledigt“, „zu_pruefen“,
   „zu_klaeren“, „wartet“ oder „offen“, notiz kurz mit Beleg; „erledigt“ nur mit klarem Beleg.
 - quellen (optional): die Paperless-Dokumente, auf die sich die Antwort stützt.
+- vergleich (optional, wie 2n): klärt die Antwort alten oder neuen Betrag – ersetzt den bisherigen.
 
 ## 5. Rückfragen zu Versicherungen & Verträgen (nur wenn versicherungen_offen größer als 0 ist)
 

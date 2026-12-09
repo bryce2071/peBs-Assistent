@@ -831,3 +831,48 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     for a in list(f["auftraege"]):
         assert (await dienst(hass, "auftrag", auftrag=a["id"], aktion="entfernen"))["ok"]
     assert kern.daten["fragen"] == {}
+
+
+@pytest.mark.asyncio
+async def test_vergleich_vorher_nachher(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    roh = {**AUSWERTUNG, "art": "Preiserhöhung", "vergleich": [
+        {"name": "Abschlag", "alt": 100, "neu": 110, "einheit": "€/Monat", "ab": "2027-01-01"}]}
+    d = await ausgewertet(hass, kern, auswertung=roh)
+    eintrag = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])
+    assert eintrag["vergleich"][0]["kurz"] == "+10,00 €/Monat" and eintrag["vergleich"][0]["farbe"] == "rot"
+    assert any("Vorher → nachher:\n• Abschlag: 100,00 € → 110,00 €" in text for _nr, text in paperless.notizen)
+    assert kern.aufgaben_liste()[0]["dok_vergleich"].startswith("Abschlag: 100,00 € → 110,00 € je Monat")
+    beschreibung = hass.entitaeten["todo.pebs_assistent_zu_tun"].todo_items[0].description
+    assert "\nAbschlag: 100,00 € → 110,00 € je Monat ab 01.01.2027 (+10,00 €" in beschreibung
+
+    # Rückfrage: Claude sieht den Vergleich, und eine Antwort mit Vergleich ersetzt ihn
+    kennung = (await dienst(hass, "auftrag", id=d["id"], text="Wie viel teurer wird es?", wann="lauf"))["auftrag"]
+    fragen = await dienst(hass, "offene_auftraege")
+    assert fragen["auftraege"][0]["dokument"]["vergleich"][0]["neu"] == 110
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="15 € mehr im Monat.",
+                       vergleich=[{"name": "Abschlag", "alt": "95,00 €", "neu": 110, "einheit": "€/Monat",
+                                   "quelle": "Abbuchung 01.12.2026"}, {"name": "kaputt"}])
+    assert gut["ok"] and any("kaputt" in h for h in gut["hinweise"]), gut
+    assert d["auswertung"]["vergleich"][0]["alt"] == 95 and d["auswertung"]["vergleich_von"] == "rueckfrage"
+    assert d["auftraege"][0]["vergleich"] == 1
+
+    # neue Auswertung ohne Vergleich behält den aus der Rückfrage, eine mit Vergleich ersetzt ihn
+    assert (await dienst(hass, "neu_auswerten", id=d["id"]))["ok"]
+    offen = await dienst(hass, "offene_dokumente")
+    assert offen["dokumente"][0]["bisher"]["vergleich"][0]["alt"] == 95
+    assert (await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG))["ok"]
+    assert d["auswertung"]["vergleich"][0]["alt"] == 95 and d["auswertung"]["vergleich_von"] == "rueckfrage"
+    assert (await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=roh))["ok"]
+    assert d["auswertung"]["vergleich"][0]["alt"] == 100 and d["auswertung"]["vergleich_von"] == "auswertung"
+
+    # von Hand setzen und mit leerer Liste entfernen
+    falsch = await dienst(hass, "vergleich", id=d["id"], vergleich=[{"name": "x"}])
+    assert not falsch["ok"] and "ohne lesbaren neuen Wert" in falsch["fehler"]
+    assert not (await dienst(hass, "vergleich", id=d["id"]))["ok"]
+    hand = await dienst(hass, "vergleich", id=d["id"], vergleich=[{"name": "Beitrag", "alt": 50, "neu": 45,
+                                                                    "einheit": "€/Monat"}])
+    assert hand["ok"] and hand["vergleich"][0]["farbe"] == "gruen" and d["auswertung"]["vergleich_von"] == "hand"
+    assert (await dienst(hass, "vergleich", id=d["id"], vergleich=[]))["ok"]
+    assert d["auswertung"]["vergleich"] == [] and d["auswertung"]["vergleich_von"] == ""
+    assert not (await dienst(hass, "vergleich", id="dgibtsnicht1", vergleich=[]))["ok"]

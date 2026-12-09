@@ -238,6 +238,9 @@ auftrag_speichern:
     quellen:
       selector:
         object:
+    vergleich:
+      selector:
+        object:
 paperless_suchen:
   fields:
     text:
@@ -380,3 +383,15 @@ frage:
       example: "/finanzen/kontoauszuege"
       selector:
         text:
+vergleich:
+  fields:
+    id:
+      required: true
+      example: "d1a2b3c4d5"
+      selector:
+        text:
+    vergleich:
+      required: true
+      example: '[{"name": "Monatsbeitrag", "alt": 80.00, "neu": 86.50, "einheit": "€/Monat", "ab": "2027-01-01"}]'
+      selector:
+        object:

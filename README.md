@@ -54,10 +54,19 @@ insurance, insurance and utility documents). German user interface.*
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
-  Ausweisnummern). Mit API-Token startet sie direkt nach dem Hochladen, sonst beim nächsten geplanten Lauf.
+  Ausweisnummern) und – wenn sich ein Betrag ändert – vorher → nachher. Mit API-Token startet sie direkt nach dem
+  Hochladen, sonst beim nächsten geplanten Lauf.
+- **Vorher → nachher** (Beitrags- oder Preisanpassung, neuer Abschlag, neue Miete oder Rente): ganz oben im Dokument
+  alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – **rot** = teurer bzw. weniger
+  Einnahme, **grün** = günstiger bzw. mehr Einnahme –, mit Prozent und (bei Beträgen je Monat, Quartal …) aufs Jahr
+  gerechnet. Dasselbe farbige Kästchen (z. B. „▲ +6,50 €/Monat“) steht in der Dokumentliste und an den Aufgaben unter
+  „Zu tun“; die Zeile auch in der To-do-Liste, in der Notiz in Paperless und beim Kopieren/Teilen. Steht der alte
+  Betrag nicht im Schreiben, sucht Claude die letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“). Eine
+  Rückfrage kann den Vergleich nachtragen oder berichtigen (Feld `vergleich` in `auftrag_speichern`); von Hand mit
+  dem Dienst `vergleich`. Eine neue Auswertung ohne Vergleich behält einen aus einer Rückfrage oder von Hand.
 - **Paperless**: Titel, Korrespondent und Dokumenttyp (vorhandene bevorzugt, sonst neu), passende vorhandene Tags,
-  Ausstellungsdatum und eine Notiz mit Zusammenfassung und Aufgaben. Solange etwas zu tun ist, trägt das Dokument
-  den Tag „Zu erledigen“.
+  Ausstellungsdatum und eine Notiz mit Zusammenfassung, vorher → nachher und Aufgaben. Solange etwas zu tun ist,
+  trägt das Dokument den Tag „Zu erledigen“.
 - **Zu tun**: Aufgaben nach Fälligkeit (überfällig, nächste 7 Tage, später, ohne Frist) in der Karte und in der
   To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen. Jede Aufgabe hat einen Zustand (offen,
   zu prüfen, zu klären, wartet auf Antwort, erledigt) und eine Notiz; aufgeklappt zeigt sie das ganze Dokument.
@@ -169,7 +178,8 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
 | `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |
 | `pebs_assistent.offene_auftraege` | für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument |
-| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen und Quellen speichern |
+| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen, Quellen und ggf. Vergleich vorher → nachher speichern |
+| `pebs_assistent.vergleich` | Vergleich vorher → nachher eines Dokuments von Hand setzen (`id`, `vergleich`: Liste mit `name`, `alt`, `neu`, `einheit`, `ab`, `quelle`, `hinweis`, `einnahme`) oder mit leerer Liste entfernen |
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
 | `pebs_assistent.zahlungen_abgleichen` | offene Zahlungen jetzt mit peBs Kontoauszüge abgleichen |
