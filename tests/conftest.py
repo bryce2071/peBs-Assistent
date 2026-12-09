@@ -201,6 +201,7 @@ class FakeWebDav:
         self.hochgeladen: list[str] = []
         self.geladen: list[str] = []
         self.verschoben: list[tuple[str, str]] = []
+        self.ordner_geloescht: list[str] = []
 
     @staticmethod
     def _zeit(stunden_alt: float = 0) -> str:
@@ -298,7 +299,15 @@ class FakeWebDav:
         self.zeiten[nach] = self.zeiten.pop(von, "")
         self.verschoben.append((von, nach))
 
-    async def loeschen(self, pfad: str) -> None:
+    async def loeschen(self, pfad: str, ordner: bool = False) -> None:
+        self._pruefe()
+        if ordner:  # wie WebDAV: samt Inhalt
+            p = pfad.rstrip("/")
+            for d in [x for x in self.dateien if x.startswith(p + "/")]:
+                self.dateien.pop(d)
+            self.ordner -= {o for o in self.ordner if o == p or o.startswith(p + "/")}
+            self.ordner_geloescht.append(p)
+            return
         self.dateien.pop(pfad, None)
 
     async def ordner_baum(self, wurzel: str, tiefe: int, maximal: int, ausnahmen: list[str]

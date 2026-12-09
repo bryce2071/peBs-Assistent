@@ -62,6 +62,7 @@ from .const import (
     CONF_UMBENENNEN,
     CONF_WEBDAV,
     DIENST_ABLEGEN,
+    DIENST_ABSCHLIESSEN,
     DIENST_AUFGABE,
     DIENST_AUFTRAG,
     DIENST_AUFTRAG_SPEICHERN,
@@ -76,6 +77,7 @@ from .const import (
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
     DIENST_OFFENE_AUFTRAEGE,
+    DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PRUEFEN,
     DIENST_SCHLUESSEL_SETZEN,
@@ -99,6 +101,7 @@ from .const import (
     MAX_JE_ABRUF,
     MAX_DATEI_BYTES,
     MAX_ORDNER,
+    MAX_SAMMEL,
     MAX_SOFORT_JE_AUFTRAG,
     MAX_STAPEL_TEILE,
     ORDNER,
@@ -837,6 +840,10 @@ class Dokumentenimport:
             return self._neu_auswerten(daten)
         if name == DIENST_ABLEGEN:
             return await self._ablegen_dienst(daten)
+        if name == DIENST_ABSCHLIESSEN:
+            return self._abschliessen(daten)
+        if name == DIENST_ORDNER:
+            return await self._ordner()
         if name == DIENST_WIEDERHOLEN:
             return await self._wiederholen(daten)
         if name == DIENST_ENTFERNEN:
@@ -1101,8 +1108,12 @@ class Dokumentenimport:
         return aus
 
     async def _ablegen(self, dok: dict[str, Any], ordner_rel: str, dateiname: str, *, neu_erlaubt: bool,
-                       manuell: bool = False) -> dict[str, Any]:
-        """Datei aus dem Import-Ordner in den Zielordner verschieben (fehlende Ordner nur, wenn erlaubt)."""
+                       manuell: bool = False, umbenennen: bool | None = None) -> dict[str, Any]:
+        """Datei in den Zielordner verschieben – aus dem Import-Ordner oder, schon einsortiert, in einen anderen Ordner.
+
+        Fehlende Ordner nur, wenn erlaubt (oder von Hand). ``umbenennen``: None = Einstellung „Umbenennen“, True = den
+        übergebenen Namen nehmen (Feld in der Karte), False = Namen behalten.
+        """
         ablage = dok.setdefault("ablage", {})
         wd = self._webdav()
         if wd is None:
@@ -1115,6 +1126,12 @@ class Dokumentenimport:
         ziel_ordner = abs_pfad(self.ablage_wurzel, rel)
         if ist_unter(ziel_ordner, self.import_ordner):
             return {"ok": False, "fehler": "Der Zielordner darf nicht der Import-Ordner sein."}
+        alt_pfad = dok["drive_pfad"]
+        alt_ordner, alt_name = alt_pfad.rsplit("/", 1)
+        umb = bool(self.opt.get(CONF_UMBENENNEN)) if umbenennen is None else umbenennen
+        name = (dateiname_sauber(dateiname, endung(alt_name)) if (dateiname and umb) else "") or alt_name
+        if ziel_ordner.rstrip("/") == alt_ordner.rstrip("/") and name == alt_name:
+            return {"ok": False, "fehler": "Die Datei liegt schon in diesem Ordner."}
         neu: list[str] = []
         try:
             async with self._sem:
@@ -1123,15 +1140,14 @@ class Dokumentenimport:
                         ablage["fehler"] = f"Den Ordner „{rel}“ gibt es nicht – bitte das Ziel prüfen."
                         return {"ok": False, "fehler": ablage["fehler"]}
                     neu = await wd.ordner_anlegen(ziel_ordner)
-                alt_name = dok["drive_pfad"].rsplit("/", 1)[-1]
-                name = dateiname_sauber(dateiname, endung(alt_name)) if (
-                    dateiname and self.opt.get(CONF_UMBENENNEN)) else alt_name
                 vorhandene = await wd.namen(ziel_ordner)
+                if ziel_ordner.rstrip("/") == alt_ordner.rstrip("/"):
+                    vorhandene.discard(alt_name)  # nur umbenennen: der eigene Name ist kein Hindernis
                 for _versuch in range(2):
                     name = frei_name(name, vorhandene)
                     ziel = f"{ziel_ordner}/{name}"
                     try:
-                        await wd.verschieben(dok["drive_pfad"], ziel)
+                        await wd.verschieben(alt_pfad, ziel)
                         break
                     except ZielExistiert:
                         vorhandene.add(name)
@@ -1140,14 +1156,97 @@ class Dokumentenimport:
         except QuellenFehler as err:
             ablage["fehler"] = str(err)[:300]
             return {"ok": False, "fehler": str(err)}
+        if ist_unter(alt_pfad, self.import_ordner):
+            ablage["von"] = alt_pfad  # für „Zurück in den Import-Ordner“
         dok["drive_pfad"] = ziel
-        ablage.update(erledigt=_iso(), ziel=ziel, ordner=rel, fehler="",
-                      neue_ordner=[p[len(self.ablage_wurzel.rstrip("/")):].strip("/") for p in neu])
+        wurzel = self.ablage_wurzel.rstrip("/")
+        neue_ordner = [p[len(wurzel):].strip("/") for p in neu]
+        ablage.update(erledigt=_iso(), ziel=ziel, ordner=rel, fehler="", neue_ordner=neue_ordner,
+                      angelegt=[*(ablage.get("angelegt") or []), *neue_ordner])
+        ablage.pop("zurueck", None)
         if dok.get("auswertung"):
             dok["status"] = "abgelegt"
+        geloescht = await self._leere_ordner_weg(dok, wd)
         self._cache.pop("ordner", None)
         self._speichern()
-        return {"ok": True, "ziel": ziel, "neue_ordner": ablage["neue_ordner"]}
+        return {"ok": True, "ziel": ziel, "ordner": rel, "neue_ordner": neue_ordner, "geloeschte_ordner": geloescht}
+
+    async def _leere_ordner_weg(self, dok: dict[str, Any], wd: WebDav) -> list[str]:
+        """Ordner, die beim Einsortieren dieses Dokuments angelegt wurden und jetzt leer sind, wieder löschen.
+
+        Nur diese Ordner, nur ganz leere (auch versteckte Einträge zählen) und nie der Ordner der Datei samt seinen
+        Oberordnern. Rückgabe: gelöschte Ordner (relativ zur Ablage).
+        """
+        ablage = dok.get("ablage") or {}
+        angelegt = [a for a in ablage.get("angelegt") or [] if rel_pfad_sauber(a)]
+        if not angelegt or self.einsortieren == EINSORTIEREN_AUS:
+            return []
+        hier = (dok.get("drive_pfad") or "").rsplit("/", 1)[0]
+        geloescht: list[str] = []
+        try:
+            async with self._sem:
+                for rel in sorted(set(angelegt), key=lambda x: x.count("/"), reverse=True):  # tiefste zuerst
+                    pfad = abs_pfad(self.ablage_wurzel, rel)
+                    if ist_unter(hier, pfad) or ist_unter(pfad, self.import_ordner) or not ist_unter(
+                            pfad, self.ablage_wurzel) or pfad.rstrip("/") == self.ablage_wurzel.rstrip("/"):
+                        continue
+                    inhalt = await wd.eintraege(pfad, "1")
+                    if inhalt is None:  # gibt es schon nicht mehr
+                        geloescht.append(rel)
+                        continue
+                    if any(e["pfad"].rstrip("/") != pfad.rstrip("/") for e in inhalt):
+                        continue  # nicht leer – bleibt
+                    await wd.loeschen(pfad, ordner=True)
+                    geloescht.append(rel)
+        except QuellenFehler as err:
+            _LOGGER.warning("peBs Assistent: leeren Ordner nicht gelöscht: %s", err)
+        if geloescht:
+            ablage["angelegt"] = [a for a in angelegt if a not in geloescht]
+        return geloescht
+
+    async def _ablage_zurueck(self, dok: dict[str, Any]) -> dict[str, Any]:
+        """Einsortieren rückgängig: Datei zurück in den Import-Ordner (alter Name), Dokument wieder in die Liste."""
+        ablage = dok.setdefault("ablage", {})
+        if not ablage.get("erledigt"):
+            return {"ok": False, "fehler": "Das Dokument ist nicht einsortiert."}
+        wd = self._webdav()
+        if wd is None:
+            return {"ok": False, "fehler": "WebDAV ist in Home Assistant nicht eingerichtet."}
+        if not dok.get("drive_pfad"):
+            return {"ok": False, "fehler": "Die Datei liegt nicht in Synology Drive."}
+        alt_pfad = dok["drive_pfad"]
+        if not ist_unter(alt_pfad, self.import_ordner):
+            von = ablage.get("von") or ""
+            name = (von if ist_unter(von, self.import_ordner) else alt_pfad).rsplit("/", 1)[-1]
+            ordner = self.import_ordner.rstrip("/")
+            try:
+                async with self._sem:
+                    await wd.ordner_anlegen(ordner)
+                    vorhandene = await wd.namen(ordner)
+                    for _versuch in range(2):
+                        name = frei_name(name, vorhandene)
+                        ziel = f"{ordner}/{name}"
+                        self.post.eigene_datei(name)  # nicht als neue Datei im Import-Ordner einlesen
+                        try:
+                            await wd.verschieben(alt_pfad, ziel)
+                            break
+                        except ZielExistiert:
+                            vorhandene.add(name)
+                    else:
+                        raise QuellenFehler("Im Import-Ordner gibt es schon eine Datei mit diesem Namen.")
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": str(err)}
+            dok["drive_pfad"] = ziel
+        for schluessel in ("erledigt", "ziel", "ordner", "neue_ordner", "fehler"):
+            ablage.pop(schluessel, None)
+        ablage["zurueck"] = _iso()
+        if dok.get("status") == "abgelegt":
+            dok["status"] = "ausgewertet"
+        dok["abgeschlossen"] = ""
+        geloescht = await self._leere_ordner_weg(dok, wd)
+        self._cache.pop("ordner", None)
+        self._speichern()
+        return {"ok": True, "ziel": dok["drive_pfad"], "geloeschte_ordner": geloescht}
 
     @callback
     def _lauf(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1229,15 +1328,20 @@ class Dokumentenimport:
     @callback
     def _neu_auswerten(self, daten: dict[str, Any]) -> dict[str, Any]:
         ids = logik.ids_sauber(daten.get("ids") or daten.get("id")) or []
+        einzeln = set(ids)
         if wahr(daten.get("alle_im_import")):
+            ohne = wahr(daten.get("nur_ohne_vorschlag"))
             ids += [d["id"] for d in self.daten["dokumente"].values() if d.get("auswertung") and
-                    not (d.get("ablage") or {}).get("erledigt") and d["id"] not in ids]
+                    not (d.get("ablage") or {}).get("erledigt") and not d.get("abgeschlossen") and
+                    not (ohne and (d.get("ablage") or {}).get("vorschlag")) and d["id"] not in ids]
         neu = 0
         for dok_id in ids:
             dok = self._dok(dok_id)
             if dok is None or not ((dok.get("schritte") or {}).get("paperless") or {}).get("ok"):
                 continue
             dok.update(warte_auf_neu=True, starts=0, status="wartet")
+            if dok_id in einzeln:
+                dok["abgeschlossen"] = ""  # wer ein Dokument neu auswerten lässt, arbeitet wieder daran
             neu += 1
         if not neu:
             return {"ok": False, "fehler": "Kein passendes Dokument (es muss in Paperless verarbeitet sein)."}
@@ -1245,17 +1349,114 @@ class Dokumentenimport:
         return {"ok": True, "anzahl": neu, "sofort": self._sofort_planen()}
 
     async def _ablegen_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Einsortieren (Karte): ein Dokument – auf Wunsch gleich abschließen –, in einen anderen Ordner, zurück in den
+        Import-Ordner oder mehrere auf einmal (``ids``, jeweils in den vorgeschlagenen Ordner)."""
+        if daten.get("ids") not in (None, "", []):
+            return await self._ablegen_alle(daten)
         dok = self._dok(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        if wahr(daten.get("zurueck")):
+            return await self._ablage_zurueck(dok)
         ablage = dok.setdefault("ablage", {})
+        ordner = txt(daten.get("ordner"), 300)
+        abschliessen = wahr(daten.get("abschliessen"))
+        if ablage.get("erledigt") and not ordner and "dateiname" not in daten:
+            if not abschliessen:
+                return {"ok": False, "fehler": "Das Dokument ist schon abgelegt."}
+            return {"ok": True, "ziel": dok.get("drive_pfad"), **self._abschluss(dok, daten)}
         if ablage.get("erledigt"):
-            return {"ok": False, "fehler": "Das Dokument ist schon abgelegt."}
-        ordner = txt(daten.get("ordner"), 300) or ablage.get("vorschlag") or ""
+            ordner = ordner or ablage.get("ordner") or ""  # nur umbenennen
+        ordner = ordner or ablage.get("vorschlag") or ""
         if not ordner:
             return {"ok": False, "fehler": "Kein Zielordner angegeben."}
-        dateiname = txt(daten.get("dateiname"), 150) if "dateiname" in daten else ablage.get("dateiname") or ""
-        return await self._ablegen(dok, ordner, dateiname, neu_erlaubt=True, manuell=True)
+        if "dateiname" in daten:  # Feld in der Karte: dieser Name gilt, auch wenn „Umbenennen“ aus ist
+            dateiname = txt(daten.get("dateiname"), 150)
+            umbenennen: bool | None = bool(dateiname)
+        else:
+            dateiname, umbenennen = ("" if ablage.get("erledigt") else ablage.get("dateiname") or ""), None
+        ergebnis = await self._ablegen(dok, ordner, dateiname, neu_erlaubt=True, manuell=True, umbenennen=umbenennen)
+        if ergebnis.get("ok") and abschliessen:
+            ergebnis.update(self._abschluss(dok, daten))
+        return ergebnis
+
+    async def _ablegen_alle(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """„Alle einsortieren“: jedes Dokument in seinen vorgeschlagenen Ordner (Name nach der Einstellung). Mit
+        ``abschliessen`` werden die abgeschlossen, bei denen nichts mehr zu tun ist – Aufgaben werden nie abgehakt."""
+        ids = logik.ids_sauber(daten.get("ids"), MAX_SAMMEL) or []
+        abschliessen = wahr(daten.get("abschliessen"))
+        eingeordnet: list[str] = []
+        abgeschlossen: list[str] = []
+        offen: list[str] = []
+        fehler: list[dict[str, str]] = []
+        for dok_id in ids:
+            dok = self._dok(dok_id)
+            if dok is None:
+                continue
+            ablage = dok.setdefault("ablage", {})
+            titel = (dok.get("auswertung") or {}).get("titel") or dok.get("name") or dok_id
+            if not ablage.get("erledigt"):
+                if not ablage.get("vorschlag"):
+                    fehler.append({"id": dok_id, "titel": titel, "fehler": "Kein Ordner-Vorschlag."})
+                    continue
+                erg = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "", neu_erlaubt=True,
+                                          manuell=True)
+                if not erg.get("ok"):
+                    fehler.append({"id": dok_id, "titel": titel, "fehler": erg.get("fehler") or "Fehler"})
+                    continue
+                eingeordnet.append(dok_id)
+            if abschliessen and not dok.get("abgeschlossen"):
+                if offene_aufgaben(dok):
+                    offen.append(dok_id)
+                else:
+                    dok["abgeschlossen"] = _iso()
+                    abgeschlossen.append(dok_id)
+        self._speichern()
+        return {"ok": bool(eingeordnet or abgeschlossen) or not fehler, "eingeordnet": len(eingeordnet),
+                "abgeschlossen": len(abgeschlossen), "offen": len(offen), "fehler": fehler,
+                "ids_abgeschlossen": abgeschlossen, "ids_eingeordnet": eingeordnet}
+
+    @callback
+    def _abschluss(self, dok: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        """Dokument abschließen; mit ``aufgaben_erledigen`` werden offene Aufgaben dabei abgehakt."""
+        erledigt = 0
+        if wahr(daten.get("aufgaben_erledigen")):
+            jetzt = _iso()
+            for a in offene_aufgaben(dok):
+                a.update(erledigt=jetzt, status="erledigt")
+                erledigt += 1
+            if erledigt:
+                self._tags_abgleichen_planen(dok["id"])  # Tag „Zu erledigen“ in Paperless entfernen
+        if not dok.get("abgeschlossen"):
+            dok["abgeschlossen"] = _iso()
+        self._speichern()
+        return {"abgeschlossen": dok["abgeschlossen"], "aufgaben_erledigt": erledigt,
+                "aufgaben_offen": len(offene_aufgaben(dok))}
+
+    @callback
+    def _abschliessen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dokumente aus der Liste nehmen (bleiben unter „Abgeschlossen“) oder mit ``wieder_oeffnen`` zurückholen."""
+        ids = logik.ids_sauber(daten.get("ids") or daten.get("id"), MAX_SAMMEL) or []
+        doks = [d for d in (self._dok(i) for i in ids) if d is not None]
+        if not doks:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        if wahr(daten.get("wieder_oeffnen")):
+            for dok in doks:
+                dok["abgeschlossen"] = ""
+            self._speichern()
+            return {"ok": True, "anzahl": len(doks)}
+        ergebnisse = [self._abschluss(dok, daten) for dok in doks]
+        return {"ok": True, "anzahl": len(doks), "aufgaben_erledigt": sum(e["aufgaben_erledigt"] for e in ergebnisse),
+                "aufgaben_offen": sum(e["aufgaben_offen"] for e in ergebnisse)}
+
+    async def _ordner(self) -> dict[str, Any]:
+        """Vorhandene Ordner unter der Ablage für die Auswahl in der Karte – nur, wenn Einsortieren an ist."""
+        if self.einsortieren == EINSORTIEREN_AUS:
+            return {"ok": False, "fehler": "Einsortieren ist aus – deine Ordner in Drive werden nicht angesehen."}
+        rahmen = await self._ablage_rahmen()
+        if rahmen.get("fehler"):
+            return {"ok": False, "fehler": rahmen["fehler"]}
+        return {"ok": True, "ordner": rahmen["ordner"], "gekuerzt": rahmen["gekuerzt"], "wurzel": rahmen["wurzel"]}
 
     async def _wiederholen(self, daten: dict[str, Any]) -> dict[str, Any]:
         dok = self._dok(daten.get("id"))
@@ -2147,6 +2348,7 @@ class Dokumentenimport:
             "antworten_neu": sum(1 for a, _d in self._auftraege()
                                  if a.get("status") == "beantwortet" and not a.get("gelesen")),
             "fragen": len(self.daten["fragen"]),
+            "abgeschlossen": sum(1 for d in doks if d.get("abgeschlossen")),
         }
 
     def _paperless_reihe(self) -> dict[str, int]:

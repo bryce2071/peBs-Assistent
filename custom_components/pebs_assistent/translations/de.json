@@ -278,16 +278,24 @@
         "alle_im_import": {
           "name": "Alle im Import-Ordner",
           "description": "Alle ausgewerteten, noch nicht einsortierten Dokumente."
+        },
+        "nur_ohne_vorschlag": {
+          "name": "Nur ohne Ordner-Vorschlag",
+          "description": "Mit „Alle im Import-Ordner“: nur Dokumente, die noch keinen Ordner-Vorschlag haben."
         }
       }
     },
     "ablegen": {
       "name": "Einsortieren",
-      "description": "Datei aus dem Import-Ordner in den Zielordner verschieben (fehlende Ordner werden angelegt).",
+      "description": "Datei in den Zielordner verschieben (fehlende Ordner werden angelegt) – auf Wunsch gleich abschließen, in einen anderen Ordner, zurück in den Import-Ordner oder mehrere auf einmal.",
       "fields": {
         "id": {
           "name": "Dokument",
           "description": "Kennung d…"
+        },
+        "ids": {
+          "name": "Mehrere Dokumente",
+          "description": "„Alle einsortieren“: Kennungen; jedes kommt in seinen vorgeschlagenen Ordner."
         },
         "ordner": {
           "name": "Ordner",
@@ -295,9 +303,47 @@
         },
         "dateiname": {
           "name": "Dateiname",
-          "description": "Leer = Vorschlag der Auswertung."
+          "description": "Neuer Name – gilt auch, wenn „Umbenennen“ aus ist. Leer = Namen behalten; weggelassen = nach der Einstellung."
+        },
+        "abschliessen": {
+          "name": "Danach abschließen",
+          "description": "Dokument aus der Liste nehmen (bleibt unter „Abgeschlossen“). Bei mehreren nur die ohne offene Aufgaben."
+        },
+        "aufgaben_erledigen": {
+          "name": "Offene Aufgaben abhaken",
+          "description": "Beim Abschließen offene Aufgaben als erledigt markieren."
+        },
+        "zurueck": {
+          "name": "Zurück in den Import-Ordner",
+          "description": "Einsortieren rückgängig machen; dabei angelegte, leere Ordner werden gelöscht."
         }
       }
+    },
+    "abschliessen": {
+      "name": "Abschließen",
+      "description": "Dokument aus der Liste nehmen – Auswertung, Aufgaben und Antworten bleiben, der Filter „Abgeschlossen“ zeigt es.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "ids": {
+          "name": "Dokumente",
+          "description": "Mehrere Kennungen."
+        },
+        "aufgaben_erledigen": {
+          "name": "Offene Aufgaben abhaken",
+          "description": "Offene Aufgaben dabei als erledigt markieren."
+        },
+        "wieder_oeffnen": {
+          "name": "Wieder in die Liste",
+          "description": "Abschließen rückgängig machen."
+        }
+      }
+    },
+    "ordner": {
+      "name": "Ordner",
+      "description": "Vorhandene Ordner unter dem Ablage-Ordner (nur, wenn Einsortieren eingeschaltet ist)."
     },
     "wiederholen": {
       "name": "Erneut versuchen",

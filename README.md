@@ -92,6 +92,18 @@ insurance, insurance and utility documents). German user interface.*
   notiert.
 - **Einsortieren in Synology Drive**: „aus“ (Standard – alles bleibt im Import-Ordner, die übrigen Ordner werden nicht
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
+- **Ablage & Abschluss** in jedem Dokument: eine Leiste zeigt den Ablauf (hochgeladen → Paperless → ausgewertet →
+  Aufgaben → einsortiert → abgeschlossen). Ordner mit vorhandenen Ordnern zum Antippen (fehlt einer, wird er angelegt),
+  Dateiname je Dokument (auch wenn „Umbenennen“ aus ist) und die Knöpfe **Einsortieren & abschließen**, **Nur
+  einsortieren** und **Nur abschließen** – bei offenen Aufgaben fragt die Karte, ob sie mit abgehakt werden. Danach:
+  **Anderer Ordner / Name**, **Zurück in den Import-Ordner** (dafür angelegte, jetzt leere Ordner werden gelöscht) und
+  „Rückgängig“ direkt in der Meldung.
+- **Abgeschlossen** heißt nicht gelöscht: Auswertung, Aufgaben und Antworten bleiben, das Dokument steht nur noch unter
+  dem Filter „Abgeschlossen“ und in der Suche; „Wieder in die Liste“ holt es zurück, eine neue Antwort von Claude
+  ebenso.
+- **Alle einsortieren**: Dokumente mit Ordner-Vorschlag im Import-Ordner in einem Rutsch einsortieren – vorher prüfen und
+  abwählen, auf Wunsch gleich abschließen, wenn nichts mehr zu tun ist. „Vorschläge holen“ lässt Claude die Dokumente
+  ohne Vorschlag noch einmal ansehen.
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
 - **Ruhiges Aufklappen**: Was man aufklappt (ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
@@ -173,8 +185,10 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.auswertung_speichern` | Ergebnis speichern, Paperless und Ablage aktualisieren |
 | `pebs_assistent.lauf` | Rückmeldung der Aufgabe nach jedem Lauf |
 | `pebs_assistent.aufgabe` | Aufgabe abhaken, Frist/Text ändern, ausblenden |
-| `pebs_assistent.neu_auswerten` | Dokument(e) erneut auswerten lassen |
-| `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner verschieben |
+| `pebs_assistent.neu_auswerten` | Dokument(e) erneut auswerten lassen (`alle_im_import`, `nur_ohne_vorschlag`) |
+| `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
+| `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück |
+| `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen und Import-Ordner beobachten ändern |

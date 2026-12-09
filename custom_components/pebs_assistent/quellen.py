@@ -457,8 +457,9 @@ class WebDav:
         if status not in (201, 204):
             raise QuellenFehler(f"Verschieben nach „{nach}“ fehlgeschlagen (WebDAV {status}).")
 
-    async def loeschen(self, pfad: str) -> None:
-        status, _ = await self._anfrage("DELETE", pfad)
+    async def loeschen(self, pfad: str, ordner: bool = False) -> None:
+        """Datei löschen – mit ``ordner`` einen Ordner (Achtung: samt Inhalt, vorher prüfen, ob er leer ist)."""
+        status, _ = await self._anfrage("DELETE", pfad, ordner=ordner)
         if status not in (200, 204, 404):
             raise QuellenFehler(f"Löschen von „{pfad}“ fehlgeschlagen (WebDAV {status}).")
 

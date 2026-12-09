@@ -2,6 +2,10 @@
  * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-assistent-karte
  * Hochladen (Dateien oder Fotos, mehrere Seiten = ein PDF), Aufgaben (zu tun), Dokumente mit Auswertung und
  * Weitergabe an andere peBs-Integrationen, Einstellungen (Einsortieren, Import-Ordner beobachten, Sofort-Auswertung).
+ * Je Dokument „Ablage & Abschluss“: Ablauf-Leiste, Ordner (mit vorhandenen Ordnern zum Antippen) und Dateiname,
+ * Einsortieren & abschließen, Nur einsortieren, Nur abschließen, Anderer Ordner, Zurück in den Import-Ordner; abgeschlossene
+ * Dokumente stehen unter dem Filter „Abgeschlossen“. Oben in der Liste: „Alle einsortieren“ (Dienste ablegen, abschliessen,
+ * ordner).
  * Unter der Auswertung jedes Dokuments und jeder Antwort von Claude: Kopieren, Teilen (Android: Auswahl der App) und Als
  * Aufgabe in peBs Familienaufgaben (Baustein „Weitergeben“). Fragen aus anderen peBs-Karten (Knopf „Claude fragen“)
  * beantwortet dieselbe Claude-Aufgabe; sie stehen unter „Zu tun“ (Dienst frage, Websocket pebs_assistent/fragen).
@@ -16,7 +20,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.17.0";
+const VERSION = "1.18.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -25,8 +29,9 @@ const TABS = [
   ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
 const FILTER = [
-  ["alle", "Alle"], ["antworten", "Neue Antworten"], ["zu_tun", "Mit Aufgaben"], ["arbeit", "In Arbeit"], ["fehler", "Probleme"], ["import", "Im Import-Ordner"],
+  ["alle", "Alle"], ["antworten", "Neue Antworten"], ["zu_tun", "Mit Aufgaben"], ["arbeit", "In Arbeit"], ["fehler", "Probleme"], ["import", "Im Import-Ordner"], ["abgeschlossen", "Abgeschlossen"],
 ];
+const IN_ARBEIT = ["neu", "drive", "paperless", "wartet"];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
 const WEITER_KLASSE = { ok: "gut", fehler: "fehler", hinweis: "sollte" };
@@ -1930,6 +1935,13 @@ class PebsAssistentKarte extends HTMLElement {
     this._bestaetigen = null; // „key|aktion“, das noch bestätigt werden muss
     this._verworfenAuf = new Set();
     this._hochZiel = null; // Upload für einen Eintrag (z. B. Beleg zu einer Tankzahlung): {ziel, titel}
+    this._abschlussFrage = null; // offene Aufgaben beim Abschließen: {dok, art: "abschliessen" | "einsortieren-abschliessen"}
+    this._anderOrdner = null; // Dokument, bei dem „Anderer Ordner / Name“ aufgeklappt ist
+    this._ordner = null; // vorhandene Ordner unter der Ablage: {liste, gekuerzt, fehler, zeit, laedt}
+    this._ebenZu = new Set(); // eben abgeschlossene Dokumente bleiben sichtbar, bis sie zugeklappt werden
+    this._sammel = false; // „Alle einsortieren“ aufgeklappt
+    this._sammelAus = new Set(); // dort abgewählt
+    this._sammelAbschliessen = true;
   }
 
   static getStubConfig() { return {}; }
@@ -2185,10 +2197,11 @@ class PebsAssistentKarte extends HTMLElement {
     }
   }
 
-  _meldung(text, fehler = false) {
-    this._hinweis = { text, fehler };
+  /* aktion: Knopf in der Meldung, z. B. {name: "zurueck-import", dok, text: "Rückgängig"} – dann bleibt sie länger stehen. */
+  _meldung(text, fehler = false, aktion = null) {
+    this._hinweis = { text, fehler, aktion };
     clearTimeout(this._ht);
-    this._ht = setTimeout(() => { this._hinweis = null; this._renderSchonend(); }, 7000);
+    this._ht = setTimeout(() => { this._hinweis = null; this._renderSchonend(); }, aktion ? 15000 : 7000);
     this._renderSchonend();
   }
 
@@ -2241,9 +2254,11 @@ class PebsAssistentKarte extends HTMLElement {
   _gefiltert() {
     const s = norm(this._suche.trim());
     return this._dokumente().filter((d) => {
+      if (this._filter === "abgeschlossen") { if (!d.abgeschlossen) return false; }
+      else if (d.abgeschlossen && !this._ebenZu.has(d.id) && !this._neueAntworten(d).length && !(s && this._filter === "alle")) return false;
       if (this._filter === "antworten" && !this._neueAntworten(d).length) return false;
       if (this._filter === "zu_tun" && !["muss", "sollte"].includes(d.handlung)) return false;
-      if (this._filter === "arbeit" && !["neu", "drive", "paperless", "wartet"].includes(d.status)) return false;
+      if (this._filter === "arbeit" && !IN_ARBEIT.includes(d.status)) return false;
       if (this._filter === "fehler" && !(d.status === "fehler" || d.warnung || d.ablage?.fehler)) return false;
       if (this._filter === "import" && !d.im_import) return false;
       if (!s) return true;
@@ -2287,11 +2302,11 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         ${this._kontextHtml()}
         ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
-        ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}</div>` : ""}
+        ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}${this._hinweis.aktion ? ` <button class="link meldung-knopf" data-aktion="${esc(this._hinweis.aktion.name)}" data-dok="${esc(this._hinweis.aktion.dok)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${esc(this._hinweis.aktion.text)}</button>` : ""}</div>` : ""}
         ${this._d ? this._hilfeAllgemein() : ""}
         ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().length : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
@@ -2457,11 +2472,13 @@ class PebsAssistentKarte extends HTMLElement {
   _dokumenteHtml() {
     const liste = this._gefiltert();
     const antworten = this._dokumente().some((d) => this._neueAntworten(d).length);
-    const zeigen = (k) => (k === "import" ? this._d.einstellungen?.webdav : k === "antworten" ? antworten || this._filter === k : true);
-    const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : n}</button>`).join("");
+    const zu = this._dokumente().filter((d) => d.abgeschlossen).length;
+    const zeigen = (k) => (k === "import" ? this._d.einstellungen?.webdav : k === "antworten" ? antworten || this._filter === k : k === "abgeschlossen" ? zu || this._filter === k : true);
+    const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : k === "abgeschlossen" ? `<ha-icon icon="mdi:archive-check-outline"></ha-icon>${n} (${zu})` : n}</button>`).join("");
     let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div><div class="pchips" data-anker="filter">${filter}</div>`;
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
-    if (!liste.length) return html + `<div class="leer klein">${this._filter === "antworten" && !this._suche ? "Keine ungelesenen Antworten von Claude mehr." : "Keine Dokumente für diese Auswahl."}</div>`;
+    html += this._sammelHtml();
+    if (!liste.length) return html + `<div class="leer klein">${this._filter === "antworten" && !this._suche ? "Keine ungelesenen Antworten von Claude mehr." : this._filter === "abgeschlossen" && !this._suche ? "Noch nichts abgeschlossen." : "Keine Dokumente für diese Auswahl."}</div>`;
     html += `<div class="liste">${liste.slice(0, 150).map((d) => this._dokHtml(d)).join("")}</div>`;
     return html;
   }
@@ -2482,7 +2499,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${d.zahlung ? `<span class="chip gut"><ha-icon icon="mdi:bank-check"></ha-icon>bezahlt ${esc(datum(d.zahlung.datum))}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -2622,16 +2639,7 @@ class PebsAssistentKarte extends HTMLElement {
       html += this._auswertungWg(d);
       html += this._rueckfrageHtml(d, neue);
     }
-    // Ablage in Drive
-    if (d.drive_pfad || d.drive_aus === false) {
-      html += `<h4 data-anker="drive:${esc(d.id)}"><ha-icon icon="mdi:folder-outline"></ha-icon> Synology Drive</h4><div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
-      if (ab.erledigt) html += `<div class="klein">Einsortiert ${esc(zeit(ab.erledigt))}${(ab.neue_ordner || []).length ? ` · neuer Ordner: ${esc(ab.neue_ordner.join(", "))}` : ""}</div>`;
-      else if (e.einsortieren !== "aus" && d.auswertung && d.drive_ok) {
-        html += `<div class="ablage-zeile"><input class="feld" name="ordner-${esc(d.id)}" value="${esc(ab.vorschlag || "")}" placeholder="Ordner unter ${esc(e.ablage_wurzel)}, z. B. Versicherungen/Auto"><button class="knopf klein" data-aktion="ablegen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:folder-move-outline"></ha-icon>Einsortieren</button></div>`;
-        if (ab.grund) html += `<div class="klein">${esc(ab.grund)}${ab.dateiname && e.umbenennen ? ` · neuer Name: ${esc(ab.dateiname)}` : ""}</div>`;
-        if (ab.fehler) html += `<div class="klein rot">${esc(ab.fehler)}</div>`;
-      } else if (e.einsortieren === "aus" && d.im_import) html += `<div class="klein">Bleibt im Import-Ordner, bis „Einsortieren“ eingeschaltet ist.</div>`;
-    }
+    html += this._ablageHtml(d);
     html += `<div class="meta" data-anker="meta:${esc(d.id)}">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? " (war schon vorher dort – dort nichts geändert)" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
     html += `<div class="knoepfe">
       ${d.art_fest !== "finanzguru" ? `<button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>` : ""}
@@ -2642,6 +2650,7 @@ class PebsAssistentKarte extends HTMLElement {
     </div>`;
     if (this._entfernenFrage === d.id) {
       html += `<div class="frage"><b>„${esc(this._titelVon(d))}“ aus der Liste nehmen?</b>
+        <div class="klein">Dabei gehen Auswertung, Aufgaben und Antworten verloren. Nur wegräumen? Dafür gibt es „Abschließen“ unter Ablage &amp; Abschluss.</div>
         ${d.paperless_id && !d.duplikat ? `<label class="schalter"><input type="checkbox" name="pl-loeschen"><span>auch in Paperless löschen (Papierkorb)</span></label>` : ""}
         ${d.drive_ok && d.drive_pfad ? `<label class="schalter"><input type="checkbox" name="dr-loeschen"><span>auch in Synology Drive löschen</span></label>` : ""}
         <div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="entfernen" data-dok="${esc(d.id)}">Entfernen</button><button class="knopf klein flach" data-aktion="entfernen-nein">Abbrechen</button></div></div>`;
@@ -2685,6 +2694,288 @@ class PebsAssistentKarte extends HTMLElement {
     const v = (d.vergleich || []).find((x) => x.kurz && (x.farbe === "rot" || x.farbe === "gruen"));
     if (!v) return "";
     return `<span class="chip vg ${v.farbe}" title="${esc(v.zeile)}"><ha-icon icon="${v.diff > 0 ? "mdi:arrow-up-bold" : "mdi:arrow-down-bold"}"></ha-icon>${esc(v.kurz)}</span>`;
+  }
+
+  // ------------------------------------------------------------------ Ablage & Abschluss
+
+  /* Ablauf eines Dokuments als Leiste: erledigte Schritte grün, der nächste hervorgehoben. */
+  _ablaufHtml(d) {
+    const e = this._d.einstellungen || {};
+    const ab = d.ablage || {};
+    const alle = (d.aufgaben || []).filter((x) => !x.geloescht);
+    const offen = alle.filter((x) => !x.erledigt);
+    const schritte = [["fertig", "mdi:tray-arrow-up", "Hochgeladen"]];
+    const fg = d.art_fest === "finanzguru";
+    if (!fg) {
+      if (d.paperless_ok) schritte.push(["fertig", "mdi:text-recognition", "Paperless"]);
+      else schritte.push([d.status === "fehler" ? "fehler" : "offen", "mdi:text-recognition", "Paperless"]);
+      if (d.auswertung) schritte.push(["fertig", "mdi:robot-outline", "Ausgewertet"]);
+      else schritte.push(["offen", "mdi:robot-outline", d.status === "wartet" ? "wird ausgewertet" : "Auswertung"]);
+      if (d.auswertung) {
+        if (offen.length) schritte.push([offen.some((x) => x.stufe === "muss") ? "muss" : "sollte", "mdi:clipboard-text-outline", offen.length === 1 ? "1 Aufgabe offen" : `${offen.length} Aufgaben offen`]);
+        else schritte.push(["fertig", "mdi:clipboard-check-outline", alle.length ? "Aufgaben erledigt" : "nichts zu tun"]);
+      }
+      if (ab.erledigt) schritte.push(["fertig", "mdi:folder-check-outline", "Einsortiert"]);
+      else if (e.einsortieren === "aus" || !d.drive_ok) schritte.push(["aus", "mdi:folder-outline", d.drive_ok ? "bleibt im Import-Ordner" : "nicht in Drive"]);
+      else schritte.push(["offen", "mdi:folder-move-outline", "Einsortieren"]);
+    } else {
+      const w = (d.weitergaben || []).find((x) => x.ziel === "kontoauszuege");
+      schritte.push([w?.status === "ok" ? "fertig" : w?.status === "fehler" || d.status === "fehler" ? "fehler" : "offen", "mdi:bank-transfer", "Kontoauszüge"]);
+    }
+    schritte.push([d.abgeschlossen ? "fertig" : "offen", "mdi:archive-check-outline", "Abgeschlossen"]);
+    const jetzt = schritte.findIndex(([art]) => art === "offen");
+    return `<div class="ablauf">${schritte.map(([art, icon, text], i) => `${i ? `<ha-icon class="ablauf-pfeil" icon="mdi:chevron-right"></ha-icon>` : ""}<span class="schritt ${art}${i === jetzt ? " jetzt" : ""}"><ha-icon icon="${art === "fertig" ? "mdi:check-circle" : icon}"></ha-icon>${esc(text)}</span>`).join("")}</div>`;
+  }
+
+  /* Name, der im Feld steht, solange nichts geändert wurde: Vorschlag (bei „Umbenennen“) oder der jetzige Name. */
+  _nameStart(d) {
+    const ab = d.ablage || {};
+    const jetzt = String(d.drive_pfad || "").split("/").pop();
+    return !ab.erledigt && this._d?.einstellungen?.umbenennen && ab.dateiname ? ab.dateiname : jetzt;
+  }
+
+  /* Namensvorschlag „JJJJ-MM-TT Absender – Inhalt“: von Claude (bei „Umbenennen“) oder aus Datum, Absender und Titel. */
+  _nameVorschlag(d) {
+    const ab = d.ablage || {};
+    if (ab.dateiname) return ab.dateiname;
+    const a = d.auswertung || {};
+    const jetzt = String(d.drive_pfad || d.name || "").split("/").pop();
+    const endung = (jetzt.match(/\.[A-Za-z0-9]{2,5}$/) || [""])[0].toLowerCase();
+    const kopf = [String(a.datum || "").slice(0, 10), a.absender].filter(Boolean).join(" ");
+    const name = [kopf, a.titel].filter(Boolean).join(" – ").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+    return name ? `${name.slice(0, 130)}${endung}` : "";
+  }
+
+  /* Ablage & Abschluss: Ablauf, Ort in Drive, einsortieren (Ordner, Name), abschließen, rückgängig. */
+  _ablageHtml(d) {
+    const e = this._d.einstellungen || {};
+    const ab = d.ablage || {};
+    const id = esc(d.id);
+    let html = `<div class="ablage-bereich" data-anker="ablage:${id}"><h4><ha-icon icon="mdi:folder-arrow-right-outline"></ha-icon> Ablage &amp; Abschluss</h4>${this._ablaufHtml(d)}`;
+    if (d.drive_pfad || d.drive_aus === false) html += `<div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
+    if (IN_ARBEIT.includes(d.status)) return `${html}</div>`; // erst, wenn Drive, Paperless und Auswertung durch sind
+    const kannAblegen = e.einsortieren !== "aus" && !!d.auswertung && d.drive_ok && !!d.drive_pfad && e.webdav !== false;
+    const w = this._form[`ablage:${d.id}`] || {};
+    let knoepfe = "";
+    if (ab.erledigt) {
+      html += `<div class="hinweis-box gut"><ha-icon icon="mdi:folder-check-outline"></ha-icon><div><b>Einsortiert in „${esc(ab.ordner || "")}“</b><div class="klein">${esc(zeit(ab.erledigt))}${(ab.neue_ordner || []).length ? ` · neu angelegt: ${esc(ab.neue_ordner.join(", "))}` : ""}</div></div></div>`;
+      if (this._anderOrdner === d.id && kannAblegen) {
+        html += this._ablageFelder(d, w, true);
+        knoepfe += `<button class="knopf klein" data-aktion="verschieben" data-dok="${id}"><ha-icon icon="mdi:folder-move-outline"></ha-icon>Verschieben</button><button class="knopf klein flach" data-aktion="ander-ordner" data-dok="${id}">Abbrechen</button>`;
+      } else {
+        if (!d.abgeschlossen) knoepfe += `<button class="knopf klein" data-aktion="abschliessen" data-dok="${id}"><ha-icon icon="mdi:archive-check-outline"></ha-icon>Abschließen</button>`;
+        if (kannAblegen) knoepfe += `<button class="knopf klein flach" data-aktion="ander-ordner" data-dok="${id}"><ha-icon icon="mdi:folder-swap-outline"></ha-icon>Anderer Ordner / Name</button>`;
+        if (d.drive_ok && e.webdav !== false) knoepfe += `<button class="knopf klein flach" data-aktion="zurueck-import" data-dok="${id}"><ha-icon icon="mdi:undo-variant"></ha-icon>Zurück in den Import-Ordner</button>`;
+      }
+    } else if (kannAblegen) {
+      html += this._ablageFelder(d, w, false);
+      if (ab.fehler) html += `<div class="klein rot">${esc(ab.fehler)}</div>`;
+      if (!d.abgeschlossen) knoepfe += `<button class="knopf klein" data-aktion="einsortieren-abschliessen" data-dok="${id}"><ha-icon icon="mdi:folder-check-outline"></ha-icon>Einsortieren &amp; abschließen</button>`;
+      knoepfe += `<button class="knopf klein ${d.abgeschlossen ? "" : "flach"}" data-aktion="ablegen" data-dok="${id}"><ha-icon icon="mdi:folder-move-outline"></ha-icon>${d.abgeschlossen ? "Einsortieren" : "Nur einsortieren"}</button>`;
+      if (!d.abgeschlossen) knoepfe += `<button class="knopf klein flach" data-aktion="abschliessen" data-dok="${id}"><ha-icon icon="mdi:archive-check-outline"></ha-icon>Nur abschließen</button>`;
+    } else {
+      if (e.einsortieren === "aus" && d.im_import) html += `<div class="klein">Bleibt im Import-Ordner, bis „Einsortieren“ eingeschaltet ist (Einstellungen).</div>`;
+      if (!d.abgeschlossen) knoepfe += `<button class="knopf klein" data-aktion="abschliessen" data-dok="${id}"><ha-icon icon="mdi:archive-check-outline"></ha-icon>Abschließen</button>`;
+    }
+    if (d.abgeschlossen) {
+      html += `<div class="klein">Abgeschlossen ${esc(zeit(d.abgeschlossen))} – steht nur noch unter „Abgeschlossen“ und in der Suche.</div>`;
+      knoepfe += `<button class="knopf klein flach" data-aktion="wieder-oeffnen" data-dok="${id}"><ha-icon icon="mdi:archive-arrow-up-outline"></ha-icon>Wieder in die Liste</button>`;
+    }
+    if (knoepfe) html += `<div class="knoepfe">${knoepfe}</div>`;
+    if (this._abschlussFrage?.dok === d.id) html += this._abschlussFrageHtml(d);
+    html += this._hilfe("ablage", "Ablage &amp; Abschluss – so geht's", [
+      `Die <b>Leiste</b> zeigt, wo das Dokument steht: hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Der nächste Schritt ist blau umrandet, offene Aufgaben rot (muss) oder orange (sollte).`,
+      kannAblegen && `<b>Ordner</b>: Claudes Vorschlag steht schon drin. Beim Tippen erscheinen passende vorhandene Ordner zum Antippen; steht der Ordner schon fest, siehst du seine Unterordner. „Neuer Ordner“ heißt: Er wird beim Einsortieren angelegt.`,
+      kannAblegen && `<b>Dateiname</b>: Änderst du ihn, bekommt die Datei diesen Namen – auch wenn „Umbenennen“ in den Einstellungen aus ist. „Vorschlag übernehmen“ setzt einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ ein (aus Datum, Absender und Titel der Auswertung); die Endung bleibt.`,
+      `<b>Einsortieren &amp; abschließen</b> verschiebt die Datei und nimmt das Dokument aus der Liste. <b>Nur einsortieren</b> lässt es in der Liste, <b>Nur abschließen</b> lässt die Datei, wo sie ist. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden – sonst bleiben sie unter „Zu tun“.`,
+      `<b>Abgeschlossen</b> heißt nicht gelöscht: Auswertung, Aufgaben und Antworten bleiben. Der Filter „Abgeschlossen“ und die Suche finden das Dokument, „Wieder in die Liste“ holt es zurück. Kommt eine neue Antwort von Claude, steht es von selbst wieder in der Liste.`,
+      `Schon einsortiert? <b>Anderer Ordner / Name</b> verschiebt oder benennt die Datei um. <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig (alter Name, wieder in der Liste); Ordner, die nur dafür angelegt wurden und jetzt leer sind, werden gelöscht. Gleich nach dem Einsortieren geht das auch mit „Rückgängig“ in der Meldung oben.`,
+    ]);
+    return `${html}</div>`;
+  }
+
+  /* Felder Ordner und Dateiname; verschieben: schon einsortiert (Start = jetziger Ordner und Name). */
+  _ablageFelder(d, w, verschieben) {
+    const ab = d.ablage || {};
+    const id = esc(d.id);
+    const key = esc(`ablage:${d.id}`);
+    const ordner = w.ordner ?? (verschieben ? ab.ordner || "" : ab.vorschlag || "");
+    const start = this._nameStart(d);
+    const name = w.name ?? start;
+    const nv = verschieben ? "" : this._nameVorschlag(d);
+    const vorschlag = nv && nv !== name ? nv : "";
+    return `<div class="ablage-felder">
+      <label class="ab-feld"><span>Ordner</span><input class="feld" name="ordner-${id}" data-key="${key}" data-feld="ordner" data-ordner-feld="${id}" value="${esc(ordner)}" placeholder="z. B. Versicherungen/Auto" autocomplete="off" spellcheck="false"></label>
+      <div class="ordner-info" data-ordner-info="${id}">${this._ordnerInfo(ordner, d.id)}</div>
+      ${!verschieben && ab.grund ? `<div class="klein">Vorschlag von Claude: ${esc(ab.grund)}</div>` : ""}
+      <label class="ab-feld"><span>Dateiname</span><input class="feld" name="name-${id}" data-key="${key}" data-feld="name" value="${esc(name)}" autocomplete="off" spellcheck="false"></label>
+      ${vorschlag ? `<button class="link name-vorschlag" data-aktion="name-vorschlag" data-dok="${id}"><ha-icon icon="mdi:auto-fix"></ha-icon>Vorschlag übernehmen: „${esc(vorschlag)}“</button>` : ""}
+    </div>`;
+  }
+
+  /* Unter dem Ordnerfeld: gibt es den Ordner schon? Passende vorhandene Ordner zum Antippen. */
+  _ordnerInfo(wert, dokId) {
+    const o = this._ordner;
+    if (!o?.liste) return o?.fehler ? `<div class="klein">${esc(o.fehler)}</div>` : "";
+    const rel = String(wert || "").trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "");
+    let html = "";
+    if (rel) {
+      const da = o.liste.some((x) => norm(x) === norm(rel));
+      html += da ? `<div class="klein gruen">✓ Ordner ist vorhanden</div>` : `<div class="klein orange">Neuer Ordner – wird beim Einsortieren angelegt</div>`;
+    }
+    const treffer = this._ordnerTreffer(rel, o.liste);
+    if (treffer.length) html += `<div class="ordner-treffer">${treffer.map((x) => `<button type="button" class="chip ordner-chip" data-wahl="${esc(x)}" data-dok="${esc(dokId)}">${esc(x)}</button>`).join("")}</div>`;
+    return html;
+  }
+
+  _ordnerTreffer(rel, liste) {
+    const kinder = (eltern) => liste.filter((x) => { const i = x.lastIndexOf("/"); return norm(i < 0 ? "" : x.slice(0, i)) === eltern; });
+    const n = norm(rel);
+    if (!n) return kinder("").slice(0, 12);
+    if (liste.some((x) => norm(x) === n)) return kinder(n).slice(0, 10); // steht fest: Unterordner zum Weitergehen
+    const woerter = n.split(/[\s/]+/).filter(Boolean);
+    let aus = liste.filter((x) => woerter.every((w) => norm(x).includes(w)))
+      .sort((a, b) => (norm(b).startsWith(n) - norm(a).startsWith(n)) || a.split("/").length - b.split("/").length || a.localeCompare(b, "de"))
+      .slice(0, 8);
+    if (!aus.length && n.includes("/")) aus = kinder(n.slice(0, n.lastIndexOf("/"))).slice(0, 10); // neu: was es daneben gibt
+    return aus;
+  }
+
+  _ordnerInfoNeu(dokId) {
+    const r = this.shadowRoot;
+    const feld = [...r.querySelectorAll("input[data-ordner-feld]")].find((x) => x.dataset.ordnerFeld === dokId);
+    const ziel = [...r.querySelectorAll("[data-ordner-info]")].find((x) => x.dataset.ordnerInfo === dokId);
+    if (!feld || !ziel) return;
+    ziel.innerHTML = this._ordnerInfo(feld.value, dokId);
+    this._ordnerChipsVerdrahten(ziel);
+  }
+
+  _ordnerChipsVerdrahten(wurzel) {
+    wurzel.querySelectorAll("[data-wahl]").forEach((el) => {
+      el.addEventListener("mousedown", (ev) => ev.preventDefault()); // das Feld behält die Schreibmarke
+      el.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        const id = el.dataset.dok;
+        const feld = [...this.shadowRoot.querySelectorAll("input[data-ordner-feld]")].find((x) => x.dataset.ordnerFeld === id);
+        if (!feld) return;
+        feld.value = el.dataset.wahl;
+        (this._form[`ablage:${id}`] ||= {}).ordner = feld.value;
+        this._ordnerInfoNeu(id);
+      });
+    });
+  }
+
+  /* Vorhandene Ordner einmal laden (10 Minuten gültig) – nur, wenn ein Ordnerfeld oder „Alle einsortieren“ offen ist. */
+  async _ordnerLaden() {
+    const o = this._ordner;
+    if (o?.laedt || (o && Date.now() - o.zeit < 10 * 60000)) return;
+    this._ordner = { ...(o || {}), laedt: true, zeit: Date.now() };
+    let r = null;
+    try {
+      r = (await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "ordner", service_data: {}, return_response: true }))?.response;
+    } catch (_err) { /* ohne Liste geht es auch – der Ordner wird dann einfach angelegt */ }
+    this._ordner = r?.ok ? { liste: r.ordner || [], gekuerzt: !!r.gekuerzt, zeit: Date.now() } : { liste: null, fehler: r?.fehler || "", zeit: Date.now() };
+    this.shadowRoot.querySelectorAll("[data-ordner-info]").forEach((el) => this._ordnerInfoNeu(el.dataset.ordnerInfo));
+    if (this._sammel) this._renderSchonend();
+  }
+
+  _abschlussFrageHtml(d) {
+    const offen = (d.aufgaben || []).filter((x) => !x.erledigt && !x.geloescht);
+    const mit = this._abschlussFrage.art === "einsortieren-abschliessen";
+    return `<div class="frage abschluss"><b>„${esc(this._titelVon(d))}“ ${mit ? "einsortieren und " : ""}abschließen?</b>
+      <div class="klein">Noch ${offen.length === 1 ? "eine Aufgabe" : `${offen.length} Aufgaben`} offen:</div>
+      <ul class="klein-liste">${offen.map((x) => `<li>${esc(x.text)}${x.bis ? ` (bis ${esc(datum(x.bis))})` : ""}</li>`).join("")}</ul>
+      <label class="schalter"><input type="checkbox" name="aufgaben-erledigen"><span>offene Aufgaben dabei als erledigt abhaken</span></label>
+      <div class="klein">Sonst bleiben sie unter „Zu tun“, bis du sie abhakst.</div>
+      <div class="knoepfe"><button class="knopf klein" data-aktion="abschluss-ja" data-dok="${esc(d.id)}"><ha-icon icon="mdi:check"></ha-icon>${mit ? "Einsortieren &amp; abschließen" : "Abschließen"}</button><button class="knopf klein flach" data-aktion="abschluss-nein">Abbrechen</button></div></div>`;
+  }
+
+  /* Dokumente, die im Import-Ordner liegen und einsortiert werden könnten. */
+  _sammelKandidaten() {
+    return this._dokumente().filter((d) => !d.abgeschlossen && d.im_import && d.drive_ok && d.auswertung && !d.ablage?.erledigt && !IN_ARBEIT.includes(d.status));
+  }
+
+  /* Oben in der Liste: „Alle einsortieren“ (mit Ordner-Vorschlag) und „Vorschläge holen“ (ohne). */
+  _sammelHtml() {
+    const e = this._d.einstellungen || {};
+    if (e.einsortieren === "aus" || !["alle", "import"].includes(this._filter) || this._suche) return "";
+    const alle = this._sammelKandidaten();
+    const mit = alle.filter((d) => d.ablage?.vorschlag);
+    const ohne = alle.filter((d) => !d.ablage?.vorschlag);
+    if (!mit.length && !ohne.length) return "";
+    if (!this._sammel || !mit.length) {
+      const teile = [];
+      if (mit.length) teile.push(`${mit.length} ${mit.length === 1 ? "Dokument hat" : "Dokumente haben"} einen Ordner-Vorschlag`);
+      if (ohne.length) teile.push(`${ohne.length} ${ohne.length === 1 ? "hat" : "haben"} noch keinen`);
+      return `<div class="sammel"><ha-icon icon="mdi:folder-multiple-outline"></ha-icon><div><div>Im Import-Ordner: ${teile.join(", ")}.</div><div class="knoepfe">${mit.length ? `<button class="knopf klein" data-aktion="sammel-auf"><ha-icon icon="mdi:folder-move-outline"></ha-icon>Alle einsortieren …</button>` : ""}${ohne.length ? `<button class="knopf klein flach" data-aktion="sammel-vorschlag"><ha-icon icon="mdi:folder-search-outline"></ha-icon>Vorschläge holen (${ohne.length})</button>` : ""}</div></div></div>`;
+    }
+    const liste = this._ordner?.liste;
+    const gewaehlt = mit.filter((d) => !this._sammelAus.has(d.id)).length;
+    const zeilen = mit.map((d) => {
+      const neu = liste && !liste.some((x) => norm(x) === norm(d.ablage.vorschlag));
+      const offen = (d.aufgaben || []).some((x) => !x.erledigt && !x.geloescht);
+      return `<label class="sammel-zeile"><input type="checkbox" name="sammel-dok" data-dok="${esc(d.id)}" ${this._sammelAus.has(d.id) ? "" : "checked"}><span><b>${esc(this._titelVon(d))}</b><small>→ ${esc(d.ablage.vorschlag)}${neu ? " <i>(neuer Ordner)</i>" : ""}${offen ? " · Aufgaben offen" : ""}</small></span></label>`;
+    }).join("");
+    return `<div class="sammel offen"><div class="sammel-kopf"><ha-icon icon="mdi:folder-multiple-outline"></ha-icon><b>Alle einsortieren</b></div>
+      <div class="klein">Jedes Dokument kommt in den Ordner, den Claude vorschlägt${e.umbenennen ? ", mit dem vorgeschlagenen Namen" : ""}. Was du selbst einsortieren willst, hier abwählen.</div>
+      <div class="sammel-liste">${zeilen}</div>
+      <label class="schalter"><input type="checkbox" name="sammel-abschliessen" ${this._sammelAbschliessen ? "checked" : ""}><span>danach abschließen, wenn nichts mehr zu tun ist</span></label>
+      <div class="knoepfe"><button class="knopf klein" data-aktion="sammel-los" ${gewaehlt ? "" : "disabled"}><ha-icon icon="mdi:folder-move-outline"></ha-icon>${gewaehlt === 1 ? "1 Dokument einsortieren" : `${gewaehlt} Dokumente einsortieren`}</button><button class="knopf klein flach" data-aktion="sammel-zu">Abbrechen</button></div>
+      ${ohne.length ? `<div class="klein">${ohne.length === 1 ? "Ein Dokument hat" : `${ohne.length} Dokumente haben`} noch keinen Ordner-Vorschlag: <button class="link" data-aktion="sammel-vorschlag">Vorschläge holen</button></div>` : ""}</div>`;
+  }
+
+  /* Einsortieren, Einsortieren & abschließen, Verschieben (schon einsortiert). erledigen: Antwort auf die Rückfrage. */
+  async _einsortierenTun(el, dok, art, erledigen = null) {
+    const d = this._dokumente().find((x) => x.id === dok);
+    if (!d) return;
+    const k = `ablage:${dok}`;
+    const r0 = this.shadowRoot;
+    const ordnerFeld = [...r0.querySelectorAll("input[data-ordner-feld]")].find((x) => x.dataset.ordnerFeld === dok);
+    const nameFeld = [...r0.querySelectorAll("input[data-feld=name]")].find((x) => x.dataset.key === k);
+    const ordner = String(ordnerFeld?.value ?? this._form[k]?.ordner ?? "").trim();
+    if (!ordner) { this._meldung("Bitte einen Ordner eintragen.", true); return; }
+    const abschliessen = art === "einsortieren-abschliessen";
+    const offen = (d.aufgaben || []).filter((x) => !x.erledigt && !x.geloescht);
+    if (abschliessen && offen.length && erledigen === null) { this._abschlussFrage = { dok, art }; this._render(); return; }
+    const daten = { id: dok, ordner };
+    const name = String(nameFeld?.value ?? this._form[k]?.name ?? "").trim();
+    if (nameFeld && name !== this._nameStart(d)) daten.dateiname = name;
+    if (abschliessen) { daten.abschliessen = true; if (erledigen) daten.aufgaben_erledigen = true; }
+    await this._sp.speichern(el, async () => {
+      const r = await this._dienst("ablegen", daten);
+      if (!r) return false;
+      if (!r.ok) return r.fehler || "Nicht einsortiert.";
+      delete this._form[k];
+      this._abschlussFrage = null;
+      this._anderOrdner = null;
+      this._ordner = null; // neu angelegte Ordner beim nächsten Mal mitladen
+      if (abschliessen) this._ebenZu.add(dok);
+      const wo = `„${r.ordner || ordner}“`;
+      const teile = [art === "verschieben" ? `Verschoben nach ${wo}.` : abschliessen ? `Einsortiert in ${wo} und abgeschlossen – steht jetzt unter „Abgeschlossen“.` : `Einsortiert in ${wo}.`];
+      if ((r.neue_ordner || []).length) teile.push(`Neu angelegt: ${r.neue_ordner.join(", ")}.`);
+      if ((r.geloeschte_ordner || []).length) teile.push(`Leer und gelöscht: ${r.geloeschte_ordner.join(", ")}.`);
+      if (r.aufgaben_erledigt) teile.push(`${r.aufgaben_erledigt} ${r.aufgaben_erledigt === 1 ? "Aufgabe" : "Aufgaben"} abgehakt.`);
+      this._meldung(teile.join(" "), false, art === "verschieben" ? null : { name: "zurueck-import", dok, text: "Rückgängig" });
+      this._ladenBald();
+      return true;
+    }, { laeuft: "Wird einsortiert …", ok: "✓ Einsortiert", fehler: "✗ Nicht einsortiert" });
+  }
+
+  async _abschliessenTun(el, dok, erledigen = null) {
+    const d = this._dokumente().find((x) => x.id === dok);
+    if (!d) return;
+    const offen = (d.aufgaben || []).filter((x) => !x.erledigt && !x.geloescht);
+    if (offen.length && erledigen === null) { this._abschlussFrage = { dok, art: "abschliessen" }; this._render(); return; }
+    await this._sp.speichern(el, async () => {
+      const r = await this._dienst("abschliessen", { id: dok, ...(erledigen ? { aufgaben_erledigen: true } : {}) });
+      if (!r) return false;
+      if (!r.ok) return r.fehler || "Nicht abgeschlossen.";
+      this._abschlussFrage = null;
+      this._ebenZu.add(dok);
+      this._meldung(`Abgeschlossen${r.aufgaben_erledigt ? `, ${r.aufgaben_erledigt} ${r.aufgaben_erledigt === 1 ? "Aufgabe" : "Aufgaben"} abgehakt` : ""} – steht jetzt unter „Abgeschlossen“.`, false, { name: "wieder-oeffnen", dok, text: "Rückgängig" });
+      this._ladenBald();
+      return true;
+    }, { laeuft: "Wird abgeschlossen …", ok: "✓ Abgeschlossen", fehler: "✗ Nicht abgeschlossen" });
   }
 
   /* Was laut Auswertung zu tun ist. Sind die Aufgaben dazu inzwischen erledigt, nicht mehr rot oder orange: d.handlung
@@ -2837,6 +3128,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
+      `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
       `<b>Weitergeben:</b> Unter der Auswertung jedes Dokuments und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail – in der Android-App von Home Assistant erscheint „Teilen mit …“, dort „Nur einmal“ wählen) und <b>Als Aufgabe</b> (Formular „Neue Aufgabe“ von peBs Familienaufgaben, vorausgefüllt über dieser Seite, Tag #Dokumente). Einzelheiten unter „So funktioniert's“ im Reiter Dokumente.`,
@@ -2866,7 +3158,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
     ]);
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
-      `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab. „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“.`,
+      `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>Auswertung sofort</b>: Mit Token und Startadresse der Claude-Aufgabe beginnt die Auswertung direkt nach dem Hochladen, sonst zu den geplanten Zeiten. Der Token wird verschlüsselt übertragen und nirgends angezeigt.`,
@@ -2875,7 +3167,7 @@ class PebsAssistentKarte extends HTMLElement {
       `„Paperless und Drive prüfen“ testet beide Verbindungen, ohne Ordner aufzulisten. Zugänge, Ordner, Tags und wer die Karte sehen darf: Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.`,
     ]);
     return this._hilfe("dokumente", "So funktioniert's", [
-      `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen.`,
+      `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen. Abgeschlossene stehen unter dem Filter <b>Abgeschlossen</b> – die Suche findet sie auch dann.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
@@ -2884,8 +3176,11 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp.`,
       `<b>Kopieren, Teilen, Als Aufgabe</b> unter der Auswertung: mit Absender, Datum, Art, vorher → nachher, Zusammenfassung, was zu tun ist, allen Aufgaben (mit muss/sollte und Frist), Eckdaten, Hinweis und Zahlung. Als Aufgabe: Titel = Dokument und was zu tun ist, Notiz = alles davon, Tag #Dokumente.`,
       `Unter jeder <b>Antwort von Claude</b> dieselben Knöpfe: Kopieren nimmt nur die Antwort, Teilen und Als Aufgabe auch Dokument, Frage, Vorschläge und Quellen. Nach dem Anlegen steht in der Leiste „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät (die Aufgabe merkt sich in peBs Familienaufgaben ab 1.13.0, aus welchem Eintrag sie kommt; erledigt mit „erledigt“ dahinter, gelöscht ohne Hinweis; vorher angelegte nur auf dem Gerät, mit dem sie angelegt wurden).`,
-      `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen, „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
-      `„Entfernen“ nimmt das Dokument nur aus der Liste – in Paperless oder Drive wird es nur gelöscht, wenn du das dabei ankreuzt.`,
+      `<b>Ablage &amp; Abschluss</b> (unten im aufgeklappten Dokument): Die Leiste zeigt den Ablauf – hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Darunter Ordner (passende vorhandene Ordner zum Antippen) und Dateiname, dann <b>Einsortieren &amp; abschließen</b>, <b>Nur einsortieren</b> oder <b>Nur abschließen</b>. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden.`,
+      `Schon einsortiert: <b>Anderer Ordner / Name</b> verschiebt oder benennt um, <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig – dafür angelegte, jetzt leere Ordner werden gelöscht. Direkt danach geht das auch mit „Rückgängig“ in der Meldung oben. Ein eben abgeschlossenes Dokument bleibt sichtbar, bis du es zuklappst.`,
+      this._d?.einstellungen?.einsortieren !== "aus" && `<b>Alle einsortieren</b> (oben in der Liste, solange Dokumente mit Ordner-Vorschlag im Import-Ordner liegen): Liste prüfen, einzelne abwählen, dann in einem Rutsch einsortieren – auf Wunsch gleich abgeschlossen, wenn nichts mehr zu tun ist (offene Aufgaben werden dabei nie abgehakt). <b>Vorschläge holen</b> lässt Claude die Dokumente ohne Ordner-Vorschlag noch einmal ansehen.`,
+      `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen (ein abgeschlossenes kommt dabei zurück in die Liste), „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
+      `„Entfernen“ löscht den Eintrag samt Auswertung, Aufgaben und Antworten aus der Liste – zum bloßen Wegräumen besser „Abschließen“. In Paperless oder Drive wird nur gelöscht, wenn du das dabei ankreuzt.`,
     ]);
   }
 
@@ -2936,6 +3231,19 @@ class PebsAssistentKarte extends HTMLElement {
     r.querySelectorAll("[data-feld]").forEach((el) => el.addEventListener(el.type === "checkbox" ? "change" : "input", () => {
       (this._form[el.dataset.key] ||= {})[el.dataset.feld] = el.type === "checkbox" ? el.checked : el.value;
     }));
+    r.querySelectorAll("input[data-ordner-feld]").forEach((el) => {
+      const neu = () => this._ordnerInfoNeu(el.dataset.ordnerFeld);
+      el.addEventListener("input", neu);
+      el.addEventListener("focus", neu);
+    });
+    this._ordnerChipsVerdrahten(r);
+    r.querySelectorAll("input[name=sammel-dok]").forEach((el) => el.addEventListener("change", () => {
+      if (el.checked) this._sammelAus.delete(el.dataset.dok); else this._sammelAus.add(el.dataset.dok);
+      this._render();
+    }));
+    const sa = r.querySelector("input[name=sammel-abschliessen]");
+    if (sa) sa.addEventListener("change", () => { this._sammelAbschliessen = sa.checked; });
+    if (r.querySelector("input[data-ordner-feld]") || r.querySelector(".sammel.offen")) this._ordnerLaden();
     if (this._tab === "dokumente" || (this._tab === "zu_tun" && this._aufAufgabe)) this._vorschauenSignieren();
     if (this._entsOffen().some((x) => x.e.bild)) this._entBilderSignieren();
   }
@@ -3112,6 +3420,7 @@ class PebsAssistentKarte extends HTMLElement {
     const dok = el.dataset.dok;
     if (a === "tab") {
       this._tab = el.dataset.wert;
+      this._ebenZu.clear();
       if (this._filter === "antworten" && !this._dokumente().some((d) => this._neueAntworten(d).length)) this._filter = "alle";
       this._render();
       return;
@@ -3194,7 +3503,7 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "hoch-ziel-weg") { this._hochZiel = null; this._render(); return; }
-    if (a === "filter") { this._filter = el.dataset.wert; this._render(); return; }
+    if (a === "filter") { this._filter = el.dataset.wert; this._ebenZu.clear(); this._sammel = false; this._render(); return; }
     if (a === "suche-leer") { this._suche = ""; this._render(); return; }
     if (a === "fragen-auf") {
       this._fragenAuf = !this._fragenAuf;
@@ -3207,6 +3516,9 @@ class PebsAssistentKarte extends HTMLElement {
       const auf = this._offen !== dok;
       this._offen = auf ? dok : null;
       this._entfernenFrage = null;
+      this._abschlussFrage = null;
+      this._anderOrdner = null;
+      this._ebenZu.clear();
       if (auf) { this._antwortenGelesen(dok); this._zielSetzen(`[data-anker="dok:${CSS.escape(dok)}"]`); }
       this._gezeigteAufraeumen();
       this._render();
@@ -3308,12 +3620,74 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
-    if (a === "ablegen") {
-      const ordner = (this.shadowRoot.querySelector(`input[name="ordner-${dok}"]`)?.value || "").trim();
-      el.disabled = true;
-      const r = await this._dienst("ablegen", { id: dok, ordner });
-      if (r?.ok) this._meldung(`Einsortiert: ${r.ziel}`);
-      else if (r) this._meldung(r.fehler || "Nicht einsortiert.", true);
+    if (["ablegen", "einsortieren-abschliessen", "verschieben"].includes(a)) { await this._einsortierenTun(el, dok, a); return; }
+    if (a === "abschliessen") { await this._abschliessenTun(el, dok); return; }
+    if (a === "abschluss-ja") {
+      const f = this._abschlussFrage;
+      if (!f || f.dok !== dok) return;
+      const erledigen = !!this.shadowRoot.querySelector("input[name=aufgaben-erledigen]")?.checked;
+      if (f.art === "einsortieren-abschliessen") await this._einsortierenTun(el, dok, f.art, erledigen);
+      else await this._abschliessenTun(el, dok, erledigen);
+      return;
+    }
+    if (a === "abschluss-nein") { this._abschlussFrage = null; this._render(); return; }
+    if (a === "ander-ordner") { this._anderOrdner = this._anderOrdner === dok ? null : dok; delete this._form[`ablage:${dok}`]; this._render(); return; }
+    if (a === "name-vorschlag") {
+      const d = this._dokumente().find((x) => x.id === dok);
+      const nv = d ? this._nameVorschlag(d) : "";
+      if (nv) { (this._form[`ablage:${dok}`] ||= {}).name = nv; this._render(); }
+      return;
+    }
+    if (a === "zurueck-import") {
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("ablegen", { id: dok, zurueck: true });
+        if (!r) return false;
+        if (!r.ok) return r.fehler || "Nicht zurückgelegt.";
+        this._ordner = null;
+        this._anderOrdner = null;
+        this._ebenZu.delete(dok);
+        this._meldung(`Zurück im Import-Ordner – das Dokument steht wieder in der Liste.${(r.geloeschte_ordner || []).length ? ` Leere Ordner gelöscht: ${r.geloeschte_ordner.join(", ")}.` : ""}`);
+        this._ladenBald();
+        return true;
+      }, { laeuft: "Wird zurückgelegt …", ok: "✓ Zurückgelegt", fehler: "✗ Nicht zurückgelegt" });
+      return;
+    }
+    if (a === "wieder-oeffnen") {
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("abschliessen", { id: dok, wieder_oeffnen: true });
+        if (!r) return false;
+        if (!r.ok) return r.fehler || "Nicht gespeichert.";
+        this._ebenZu.delete(dok);
+        this._meldung("Wieder in der Liste.");
+        this._ladenBald();
+        return true;
+      }, { laeuft: "Wird zurückgeholt …", ok: "✓ Wieder in der Liste", fehler: "✗ Nicht gespeichert" });
+      return;
+    }
+    if (a === "sammel-auf") { this._sammel = true; this._sammelAus.clear(); this._render(); return; }
+    if (a === "sammel-zu") { this._sammel = false; this._render(); return; }
+    if (a === "sammel-los") {
+      const ids = this._sammelKandidaten().filter((d) => d.ablage?.vorschlag && !this._sammelAus.has(d.id)).map((d) => d.id);
+      if (!ids.length) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("ablegen", { ids, abschliessen: this._sammelAbschliessen });
+        if (!r) return false;
+        const teile = [`${r.eingeordnet} einsortiert`];
+        if (r.abgeschlossen) teile.push(`${r.abgeschlossen} abgeschlossen`);
+        if (r.offen) teile.push(`${r.offen} mit offenen Aufgaben ${r.offen === 1 ? "bleibt" : "bleiben"} in der Liste`);
+        const fehler = r.fehler || [];
+        if (fehler.length) teile.push(`${fehler.length} nicht: ${fehler.map((f) => `${f.titel} (${f.fehler})`).join("; ")}`);
+        this._meldung(`${teile.join(", ")}.`, !r.ok || fehler.length > 0);
+        if (r.eingeordnet) { this._sammel = false; this._sammelAus.clear(); this._ordner = null; }
+        this._ladenBald();
+        return r.ok ? true : fehler[0]?.fehler || "Nicht einsortiert.";
+      }, { laeuft: "Wird einsortiert …", ok: "✓ Einsortiert", fehler: "✗ Nicht einsortiert" });
+      return;
+    }
+    if (a === "sammel-vorschlag") {
+      const r = await this._dienst("neu_auswerten", { alle_im_import: true, nur_ohne_vorschlag: true });
+      if (r?.ok) this._meldung(`${r.anzahl} ${r.anzahl === 1 ? "Dokument wird" : "Dokumente werden"} neu ausgewertet und ${r.anzahl === 1 ? "bekommt" : "bekommen"} dabei einen Ordner-Vorschlag – ${this._sofortSatz()}`);
+      else if (r) this._meldung(r.fehler, true);
       this._ladenBald();
       return;
     }
@@ -3738,7 +4112,28 @@ class PebsAssistentKarte extends HTMLElement {
       .chip.vg.gruen { background: var(--gruen); color: var(--auf-gruen); border-color: var(--gruen); }
       table.eck { border-collapse: collapse; font-size: 13px; margin: 6px 0; width: 100%; } table.eck td { padding: 3px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; } table.eck td:first-child { color: var(--ink2); width: 40%; }
       .pfad { font-size: 12px; font-family: var(--code-font-family, monospace); overflow-wrap: anywhere; background: var(--wash); border-radius: 6px; padding: 4px 8px; }
-      .ablage-zeile { display: flex; gap: 6px; align-items: center; } .ablage-zeile .feld { flex: 1; }
+      .ablauf { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; margin: 4px 0 8px; font-size: 12px; }
+      .schritt { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px 2px 4px; border-radius: 12px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; } .schritt ha-icon { --mdc-icon-size: 15px; }
+      .schritt.fertig { color: var(--gruen); border-color: color-mix(in srgb, var(--gruen) 45%, transparent); }
+      .schritt.jetzt { color: var(--akzent); border-color: var(--akzent); font-weight: 600; background: color-mix(in srgb, var(--akzent) 10%, transparent); }
+      .schritt.muss { color: var(--rot); border-color: var(--rot); font-weight: 600; } .schritt.sollte { color: var(--orange); border-color: var(--orange); font-weight: 600; }
+      .schritt.fehler { color: var(--rot); border-color: var(--rot); } .schritt.aus { border-style: dashed; }
+      .ablauf-pfeil { --mdc-icon-size: 14px; color: var(--ink2); opacity: .6; }
+      .ablage-felder { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 2px; }
+      .ab-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ab-feld .feld { margin: 2px 0 0; color: var(--ink); }
+      .ordner-info { display: flex; flex-direction: column; gap: 4px; margin: 3px 0 4px; } .ordner-info:empty { display: none; }
+      .ordner-treffer { display: flex; flex-wrap: wrap; gap: 4px; }
+      .chip.ordner-chip { cursor: pointer; background: transparent; font: inherit; font-size: 12px; padding: 2px 9px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); white-space: normal; text-align: left; }
+      .klein.orange { color: var(--orange); } .klein.gruen { color: var(--gruen); }
+      .link.name-vorschlag { margin: 2px 0 4px; overflow-wrap: anywhere; }
+      .frage.abschluss { border-color: var(--orange); }
+      .meldung-knopf { font-size: 13px; font-weight: 600; margin-left: 6px; text-decoration: underline; text-underline-offset: 2px; vertical-align: baseline; }
+      .sammel { display: flex; gap: 8px; align-items: flex-start; border: 1px solid color-mix(in srgb, var(--akzent) 40%, var(--rand)); background: color-mix(in srgb, var(--akzent) 6%, transparent); border-radius: 12px; padding: 8px 10px; margin: 4px 0 8px; font-size: 13px; }
+      .sammel > ha-icon { --mdc-icon-size: 20px; color: var(--akzent); flex: none; } .sammel .knoepfe { margin: 6px 0 0; }
+      .sammel.offen { display: block; } .sammel-kopf { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; } .sammel-kopf ha-icon { color: var(--akzent); --mdc-icon-size: 20px; }
+      .sammel-liste { display: flex; flex-direction: column; margin: 6px 0; max-height: 340px; overflow-y: auto; border-top: 1px solid var(--rand); }
+      .sammel-zeile { display: flex; gap: 8px; align-items: flex-start; padding: 5px 2px; border-bottom: 1px solid var(--rand); cursor: pointer; }
+      .sammel-zeile span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; } .sammel-zeile small { color: var(--ink2); font-size: 12px; } .sammel-zeile input { margin-top: 3px; flex: none; }
       .meta { font-size: 11px; color: var(--ink2); margin-top: 10px; overflow-wrap: anywhere; }
       .frage { border: 1px solid var(--rot); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
       .wahlen { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }

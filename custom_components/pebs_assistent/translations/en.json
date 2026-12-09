@@ -278,16 +278,24 @@
         "alle_im_import": {
           "name": "All in import folder",
           "description": "All analysed documents not filed yet."
+        },
+        "nur_ohne_vorschlag": {
+          "name": "Only without folder suggestion",
+          "description": "With “All in import folder”: only documents that have no folder suggestion yet."
         }
       }
     },
     "ablegen": {
       "name": "File document",
-      "description": "Move the file from the import folder to the target folder (missing folders are created).",
+      "description": "Move the file to the target folder (missing folders are created) – optionally close it, move it to another folder, back to the import folder or file several at once.",
       "fields": {
         "id": {
           "name": "Document",
           "description": "Id d…"
+        },
+        "ids": {
+          "name": "Several documents",
+          "description": "“File all”: ids; each goes to its suggested folder."
         },
         "ordner": {
           "name": "Folder",
@@ -295,9 +303,47 @@
         },
         "dateiname": {
           "name": "File name",
-          "description": "Empty = suggestion."
+          "description": "New name – applies even if renaming is off. Empty = keep the name; omitted = as set in the options."
+        },
+        "abschliessen": {
+          "name": "Close afterwards",
+          "description": "Remove the document from the list (stays under “Closed”). For several only those without open tasks."
+        },
+        "aufgaben_erledigen": {
+          "name": "Tick off open tasks",
+          "description": "Mark open tasks as done when closing."
+        },
+        "zurueck": {
+          "name": "Back to the import folder",
+          "description": "Undo filing; empty folders created for it are deleted."
         }
       }
+    },
+    "abschliessen": {
+      "name": "Close",
+      "description": "Remove the document from the list – analysis, tasks and answers stay, the filter “Closed” shows it.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "ids": {
+          "name": "Documents",
+          "description": "Several ids."
+        },
+        "aufgaben_erledigen": {
+          "name": "Tick off open tasks",
+          "description": "Mark open tasks as done."
+        },
+        "wieder_oeffnen": {
+          "name": "Back to the list",
+          "description": "Undo closing."
+        }
+      }
+    },
+    "ordner": {
+      "name": "Folders",
+      "description": "Existing folders below the filing folder (only if filing is switched on)."
     },
     "wiederholen": {
       "name": "Retry",

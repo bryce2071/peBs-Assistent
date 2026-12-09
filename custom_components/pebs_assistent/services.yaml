@@ -86,10 +86,15 @@ neu_auswerten:
     alle_im_import:
       selector:
         boolean:
+    nur_ohne_vorschlag:
+      selector:
+        boolean:
 ablegen:
   fields:
     id:
-      required: true
+      selector:
+        text:
+    ids:
       selector:
         text:
     ordner:
@@ -99,6 +104,30 @@ ablegen:
     dateiname:
       selector:
         text:
+    abschliessen:
+      selector:
+        boolean:
+    aufgaben_erledigen:
+      selector:
+        boolean:
+    zurueck:
+      selector:
+        boolean:
+abschliessen:
+  fields:
+    id:
+      selector:
+        text:
+    ids:
+      selector:
+        text:
+    aufgaben_erledigen:
+      selector:
+        boolean:
+    wieder_oeffnen:
+      selector:
+        boolean:
+ordner:
 wiederholen:
   fields:
     id:

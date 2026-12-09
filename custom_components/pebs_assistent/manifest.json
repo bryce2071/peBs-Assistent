@@ -23,5 +23,5 @@
     "pypdf>=4.0.0"
   ],
   "single_config_entry": true,
-  "version": "1.17.0"
+  "version": "1.18.0"
 }

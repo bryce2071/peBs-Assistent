@@ -39,6 +39,10 @@
   braucht dafür nichts Eigenes. Abbrechen, Entfernen, gelesen über `auftrag`. Der Websocket `pebs_assistent/fragen`
   (herkunft) liefert sie der Karte, aus der gefragt wurde. Ändern sich Dienst, Felder oder Antwort: den Baustein
   „Weitergeben“ in allen peBs-Karten mitziehen.
+- Ablage & Abschluss: `dok["abgeschlossen"]` (Zeitpunkt oder leer) nimmt ein Dokument nur aus der Liste – Auswertung,
+  Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). `ablage.von` ist der Pfad im Import-Ordner vor
+  dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene
+  löscht `_leere_ordner_weg` – nur diese, nur ganz leere. `ordner` listet Ordner nur, wenn Einsortieren an ist.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
   Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund

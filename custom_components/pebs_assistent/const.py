@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -163,6 +163,8 @@ DIENST_LAUF = "lauf"
 DIENST_AUFGABE = "aufgabe"
 DIENST_NEU_AUSWERTEN = "neu_auswerten"
 DIENST_ABLEGEN = "ablegen"
+DIENST_ABSCHLIESSEN = "abschliessen"  # Karte: Dokument aus der Liste nehmen (bleibt unter „Abgeschlossen“) – oder zurück
+DIENST_ORDNER = "ordner"  # Karte: vorhandene Ordner unter der Ablage (nur, wenn Einsortieren an ist)
 DIENST_WIEDERHOLEN = "wiederholen"
 DIENST_ENTFERNEN = "entfernen"
 DIENST_EINSTELLUNGEN = "einstellungen"
@@ -183,7 +185,8 @@ DIENST_FRAGE = "frage"  # andere peBs-Karten: Frage an Claude zu einem ihrer Ein
 DIENST_VERGLEICH = "vergleich"  # Vergleich vorher → nachher eines Dokuments von Hand setzen oder entfernen
 NUR_ADMIN = (DIENST_IMPORTIEREN,)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
-               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS)
+               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER)
+MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Notiz an einer Buchung, Meldung nach jedem Import
 KONTOAUSZUEGE_DOMAIN = "pebs_kontoauszuege"
