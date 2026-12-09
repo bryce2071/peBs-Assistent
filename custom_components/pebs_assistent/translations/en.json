@@ -423,7 +423,7 @@
         },
         "postfach": {
           "name": "Mailbox",
-          "description": "\"imap:<entry>\" of an IMAP integration – empty turns e-mail off."
+          "description": "\"imap:ENTRY_ID\" of an IMAP integration – empty turns e-mail off."
         },
         "mail_claude": {
           "name": "Analyse new mails",

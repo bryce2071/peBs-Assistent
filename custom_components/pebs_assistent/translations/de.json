@@ -423,7 +423,7 @@
         },
         "postfach": {
           "name": "E-Mail-Postfach",
-          "description": "„imap:<Eintrag>“ einer IMAP-Integration – leer schaltet den E-Mail-Teil ab."
+          "description": "„imap:EINTRAGS-ID“ einer IMAP-Integration – leer schaltet den E-Mail-Teil ab."
         },
         "mail_claude": {
           "name": "Neue Mails auswerten",
