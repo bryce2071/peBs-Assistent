@@ -15,6 +15,10 @@ Ablauf je Dokument
 Posteingang (posteingang.py): Dateien, die direkt in den Import-Ordner gelegt werden, kommen nach 5 Minuten Ruhe
 denselben Weg; ein Finanzguru-Export geht statt nach Paperless an peBs Kontoauszüge; nach der Texterkennung und der
 Auswertung werden Fahrtenbuch, Krankenkasse, Versicherungen und Strom & Wasser angestoßen.
+
+E-Mail-Postfach (mails.py): alle eingehenden Mails kommen in eine eigene Liste; dieselbe Claude-Aufgabe wertet sie aus
+(offene_dokumente liefert sie in „mails“, auswertung_speichern nimmt Kennungen m…). Aufgaben und Rückfragen zu Mails
+laufen wie bei Dokumenten (``_eintrag`` findet beide; ``_dok`` nur Dokumente).
 """
 
 from __future__ import annotations
@@ -61,7 +65,11 @@ from .const import (
     CONF_ERLEDIGEN_TAG,
     CONF_IMPORT_ORDNER,
     CONF_IMPORT_TAG,
+    CONF_MAIL_AUFBEWAHREN,
+    CONF_MAIL_CLAUDE,
+    CONF_MAIL_UEBERNEHMEN,
     CONF_PAPERLESS,
+    CONF_POSTFACH,
     CONF_PLAN,
     CONF_UMBENENNEN,
     CONF_WEBDAV,
@@ -78,11 +86,14 @@ from .const import (
     DIENST_IMPORTIEREN,
     DIENST_KONTOAUSZUG_SUCHEN,
     DIENST_LAUF,
+    DIENST_MAIL,
+    DIENST_MAILS_ABRUFEN,
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
@@ -100,6 +111,10 @@ from .const import (
     KEIN,
     KONTOAUSZUEGE_DOMAIN,
     KONTOAUSZUEGE_EREIGNIS,
+    MAIL_AUFBEWAHREN_TAGE,
+    MAIL_CLAUDE_ARTEN,
+    MAIL_JE_CLAUDE_ABRUF,
+    MAIL_UEBERNEHMEN_ARTEN,
     MAX_ABGELEHNT,
     MAX_AUFTRAEGE_JE_DOKUMENT,
     MAX_FRAGEN,
@@ -157,6 +172,8 @@ from .logik import (
     txt,
     wahr,
 )
+from . import mail_logik as ML
+from .mails import Mailkorb
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
 from .posteingang import Posteingang
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
@@ -265,6 +282,7 @@ class Dokumentenimport:
         self._stopp = False
         self.warte_pause = 3.0  # erste Pause beim Nachfragen in Paperless (Tests: 0)
         self.post = Posteingang(self)  # Import-Ordner beobachten, an andere peBs-Integrationen weitergeben
+        self.mail = Mailkorb(self)  # E-Mail-Postfach: Liste, Abruf, Auswertung, Zuordnen, Ablegen
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -275,6 +293,7 @@ class Dokumentenimport:
                 if isinstance(gespeichert.get(schluessel), dict):
                     self.daten[schluessel] = gespeichert[schluessel]
         self._alte_zeitueberschreitungen()
+        await self.mail.async_laden()
         self.start = await async_start_daten_lesen(self.hass)
 
     def _alte_zeitueberschreitungen(self) -> None:
@@ -298,6 +317,7 @@ class Dokumentenimport:
         self._abmelden.append(async_track_time_interval(self.hass, self.post.pruefen,
                                                         timedelta(seconds=BEOBACHTEN_S)))
         self._abmelden.append(async_call_later(self.hass, 90, self.post.orte_laden))
+        self.mail.starten()  # Postfach: alle 10 Minuten und bei jeder neuen Mail laut IMAP-Integration
 
     async def async_stop(self) -> None:
         self._stopp = True
@@ -305,6 +325,7 @@ class Dokumentenimport:
             abmelden()
         self._abmelden.clear()
         self.post.stoppen()
+        self.mail.stoppen()
         if self._sofort_timer:
             self._sofort_timer()
             self._sofort_timer = None
@@ -319,9 +340,14 @@ class Dokumentenimport:
                 aufgabe.cancel()
         self._laufend.clear()
         await self._store.async_save(self.daten)
+        await self.mail.async_sichern()
 
     @callback
-    def _speichern(self) -> None:
+    def _speichern(self, eintrag: dict[str, Any] | None = None) -> None:
+        """Liste speichern und die Karte benachrichtigen – bei einer Mail (eintrag) die Mail-Liste."""
+        if eintrag is not None and eintrag.get("mail"):
+            self.mail.speichern()
+            return
         self._store.async_delay_save(lambda: self.daten, 2)
         async_dispatcher_send(self.hass, SIGNAL_NEU)
 
@@ -362,6 +388,11 @@ class Dokumentenimport:
 
     def _dok(self, dok_id: Any) -> dict[str, Any] | None:
         return self.daten["dokumente"].get(str(dok_id or ""))
+
+    def _eintrag(self, kennung: Any) -> dict[str, Any] | None:
+        """Dokument – oder Mail (Kennung m…): Aufgaben, Rückfragen und Vergleich laufen bei beiden gleich."""
+        kennung = str(kennung or "").strip()
+        return self._dok(kennung) or (self.mail.mail(kennung) if ML.ist_mail_id(kennung.lower()) else None)
 
     def _sortiert(self) -> list[dict[str, Any]]:
         return sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "")
@@ -819,7 +850,7 @@ class Dokumentenimport:
             if name not in bekannt:
                 await self.hass.async_add_executor_job(dateien.ordner_loeschen, self._eingang(name))
         # Rückfragen: abgeholte ohne Antwort wieder freigeben (nach drei Versuchen aufgeben)
-        for a, _d in self._auftraege():
+        for a, d in self._auftraege():
             gestartet = _zeit(a.get("gestartet"))
             if a.get("status") == "laeuft" and (gestartet is None or
                                                  (jetzt - gestartet).total_seconds() > AUFTRAG_LAEUFT_S):
@@ -828,13 +859,15 @@ class Dokumentenimport:
                                                      "stellen.")
                 else:
                     a["status"] = "faellig"
+                if d.get("mail"):
+                    self.mail.speichern()
         # ausgefallenen Sofort-Start nachholen; fällig gewordene Rückfragen starten
         if self.start.aktiv and not self._sofort_timer:
             letzter = _zeit(self.daten["sofort"].get("letzter_start"))
             fehler_stand = _zeit(self.daten["sofort"].get("fehler_stand"))
             if self._sofort_ids() and (letzter is None or (jetzt - letzter).total_seconds() > SOFORT_LAEUFT_S):
                 self._sofort_planen()
-            elif (self._auftrag_ids_faellig() or self._fremd_wartet()) and not (
+            elif (self._auftrag_ids_faellig() or self._fremd_wartet() or self.mail.sofort_ids(jetzt)) and not (
                     self.daten["sofort"].get("fehler") and fehler_stand and
                     (jetzt - fehler_stand).total_seconds() < 1800):
                 self._sofort_planen()
@@ -844,10 +877,29 @@ class Dokumentenimport:
 
     async def async_dienst(self, name: str, daten: dict[str, Any]) -> dict[str, Any]:
         daten = _kopie(daten or {})
+        mail_id = str(daten.get("id") or "").strip().lower()
+        if mail_id.startswith("m") and ML.ist_mail_id(mail_id):  # Mails: eigene Wege, wo es Dokument-Schritte gibt
+            if name == DIENST_NEU_AUSWERTEN:
+                return self.mail.aktion({"aktion": "neu_auswerten", "id": mail_id}) or {}
+            if name == DIENST_ENTFERNEN:
+                return self.mail.aktion({"aktion": "entfernen", "id": mail_id}) or {}
+            if name in (DIENST_WIEDERHOLEN, DIENST_ABLEGEN):
+                return {"ok": False, "fehler": "Für Mails: Dienst „mail“ (zuordnen, ablegen)."}
         if name == DIENST_OFFENE:
             return await self._offene(daten)
         if name == DIENST_AUSWERTUNG:
+            if isinstance(daten.get("auswertungen"), list):  # mehrere auf einmal (vor allem Mails)
+                ergebnisse = [await self._auswertung_speichern(x if isinstance(x, dict) else {})
+                              for x in daten["auswertungen"][:30]]
+                return {"ok": all(e.get("ok") for e in ergebnisse), "ergebnisse": ergebnisse}
             return await self._auswertung_speichern(daten)
+        if name == DIENST_MAILS_ABRUFEN:
+            return await self.mail.abrufen(grund=txt(daten.get("grund") or daten.get("fuer"), 40) or "hand",
+                                           ab=str(daten.get("ab") or ""))
+        if name == DIENST_MAIL:
+            return await self._mail_dienst(daten)
+        if name == DIENST_POSTFACH_LESEN:
+            return await self.mail.postfach_lesen(daten)
         if name == DIENST_LAUF:
             return self._lauf(daten)
         if name == DIENST_AUFGABE:
@@ -901,19 +953,27 @@ class Dokumentenimport:
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
-        """Für die geplante Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten."""
+        """Für die geplante Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten – dazu
+        wartende Mails (mails_offen, mails[] mit mail_ziele, mail_labels und mail_kategorien)."""
         ids = logik.ids_sauber(daten.get("ids"))
         try:
             maximal = max(1, min(5, int(daten.get("max") or MAX_JE_ABRUF)))
         except (TypeError, ValueError):
             maximal = MAX_JE_ABRUF
+        try:
+            max_mails = max(0, min(15, int(daten.get("max_mails") if daten.get("max_mails") is not None
+                                           else MAIL_JE_CLAUDE_ABRUF)))
+        except (TypeError, ValueError):
+            max_mails = MAIL_JE_CLAUDE_ABRUF
         wartend = [d for d in self._sortiert() if self._wartet(d) and (ids is None or d["id"] in ids)]
         jetzt = dt_util.now()
         heute = jetzt.date()
+        mails_wartend = self.mail.wartend()
         antwort: dict[str, Any] = {
             "heute": heute.isoformat(),
             "wochentag": WOCHENTAGE[heute.weekday()],
             "anzahl_offen": len(wartend),
+            "mails_offen": len(mails_wartend),
             "auftraege_offen": sum(1 for a, _d in self._auftraege() if self._auftrag_ist_faellig(a, jetzt)),
             "einsortieren": self.einsortieren,
             "haushalt": self._haushalt(),
@@ -921,6 +981,13 @@ class Dokumentenimport:
             "dokumente": [],
             "fehler": [],
         }
+        if mails_wartend and max_mails:
+            antwort["mails"] = await self.mail.fuer_claude(max_mails)
+            antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG
+            antwort["mail_ziele"] = self.mail.ziele_fuer_auswertung()
+            antwort["mail_kategorien"] = list(ML.KATEGORIEN)
+            if self.mail.daten["stand"].get("gmail"):
+                antwort["mail_labels"] = await self.mail.labels()
         if not wartend:
             return antwort
         pl = self._paperless()
@@ -954,6 +1021,8 @@ class Dokumentenimport:
             if dok.get("warte_auf_neu") and dok.get("auswertung"):
                 eintrag["bisher"] = {k: dok["auswertung"].get(k) for k in ("titel", "art", "absender", "datum",
                                                                            "vergleich")}
+            if (herkunft := self.mail.herkunft_fuer_claude(dok)) is not None:
+                eintrag["aus_mail"] = herkunft
             try:
                 d = await pl.dokument(dok["paperless_id"])
             except QuellenFehler as err:
@@ -975,6 +1044,30 @@ class Dokumentenimport:
                 eintrag["hinweis"] = "Paperless hat keinen Text erkannt (Foto zu unscharf oder leere Seite?)."
             antwort["dokumente"].append(eintrag)
         return antwort
+
+    async def _mail_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte: eine Mail zuordnen (ziel), als Dokument übernehmen (anhaenge, mail_pdf), in Gmail ablegen (label,
+        archivieren) – oder einfache Aktionen (gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen,
+        neu_auswerten)."""
+        einfach = self.mail.aktion(daten)
+        if einfach is not None:
+            return einfach
+        aktion = str(daten.get("aktion") or "").strip().lower()
+        m = self.mail.mail(daten.get("id"))
+        if m is None:
+            return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+        if aktion in ("zuordnen", "uebernehmen"):
+            if aktion == "uebernehmen" and not daten.get("ziel"):
+                daten = {**daten, "ziel": "dokument"}
+            erg = await self.mail.zuordnen(m, daten)
+            m["gesehen"] = m.get("gesehen") or _iso()
+            self.mail.speichern()
+            return erg
+        if aktion == "ablegen":
+            return await self.mail.ablegen(m, daten.get("label"), wahr(daten.get("archivieren")))
+        return {"ok": False, "fehler": f"Unbekannte Aktion „{txt(aktion, 30)}“ (zuordnen, uebernehmen, ablegen, "
+                                       "gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, "
+                                       "neu_auswerten)."}
 
     async def _importieren(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Datei aus dem Konfigurationsordner, /share oder /media importieren (z. B. aus Automationen)."""
@@ -1028,7 +1121,10 @@ class Dokumentenimport:
         return rahmen
 
     async def _auswertung_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
-        dok = self._dok(daten.get("id"))
+        kennung = str(daten.get("id") or "").strip().lower()
+        if ML.ist_mail_id(kennung):
+            return self.mail.auswertung_speichern(kennung, daten.get("auswertung"))
+        dok = self.daten["dokumente"].get(kennung)
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
         if not ((dok.get("schritte") or {}).get("paperless") or {}).get("ok"):
@@ -1056,6 +1152,8 @@ class Dokumentenimport:
         dok["status"] = "abgelegt" if ablage.get("erledigt") else "ausgewertet"
         self._speichern()
         ergebnis: dict[str, Any] = {"ok": True, "id": dok["id"], "hinweise": hinweise}
+        if (dok.get("aus_mail") or {}).get("id"):  # Aufgaben der Mail stehen jetzt beim Dokument
+            ergebnis["mail_aufgaben_uebergeben"] = self.mail.aufgaben_uebergeben(dok["aus_mail"]["id"], dok)
         ergebnis["paperless"] = await self._paperless_eintragen(dok)
         if self.einsortieren == EINSORTIEREN_AUTO and ablage.get("vorschlag") and not ablage.get("erledigt"):
             ergebnis["ablage"] = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "",
@@ -1286,7 +1384,7 @@ class Dokumentenimport:
     @callback
     def aufgabe_aendern(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Aufgabe abhaken, wieder öffnen, umbenennen, Frist ändern oder ausblenden (Karte und To-do-Liste)."""
-        dok = self._dok(daten.get("id"))
+        dok = self._eintrag(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
         aufgabe = next((a for a in dok.get("aufgaben") or [] if a.get("id") == daten.get("aufgabe")), None)
@@ -1315,8 +1413,9 @@ class Dokumentenimport:
         if "bis" in daten:
             aufgabe["bis"] = datum_sauber(daten.get("bis"), dt_util.now().date()) or None
             aufgabe["bis_geaendert"] = True
-        self._speichern()
-        self._tags_abgleichen_planen(dok["id"])
+        self._speichern(dok)
+        if not dok.get("mail"):
+            self._tags_abgleichen_planen(dok["id"])
         return {"ok": True, "handlung": handlung_gesamt(dok), "status": logik.aufgabe_status(aufgabe)}
 
     @callback
@@ -1586,6 +1685,23 @@ class Dokumentenimport:
             neu[CONF_BEOBACHTEN] = wahr(daten["beobachten"])
             if neu[CONF_BEOBACHTEN] and not self.post.an:
                 self.post.neu_beginnen()  # was jetzt schon (länger) im Ordner liegt, bleibt liegen
+        if "postfach" in daten:
+            wert = str(daten.get("postfach") or "").strip()
+            if wert and wert not in {p["wert"] for p in self.mail.postfaecher()}:
+                return {"ok": False, "fehler": "Dieses Postfach gibt es nicht – eine IMAP-Integration wählen."}
+            neu[CONF_POSTFACH] = wert
+        if str(daten.get("mail_claude") or "") in MAIL_CLAUDE_ARTEN:
+            neu[CONF_MAIL_CLAUDE] = str(daten["mail_claude"])
+        if str(daten.get("mail_uebernehmen") or "") in MAIL_UEBERNEHMEN_ARTEN:
+            neu[CONF_MAIL_UEBERNEHMEN] = str(daten["mail_uebernehmen"])
+        if "mail_aufbewahren" in daten:
+            try:
+                tage = int(daten["mail_aufbewahren"])
+            except (TypeError, ValueError):
+                tage = 0
+            if tage not in MAIL_AUFBEWAHREN_TAGE:
+                return {"ok": False, "fehler": "Aufbewahren: 14, 30, 45, 90 oder 180 Tage."}
+            neu[CONF_MAIL_AUFBEWAHREN] = tage
         if neu == dict(self.entry.options or {}):
             return {"ok": True, "geaendert": False}
         self.hass.config_entries.async_update_entry(self.entry, options=neu)
@@ -1624,6 +1740,7 @@ class Dokumentenimport:
     def _auftraege(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         """Alle Rückfragen mit ihrem Dokument – bzw. mit ihrer Frage aus einer anderen peBs-Karte."""
         return ([(a, d) for d in self._sortiert() for a in d.get("auftraege") or []]
+                + [(a, m) for m in self.mail.aelteste_zuerst() for a in m.get("auftraege") or []]
                 + [(a, f) for f in self._fragen() for a in f.get("auftraege") or []])
 
     def _fragen(self) -> list[dict[str, Any]]:
@@ -1677,7 +1794,7 @@ class Dokumentenimport:
         aktion = str(daten.get("aktion") or "neu").strip().lower()
         jetzt = dt_util.now()
         if aktion == "neu":
-            dok = self._dok(daten.get("id"))
+            dok = self._eintrag(daten.get("id"))
             if dok is None:
                 return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
             text = mehrzeilig(daten.get("text"), 1000)
@@ -1695,7 +1812,7 @@ class Dokumentenimport:
             liste = dok.setdefault("auftraege", [])
             liste.append(auftrag)
             del liste[:-MAX_AUFTRAEGE_JE_DOKUMENT]
-            self._speichern()
+            self._speichern(dok)
             if wann == "sofort":
                 self._sofort_planen()
             return {"ok": True, "auftrag": auftrag["id"], "hinweis": self._auftrag_hinweis(auftrag)}
@@ -1731,7 +1848,7 @@ class Dokumentenimport:
                 self._abgleich_planen()
         else:
             return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
-        self._speichern()
+        self._speichern(dok)
         return {"ok": True}
 
     def _frage(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1862,7 +1979,16 @@ class Dokumentenimport:
                                     "dokumenttypen": namen["document_types"], "tags": namen["tags"]}
         for a, dok in faellig[:maximal]:
             kontext = self._frage_kontext(dok) if dok.get("frage") else self._auftrag_kontext(dok)
-            if pl is not None and dok.get("paperless_id") and not dok.get("frage"):
+            if dok.get("mail"):  # Rückfrage zu einer Mail: Text aus der Liste, Absender und Betreff dazu
+                text, gekuerzt = logik.text_kuerzen(maskieren(await self.mail.text(dok["id"])), TEXT_KOPF, TEXT_ENDE)
+                kontext.update(art=f"E-Mail{': ' + kontext['art'] if kontext.get('art') else ''}",
+                               titel=kontext.get("titel") or dok.get("betreff") or "",
+                               absender=kontext.get("absender") or dok.get("von_name") or dok.get("von") or "",
+                               datum=kontext.get("datum") or str(dok.get("datum") or "")[:10],
+                               betreff=dok.get("betreff") or "", von=dok.get("von") or "",
+                               anhaenge=[x["name"] for x in dok.get("anhaenge") or []], text=text,
+                               text_gekuerzt=gekuerzt)
+            elif pl is not None and dok.get("paperless_id") and not dok.get("frage"):
                 try:
                     inhalt = str((await pl.dokument(dok["paperless_id"])).get("content") or "")
                     text, gekuerzt = logik.text_kuerzen(inhalt, TEXT_KOPF, TEXT_ENDE)
@@ -1874,6 +2000,8 @@ class Dokumentenimport:
             antwort["auftraege"].append({"auftrag": a["id"], "frage": a["text"], "erstellt": a.get("erstellt"),
                                          "dokument": kontext, "frueher": frueher})
             a.update(status="laeuft", gestartet=_iso(jetzt), versuche=int(a.get("versuche") or 0) + 1)
+            if dok.get("mail"):
+                self.mail.speichern()
         self._speichern()
         return antwort
 
@@ -1896,15 +2024,17 @@ class Dokumentenimport:
         a.update(sauber, status="beantwortet", beantwortet=_iso(), gelesen=None, fehler="", vergleich=len(vergleich))
         if vergleich:
             dok["auswertung"].update(vergleich=vergleich, vergleich_von="rueckfrage")
-        self._speichern()
-        if not dok.get("frage") and not self._vollstaendig(dok) and logik.rechnung_aus_dokument(dok) is not None:
+        self._speichern(dok)
+        if not dok.get("frage") and not dok.get("mail") and not self._vollstaendig(dok) and \
+                logik.rechnung_aus_dokument(dok) is not None:
             self._abgleich_planen()
         return {"ok": True, **({"hinweise": hinweise} if hinweise else {})}
 
     @callback
     def _vergleich_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:
-        """Vergleich vorher → nachher eines Dokuments von Hand setzen; eine leere Liste entfernt ihn."""
-        dok = self._dok(daten.get("id"))
+        """Vergleich vorher → nachher eines Dokuments (oder einer Mail) von Hand setzen; eine leere Liste entfernt
+        ihn."""
+        dok = self._eintrag(daten.get("id"))
         if dok is None or not dok.get("auswertung"):
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung oder Dokument noch nicht ausgewertet."}
         if "vergleich" not in daten:
@@ -1915,7 +2045,7 @@ class Dokumentenimport:
         if roh not in (None, "", [], {}) and not vergleich:
             return {"ok": False, "fehler": " ".join(hinweise) or "Kein gültiger Vergleich (neu fehlt)."}
         dok["auswertung"].update(vergleich=vergleich, vergleich_von="hand" if vergleich else "")
-        self._speichern()
+        self._speichern(dok)
         return {"ok": True, "vergleich": logik.vergleich_anzeige(vergleich), "hinweise": hinweise}
 
     @staticmethod
@@ -2407,9 +2537,10 @@ class Dokumentenimport:
         self._sofort_timer = None
         ids = self._sofort_ids()
         fragen = self._auftrag_ids_faellig()
+        mails = self.mail.sofort_ids()
         vorher = len(self.daten["sofort"].get("fremd") or {})
         fremd = await self._fremd_offen() if self.start.aktiv else {}
-        if (not ids and not fragen and not fremd) or not self.start.aktiv:
+        if (not ids and not fragen and not fremd and not mails) or not self.start.aktiv:
             if len(self.daten["sofort"].get("fremd") or {}) != vorher:
                 self._speichern()  # erledigte Start-Bitten anderer Integrationen sind weggefallen
             return
@@ -2431,6 +2562,8 @@ class Dokumentenimport:
         zeilen = ["assistent-dokumente ids=" + ",".join(ids[:12])] if ids else []
         if fragen:
             zeilen.append("assistent-auftraege ids=" + ",".join(fragen[:12]))
+        if mails:
+            zeilen.append(f"assistent-mails anzahl={len(mails)}")
         zeilen += [logik.fremd_zeile(quelle, kennungen) for quelle, kennungen in fremd.items()]
         antwort = await self._routine_feuern("\n".join(zeilen))
         if antwort.get("ok"):
@@ -2445,12 +2578,21 @@ class Dokumentenimport:
             for kennung in fragen[:12]:
                 if (a := self._auftrag_finden(kennung)[0]) is not None:
                     a["starts"] = int(a.get("starts") or 0) + 1
+            if mails:
+                self.mail.gestartet(mails, jetzt)
+                self.mail.speichern()
             _LOGGER.info("peBs Assistent: Aufgabe sofort gestartet für %s",
-                         ", ".join(ids[:12] + fragen[:12] + sorted(fremd)))
+                         ", ".join(ids[:12] + fragen[:12] + sorted(fremd) + ([f"{len(mails)} Mails"] if mails else [])))
         else:
             sofort.update(starts=starts, fehler=logik.sofort_fehlertext(antwort), fehler_stand=_iso(jetzt))
             _LOGGER.warning("peBs Assistent: Sofort-Start fehlgeschlagen (HTTP %s)", antwort.get("status"))
         self._speichern()
+
+    @callback
+    def mail_neu(self) -> None:
+        """Neue Mails im Postfach: Sofort-Start, wenn die Einstellung es erlaubt (sonst beim nächsten Lauf)."""
+        if self.start.aktiv and self.mail.sofort_ids():
+            self._sofort_planen()
 
     # ------------------------------------------------------------ Start-Bitten anderer peBs-Integrationen
 
@@ -2624,7 +2766,8 @@ class Dokumentenimport:
 
     def zaehler(self) -> dict[str, Any]:
         doks = list(self.daten["dokumente"].values())
-        offen = [(a, d) for d in doks for a in offene_aufgaben(d)]
+        mails = list(self.mail.daten["mails"].values())
+        offen = [(a, d) for d in doks + mails for a in offene_aufgaben(d)]
         fristen = sorted(a["bis"] for a, _d in offen if a.get("bis"))
         return {
             "in_arbeit": sum(1 for d in doks if d.get("status") in ("neu", "drive", "paperless")),
@@ -2643,6 +2786,7 @@ class Dokumentenimport:
             "abgeschlossen": sum(1 for d in doks if d.get("abgeschlossen")),
             "zahlung_vorschlaege": sum(1 for d in doks if d.get("zahlung_vorschlaege") and not d.get("zahlung")
                                        and not d.get("abgeschlossen")),
+            **self.mail.zaehler(),
         }
 
     def _paperless_reihe(self) -> dict[str, int]:
@@ -2656,16 +2800,16 @@ class Dokumentenimport:
         return {dok_id: platz for platz, (_gesendet, dok_id) in enumerate(sorted(offen))}
 
     def aufgaben_liste(self) -> list[dict[str, Any]]:
-        """Alle nicht ausgeblendeten Aufgaben mit dem zugehörigen Dokument (für die To-do-Liste)."""
+        """Alle nicht ausgeblendeten Aufgaben mit dem zugehörigen Dokument bzw. der Mail (für die To-do-Liste)."""
         aus = []
-        for dok in self._sortiert():
+        for dok in self._sortiert() + self.mail.aelteste_zuerst():
             a_dok = dok.get("auswertung") or {}
             vergleich = "\n".join(v["zeile"] for v in logik.vergleich_anzeige(a_dok.get("vergleich")))
             for a in dok.get("aufgaben") or []:
                 if a.get("geloescht"):
                     continue
                 aus.append({**a, "status": logik.aufgabe_status(a), "dok": dok["id"],
-                            "dok_titel": a_dok.get("titel") or dok["name"],
+                            "dok_titel": ("✉ " if dok.get("mail") else "") + (a_dok.get("titel") or dok["name"]),
                             "dok_absender": a_dok.get("absender") or "",
                             "dok_zusammenfassung": a_dok.get("zusammenfassung") or "",
                             "dok_vergleich": vergleich})
@@ -2729,7 +2873,10 @@ class Dokumentenimport:
                 "erledigen_tag": self.opt.get(CONF_ERLEDIGEN_TAG) or "",
                 "bezahlt_tag": self.opt.get(CONF_BEZAHLT_TAG) or "",
                 "hochladen_url": HOCHLADEN_URL,
+                "mail_aufbewahren_tage": list(MAIL_AUFBEWAHREN_TAGE),
             },
+            "postfach": self.mail.status(),
+            "mails": self.mail.fuer_zu_tun(),
             "beobachten": self.post.status(),
             "ziele": self.post.ziele_status(),
             "sofort": self.sofort_status(),

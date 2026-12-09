@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.19.1"
+VERSION = "1.20.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -18,6 +18,8 @@ WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
 WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus anderen peBs-Karten)
 WS_FRAGEN = f"{DOMAIN}/fragen"  # andere peBs-Karten: ihre Fragen an Claude mit den Antworten
+WS_MAILS = f"{DOMAIN}/mails"  # Reiter E-Mails: Liste mit Filter, Suche und Seiten
+WS_MAIL_TEXT = f"{DOMAIN}/mail_text"  # ganzer Text einer Mail
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
 SIGNAL_NEU = f"{DOMAIN}_neu"
@@ -45,6 +47,10 @@ CONF_BEZAHLT_TAG = "bezahlt_tag"  # Tag in Paperless an Rechnungen, deren Zahlun
 CONF_NUR_ADMINS = "nur_admins"
 CONF_PLAN = "plan"
 CONF_BEOBACHTEN = "ordner_beobachten"  # Dateien, die direkt in den Import-Ordner gelegt werden, importieren
+CONF_POSTFACH = "postfach"  # E-Mail-Postfach: "imap:<entry_id>" (Zugang einer IMAP-Integration) oder "" (aus)
+CONF_MAIL_CLAUDE = "mail_claude"  # neue Mails auswerten: sofort | 1 | 3 (höchstens alle n Stunden) | lauf
+CONF_MAIL_UEBERNEHMEN = "mail_uebernehmen"  # Anhänge, die Claude vorschlägt: vorschlag (per Knopf) | automatisch
+CONF_MAIL_AUFBEWAHREN = "mail_aufbewahren"  # Tage, die Mails in der Liste bleiben (ohne offene Aufgaben)
 
 EINSORTIEREN_AUS = "aus"
 EINSORTIEREN_VORSCHLAG = "vorschlag"
@@ -66,7 +72,14 @@ STANDARD = {
     CONF_NUR_ADMINS: True,
     CONF_PLAN: "06:33, 19:33",
     CONF_BEOBACHTEN: True,
+    CONF_POSTFACH: "",
+    CONF_MAIL_CLAUDE: "3",
+    CONF_MAIL_UEBERNEHMEN: "vorschlag",
+    CONF_MAIL_AUFBEWAHREN: 45,
 }
+MAIL_CLAUDE_ARTEN = ("sofort", "1", "3", "lauf")
+MAIL_UEBERNEHMEN_ARTEN = ("vorschlag", "automatisch")
+MAIL_AUFBEWAHREN_TAGE = (14, 30, 45, 90, 180)
 
 # Import-Ordner in Synology Drive beobachten (Dateien, die direkt dort hineingelegt werden)
 BEOBACHTEN_S = 60  # so oft wird der Import-Ordner angesehen
@@ -139,6 +152,34 @@ SOFORT_LAEUFT_S = 20 * 60  # so lange gilt ein gestarteter Lauf als „läuft no
 SCHLUESSEL_S = 300  # Einmalschlüssel für die Token-Eingabe in der Karte
 SCHLUESSEL_BYTES = 512
 
+# E-Mail-Postfach (IMAP, nur lesend – außer „In Gmail ablegen“ auf Knopfdruck)
+MAIL_SPEICHER = f"{DOMAIN}.mails"
+MAIL_ORDNER = "mails"  # Texte der Mails: <config>/pebs_assistent/mails/<id>.txt
+MAIL_ABRUF_S = 10 * 60  # so oft wird das Postfach angesehen (dazu bei jeder neuen Mail laut IMAP-Integration)
+MAIL_ERSTER_ABRUF_TAGE = 3  # beim Einschalten: Mails der letzten Tage
+MAIL_UEBERLAPPUNG_S = 2 * 86400  # gesucht wird ab dem letzten Abruf minus zwei Tage (verspätet zugestellte Mails)
+MAIL_MAX_JE_ABRUF = 40  # neue Mails je Abruf (danach geht es gleich weiter)
+MAIL_TEXT_MAX = 20000  # Zeichen je Mailtext
+MAIL_JE_CLAUDE_ABRUF = 8  # Mails je Abruf der Claude-Aufgabe (offene_dokumente)
+MAIL_RUHE = ("22:00", "06:30")  # nachts keine Sofort-Starts für Mails (der Lauf um 06:33 übernimmt)
+MAIL_SOFORT_PAUSE_S = 10 * 60  # „sofort“: so lange sammeln
+MAX_SOFORT_JE_MAIL = 2  # Sofort-Starts je Mail, danach wartet sie auf den geplanten Lauf
+MAIL_WERBUNG_TAGE = 14  # Werbung und Newsletter ohne Aufgaben fallen danach aus der Liste
+MAIL_MAX = 3000  # höchstens so viele Mails in der Liste
+MAIL_LABELS_S = 6 * 3600  # Gmail-Labels so lange zwischenspeichern
+# Integrationen, die Mails direkt bekommen (statt eines Dokuments): Dienst bekommt {"mails": [{uid, datum, von,
+# betreff, text}]} und antwortet {"ok", "mails": {uid: {"typ", "text"}}}
+ZIEL_DEXCOM = "dexcom"
+MAIL_ZIELE: dict[str, dict[str, str]] = {
+    ZIEL_DEXCOM: {
+        "name": "peBs Dexcom Sensorbestand", "kurz": "Dexcom", "domain": "dexcom_bestand",
+        "dienst": "mails_uebernehmen", "karte": "custom:dexcom-karte",
+        "was": "Mails von Dexcom, dem Dexcom-Support und DHL-Mails zu Dexcom-Sendungen (Ankündigung, Versand, "
+               "Lieferung, Reklamation, Folgerezept) – die Integration wertet sie selbst aus",
+    },
+}
+ZIEL_DOKUMENT = "dokument"  # nur als Dokument ablegen (Paperless, Drive) – ohne bestimmte Integration
+
 # Auswertung durch die geplante Claude-Aufgabe
 TEXT_KOPF = 20000  # Zeichen vom Anfang des Dokuments
 TEXT_ENDE = 3000  # und vom Ende, wenn es länger ist
@@ -186,9 +227,13 @@ DIENST_CLAUDE_STARTEN = "claude_starten"  # andere peBs-Integrationen: Aufgabe f
 DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Start möglich, Plan, Lauf unterwegs
 DIENST_FRAGE = "frage"  # andere peBs-Karten: Frage an Claude zu einem ihrer Einträge (Buchung, Hinweis …)
 DIENST_VERGLEICH = "vergleich"  # Vergleich vorher → nachher eines Dokuments von Hand setzen oder entfernen
-NUR_ADMIN = (DIENST_IMPORTIEREN,)  # immer nur für Administratoren
+DIENST_MAILS_ABRUFEN = "mails_abrufen"  # Postfach jetzt ansehen (Karte, peBs Dexcom „Mails holen“)
+DIENST_MAIL = "mail"  # Karte: Mail zuordnen, als Dokument übernehmen, in Gmail ablegen, gesehen, ausblenden …
+DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte Mails lesen (z. B. Dexcom neu)
+NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
-               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER)
+               DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
+               DIENST_POSTFACH_LESEN)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;

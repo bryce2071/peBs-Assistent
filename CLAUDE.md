@@ -19,7 +19,7 @@
 
 ## Aufbau
 
-- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF).
+- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen`).
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
@@ -51,10 +51,24 @@
   „Zuordnung lösen“ `pebs_assistent.zahlung` (`loesen`) auf. „In den Kontoauszügen ansehen“ springt mit
   `?pebs_suche=` in die Karte von peBs Kontoauszüge. Ändern sich diese Dienste, Felder oder Parameter, in peBs
   Kontoauszüge mitziehen. Echte Kontoauszüge und Rechnungen nie als Testfälle ins Repo – nur erfundene.
+- E-Mail-Postfach (`mails.py`, Klasse `Mailkorb` am Kern): eigene Liste in `.storage/pebs_assistent.mails`, Text je
+  Mail in `<config>/pebs_assistent/mails/<id>.txt`; Kennungen `m…` (`mail_logik.ist_mail_id`), Dokumente `d…`.
+  Zugang aus einer IMAP-Integration (Option `postfach` = `imap:<entry_id>`). `_dok` findet nur Dokumente, `_eintrag`
+  auch Mails – nur für Aufgaben, Rückfragen und Vergleich; Ablage, Abschluss, Paperless und Zahlungsabgleich gelten
+  nur für Dokumente. Mails gehen nicht in den Zahlungsabgleich: Wird ein Anhang als Dokument übernommen
+  (`dok["aus_mail"]`), sieht dessen Auswertung die offenen Aufgaben der Mail (`aus_mail.aufgaben`), und nach dem
+  Speichern blendet `aufgaben_uebergeben` sie an der Mail aus (`m["uebergeben"]`). Die Regeln für Claude stehen in
+  `mail_logik.MAIL_ANLEITUNG` und kommen mit `offene_dokumente` (Feld `mail_anleitung`) – Änderungen dort brauchen
+  kein neues Einfügen der Anweisung.
+- Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,
+  `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
+  text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und
+  `pebs_assistent.postfach_lesen` (alles neu lesen nach geänderter Erkennung) auf – ändern sich Dienste, Felder oder
+  Antworten, im Dexcom-Repo (`kern.py`, Quelle „assistent“) mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Die Vorlage der geplanten Claude-Aufgabe steht in `docs/auswertung-vorlage.md`; ändern sich Dienste oder Felder, die Vorlage und die eingerichtete Aufgabe mit anpassen.
   Die Anweisung muss unter 20.000 Zeichen bleiben (der Editor auf claude.ai schneidet längere ab, derzeit rund
-  19.700 Zeichen, Absätze und Listenpunkte ohne Zeilenumbrüche in einer Zeile, falls der Editor Umbrüche doppelt zählt
+  19.800 Zeichen, Absätze und Listenpunkte ohne Zeilenumbrüche in einer Zeile, falls der Editor Umbrüche doppelt zählt
   – vor der nächsten Ergänzung an anderer Stelle kürzen): Neues knapp fassen, Antwortfelder nicht einzeln aufzählen; die planmäßige Aufgabe lässt sich per `update_trigger` ändern, die Sofort-Aufgabe (im Web angelegt) nur
   vom Nutzer im Editor.
 - Vorher → nachher: `auswertung.vergleich` (Liste mit name, alt, neu, einheit, ab, quelle, hinweis, einnahme) und

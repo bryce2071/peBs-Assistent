@@ -12,6 +12,11 @@ Bedarf mit ``kontoauszug_suchen`` (peBs Kontoauszüge) oder ``paperless_suchen``
 (``zahlung`` bestätigt, verwirft oder löst eine Zuordnung). Andere
 peBs-Integrationen (z. B. peBs Versicherungen & Verträge) lassen ihre Rückfragen von derselben Aufgabe beantworten:
 ``claude_status`` (Sofort-Start möglich, Plan, Lauf unterwegs) und ``claude_starten`` (Aufgabe für sie starten).
+
+E-Mail-Postfach: alle eingehenden Mails (Zugang einer IMAP-Integration, nur lesend) – Liste im Reiter „E-Mails“
+(Websocket ``mails``, ``mail_text``), Auswertung durch dieselbe Claude-Aufgabe, Zuordnen und Ablegen über den Dienst
+``mail``, Abruf über ``mails_abrufen``. peBs Dexcom Sensorbestand bekommt seine Mails direkt und liest über
+``postfach_lesen``.
 """
 
 from __future__ import annotations
@@ -50,11 +55,14 @@ from .const import (
     DIENST_IMPORTIEREN,
     DIENST_KONTOAUSZUG_SUCHEN,
     DIENST_LAUF,
+    DIENST_MAIL,
+    DIENST_MAILS_ABRUFEN,
     DIENST_NEU_AUSWERTEN,
     DIENST_OFFENE,
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
@@ -66,6 +74,8 @@ from .const import (
     DOMAIN,
     HOCHLADEN_URL,
     KARTE_URL,
+    MAIL_ORDNER,
+    MAIL_SPEICHER,
     MAX_DATEI_BYTES,
     NAME,
     NUR_ADMIN,
@@ -79,6 +89,8 @@ from .const import (
     WS_ABO,
     WS_DATEN,
     WS_FRAGEN,
+    WS_MAIL_TEXT,
+    WS_MAILS,
     WS_ORT,
 )
 from .kern import Dokumentenimport, sofort_pfad
@@ -92,7 +104,7 @@ DIENSTE = (
     DIENST_SCHLUESSEL_SETZEN, DIENST_SOFORT_TEST, DIENST_IMPORTIEREN, DIENST_AUFTRAG, DIENST_OFFENE_AUFTRAEGE,
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
-    DIENST_ORDNER, DIENST_ZAHLUNG,
+    DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
@@ -134,6 +146,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_abonnieren)
     websocket_api.async_register_command(hass, ws_ort)
     websocket_api.async_register_command(hass, ws_fragen)
+    websocket_api.async_register_command(hass, ws_mails)
+    websocket_api.async_register_command(hass, ws_mail_text)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -198,6 +212,46 @@ def ws_fragen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
                               "Fragen an Claude – in den Einstellungen nur für Administratoren freigegeben.")
         return
     connection.send_result(msg["id"], kern.fragen_fuer(str(msg.get("herkunft") or "")))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): WS_MAILS, vol.Optional("filter"): str, vol.Optional("suche"): str,
+    vol.Optional("anzahl"): int, vol.Optional("ab"): int, vol.Optional("id"): str,
+})
+@callback
+def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Reiter „E-Mails“: Mails mit Filter (alle, ungesehen, zu_tun, wichtig, wartet, werbung, zugeordnet, phishing,
+    ausgeblendet), Suche und Seiten – dazu die Zahl je Filter und der Stand des Postfachs."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED,
+                              "E-Mails – in den Einstellungen nur für Administratoren freigegeben.")
+        return
+    connection.send_result(msg["id"], kern.mail.liste(str(msg.get("filter") or "alle"), str(msg.get("suche") or ""),
+                                                      int(msg.get("anzahl") or 50), int(msg.get("ab") or 0),
+                                                      str(msg.get("id") or "")))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_MAIL_TEXT, vol.Required("id"): str})
+@websocket_api.async_response
+async def ws_mail_text(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ganzer Text einer Mail (wie gespeichert – Links nur als Domain)."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
+        return
+    m = kern.mail.mail(msg["id"])
+    if m is None:
+        connection.send_error(msg["id"], "unbekannt", "Diese Mail ist nicht mehr in der Liste.")
+        return
+    connection.send_result(msg["id"], {"id": m["id"], "text": await kern.mail.text(m["id"]),
+                                       "anhaenge": m.get("anhaenge") or []})
 
 
 # ---------------------------------------------------------------- HTTP: hochladen, Datei und Vorschau ansehen
@@ -339,6 +393,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: DokConfigEntry) -> None
     from homeassistant.helpers.storage import Store  # noqa: PLC0415
 
     await Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL).async_remove()
+    await Store(hass, 1, MAIL_SPEICHER).async_remove()
+    await hass.async_add_executor_job(dateien.ordner_loeschen, hass.config.path(ORDNER, MAIL_ORDNER))
     await hass.async_add_executor_job(dateien.sofort_schreiben, sofort_pfad(hass), None)
     await hass.async_add_executor_job(dateien.ordner_loeschen, hass.config.path(ORDNER, "eingang"))
 

@@ -162,6 +162,32 @@ einstellungen:
     beobachten:
       selector:
         boolean:
+    postfach:
+      example: "imap:01ABCDEF"
+      selector:
+        text:
+    mail_claude:
+      selector:
+        select:
+          options:
+            - "sofort"
+            - "1"
+            - "3"
+            - "lauf"
+          translation_key: mail_claude
+    mail_uebernehmen:
+      selector:
+        select:
+          options:
+            - "vorschlag"
+            - "automatisch"
+          translation_key: mail_uebernehmen
+    mail_aufbewahren:
+      selector:
+        number:
+          min: 14
+          max: 180
+          mode: box
 verbindung_pruefen:
 schluessel_vorbereiten:
 schluessel_setzen:
@@ -443,3 +469,84 @@ vergleich:
       example: '[{"name": "Monatsbeitrag", "alt": 80.00, "neu": 86.50, "einheit": "€/Monat", "ab": "2027-01-01"}]'
       selector:
         object:
+mails_abrufen:
+  fields:
+    ab:
+      example: "2026-12-01"
+      selector:
+        date:
+mail:
+  fields:
+    id:
+      example: "m18c2f3a4b5d6e7f8"
+      selector:
+        text:
+    aktion:
+      required: true
+      selector:
+        select:
+          options:
+            - "zuordnen"
+            - "uebernehmen"
+            - "ablegen"
+            - "gesehen"
+            - "ungesehen"
+            - "ausblenden"
+            - "einblenden"
+            - "behalten"
+            - "entfernen"
+            - "neu_auswerten"
+          translation_key: mail_aktion
+    ziel:
+      example: "versicherungen"
+      selector:
+        text:
+    anhaenge:
+      example: "[1, 2]"
+      selector:
+        object:
+    mail_pdf:
+      selector:
+        boolean:
+    label:
+      example: "Finanzen/Versicherungen"
+      selector:
+        text:
+    archivieren:
+      selector:
+        boolean:
+    alle:
+      selector:
+        boolean:
+postfach_lesen:
+  fields:
+    suche:
+      example: "(from:dexcom.com OR from:custhelp.com)"
+      selector:
+        text:
+    absender:
+      example: '["dexcom.com"]'
+      selector:
+        object:
+    ab:
+      example: "2026-01-01"
+      selector:
+        date:
+    bekannte:
+      selector:
+        object:
+    uids:
+      selector:
+        object:
+    max:
+      selector:
+        number:
+          min: 1
+          max: 300
+          mode: box
+    text_len:
+      selector:
+        number:
+          min: 200
+          max: 20000
+          mode: box

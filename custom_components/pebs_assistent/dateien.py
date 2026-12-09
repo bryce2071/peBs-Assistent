@@ -3,6 +3,7 @@
 - ``<config>/pebs_assistent/eingang/<id>/`` – hochgeladene Datei, bis Drive und Paperless sie haben.
 - ``<config>/pebs_assistent/eingang/stapel-<kennung>/`` – Seiten, die zu einem Dokument zusammengefügt werden.
 - ``<config>/pebs_assistent/sofort.json`` – Token und Adresse der geplanten Aufgabe (Rechte 600).
+- ``<config>/pebs_assistent/mails/<id>.txt`` – Text einer Mail aus dem Postfach (fällt mit der Mail aus der Liste).
 """
 
 from __future__ import annotations
@@ -82,3 +83,27 @@ def sofort_schreiben(pfad: str, daten: dict[str, Any] | None) -> None:
     with contextlib.suppress(OSError):
         os.chmod(tmp, 0o600)
     os.replace(tmp, pfad)
+
+
+def text_schreiben(pfad: str, text: str) -> None:
+    schreiben(pfad, str(text or "").encode("utf-8"))
+
+
+def text_lesen(pfad: str) -> str:
+    """Text einer Datei – "" wenn es sie nicht gibt."""
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as datei:
+            return datei.read()
+    except OSError:
+        return ""
+
+
+def loeschen(pfad: str) -> None:
+    with contextlib.suppress(OSError):
+        os.remove(pfad)
+
+
+def dateien_in(ordner: str) -> list[str]:
+    if not os.path.isdir(ordner):
+        return []
+    return [n for n in os.listdir(ordner) if os.path.isfile(os.path.join(ordner, n))]

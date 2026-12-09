@@ -300,6 +300,9 @@ class Eintraege:
     def async_entries(self, domain: str | None = None) -> list[ConfigEntry]:
         return [e for e in self.liste if domain is None or e.domain == domain]
 
+    def async_get_entry(self, entry_id: str) -> ConfigEntry | None:
+        return next((e for e in self.liste if e.entry_id == entry_id), None)
+
     def async_update_entry(self, entry: ConfigEntry, *, options: dict[str, Any]) -> None:
         entry.options = options
         self.aktualisiert.append(options)

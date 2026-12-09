@@ -1,0 +1,978 @@
+"""E-Mail-Postfach des peBs Assistenten (gehört zum Kern – wie der Posteingang für Synology Drive).
+
+Ablauf
+1. Abruf alle 10 Minuten, bei jeder neuen Mail laut IMAP-Integration und auf Knopfdruck (auch aus peBs Dexcom):
+   neue eingegangene Mails kommen in die Liste – Kopfzeilen, Anhänge, Vorschau. Der Text liegt in
+   ``<config>/pebs_assistent/mails/<id>.txt``. Gelesen wird nur (``BODY.PEEK``), im Postfach ändert sich nichts.
+2. Vorsortieren nach festen Regeln. Mails, die eine Integration selbst auswertet (peBs Dexcom Sensorbestand), gehen
+   gleich dorthin (Dienst ``mails_uebernehmen``) und brauchen Claude nicht.
+3. Alle anderen wertet die Claude-Aufgabe aus (``offene_dokumente`` → ``mails[]`` → ``auswertung_speichern``): was
+   ist es, muss oder sollte man etwas tun (Aufgaben unter „Zu tun“), Kategorie, Gmail-Label als Ablage-Vorschlag,
+   welche Anhänge (oder der Mailtext) als Dokument abgelegt werden sollten und zu welcher peBs-Integration sie gehört.
+4. In der Karte: zuordnen (Dexcom direkt, sonst als Dokument mit Ziel – Paperless, Drive und Weitergabe wie bei
+   jedem Upload), in Gmail ablegen (Label, auf Wunsch aus dem Posteingang), gesehen, ausblenden, Rückfrage an Claude.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import datetime, timedelta
+import email
+from functools import partial
+import logging
+import os
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import dateien, logik, postfach
+from . import mail_logik as ML
+from .const import (
+    CONF_MAIL_AUFBEWAHREN,
+    CONF_MAIL_CLAUDE,
+    CONF_MAIL_UEBERNEHMEN,
+    CONF_POSTFACH,
+    MAIL_ABRUF_S,
+    MAIL_ERSTER_ABRUF_TAGE,
+    MAIL_LABELS_S,
+    MAIL_MAX,
+    MAIL_MAX_JE_ABRUF,
+    MAIL_ORDNER,
+    MAIL_RUHE,
+    MAIL_SOFORT_PAUSE_S,
+    MAIL_SPEICHER,
+    MAIL_TEXT_MAX,
+    MAIL_UEBERLAPPUNG_S,
+    MAIL_WERBUNG_TAGE,
+    MAIL_ZIELE,
+    MAX_DATEI_BYTES,
+    MAX_SOFORT_JE_MAIL,
+    ORDNER,
+    SIGNAL_NEU,
+    ZIEL_DOKUMENT,
+    ZIELE,
+)
+from .logik import datum_sauber, handlung_gesamt, naechste_frist, offene_aufgaben, txt, wahr
+
+_LOGGER = logging.getLogger(__name__)
+
+FILTER = ("alle", "ungesehen", "zu_tun", "wichtig", "wartet", "werbung", "zugeordnet", "phishing", "ausgeblendet")
+AUFGABEN_ERLEDIGT_TAGE = 30
+
+
+def _iso(zeit: datetime | None = None) -> str:
+    return (zeit or dt_util.now()).isoformat(timespec="seconds")
+
+
+def _zeit(iso: Any) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt_util.now().tzinfo)
+
+
+def _absender(m: dict[str, Any]) -> str:
+    return f"{m.get('von_name')} <{m.get('von')}>" if m.get("von_name") else str(m.get("von") or "")
+
+
+def in_ruhe(jetzt: datetime) -> bool:
+    hm = jetzt.strftime("%H:%M")
+    von, bis = MAIL_RUHE
+    return hm >= von or hm < bis
+
+
+class Mailkorb:
+    """Mails aus dem Postfach: Liste, Abruf, Auswertung durch Claude, Zuordnen, Übernehmen, Ablegen."""
+
+    def __init__(self, kern: Any) -> None:
+        self.k = kern
+        self.hass: HomeAssistant = kern.hass
+        self._store: Store = Store(kern.hass, 1, MAIL_SPEICHER)
+        self.daten: dict[str, Any] = {"mails": {}, "stand": {}, "bekannt": {}, "labels": []}
+        self._sperre = asyncio.Lock()
+        self._abmelden: list[Callable[[], None]] = []
+        self._timer: Callable[[], None] | None = None
+        self._stopp = False
+
+    # ------------------------------------------------------------ Lebenszyklus
+
+    async def async_laden(self) -> None:
+        gespeichert = await self._store.async_load()
+        if isinstance(gespeichert, dict):
+            for schluessel, standard in list(self.daten.items()):
+                if isinstance(gespeichert.get(schluessel), type(standard)):
+                    self.daten[schluessel] = gespeichert[schluessel]
+
+    @callback
+    def starten(self) -> None:
+        if not self.an:
+            return
+        self._abmelden.append(async_track_time_interval(self.hass, self._zeitplan, timedelta(seconds=MAIL_ABRUF_S)))
+        self._abmelden.append(self.hass.bus.async_listen("imap_content", self._imap_ereignis))
+        self._abmelden.append(async_call_later(self.hass, 60, self._zeitplan))
+
+    def stoppen(self) -> None:
+        self._stopp = True
+        for abmelden in self._abmelden:
+            abmelden()
+        self._abmelden.clear()
+        if self._timer:
+            self._timer()
+            self._timer = None
+
+    async def async_sichern(self) -> None:
+        await self._store.async_save(self.daten)
+
+    @callback
+    def speichern(self) -> None:
+        self._store.async_delay_save(lambda: self.daten, 5)
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    # ------------------------------------------------------------ Zugang
+
+    @property
+    def quelle(self) -> str:
+        return str(self.k.opt.get(CONF_POSTFACH) or "")
+
+    @property
+    def an(self) -> bool:
+        return self.quelle.startswith("imap:")
+
+    def _imap_eintrag(self) -> Any:
+        if not self.an:
+            return None
+        return self.hass.config_entries.async_get_entry(self.quelle.split(":", 1)[1])
+
+    def zugang(self) -> dict[str, Any] | None:
+        eintrag = self._imap_eintrag()
+        if eintrag is None:
+            return None
+        d = {**dict(eintrag.data or {}), **dict(getattr(eintrag, "options", None) or {})}
+        return {"server": d.get("server"), "port": int(d.get("port") or 993), "benutzer": d.get("username"),
+                "passwort": d.get("password"), "verify_ssl": d.get("verify_ssl", True), "ordner": ""}
+
+    def konto(self) -> str:
+        eintrag = self._imap_eintrag()
+        return str(((eintrag.data if eintrag else None) or {}).get("username") or "")
+
+    def postfaecher(self) -> list[dict[str, str]]:
+        """IMAP-Integrationen zur Auswahl in der Karte."""
+        return [{"wert": f"imap:{e.entry_id}", "name": str(e.title or (e.data or {}).get("username") or e.entry_id)}
+                for e in self.hass.config_entries.async_entries("imap")]
+
+    # ------------------------------------------------------------ Hilfen
+
+    def _pfad(self, mail_id: str) -> str:
+        return self.hass.config.path(ORDNER, MAIL_ORDNER, f"{mail_id}.txt")
+
+    def mail(self, mail_id: Any) -> dict[str, Any] | None:
+        return self.daten["mails"].get(str(mail_id or "").strip().lower())
+
+    def neueste_zuerst(self) -> list[dict[str, Any]]:
+        return sorted(self.daten["mails"].values(), key=lambda m: str(m.get("datum") or m.get("geholt") or ""),
+                      reverse=True)
+
+    def aelteste_zuerst(self) -> list[dict[str, Any]]:
+        return list(reversed(self.neueste_zuerst()))
+
+    def wartend(self) -> list[dict[str, Any]]:
+        """Mails, die auf die Auswertung durch Claude warten – neueste zuerst."""
+        return [m for m in self.neueste_zuerst() if m.get("status") == "wartet"]
+
+    async def text(self, mail_id: str) -> str:
+        return await self.hass.async_add_executor_job(dateien.text_lesen, self._pfad(mail_id))
+
+    def mail_ziel_da(self, ziel: str) -> bool:
+        info = MAIL_ZIELE.get(ziel)
+        return bool(info) and self.hass.services.has_service(info["domain"], info["dienst"])
+
+    def ziele_fuer_auswertung(self) -> dict[str, str]:
+        """Für die Claude-Aufgabe: wohin eine Mail gehören kann (Mail-Ziele und Dokument-Ziele)."""
+        aus = {z: i["was"] for z, i in MAIL_ZIELE.items() if self.mail_ziel_da(z)}
+        aus.update(self.k.post.ziele_fuer_auswertung())
+        return aus
+
+    def ziele_status(self) -> list[dict[str, Any]]:
+        """Für die Karte: Mail-Ziele mit Stand und Ort ihrer Karte."""
+        self.k.post.orte_auffrischen()
+        return [{"ziel": z, "name": i["name"], "kurz": i["kurz"], "was": i["was"], "da": self.mail_ziel_da(z),
+                 "domain": i["domain"], "ort": self.k.post.orte.get(z), "mail": True} for z, i in MAIL_ZIELE.items()]
+
+    # ------------------------------------------------------------ Abruf
+
+    async def _zeitplan(self, _jetzt: Any = None) -> None:
+        if self._stopp or not self.an:
+            return
+        try:
+            await self.abrufen(grund="zeitplan")
+            await self._uebergaben_nachholen()
+            self.aufraeumen(dt_util.now())
+        except Exception:  # noqa: BLE001 – der Zeitplan läuft weiter
+            _LOGGER.exception("peBs Assistent: Postfach-Abruf fehlgeschlagen")
+
+    @callback
+    def _imap_ereignis(self, ereignis: Any) -> None:
+        """Neue Mail laut IMAP-Integration (gleiches Konto): kurz sammeln, dann abrufen."""
+        daten = getattr(ereignis, "data", None) or {}
+        konto = str(daten.get("username") or "").lower()
+        if konto and self.konto() and konto != self.konto().lower():
+            return
+        self.abruf_planen(30)
+
+    @callback
+    def abruf_planen(self, sekunden: float) -> None:
+        if self._stopp or self._timer is not None:
+            return
+        self._timer = async_call_later(self.hass, sekunden, self._geplant)
+
+    async def _geplant(self, _jetzt: Any = None) -> None:
+        self._timer = None
+        await self._zeitplan()
+
+    def _seit(self, jetzt: datetime) -> datetime:
+        st = self.daten["stand"]
+        ab = _zeit(st.get("ab"))
+        if ab is None:
+            ab = jetzt - timedelta(days=MAIL_ERSTER_ABRUF_TAGE)
+            st["ab"] = _iso(ab)
+        bis = _zeit(st.get("vollstaendig_bis"))
+        if bis is None:
+            return ab
+        return max(ab, bis - timedelta(seconds=MAIL_UEBERLAPPUNG_S))
+
+    async def abrufen(self, *, grund: str = "zeitplan", ab: str = "") -> dict[str, Any]:
+        """Neue Mails holen. ab (JJJJ-MM-TT): ältere Mails ab diesem Tag dazuholen."""
+        if not self.an:
+            return {"ok": False, "fehler": "Kein Postfach eingerichtet – in der Karte unter Einstellungen › E-Mail."}
+        zugang = self.zugang()
+        st = self.daten["stand"]
+        if zugang is None:
+            st.update(fehler="Die gewählte IMAP-Integration gibt es nicht mehr – in der Karte ein Postfach wählen.",
+                      fehler_zeit=_iso())
+            self.speichern()
+            return {"ok": False, "fehler": st["fehler"]}
+        neue: list[dict[str, Any]] = []
+        texte: list[tuple[str, str]] = []
+        fehler_vorher = bool(st.get("fehler"))
+        async with self._sperre:
+            jetzt = dt_util.now()
+            if ab:
+                tag = datum_sauber(ab, jetzt.date())
+                if tag and (_zeit(st.get("ab")) is None or tag < str(st.get("ab"))[:10]):
+                    st["ab"] = _iso(datetime.fromisoformat(tag).replace(tzinfo=jetzt.tzinfo))
+                    st.pop("vollstaendig_bis", None)
+            erst = not st.get("zeit")
+            seit = self._seit(jetzt)
+            st["laeuft"] = _iso(jetzt)
+            try:
+                r = await self.hass.async_add_executor_job(partial(
+                    postfach.abrufen, zugang, seit=seit, bekannte=set(self.daten["bekannt"]),
+                    max_neu=MAIL_MAX_JE_ABRUF, text_len=MAIL_TEXT_MAX, tz=jetzt.tzinfo))
+            except postfach.AnmeldungFehler:
+                st.update(fehler="Anmeldung am Postfach fehlgeschlagen – Zugangsdaten der IMAP-Integration prüfen "
+                                 "(bei Gmail ein App-Passwort).", fehler_zeit=_iso(), laeuft="")
+                self.speichern()
+                return {"ok": False, "fehler": st["fehler"]}
+            except Exception as err:  # noqa: BLE001 – Netz, Server: beim nächsten Mal wieder
+                st.update(fehler=f"Postfach gerade nicht erreichbar ({txt(err, 150) or type(err).__name__}).",
+                          fehler_zeit=_iso(), laeuft="")
+                self.speichern()
+                return {"ok": False, "fehler": st["fehler"]}
+            if r.get("uidvalidity") and st.get("uidvalidity") and r["uidvalidity"] != st["uidvalidity"]:
+                self.daten["bekannt"] = {}  # neu nummeriert: Mails werden über ihre Kennung wiedererkannt
+            for roh in r.get("neu") or []:
+                eintrag = self._anlegen(roh, jetzt, gesehen=erst)
+                self.daten["bekannt"][str(roh["uid"])] = [eintrag[0]["id"] if eintrag else "", _iso(jetzt)]
+                if eintrag:
+                    neue.append(eintrag[0])
+                    texte.append((eintrag[0]["id"], eintrag[1]))
+            st.update(zeit=_iso(jetzt), fehler="", fehler_zeit="", neu=len(neue), grund=grund, laeuft="",
+                      uidvalidity=r.get("uidvalidity") or "", ordner=r.get("ordner") or "", gmail=bool(r.get("gmail")),
+                      treffer=int(r.get("anzahl") or 0))
+            if not r.get("mehr"):
+                st["vollstaendig_bis"] = _iso(jetzt)
+        for mail_id, text in texte:
+            await self.hass.async_add_executor_job(dateien.text_schreiben, self._pfad(mail_id), text)
+        if neue or fehler_vorher or grund != "zeitplan":
+            self.speichern()  # ohne neue Mails nichts schreiben (der Abruf läuft alle 10 Minuten)
+        if r.get("mehr"):
+            self.abruf_planen(20)
+        weitergegeben = await self._regeln_anwenden(neue)
+        if neue:
+            self.k.mail_neu()
+            if not self.daten.get("labels_zeit"):
+                self.k.entry.async_create_background_task(self.hass, self.labels(neu=True), "pebs_assistent labels")
+        return {"ok": True, "neu": len(neue), "mehr": bool(r.get("mehr")), "gesamt": len(self.daten["mails"]),
+                "weitergegeben": weitergegeben}
+
+    def _anlegen(self, roh: dict[str, Any], jetzt: datetime, *, gesehen: bool) -> tuple[dict[str, Any], str] | None:
+        st = self.daten["stand"]
+        mail_id = ML.mail_id(roh.get("gm_msgid"), roh.get("message_id"), roh.get("uid"), st.get("uidvalidity"))
+        if (vorhanden := self.daten["mails"].get(mail_id)) is not None:
+            vorhanden["uid"] = str(roh.get("uid"))  # z. B. nach neuer Nummerierung
+            return None
+        text = str(roh.get("text") or "")
+        vor = ML.vorsortieren(roh.get("von") or "", roh.get("betreff") or "", text, liste=bool(roh.get("liste")),
+                              gmail_kategorie=str(roh.get("gmail_kategorie") or ""))
+        regel = vor["ziel"] if vor["ziel"] and self.mail_ziel_da(vor["ziel"]) else ""
+        m: dict[str, Any] = {
+            "id": mail_id, "mail": True, "uid": str(roh.get("uid")), "gm_msgid": str(roh.get("gm_msgid") or ""),
+            "gm_thrid": str(roh.get("gm_thrid") or ""), "message_id": roh.get("message_id") or "",
+            "datum": roh.get("datum") or _iso(jetzt), "geholt": _iso(jetzt),
+            "von_name": roh.get("von_name") or "", "von": roh.get("von") or "", "an": roh.get("an") or [],
+            "antwort_an": roh.get("antwort_an") or "", "betreff": roh.get("betreff") or "(ohne Betreff)",
+            "vorschau": txt(text, 300), "zeichen": len(text), "anhaenge": roh.get("anhaenge") or [],
+            "labels": roh.get("labels") or [], "posteingang": bool(roh.get("posteingang", True)),
+            "gelesen_gmail": bool(roh.get("gelesen")), "gmail_wichtig": bool(roh.get("gmail_wichtig")),
+            "gmail_kategorie": roh.get("gmail_kategorie") or "", "liste": bool(roh.get("liste")),
+            "groesse": int(roh.get("groesse") or 0), "zu_gross": bool(roh.get("zu_gross")),
+            "kategorie": vor["kategorie"], "regel_ziel": regel, "status": "regel" if regel else "wartet",
+            "auswertung": None, "aufgaben": [], "auftraege": [], "zuordnungen": [], "dokumente": [], "ablage": {},
+            "gesehen": _iso(jetzt) if gesehen else None, "ausgeblendet": False, "starts": 0,
+        }
+        m["name"] = m["betreff"]  # wie bei Dokumenten (Titel in Listen, Zahlungsabgleich)
+        self.daten["mails"][mail_id] = m
+        return m, text
+
+    # ------------------------------------------------------------ Übergabe an Integrationen mit eigener Auswertung
+
+    @staticmethod
+    def zuordnung(m: dict[str, Any], ziel: str) -> dict[str, Any] | None:
+        return next((z for z in m.get("zuordnungen") or [] if z.get("ziel") == ziel), None)
+
+    def _zuordnung_setzen(self, m: dict[str, Any], ziel: str, status: str, text: str, von: str) -> None:
+        liste = m.setdefault("zuordnungen", [])
+        eintrag = self.zuordnung(m, ziel)
+        if eintrag is None:
+            eintrag = {"ziel": ziel, "versuche": 0}
+            liste.append(eintrag)
+        info = MAIL_ZIELE.get(ziel) or ZIELE.get(ziel) or {"name": "Dokument", "kurz": "Dokument"}
+        eintrag.update(status=status, text=txt(text, 300), zeit=_iso(), name=info["name"], kurz=info["kurz"],
+                       von=eintrag.get("von") or von)
+
+    async def _regeln_anwenden(self, neue: list[dict[str, Any]]) -> dict[str, int]:
+        je_ziel: dict[str, list[dict[str, Any]]] = {}
+        for m in neue:
+            if m.get("regel_ziel"):
+                je_ziel.setdefault(m["regel_ziel"], []).append(m)
+        aus = {}
+        for ziel, liste in je_ziel.items():
+            erg = await self.an_mail_ziel(ziel, liste, von="regel")
+            aus[ziel] = int(erg.get("uebernommen") or 0)
+        return aus
+
+    async def _uebergaben_nachholen(self) -> None:
+        """Gescheiterte Übergaben (z. B. Integration startete gerade) bis zu dreimal wiederholen."""
+        je_ziel: dict[str, list[dict[str, Any]]] = {}
+        for m in self.daten["mails"].values():
+            for z in m.get("zuordnungen") or []:
+                if z.get("ziel") in MAIL_ZIELE and z.get("status") == "fehler" and int(z.get("versuche") or 0) < 3:
+                    je_ziel.setdefault(z["ziel"], []).append(m)
+        for ziel, liste in je_ziel.items():
+            await self.an_mail_ziel(ziel, liste, von="regel")
+
+    async def an_mail_ziel(self, ziel: str, mails: list[dict[str, Any]], *, von: str) -> dict[str, Any]:
+        """Mails an eine Integration geben, die sie selbst auswertet (peBs Dexcom)."""
+        info = MAIL_ZIELE[ziel]
+        if not mails:
+            return {"ok": True, "uebernommen": 0}
+        if not self.mail_ziel_da(ziel):
+            for m in mails:
+                self._zuordnung_setzen(m, ziel, "fehler", f"{info['name']} ist nicht eingerichtet oder zu alt (Dienst "
+                                                          f"{info['dienst']} fehlt).", von)
+                if m.get("status") == "regel":
+                    m["status"] = "wartet"
+            self.speichern()
+            return {"ok": False, "fehler": f"{info['name']} nimmt keine Mails an."}
+        daten = []
+        for m in mails:
+            self._zuordnung_setzen(m, ziel, "laeuft", f"Wird an {info['name']} übergeben …", von)
+            text = await self.text(m["id"])
+            daten.append({"uid": m["uid"], "datum": m.get("datum") or "", "von": _absender(m),
+                          "betreff": m.get("betreff") or "", "text": text[:8000], "id": m["id"]})
+        self.speichern()
+        try:
+            async with asyncio.timeout(180):
+                erg = await self.hass.services.async_call(info["domain"], info["dienst"], {"mails": daten},
+                                                          blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001 – Fehler der anderen Integration gehören an die Mail
+            text = f"{info['name']}: {txt(err, 200) or type(err).__name__}"
+            for m in mails:
+                self._zuordnung_setzen(m, ziel, "fehler", text, von)
+                z = self.zuordnung(m, ziel)
+                z["versuche"] = int(z.get("versuche") or 0) + 1
+            self.speichern()
+            return {"ok": False, "fehler": text}
+        je_uid = (erg or {}).get("mails") if isinstance(erg, dict) else {}
+        je_uid = je_uid if isinstance(je_uid, dict) else {}
+        anzahl = 0
+        for m in mails:
+            e = je_uid.get(str(m["uid"])) or {}
+            erkannt = str(e.get("typ") or "") not in ("", "andere")
+            if erkannt:
+                anzahl += 1
+                self._zuordnung_setzen(m, ziel, "ok", txt(e.get("text"), 200) or "übernommen", von)
+                if m.get("status") in ("regel", "wartet") and von == "regel":
+                    m["status"] = "zugeordnet"
+            else:
+                self._zuordnung_setzen(m, ziel, "hinweis", "übernommen, aber dort nicht als passende Mail erkannt",
+                                       von)
+                if m.get("status") == "regel":
+                    m["status"] = "wartet"  # dann wertet Claude sie aus
+        self.speichern()
+        return {"ok": True, "uebernommen": anzahl, "text": (erg or {}).get("text") if isinstance(erg, dict) else ""}
+
+    # ------------------------------------------------------------ Auswertung durch Claude
+
+    async def fuer_claude(self, anzahl: int) -> list[dict[str, Any]]:
+        aus = []
+        for m in self.wartend()[:anzahl]:
+            text, gekuerzt = ML.text_fuer_claude(await self.text(m["id"]), m.get("kategorie") or "")
+            eintrag = {
+                "id": m["id"], "quelle": "mail", "datum": m.get("datum"), "von": _absender(m), "an": m.get("an")[:5],
+                "antwort_an": m.get("antwort_an") or "", "betreff": m.get("betreff"),
+                "labels": m.get("labels") or [], "im_posteingang": bool(m.get("posteingang")),
+                "gmail_kategorie": m.get("gmail_kategorie") or "", "newsletter": bool(m.get("liste")),
+                "vorsortiert": m.get("kategorie") or "",
+                "anhaenge": [{"name": a["name"], "mime": a["mime"], "groesse": a["groesse"]}
+                             for a in m.get("anhaenge") or []],
+                "text": text, "text_gekuerzt": gekuerzt, "neu_auswerten": bool(m.get("warte_auf_neu")),
+            }
+            if not text.strip():
+                eintrag["hinweis"] = "Die Mail hat keinen lesbaren Text (nur Bilder oder Anhänge)."
+            als_dokument = []
+            for d in m.get("dokumente") or []:
+                dok = self.k.daten["dokumente"].get(d.get("id"))
+                if dok is not None:
+                    als_dokument.append({"titel": (dok.get("auswertung") or {}).get("titel") or dok.get("name"),
+                                         "aufgaben": [x["text"] for x in offene_aufgaben(dok)]})
+            if als_dokument:
+                eintrag["als_dokument"] = als_dokument
+            if m.get("warte_auf_neu") and m.get("auswertung"):
+                eintrag["bisher"] = {k: m["auswertung"].get(k) for k in ("titel", "kategorie", "art")}
+            aus.append(eintrag)
+        return aus
+
+    async def labels(self, neu: bool = False) -> list[str]:
+        """Eigene Gmail-Labels (zwischengespeichert)."""
+        stand = _zeit(self.daten.get("labels_zeit"))
+        if not neu and stand and (dt_util.now() - stand).total_seconds() < MAIL_LABELS_S:
+            return list(self.daten.get("labels") or [])
+        zugang = self.zugang()
+        if zugang is None:
+            return list(self.daten.get("labels") or [])
+        try:
+            labels = await self.hass.async_add_executor_job(postfach.labels_lesen, zugang)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("peBs Assistent: Gmail-Labels nicht lesbar: %s", err)
+            return list(self.daten.get("labels") or [])
+        self.daten["labels"] = labels[:400]
+        self.daten["labels_zeit"] = _iso()
+        self._store.async_delay_save(lambda: self.daten, 5)
+        return list(self.daten["labels"])
+
+    def auswertung_speichern(self, mail_id: str, roh: Any) -> dict[str, Any]:
+        m = self.mail(mail_id)
+        if m is None:
+            return {"ok": False, "fehler": f"Unbekannte Mail-Kennung {txt(mail_id, 30)}."}
+        heute = dt_util.now().date()
+        aus, fehler, hinweise = ML.mail_auswertung_pruefen(
+            roh, heute=heute, ziele_erlaubt=tuple(self.ziele_fuer_auswertung()), labels=self.daten.get("labels") or [],
+            anhaenge_namen=[a["name"] for a in m.get("anhaenge") or []], betreff=m.get("betreff") or "")
+        if fehler:
+            return {"ok": False, "id": m["id"], "fehler": " ".join(fehler), "hinweise": hinweise}
+        aus["stand"] = _iso()
+        bisher = m.get("auswertung") or {}
+        if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
+            aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
+        m["aufgaben"] = logik.aufgaben_zusammenfuehren(m.get("aufgaben") or [], aus.pop("aufgaben"))
+        m["auswertung"] = aus
+        m["kategorie"] = aus["kategorie"]
+        m["status"] = "ausgewertet"
+        m["warte_auf_neu"] = False
+        m["wunsch"] = False
+        if aus["ablage"] and not (m.get("ablage") or {}).get("erledigt"):
+            m["ablage"] = {**aus["ablage"], "fehler": ""}
+        ziele = list(aus.get("ziel") or [])
+        m["ziel_vorschlag"] = ziele
+        ergebnis: dict[str, Any] = {"ok": True, "id": m["id"], "hinweise": hinweise}
+        # Integrationen mit eigener Mail-Auswertung bekommen die Mail gleich; Dokumente nur auf Wunsch
+        for z in ziele:
+            if z in MAIL_ZIELE and self.zuordnung(m, z) is None:
+                self.k.entry.async_create_background_task(self.hass, self.an_mail_ziel(z, [m], von="claude"),
+                                                          f"pebs_assistent mail {z}")
+                ergebnis.setdefault("weitergabe", []).append(z)
+        if self.k.opt.get(CONF_MAIL_UEBERNEHMEN) == "automatisch" and aus.get("uebernehmen") and \
+                not m.get("dokumente"):
+            nrs = [a["nr"] for a in m.get("anhaenge") or [] if a["name"] in aus["uebernehmen"]]
+            dok_ziel = next((z for z in ziele if z in ZIELE), "")
+            self.k.entry.async_create_background_task(
+                self.hass, self.uebernehmen(m, nrs, "mail" in aus["uebernehmen"], dok_ziel, von="automatisch"),
+                "pebs_assistent mail übernehmen")
+            ergebnis["uebernehmen"] = "automatisch"
+        self.speichern()
+        return ergebnis
+
+    # ------------------------------------------------------------ Karte: zuordnen, übernehmen, ablegen
+
+    async def zuordnen(self, m: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        ziel = str(daten.get("ziel") or "").strip().lower()
+        if ziel in MAIL_ZIELE:
+            erg = await self.an_mail_ziel(ziel, [m], von="hand")
+            z = self.zuordnung(m, ziel) or {}
+            return {"ok": bool(erg.get("ok")) and z.get("status") in ("ok", "hinweis"),
+                    "text": z.get("text") or erg.get("fehler") or "", "fehler": erg.get("fehler") or (
+                        z.get("text") if z.get("status") == "fehler" else "")}
+        if ziel != ZIEL_DOKUMENT and ziel not in ZIELE:
+            return {"ok": False, "fehler": f"Unbekanntes Ziel „{txt(ziel, 30)}“."}
+        if ziel in ZIELE and ziel != ZIEL_DOKUMENT and not self.k.post.da(ziel):
+            return {"ok": False, "fehler": f"{ZIELE[ziel]['name']} ist nicht eingerichtet."}
+        anhaenge = {a["nr"]: a for a in m.get("anhaenge") or []}
+        nrs: list[int] = []
+        for x in daten.get("anhaenge") or []:
+            try:
+                nr = int(x)
+            except (TypeError, ValueError):
+                continue
+            if nr in anhaenge and nr not in nrs:
+                nrs.append(nr)
+        mail_pdf = wahr(daten.get("mail_pdf"))
+        if not nrs and not mail_pdf:  # Vorgabe: was Claude vorschlägt, sonst alle Dokument-Anhänge, sonst die Mail
+            vorschlag = (m.get("auswertung") or {}).get("uebernehmen") or []
+            nrs = [a["nr"] for a in anhaenge.values() if a["name"] in vorschlag and a.get("dokument")]
+            mail_pdf = "mail" in vorschlag
+            if not nrs and not mail_pdf:
+                nrs = [a["nr"] for a in anhaenge.values() if a.get("dokument")]
+                mail_pdf = not nrs
+        return await self.uebernehmen(m, nrs, mail_pdf, "" if ziel == ZIEL_DOKUMENT else ziel, von="hand")
+
+    async def uebernehmen(self, m: dict[str, Any], nrs: list[int], mail_pdf: bool, ziel: str, *,
+                          von: str) -> dict[str, Any]:
+        """Anhänge (nrs) und/oder den Mailtext als PDF wie einen Upload verarbeiten (Drive, Paperless, Auswertung,
+        Weitergabe an ziel)."""
+        schluessel = ziel or ZIEL_DOKUMENT
+        absender = m.get("von_name") or m.get("von") or ""
+        if not nrs and not mail_pdf:
+            return {"ok": False, "fehler": "Nichts ausgewählt – Anhänge oder den Mailtext ankreuzen."}
+        self._zuordnung_setzen(m, schluessel, "laeuft", "Wird als Dokument übernommen …", von)
+        self.speichern()
+        fehler: list[str] = []
+        neu: list[str] = []
+        if nrs:
+            zugang = self.zugang()
+            try:
+                if zugang is None:
+                    raise postfach.PostfachFehler("Kein Postfach eingerichtet.")
+                roh = await self.hass.async_add_executor_job(partial(
+                    postfach.roh_holen, zugang, uid=m["uid"], gm_msgid=m.get("gm_msgid") or "",
+                    uidvalidity=self.daten["stand"].get("uidvalidity") or ""))
+                msg = email.message_from_bytes(roh)
+            except Exception as err:  # noqa: BLE001
+                msg = None
+                fehler.append(f"Anhänge nicht geladen: {txt(err, 150) or type(err).__name__}")
+            for nr in nrs if msg is not None else []:
+                teil = ML.anhang(msg, nr)
+                if teil is None:
+                    fehler.append(f"Anhang {nr} nicht gefunden.")
+                    continue
+                name, _typ, inhalt = teil
+                if logik.endung(name) not in logik.ERLAUBTE_ENDUNGEN:
+                    fehler.append(f"„{name}“: Dateityp lässt sich nicht als Dokument ablegen.")
+                    continue
+                if len(inhalt) > MAX_DATEI_BYTES:
+                    fehler.append(f"„{name}“ ist größer als 15 MB.")
+                    continue
+                erg = await self.k.async_hochladen(inhalt, name, von=f"E-Mail: {absender}"[:60], quelle="mail",
+                                                   ziel=ziel)
+                if erg.get("ok") and erg.get("id"):
+                    self._dok_verknuepfen(m, erg["id"], name, ziel)
+                    neu.append(name)
+                else:
+                    fehler.append(f"„{name}“: {erg.get('fehler') or 'nicht übernommen'}")
+        if mail_pdf:
+            text = await self.text(m["id"])
+            kopf = [("Von", _absender(m)), ("An", ", ".join(m.get("an") or [])),
+                    ("Datum", logik.datum_de(str(m.get("datum") or "")) + (f" {str(m.get('datum'))[11:16]}"
+                                                                          if len(str(m.get("datum"))) > 15 else "")),
+                    ("Betreff", m.get("betreff") or ""),
+                    ("Anhänge", ", ".join(a["name"] for a in m.get("anhaenge") or []))]
+            pdf = await self.hass.async_add_executor_job(
+                _pdf_bauen, m.get("betreff") or "E-Mail", kopf, text or m.get("vorschau") or "",
+                "Aus dem E-Mail-Postfach übernommen vom peBs Assistenten.")
+            name = ML.pdf_dateiname(str(m.get("datum") or ""), absender, m.get("betreff") or "")
+            erg = await self.k.async_hochladen(pdf, name, titel=txt(m.get("betreff"), 120),
+                                               von=f"E-Mail: {absender}"[:60], quelle="mail", ziel=ziel)
+            if erg.get("ok") and erg.get("id"):
+                self._dok_verknuepfen(m, erg["id"], name, ziel)
+                neu.append("Mailtext als PDF")
+            else:
+                fehler.append(f"Mailtext: {erg.get('fehler') or 'nicht übernommen'}")
+        ziel_name = ZIELE[ziel]["name"] if ziel in ZIELE else ""
+        if neu:
+            text = "Als Dokument übernommen: " + ", ".join(neu) + (f" – geht an {ziel_name}" if ziel_name else "")
+            if fehler:
+                text += " · " + " ".join(fehler)
+            self._zuordnung_setzen(m, schluessel, "ok" if not fehler else "hinweis", text, von)
+        else:
+            self._zuordnung_setzen(m, schluessel, "fehler", " ".join(fehler) or "Nichts übernommen.", von)
+        self.speichern()
+        return {"ok": bool(neu), "uebernommen": neu, "fehler": " ".join(fehler)}
+
+    def _dok_verknuepfen(self, m: dict[str, Any], dok_id: str, name: str, ziel: str) -> None:
+        m.setdefault("dokumente", []).append({"id": dok_id, "name": name, "ziel": ziel, "zeit": _iso()})
+        dok = self.k.daten["dokumente"].get(dok_id)
+        if dok is not None:
+            dok["aus_mail"] = {"id": m["id"], "betreff": m.get("betreff") or "", "von": _absender(m)}
+
+    def herkunft_fuer_claude(self, dok: dict[str, Any]) -> dict[str, Any] | None:
+        """Für die Auswertung eines Dokuments aus einer Mail: worum es in der Mail ging und ihre offenen Aufgaben –
+        die gehören ab jetzt zum Dokument (nach dem Speichern werden sie an der Mail ausgeblendet)."""
+        m = self.mail(((dok.get("aus_mail") or {}).get("id")))
+        if m is None:
+            return None
+        a = m.get("auswertung") or {}
+        return {"betreff": m.get("betreff") or "", "von": _absender(m), "datum": str(m.get("datum") or "")[:10],
+                "zusammenfassung": a.get("zusammenfassung") or m.get("vorschau") or "",
+                "aufgaben": [{"text": x["text"], "bis": x.get("bis"), "stufe": x.get("stufe") or "sollte"}
+                             for x in offene_aufgaben(m)]}
+
+    def aufgaben_uebergeben(self, mail_id: str, dok: dict[str, Any]) -> int:
+        """Ein Dokument aus dieser Mail ist ausgewertet – seine Auswertung kannte die offenen Aufgaben der Mail
+        (aus_mail) und hat sie übernommen, soweit sie noch gelten. An der Mail werden sie ausgeblendet, damit nichts
+        doppelt unter „Zu tun“ steht (und eine Zahlung nur am Dokument abgehakt wird)."""
+        m = self.mail(mail_id)
+        if m is None:
+            return 0
+        titel = txt((dok.get("auswertung") or {}).get("titel") or dok.get("name") or "Dokument", 120)
+        anzahl = 0
+        for x in offene_aufgaben(m):
+            x.update(geloescht=True, notiz=txt(f"Steht jetzt beim Dokument „{titel}“.", 300))
+            anzahl += 1
+        if anzahl or (m.get("uebergeben") or {}).get("dok") != dok["id"]:
+            m["uebergeben"] = {"dok": dok["id"], "titel": titel, "zeit": _iso(), "anzahl": anzahl
+                               or int((m.get("uebergeben") or {}).get("anzahl") or 0)}
+            self.speichern()
+        return anzahl
+
+    async def ablegen(self, m: dict[str, Any], label_roh: Any, archivieren: bool) -> dict[str, Any]:
+        """In Gmail ablegen: Label setzen (fehlendes anlegen), auf Wunsch aus dem Posteingang nehmen."""
+        label = ML.label_sauber(label_roh)
+        if label is None:
+            return {"ok": False, "fehler": "Bitte ein gültiges Label angeben, z. B. „Finanzen/Versicherungen“."}
+        zugang = self.zugang()
+        if zugang is None:
+            return {"ok": False, "fehler": "Kein Postfach eingerichtet."}
+        if not self.daten["stand"].get("gmail"):
+            return {"ok": False, "fehler": "Labels gibt es nur bei Gmail."}
+        ablage = m.setdefault("ablage", {})
+        try:
+            r = await self.hass.async_add_executor_job(partial(
+                postfach.label_setzen, zugang, uid=m["uid"], gm_msgid=m.get("gm_msgid") or "", label=label,
+                archivieren=archivieren, anlegen=True))
+        except Exception as err:  # noqa: BLE001
+            ablage["fehler"] = txt(err, 200) or type(err).__name__
+            self.speichern()
+            return {"ok": False, "fehler": ablage["fehler"]}
+        ablage.update(label=label, erledigt=_iso(), archiviert=archivieren, fehler="")
+        if label not in m.setdefault("labels", []):
+            m["labels"].append(label)
+        if archivieren:
+            m["posteingang"] = False
+        if r.get("neu") and label not in self.daten["labels"]:
+            self.daten["labels"] = sorted([*self.daten["labels"], label], key=str.lower)
+        self.speichern()
+        return {"ok": True, "label": label, "neu": bool(r.get("neu")), "archiviert": archivieren}
+
+    def aktion(self, daten: dict[str, Any]) -> dict[str, Any] | None:
+        """Einfache Aktionen ohne Postfach: gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen,
+        neu_auswerten. None = keine einfache Aktion."""
+        aktion = str(daten.get("aktion") or "").strip().lower()
+        if aktion not in ("gesehen", "ungesehen", "ausblenden", "einblenden", "behalten", "entfernen",
+                          "neu_auswerten"):
+            return None
+        if aktion == "gesehen" and wahr(daten.get("alle")):
+            jetzt = _iso()
+            anzahl = 0
+            for m in self.daten["mails"].values():
+                if not m.get("gesehen"):
+                    m["gesehen"] = jetzt
+                    anzahl += 1
+            self.speichern()
+            return {"ok": True, "anzahl": anzahl}
+        roh = daten.get("ids") or daten.get("id")
+        ids = roh if isinstance(roh, list) else [roh]
+        mails = [m for m in (self.mail(i) for i in ids) if m is not None]
+        if not mails:
+            return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+        for m in mails:
+            if aktion == "gesehen":
+                m["gesehen"] = m.get("gesehen") or _iso()
+            elif aktion == "ungesehen":
+                m["gesehen"] = None
+            elif aktion == "ausblenden":
+                m.update(ausgeblendet=True, gesehen=m.get("gesehen") or _iso())
+            elif aktion == "einblenden":
+                m["ausgeblendet"] = False
+            elif aktion == "behalten":
+                m["behalten"] = wahr(daten.get("wert", True))
+            elif aktion == "neu_auswerten":  # auf Wunsch: auch nachts und ohne Abstand zum letzten Start
+                m.update(status="wartet", warte_auf_neu=bool(m.get("auswertung")), starts=0, wunsch=True)
+            elif aktion == "entfernen":
+                self.daten["mails"].pop(m["id"], None)
+                self.k.entry.async_create_background_task(self.hass, self._datei_loeschen(m["id"]),
+                                                          "pebs_assistent mail löschen")
+        self.speichern()
+        erg: dict[str, Any] = {"ok": True, "anzahl": len(mails)}
+        if aktion == "neu_auswerten":
+            erg["sofort"] = self.k._sofort_planen()  # noqa: SLF001
+        return erg
+
+    # ------------------------------------------------------------ Für andere peBs-Integrationen
+
+    async def postfach_lesen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Bestimmte Mails lesen (z. B. peBs Dexcom liest nach einer neuen Erkennung alle seine Mails neu)."""
+        zugang = self.zugang()
+        if zugang is None:
+            return {"ok": False, "fehler": "Im peBs Assistenten ist kein Postfach eingerichtet."}
+        heute = dt_util.now().date()
+        ab = datum_sauber(daten.get("ab"), heute) or (heute - timedelta(days=365)).isoformat()
+        absender = [txt(a, 100) for a in (daten.get("absender") or []) if txt(a, 100)][:10]
+        try:
+            max_n = max(1, min(300, int(daten.get("max") or 100)))
+            text_len = max(200, min(MAIL_TEXT_MAX, int(daten.get("text_len") or 8000)))
+        except (TypeError, ValueError):
+            max_n, text_len = 100, 8000
+        try:
+            r = await self.hass.async_add_executor_job(partial(
+                postfach.suchen, zugang, gmail_abfrage=txt(daten.get("suche"), 400), absender=absender,
+                ab=datetime.fromisoformat(ab).date(), bekannte=[str(x) for x in daten.get("bekannte") or []][:5000],
+                max_n=max_n, text_len=text_len, tz=dt_util.now().tzinfo,
+                nur_uids=[str(x) for x in daten.get("uids") or []][:300] or None))
+        except postfach.AnmeldungFehler:
+            return {"ok": False, "fehler": "Anmeldung am Postfach fehlgeschlagen (bei Gmail ein App-Passwort)."}
+        except Exception as err:  # noqa: BLE001
+            return {"ok": False, "fehler": f"Postfach gerade nicht erreichbar ({txt(err, 150)})."}
+        return {"ok": True, **r}
+
+    # ------------------------------------------------------------ Sofort-Start der Claude-Aufgabe für Mails
+
+    def sofort_ids(self, jetzt: datetime | None = None) -> list[str]:
+        """Wartende Mails, für die die Aufgabe jetzt gestartet werden darf (Einstellung, Ruhezeit, Abstand)."""
+        jetzt = jetzt or dt_util.now()
+        art = str(self.k.opt.get(CONF_MAIL_CLAUDE) or "3")
+        wartend = [m for m in self.wartend() if int(m.get("starts") or 0) < MAX_SOFORT_JE_MAIL]
+        if not wartend:
+            return []
+        if any(m.get("wunsch") for m in wartend):  # „Neu auswerten“ in der Karte: gleich
+            return [m["id"] for m in wartend]
+        if art == "lauf" or in_ruhe(jetzt):
+            return []
+        letzter = _zeit(self.daten["stand"].get("sofort_start"))
+        if art == "sofort":
+            aelteste = min((_zeit(m.get("geholt")) or jetzt) for m in wartend)
+            if (jetzt - aelteste).total_seconds() < MAIL_SOFORT_PAUSE_S:
+                return []
+            if letzter and (jetzt - letzter).total_seconds() < 15 * 60:
+                return []
+        else:
+            try:
+                stunden = max(1, int(art))
+            except ValueError:
+                stunden = 3
+            if letzter and (jetzt - letzter).total_seconds() < stunden * 3600:
+                return []
+        return [m["id"] for m in wartend]
+
+    def gestartet(self, ids: list[str], jetzt: datetime) -> None:
+        self.daten["stand"]["sofort_start"] = _iso(jetzt)
+        for mail_id in ids:
+            if (m := self.mail(mail_id)) is not None:
+                m["starts"] = int(m.get("starts") or 0) + 1
+
+    # ------------------------------------------------------------ Aufräumen
+
+    @staticmethod
+    def behalten(m: dict[str, Any], jetzt: datetime) -> bool:
+        if m.get("behalten") or offene_aufgaben(m):
+            return True
+        grenze = (jetzt - timedelta(days=AUFGABEN_ERLEDIGT_TAGE)).isoformat()
+        if any(str(a.get("erledigt") or "") > grenze for a in m.get("aufgaben") or []):
+            return True
+        if any(a.get("status") in ("geplant", "faellig", "laeuft") or (a.get("status") == "beantwortet" and
+                                                                        not a.get("gelesen"))
+               for a in m.get("auftraege") or []):
+            return True
+        return any(z.get("status") in ("laeuft", "geplant") for z in m.get("zuordnungen") or [])
+
+    def aufraeumen(self, jetzt: datetime) -> int:
+        try:
+            tage = max(7, int(self.k.opt.get(CONF_MAIL_AUFBEWAHREN) or 45))
+        except (TypeError, ValueError):
+            tage = 45
+        grenze = jetzt - timedelta(days=tage)
+        werbung = jetzt - timedelta(days=MAIL_WERBUNG_TAGE)
+        weg: list[str] = []
+        kandidaten = []
+        for m in self.daten["mails"].values():
+            if self.behalten(m, jetzt):
+                continue
+            d = _zeit(m.get("datum")) or _zeit(m.get("geholt"))
+            if d is None:
+                continue
+            kandidaten.append((d, m["id"]))
+            if d < grenze or (m.get("kategorie") in ML.WERBUNG and not m.get("aufgaben") and d < werbung):
+                weg.append(m["id"])
+        zu_viel = len(self.daten["mails"]) - len(weg) - MAIL_MAX
+        if zu_viel > 0:
+            for _d, mail_id in sorted(kandidaten):
+                if zu_viel <= 0:
+                    break
+                if mail_id not in weg:
+                    weg.append(mail_id)
+                    zu_viel -= 1
+        for mail_id in weg:
+            self.daten["mails"].pop(mail_id, None)
+        if weg:
+            ordner = self.hass.config.path(ORDNER, MAIL_ORDNER)
+            self.k.entry.async_create_background_task(
+                self.hass, self._dateien_aufraeumen(ordner), "pebs_assistent mails aufräumen")
+        # bekannte UIDs: nur so lange, wie sie im Suchfenster auftauchen können
+        alt = (jetzt - timedelta(days=10)).isoformat()
+        for uid, wert in list(self.daten["bekannt"].items()):
+            mail_id, geholt = (wert + ["", ""])[:2] if isinstance(wert, list) else ("", "")
+            if mail_id not in self.daten["mails"] and str(geholt) < alt:
+                self.daten["bekannt"].pop(uid, None)
+        if weg:
+            self.speichern()
+        return len(weg)
+
+    async def _datei_loeschen(self, mail_id: str) -> None:
+        await self.hass.async_add_executor_job(dateien.loeschen, self._pfad(mail_id))
+
+    async def _dateien_aufraeumen(self, ordner: str) -> None:
+        namen = await self.hass.async_add_executor_job(dateien.dateien_in, ordner)
+        for name in namen:
+            if name.endswith(".txt") and name[:-4] not in self.daten["mails"]:
+                await self.hass.async_add_executor_job(dateien.loeschen, os.path.join(ordner, name))
+
+    # ------------------------------------------------------------ Anzeige
+
+    def zaehler(self) -> dict[str, int]:
+        mails = [m for m in self.daten["mails"].values() if not m.get("ausgeblendet")]
+        return {
+            "mails": len(mails),
+            "mails_wartend": sum(1 for m in mails if m.get("status") == "wartet"),
+            "mails_neu": sum(1 for m in mails if not m.get("gesehen")),
+            "mails_zu_tun": sum(1 for m in mails if offene_aufgaben(m)),
+        }
+
+    def status(self) -> dict[str, Any]:
+        st = self.daten["stand"]
+        z = self.zaehler()
+        return {
+            "an": self.an, "quelle": self.quelle, "eintrag_da": self._imap_eintrag() is not None,
+            "konto": self.konto(), "zeit": st.get("zeit") or "", "fehler": st.get("fehler") or "",
+            "fehler_zeit": st.get("fehler_zeit") or "", "neu": int(st.get("neu") or 0), "gmail": bool(st.get("gmail")),
+            "ab": st.get("ab") or "", "laeuft": bool(st.get("laeuft")), "sofort_start": st.get("sofort_start") or "",
+            "claude": str(self.k.opt.get(CONF_MAIL_CLAUDE) or "3"),
+            "uebernehmen": str(self.k.opt.get(CONF_MAIL_UEBERNEHMEN) or "vorschlag"),
+            "aufbewahren": int(self.k.opt.get(CONF_MAIL_AUFBEWAHREN) or 45), "labels": len(self.daten.get("labels") or []),
+            "postfaecher": self.postfaecher(), "ziele": self.ziele_status(), **z,
+        }
+
+    def fuer_karte(self, m: dict[str, Any], *, kurz: bool = False) -> dict[str, Any]:
+        a = m.get("auswertung") or {}
+        heute = dt_util.now().date()
+        dok_titel = {}
+        for d in m.get("dokumente") or []:
+            dok = self.k.daten["dokumente"].get(d.get("id"))
+            dok_titel[d.get("id")] = ((dok or {}).get("auswertung") or {}).get("titel") or d.get("name")
+        aus = {k: m.get(k) for k in ("id", "uid", "datum", "geholt", "von_name", "von", "an", "antwort_an", "betreff",
+                                     "anhaenge", "labels", "posteingang", "gmail_wichtig", "gmail_kategorie", "liste",
+                                     "kategorie", "status", "gesehen", "ausgeblendet", "behalten", "zuordnungen",
+                                     "ablage", "ziel_vorschlag", "zu_gross", "warte_auf_neu", "auftraege", "name",
+                                     "uebergeben")}
+        aus.update(
+            mail=True, vorschau=ML.kurz_text(m), titel=a.get("titel") or m.get("betreff") or "",
+            kategorie_name=ML.KATEGORIEN.get(m.get("kategorie") or "", ""),
+            auswertung=a or None, handlung=handlung_gesamt(m), frist=naechste_frist(m),
+            frist_tage=logik.tage_bis(naechste_frist(m), heute),
+            aufgaben=[{**x, "status": logik.aufgabe_status(x)} for x in m.get("aufgaben") or []],
+            vergleich=logik.vergleich_anzeige(a.get("vergleich")),
+            dokumente=[{**d, "titel": dok_titel.get(d.get("id")) or d.get("name"),
+                        "da": d.get("id") in self.k.daten["dokumente"]} for d in m.get("dokumente") or []],
+            gmail_link=ML.gmail_link(self.konto(), m.get("gm_thrid"), m.get("gm_msgid"))
+            if self.daten["stand"].get("gmail") else "",
+            phishing=bool(a.get("phishing")), wichtig=bool(a.get("wichtig")),
+            uebernehmen=a.get("uebernehmen") or [],
+        )
+        if kurz:
+            aus.pop("auftraege", None)
+        return aus
+
+    @staticmethod
+    def _passt(m: dict[str, Any], filter_: str) -> bool:
+        if filter_ == "ausgeblendet":
+            return bool(m.get("ausgeblendet"))
+        if m.get("ausgeblendet"):
+            return False
+        a = m.get("auswertung") or {}
+        if filter_ == "ungesehen":
+            return not m.get("gesehen")
+        if filter_ == "zu_tun":
+            return bool(offene_aufgaben(m))
+        if filter_ == "wichtig":
+            return bool(a.get("wichtig")) or bool(offene_aufgaben(m)) or bool(a.get("phishing"))
+        if filter_ == "wartet":
+            return m.get("status") == "wartet"
+        if filter_ == "werbung":
+            return m.get("kategorie") in ML.WERBUNG
+        if filter_ == "zugeordnet":
+            return bool(m.get("zuordnungen") or m.get("dokumente"))
+        if filter_ == "phishing":
+            return bool(a.get("phishing"))
+        return True
+
+    @staticmethod
+    def _suche_passt(m: dict[str, Any], woerter: list[str]) -> bool:
+        if not woerter:
+            return True
+        a = m.get("auswertung") or {}
+        heu = " ".join(str(x or "") for x in (m.get("betreff"), m.get("von"), m.get("von_name"), m.get("vorschau"),
+                                              a.get("titel"), a.get("zusammenfassung"), a.get("art"),
+                                              " ".join(m.get("labels") or []),
+                                              " ".join(x.get("name", "") for x in m.get("anhaenge") or []))).lower()
+        return all(w in heu for w in woerter)
+
+    def liste(self, filter_: str = "alle", suche: str = "", anzahl: int = 50, ab: int = 0,
+              mail_id: str = "") -> dict[str, Any]:
+        filter_ = filter_ if filter_ in FILTER else "alle"
+        woerter = [w for w in str(suche or "").lower().split() if w][:8]
+        alle = self.neueste_zuerst()
+        zahlen = {f: sum(1 for m in alle if self._passt(m, f)) for f in FILTER}
+        treffer = [m for m in alle if self._passt(m, filter_) and self._suche_passt(m, woerter)]
+        anzahl = max(1, min(400, int(anzahl or 50)))
+        ab = max(0, int(ab or 0))
+        seite = treffer[ab:ab + anzahl]
+        gesucht = self.mail(mail_id) if mail_id else None
+        if gesucht is not None and gesucht not in seite:  # Sprung zu einer Mail: oben dazu
+            seite = [gesucht, *seite]
+        return {"mails": [self.fuer_karte(m) for m in seite], "gesamt": len(treffer), "zahlen": zahlen,
+                "postfach": self.status(), "labels": list(self.daten.get("labels") or [])}
+
+    def fuer_zu_tun(self) -> list[dict[str, Any]]:
+        """Mails mit Aufgaben oder Rückfragen – für den Reiter „Zu tun“ (die Liste selbst kommt über den Websocket)."""
+        return [self.fuer_karte(m) for m in self.neueste_zuerst()
+                if [x for x in m.get("aufgaben") or [] if not x.get("geloescht")] or m.get("auftraege")]
+
+
+def _pdf_bauen(titel: str, kopf: list[tuple[str, str]], text: str, fuss: str) -> bytes:
+    from .pdf_bauen import text_zu_pdf  # noqa: PLC0415
+
+    return text_zu_pdf(titel, kopf, text, fuss)

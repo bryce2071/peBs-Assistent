@@ -1,0 +1,398 @@
+"""Postfach lesen (IMAP) – blockierend, über ``hass.async_add_executor_job`` aufrufen.
+
+Gelesen wird ausschließlich mit ``BODY.PEEK`` aus einem schreibgeschützt geöffneten Ordner: nichts wird als gelesen
+markiert, verschoben oder gelöscht. Einzige Ausnahme ist ``label_setzen`` (Gmail-Label setzen, auf Wunsch aus dem
+Posteingang nehmen) – nur auf Knopfdruck in der Karte.
+
+- Gmail (erkannt an der Server-Fähigkeit ``X-GM-EXT-1``): Ordner „Alle Nachrichten“ (Merkmal ``\\All``), Suche mit
+  der Gmail-Syntax; eingehend = alles außer Gesendet, Entwürfe und Chats (an sich selbst geschickte Mails im
+  Posteingang zählen mit). Dazu Nachrichten- und Unterhaltungskennung, Labels und die Gmail-Kategorie.
+- Andere Anbieter: Posteingang mit ``SINCE``.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+import email
+from email.utils import parsedate_to_datetime
+import imaplib
+import re
+import ssl
+from typing import Any
+
+from . import mail_logik as ML
+
+ZEITLIMIT_S = 60
+MAX_MAIL_BYTES = 40 * 1024 * 1024  # größere Mails: nur Kopfzeilen
+_MONATE = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+class PostfachFehler(Exception):
+    """Allgemeiner Fehler beim Postfach."""
+
+
+class AnmeldungFehler(PostfachFehler):
+    """Benutzername oder Passwort falsch (bei Gmail: App-Passwort nötig)."""
+
+
+class VerbindungFehler(PostfachFehler):
+    """Server nicht erreichbar."""
+
+
+def _quote(s: str) -> str:
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _imap_datum(tag: date) -> str:
+    return f"{tag.day:02d}-{_MONATE[tag.month - 1]}-{tag.year}"
+
+
+def _antwort_text(teil: Any) -> str:
+    if isinstance(teil, tuple):
+        return "".join(_antwort_text(x) for x in teil[:1])
+    if isinstance(teil, bytes):
+        return teil.decode("utf-8", errors="replace")
+    return str(teil or "")
+
+
+def _labels_lesen(s: str) -> list[str]:
+    """Inhalt von X-GM-LABELS (…): Atome und Strings in Anführungszeichen, Namen in IMAP-UTF-7."""
+    m = re.search(r"X-GM-LABELS \(", s)
+    if not m:
+        return []
+    i = m.end()
+    aus: list[str] = []
+    while i < len(s) and s[i] != ")":
+        if s[i] == " ":
+            i += 1
+            continue
+        if s[i] == '"':
+            j = i + 1
+            wert = []
+            while j < len(s) and s[j] != '"':
+                if s[j] == "\\" and j + 1 < len(s):
+                    j += 1
+                wert.append(s[j])
+                j += 1
+            aus.append("".join(wert))
+            i = j + 1
+        else:
+            j = i
+            while j < len(s) and s[j] not in " )":
+                j += 1
+            aus.append(s[i:j])
+            i = j
+    return [ML.utf7_dekodieren(x) for x in aus if x]
+
+
+def _meta_lesen(s: str) -> dict[str, Any]:
+    def zahl(name: str) -> str:
+        m = re.search(name + r" (\d+)", s)
+        return m.group(1) if m else ""
+
+    flags = re.search(r"FLAGS \(([^)]*)\)", s)
+    return {"uid": zahl("UID"), "groesse": int(zahl("RFC822.SIZE") or 0), "gm_msgid": zahl("X-GM-MSGID"),
+            "gm_thrid": zahl("X-GM-THRID"), "labels": _labels_lesen(s),
+            "flags": (flags.group(1).split() if flags else [])}
+
+
+class Sitzung:
+    """Anmelden, Ordner wählen (Gmail: „Alle Nachrichten“), am Ende abmelden."""
+
+    def __init__(self, zugang: dict[str, Any], *, schreiben: bool = False) -> None:
+        self.z = zugang
+        self.schreiben = schreiben
+        self.v: imaplib.IMAP4_SSL | None = None
+        self.gmail = False
+        self.ordner = "INBOX"
+        self.uidvalidity = ""
+
+    def __enter__(self) -> Sitzung:
+        kontext = ssl.create_default_context()
+        if self.z.get("verify_ssl") is False:
+            kontext.check_hostname = False
+            kontext.verify_mode = ssl.CERT_NONE
+        try:
+            self.v = imaplib.IMAP4_SSL(self.z["server"], int(self.z.get("port") or 993), ssl_context=kontext,
+                                       timeout=ZEITLIMIT_S)
+        except Exception as err:  # noqa: BLE001
+            raise VerbindungFehler(str(err)[:200] or type(err).__name__) from err
+        try:
+            self.v.login(self.z["benutzer"], self.z["passwort"])
+        except imaplib.IMAP4.error as err:
+            self._abmelden()
+            raise AnmeldungFehler(str(err)[:200]) from err
+        except Exception as err:  # noqa: BLE001
+            self._abmelden()
+            raise VerbindungFehler(str(err)[:200] or type(err).__name__) from err
+        self.gmail = "X-GM-EXT-1" in (self.v.capabilities or ())
+        self.ordner = self._ordner_finden()
+        typ, _ = self.v.select(_quote(ML.utf7_kodieren(self.ordner)), readonly=not self.schreiben)
+        if typ != "OK":
+            self._abmelden()
+            raise PostfachFehler(f"Ordner „{self.ordner}“ nicht gefunden.")
+        try:
+            antwort = self.v.response("UIDVALIDITY")[1]
+            self.uidvalidity = _antwort_text((antwort or [b""])[0]).strip()
+        except Exception:  # noqa: BLE001
+            self.uidvalidity = ""
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self._abmelden()
+
+    def _abmelden(self) -> None:
+        if self.v is None:
+            return
+        try:
+            self.v.logout()
+        except Exception:  # noqa: BLE001
+            pass
+        self.v = None
+
+    def ordner_liste(self) -> list[tuple[list[str], str]]:
+        """(Merkmale, Name) aller Ordner bzw. Labels."""
+        typ, liste = self.v.list()  # type: ignore[union-attr]
+        aus = []
+        for zeile in liste or []:
+            text = _antwort_text(zeile)
+            m = re.match(r'\(([^)]*)\)\s+(?:"[^"]*"|NIL)\s+(.*)$', text)
+            if not m:
+                continue
+            name = m.group(2).strip()
+            if name.startswith('"') and name.endswith('"'):
+                name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+            aus.append((m.group(1).split(), ML.utf7_dekodieren(name)))
+        return aus
+
+    def _ordner_finden(self) -> str:
+        gewuenscht = str(self.z.get("ordner") or "").strip()
+        if gewuenscht:
+            return gewuenscht
+        if self.gmail:
+            for merkmale, name in self.ordner_liste():
+                if "\\All" in merkmale:
+                    return name
+        return "INBOX"
+
+    def suchen(self, kriterien: str) -> list[str]:
+        """UID SEARCH mit Gmail-Syntax (X-GM-RAW) bzw. IMAP-Kriterien."""
+        v = self.v
+        assert v is not None
+        if self.gmail:
+            if kriterien.isascii():
+                typ, daten = v.uid("SEARCH", "X-GM-RAW", _quote(kriterien))
+            else:
+                v.literal = kriterien.encode("utf-8")
+                typ, daten = v.uid("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW")
+        else:
+            typ, daten = v.uid("SEARCH", kriterien)
+        if typ != "OK":
+            raise PostfachFehler(f"Suche fehlgeschlagen: {_antwort_text((daten or [b''])[0])[:120]}")
+        return [u.decode() if isinstance(u, bytes) else str(u) for u in ((daten or [b""])[0] or b"").split()]
+
+    def metadaten(self, uids: list[str]) -> dict[str, dict[str, Any]]:
+        """Größe, Merker und (Gmail) Kennungen und Labels – für viele Mails mit einem Befehl."""
+        if not uids:
+            return {}
+        teile = "UID RFC822.SIZE FLAGS" + (" X-GM-MSGID X-GM-THRID X-GM-LABELS" if self.gmail else "")
+        aus: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(uids), 100):
+            stueck = ",".join(uids[start:start + 100])
+            typ, daten = self.v.uid("FETCH", stueck, f"({teile})")  # type: ignore[union-attr]
+            if typ != "OK":
+                continue
+            puffer = ""
+            for eintrag in daten or []:
+                if eintrag is None:
+                    continue
+                if isinstance(eintrag, tuple):  # Label als Literal: Kopf und Inhalt aneinanderhängen
+                    puffer += _antwort_text(eintrag[0]) + _antwort_text(eintrag[1] if len(eintrag) > 1 else b"")
+                    continue
+                puffer += _antwort_text(eintrag)
+                if puffer.count("(") <= puffer.count(")"):
+                    meta = _meta_lesen(puffer)
+                    if meta["uid"]:
+                        aus[meta["uid"]] = meta
+                    puffer = ""
+        return aus
+
+    def roh(self, uid: str) -> bytes | None:
+        typ, daten = self.v.uid("FETCH", str(uid), "(BODY.PEEK[])")  # type: ignore[union-attr]
+        if typ != "OK":
+            return None
+        for stueck in daten or []:
+            if isinstance(stueck, tuple) and len(stueck) > 1 and isinstance(stueck[1], bytes):
+                return stueck[1]
+        return None
+
+    def kopf_roh(self, uid: str) -> bytes | None:
+        typ, daten = self.v.uid("FETCH", str(uid), "(BODY.PEEK[HEADER])")  # type: ignore[union-attr]
+        if typ != "OK":
+            return None
+        for stueck in daten or []:
+            if isinstance(stueck, tuple) and len(stueck) > 1 and isinstance(stueck[1], bytes):
+                return stueck[1]
+        return None
+
+    def uid_von_msgid(self, gm_msgid: str) -> str | None:
+        if not self.gmail or not gm_msgid:
+            return None
+        typ, daten = self.v.uid("SEARCH", "X-GM-MSGID", str(gm_msgid))  # type: ignore[union-attr]
+        if typ != "OK":
+            return None
+        uids = ((daten or [b""])[0] or b"").split()
+        return uids[0].decode() if uids else None
+
+
+def _datum(roh_datum: str, tz: Any) -> str:
+    try:
+        d = parsedate_to_datetime(roh_datum)
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone(tz).isoformat(timespec="minutes")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _mail_aus(s: Sitzung, uid: str, meta: dict[str, Any], *, text_len: int, tz: Any) -> dict[str, Any] | None:
+    gross = meta.get("groesse", 0) > MAX_MAIL_BYTES
+    roh = s.kopf_roh(uid) if gross else s.roh(uid)
+    if roh is None:
+        return None
+    m = ML.mail_lesen(roh, text_len=text_len)
+    if gross:
+        m["text"] = "(Die Mail ist größer als 40 MB – nur die Kopfzeilen wurden gelesen.)"
+        m["zu_gross"] = True
+    m["datum"] = _datum(m.pop("datum_roh", ""), tz)
+    m.update(uid=uid, gm_msgid=meta.get("gm_msgid") or "", gm_thrid=meta.get("gm_thrid") or "",
+             labels=ML.labels_filtern(meta.get("labels") or []), gelesen="\\Seen" in (meta.get("flags") or []),
+             gmail_wichtig="\\Important" in (meta.get("labels") or []),
+             posteingang="\\Inbox" in (meta.get("labels") or []), groesse=meta.get("groesse") or len(roh))
+    return m
+
+
+def pruefen(zugang: dict[str, Any]) -> dict[str, Any]:
+    """Anmelden und Ordner wählen – ohne etwas zu lesen. Liefert gmail, ordner."""
+    with Sitzung(zugang) as s:
+        return {"gmail": s.gmail, "ordner": s.ordner}
+
+
+def abrufen(zugang: dict[str, Any], *, seit: datetime, bekannte: set[str], max_neu: int, text_len: int,
+            tz: Any) -> dict[str, Any]:
+    """Eingegangene Mails seit „seit“, die noch nicht bekannt sind (neueste zuerst, höchstens max_neu)."""
+    with Sitzung(zugang) as s:
+        epoch = int(seit.timestamp())
+        if s.gmail:
+            uids = set(s.suchen(f"after:{epoch} -in:sent -in:drafts -in:chats"))
+            uids |= set(s.suchen(f"after:{epoch} in:inbox in:sent"))  # an sich selbst geschickt
+        else:
+            uids = set(s.suchen(f"SINCE {_imap_datum(seit.date())}"))
+        neu = sorted((u for u in uids if u not in bekannte), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
+        auswahl = neu[:max_neu]
+        kategorien: dict[str, str] = {}
+        if s.gmail and auswahl:
+            for kat in ML.GMAIL_KATEGORIEN:
+                try:
+                    for u in s.suchen(f"after:{epoch} category:{kat}"):
+                        kategorien.setdefault(u, kat)
+                except PostfachFehler:
+                    continue
+        metas = s.metadaten(auswahl)
+        mails = []
+        for uid in auswahl:
+            m = _mail_aus(s, uid, metas.get(uid) or {}, text_len=text_len, tz=tz)
+            if m is not None:
+                m["gmail_kategorie"] = kategorien.get(uid, "")
+                mails.append(m)
+        return {"gmail": s.gmail, "ordner": s.ordner, "uidvalidity": s.uidvalidity, "anzahl": len(uids),
+                "neu": mails, "mehr": len(neu) > len(auswahl)}
+
+
+def roh_holen(zugang: dict[str, Any], *, uid: str, gm_msgid: str = "", uidvalidity: str = "") -> bytes:
+    """Rohtext einer Mail (für Anhänge und den Mailtext als PDF). Bei Gmail über die Nachrichtenkennung."""
+    with Sitzung(zugang) as s:
+        echte_uid = s.uid_von_msgid(gm_msgid) if gm_msgid else None
+        if echte_uid is None:
+            if uidvalidity and s.uidvalidity and uidvalidity != s.uidvalidity:
+                raise PostfachFehler("Die Mail ist im Postfach nicht mehr zu finden.")
+            echte_uid = uid
+        roh = s.roh(echte_uid)
+        if roh is None:
+            raise PostfachFehler("Die Mail ist im Postfach nicht mehr zu finden.")
+        return roh
+
+
+def suchen(zugang: dict[str, Any], *, gmail_abfrage: str, absender: list[str], ab: date, bekannte: list[str],
+           max_n: int, text_len: int, tz: Any, nur_uids: list[str] | None = None) -> dict[str, Any]:
+    """Für andere peBs-Integrationen (z. B. Dexcom): bestimmte Mails seit „ab“ lesen – Rohfelder uid, datum, von,
+    betreff, text (wie deren eigener Abruf)."""
+    bek = set(bekannte or [])
+    with Sitzung(zugang) as s:
+        if nur_uids:
+            uids = [str(u) for u in nur_uids]
+        elif s.gmail:
+            abfrage = f"after:{ab.strftime('%Y/%m/%d')} " + (gmail_abfrage or "")
+            uids = s.suchen(abfrage.strip())
+        else:
+            von = " ".join(f"FROM {_quote(a)}" for a in absender if a)
+            kriterien = f"SINCE {_imap_datum(ab)}"
+            if len(absender) > 1:
+                kriterien += " " + "OR " * (len(absender) - 1) + von
+            elif von:
+                kriterien += " " + von
+            uids = s.suchen(kriterien)
+        mails = []
+        for uid in reversed(uids):
+            if uid in bek or len(mails) >= max_n:
+                continue
+            roh = s.roh(uid)
+            if roh is None:
+                continue
+            msg = email.message_from_bytes(roh)
+            name, adr = ML.adresse(msg.get("From"))
+            mails.append({"uid": uid, "datum": _datum(str(msg.get("Date") or ""), tz),
+                          "von": f"{name} <{adr}>".strip() if name else adr, "betreff": ML.kopf(msg.get("Subject")),
+                          "text": ML.text_aus(msg, max(text_len, 200))})
+        return {"uids": uids, "mails": mails, "ordner": s.ordner, "gmail": s.gmail}
+
+
+def labels_lesen(zugang: dict[str, Any]) -> list[str]:
+    """Eigene Gmail-Labels (bzw. Ordner) – ohne Posteingang und Systemordner."""
+    with Sitzung(zugang) as s:
+        aus = []
+        for merkmale, name in s.ordner_liste():
+            if "\\Noselect" in merkmale or "\\NoSelect" in merkmale or name.upper() == "INBOX":
+                continue
+            if name.startswith(("[Gmail]", "[Google Mail]")) or any(m in merkmale for m in (
+                    "\\All", "\\Sent", "\\Drafts", "\\Junk", "\\Trash", "\\Flagged", "\\Important")):
+                continue
+            aus.append(name)
+        return sorted(set(aus), key=str.lower)
+
+
+def label_setzen(zugang: dict[str, Any], *, uid: str, gm_msgid: str, label: str, archivieren: bool,
+                 anlegen: bool) -> dict[str, Any]:
+    """Gmail-Label setzen (fehlendes Label nur mit „anlegen“) und auf Wunsch aus dem Posteingang nehmen."""
+    with Sitzung(zugang, schreiben=True) as s:
+        if not s.gmail:
+            raise PostfachFehler("Labels gibt es nur bei Gmail.")
+        echte_uid = s.uid_von_msgid(gm_msgid) or uid
+        kodiert = ML.utf7_kodieren(label)
+        vorhanden = {name.lower() for _merkmale, name in s.ordner_liste()}
+        neu = False
+        if label.lower() not in vorhanden:
+            if not anlegen:
+                raise PostfachFehler(f"Das Label „{label}“ gibt es nicht.")
+            typ, daten = s.v.create(_quote(kodiert))  # type: ignore[union-attr]
+            if typ != "OK" and "exist" not in _antwort_text((daten or [b""])[0]).lower():
+                raise PostfachFehler(f"Label „{label}“ ließ sich nicht anlegen.")
+            neu = True
+        typ, daten = s.v.uid("STORE", echte_uid, "+X-GM-LABELS", f"({_quote(kodiert)})")  # type: ignore[union-attr]
+        if typ != "OK":
+            raise PostfachFehler(f"Label nicht gesetzt: {_antwort_text((daten or [b''])[0])[:120]}")
+        if archivieren:
+            typ, daten = s.v.uid("STORE", echte_uid, "-X-GM-LABELS", "(\\Inbox)")  # type: ignore[union-attr]
+            if typ != "OK":
+                raise PostfachFehler("Label gesetzt, aber die Mail ließ sich nicht aus dem Posteingang nehmen.")
+        return {"ok": True, "neu": neu}

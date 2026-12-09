@@ -161,6 +161,34 @@
         "gelesen": "Mark as read",
         "uebernehmen": "Apply suggestion"
       }
+    },
+    "mail_claude": {
+      "options": {
+        "sofort": "Right away (collect 10 min)",
+        "1": "At most hourly",
+        "3": "At most every 3 hours",
+        "lauf": "Scheduled runs only"
+      }
+    },
+    "mail_uebernehmen": {
+      "options": {
+        "vorschlag": "Suggest – on request",
+        "automatisch": "Automatically"
+      }
+    },
+    "mail_aktion": {
+      "options": {
+        "zuordnen": "Assign",
+        "uebernehmen": "Take over",
+        "ablegen": "File in Gmail",
+        "gesehen": "Seen",
+        "ungesehen": "Unseen",
+        "ausblenden": "Hide",
+        "einblenden": "Show",
+        "behalten": "Keep",
+        "entfernen": "Remove",
+        "neu_auswerten": "Analyse again"
+      }
     }
   },
   "entity": {
@@ -379,7 +407,7 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "Change filing, renaming and watching the import folder.",
+      "description": "Change filing, renaming, watching the import folder and the e-mail mailbox.",
       "fields": {
         "einsortieren": {
           "name": "File into Drive",
@@ -392,6 +420,22 @@
         "beobachten": {
           "name": "Watch import folder",
           "description": "Import files placed directly in the Synology Drive import folder after 5 quiet minutes."
+        },
+        "postfach": {
+          "name": "Mailbox",
+          "description": "\"imap:<entry>\" of an IMAP integration – empty turns e-mail off."
+        },
+        "mail_claude": {
+          "name": "Analyse new mails",
+          "description": "sofort, 1 or 3 (at most every n hours) or lauf (scheduled runs only)."
+        },
+        "mail_uebernehmen": {
+          "name": "Take over attachments",
+          "description": "vorschlag (on request) or automatisch when Claude suggests it."
+        },
+        "mail_aufbewahren": {
+          "name": "Keep mails (days)",
+          "description": "14, 30, 45, 90 or 180 – mails with open tasks stay longer."
         }
       }
     },
@@ -686,6 +730,88 @@
         "vergleich": {
           "name": "Comparison",
           "description": "List with name, alt, neu, einheit (e.g. €/Monat), ab, quelle, hinweis and einnahme (true if more is better)."
+        }
+      }
+    },
+    "mails_abrufen": {
+      "name": "Fetch mails",
+      "description": "Check the mailbox now: new mails into the list, Dexcom mails straight to peBs Dexcom.",
+      "fields": {
+        "ab": {
+          "name": "From",
+          "description": "Also fetch older mails from this day (optional)."
+        }
+      }
+    },
+    "mail": {
+      "name": "Handle mail",
+      "description": "Assign a mail (e.g. to peBs Dexcom or as a document), take it over as a document, file it in Gmail, mark as seen, hide or analyse again.",
+      "fields": {
+        "id": {
+          "name": "Mail",
+          "description": "ID m…"
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "zuordnen, uebernehmen, ablegen, gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten"
+        },
+        "ziel": {
+          "name": "Target",
+          "description": "dexcom, versicherungen, krankenkasse, strom_wasser, fahrtenbuch or dokument."
+        },
+        "anhaenge": {
+          "name": "Attachments",
+          "description": "Numbers of the attachments to take over as documents."
+        },
+        "mail_pdf": {
+          "name": "Mail text as PDF",
+          "description": "Take over the mail text as PDF."
+        },
+        "label": {
+          "name": "Gmail-Label",
+          "description": "Label to file the mail under."
+        },
+        "archivieren": {
+          "name": "Archive",
+          "description": "Remove from the inbox when filing."
+        },
+        "alle": {
+          "name": "All",
+          "description": "With \"gesehen\": mark all mails as seen."
+        }
+      }
+    },
+    "postfach_lesen": {
+      "name": "Read mailbox",
+      "description": "For other peBs integrations: read specific mails (read only, admins only).",
+      "fields": {
+        "suche": {
+          "name": "Gmail search",
+          "description": "z. B. from:dexcom.com"
+        },
+        "absender": {
+          "name": "Senders",
+          "description": "Sender domains for non-Gmail mailboxes."
+        },
+        "ab": {
+          "name": "From",
+          "description": "JJJJ-MM-TT"
+        },
+        "bekannte": {
+          "name": "Known",
+          "description": "UIDs to skip."
+        },
+        "uids": {
+          "name": "UIDs",
+          "description": "Only these mails."
+        },
+        "max": {
+          "name": "Maximum",
+          "description": "1–300"
+        },
+        "text_len": {
+          "name": "Text length",
+          "description": "200–20000"
         }
       }
     }

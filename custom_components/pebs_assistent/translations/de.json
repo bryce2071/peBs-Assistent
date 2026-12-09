@@ -161,6 +161,34 @@
         "gelesen": "Als gelesen markieren",
         "uebernehmen": "Vorschlag übernehmen"
       }
+    },
+    "mail_claude": {
+      "options": {
+        "sofort": "Sofort (10 Minuten sammeln)",
+        "1": "Höchstens stündlich",
+        "3": "Höchstens alle 3 Stunden",
+        "lauf": "Nur bei den geplanten Läufen"
+      }
+    },
+    "mail_uebernehmen": {
+      "options": {
+        "vorschlag": "Vorschlag – per Knopf",
+        "automatisch": "Automatisch"
+      }
+    },
+    "mail_aktion": {
+      "options": {
+        "zuordnen": "Zuordnen",
+        "uebernehmen": "Als Dokument übernehmen",
+        "ablegen": "In Gmail ablegen",
+        "gesehen": "Gesehen",
+        "ungesehen": "Ungesehen",
+        "ausblenden": "Ausblenden",
+        "einblenden": "Einblenden",
+        "behalten": "Behalten",
+        "entfernen": "Aus der Liste nehmen",
+        "neu_auswerten": "Neu auswerten"
+      }
     }
   },
   "entity": {
@@ -379,7 +407,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Einsortieren, Umbenennen und das Beobachten des Import-Ordners ändern.",
+      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners und das E-Mail-Postfach ändern.",
       "fields": {
         "einsortieren": {
           "name": "Einsortieren",
@@ -392,6 +420,22 @@
         "beobachten": {
           "name": "Import-Ordner beobachten",
           "description": "Dateien, die direkt in den Import-Ordner in Synology Drive gelegt werden, nach 5 Minuten Ruhe importieren."
+        },
+        "postfach": {
+          "name": "E-Mail-Postfach",
+          "description": "„imap:<Eintrag>“ einer IMAP-Integration – leer schaltet den E-Mail-Teil ab."
+        },
+        "mail_claude": {
+          "name": "Neue Mails auswerten",
+          "description": "sofort, 1 oder 3 (höchstens alle n Stunden) oder lauf (nur geplante Läufe)."
+        },
+        "mail_uebernehmen": {
+          "name": "Anhänge übernehmen",
+          "description": "vorschlag (per Knopf) oder automatisch, wenn Claude es vorschlägt."
+        },
+        "mail_aufbewahren": {
+          "name": "Mails aufbewahren (Tage)",
+          "description": "14, 30, 45, 90 oder 180 – Mails mit offenen Aufgaben bleiben länger."
         }
       }
     },
@@ -686,6 +730,88 @@
         "vergleich": {
           "name": "Vergleich",
           "description": "Liste mit name, alt, neu, einheit (z. B. €/Monat), ab, quelle, hinweis und einnahme (true, wenn mehr gut ist)."
+        }
+      }
+    },
+    "mails_abrufen": {
+      "name": "Mails abrufen",
+      "description": "Postfach jetzt ansehen: neue Mails in die Liste, Dexcom-Mails gleich an peBs Dexcom.",
+      "fields": {
+        "ab": {
+          "name": "Ab",
+          "description": "Ältere Mails ab diesem Tag dazuholen (optional)."
+        }
+      }
+    },
+    "mail": {
+      "name": "Mail bearbeiten",
+      "description": "Mail zuordnen (z. B. an peBs Dexcom oder als Dokument an Versicherungen), als Dokument übernehmen, in Gmail ablegen, als gesehen markieren, ausblenden oder neu auswerten lassen.",
+      "fields": {
+        "id": {
+          "name": "Mail",
+          "description": "Kennung m…"
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "zuordnen, uebernehmen, ablegen, gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten"
+        },
+        "ziel": {
+          "name": "Ziel",
+          "description": "dexcom, versicherungen, krankenkasse, strom_wasser, fahrtenbuch oder dokument."
+        },
+        "anhaenge": {
+          "name": "Anhänge",
+          "description": "Nummern der Anhänge, die als Dokument übernommen werden."
+        },
+        "mail_pdf": {
+          "name": "Mailtext als PDF",
+          "description": "Den Mailtext als PDF übernehmen."
+        },
+        "label": {
+          "name": "Gmail-Label",
+          "description": "Label zum Ablegen, z. B. Finanzen/Versicherungen."
+        },
+        "archivieren": {
+          "name": "Aus dem Posteingang",
+          "description": "Beim Ablegen aus dem Posteingang nehmen."
+        },
+        "alle": {
+          "name": "Alle",
+          "description": "Mit „gesehen“: alle Mails als gesehen markieren."
+        }
+      }
+    },
+    "postfach_lesen": {
+      "name": "Postfach lesen",
+      "description": "Für andere peBs-Integrationen: bestimmte Mails lesen (nur lesen, nur Administratoren).",
+      "fields": {
+        "suche": {
+          "name": "Gmail-Suche",
+          "description": "z. B. from:dexcom.com"
+        },
+        "absender": {
+          "name": "Absender",
+          "description": "Domains für andere Postfächer als Gmail."
+        },
+        "ab": {
+          "name": "Ab",
+          "description": "JJJJ-MM-TT"
+        },
+        "bekannte": {
+          "name": "Bekannte",
+          "description": "UIDs, die übersprungen werden."
+        },
+        "uids": {
+          "name": "UIDs",
+          "description": "Nur diese Mails."
+        },
+        "max": {
+          "name": "Höchstens",
+          "description": "1–300"
+        },
+        "text_len": {
+          "name": "Textlänge",
+          "description": "200–20000"
         }
       }
     }

@@ -9,10 +9,13 @@
  * Unter der Auswertung jedes Dokuments und jeder Antwort von Claude: Kopieren, Teilen (Android: Auswahl der App) und Als
  * Aufgabe in peBs Familienaufgaben (Baustein „Weitergeben“). Fragen aus anderen peBs-Karten (Knopf „Claude fragen“)
  * beantwortet dieselbe Claude-Aufgabe; sie stehen unter „Zu tun“ (Dienst frage, Websocket pebs_assistent/fragen).
+ * E-Mails (Reiter „E-Mails“): alle eingehenden Mails des Postfachs (IMAP-Integration), ausgewertet von derselben
+ * Claude-Aufgabe – zuordnen (peBs Dexcom direkt, sonst als Dokument mit Ziel), als Dokument übernehmen, in Gmail ablegen.
+ * Liste über den Websocket-Befehl pebs_assistent/mails, Text über pebs_assistent/mail_text, Aktionen über den Dienst mail.
  * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
  * Ruhiges Aufklappen: Was aufgeklappt wird, bleibt erst stehen, gleitet dann an den oberen Rand und trägt einen
  * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher).
- * Optionen: tab (zu_tun | dokumente | einstellungen), titel.
+ * Optionen: tab (zu_tun | mails | dokumente | einstellungen), titel.
  *
  * Zentrale Stelle für andere peBs-Karten:
  * - window.pebsAssistent.oeffnen(hass, {ansicht: "hochladen" | "entscheiden" | "dokument", ziel, gruppe, dokument, titel,
@@ -23,11 +26,12 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.19.1";
+const VERSION = "1.20.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
+  ["mails", "E-Mails", "mdi:email-outline"],
   ["dokumente", "Dokumente", "mdi:file-document-multiple-outline"],
   ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
@@ -67,6 +71,27 @@ const EINSORTIEREN = [
   ["automatisch", "Automatisch", "Direkt nach der Auswertung einsortieren, fehlende Ordner anlegen."],
 ];
 const BILD = /\.(jpe?g|png|webp|gif|tiff?|bmp|heic|heif)$/i;
+// E-Mails: Symbol je Kategorie, Filter, Einstellungen
+const KAT_ICON = {
+  persoenlich: "mdi:account-outline", rechnung: "mdi:receipt-text-outline", vertrag: "mdi:file-sign", bestellung: "mdi:cart-outline",
+  versand: "mdi:truck-delivery-outline", termin: "mdi:calendar-clock", behoerde: "mdi:bank-outline", gesundheit: "mdi:medical-bag",
+  bank: "mdi:piggy-bank-outline", newsletter: "mdi:newspaper-variant-outline", werbung: "mdi:tag-outline", benachrichtigung: "mdi:bell-outline",
+  sicherheit: "mdi:shield-key-outline", sonstiges: "mdi:email-outline",
+};
+const MAIL_FILTER = [
+  ["alle", "Alle"], ["ungesehen", "Ungesehen"], ["zu_tun", "Mit Aufgaben"], ["wichtig", "Wichtig"], ["wartet", "Wartet auf Claude"],
+  ["zugeordnet", "Zugeordnet"], ["werbung", "Werbung & Newsletter"], ["phishing", "Phishing-Verdacht"], ["ausgeblendet", "Ausgeblendet"],
+];
+const MAIL_CLAUDE = [
+  ["sofort", "Sofort", "Etwa 10 Minuten sammeln, dann auswerten."],
+  ["1", "Stündlich", "Höchstens einmal je Stunde ein eigener Lauf."],
+  ["3", "Alle 3 Stunden", "Höchstens alle 3 Stunden ein eigener Lauf."],
+  ["lauf", "Nur geplant", "Nur bei den geplanten Läufen."],
+];
+const MAIL_UEBERNEHMEN = [
+  ["vorschlag", "Vorschlag", "Claude schlägt vor, du übernimmst per Knopf."],
+  ["automatisch", "Automatisch", "Was Claude vorschlägt, kommt gleich nach Paperless."],
+];
 const PARAM = "pebs"; // ?pebs=hochladen|entscheiden&pebs_ziel=…&pebs_zurueck=…
 // Was oben steht, wenn eine andere peBs-Karte zum Hochladen hierher springt (Schlüssel = Ziel der Weitergabe)
 const HOCHLADEN_TEXT = {
@@ -1963,6 +1988,14 @@ class PebsAssistentKarte extends HTMLElement {
     this._sammel = false; // „Alle einsortieren“ aufgeklappt
     this._sammelAus = new Set(); // dort abgewählt
     this._sammelAbschliessen = true;
+    this._mailFilter = "alle"; // Reiter E-Mails
+    this._mailSuche = "";
+    this._mailAnzahl = 50;
+    this._mailListe = null; // {mails, gesamt, zahlen, postfach, labels}
+    this._mailAuf = null; // aufgeklappte Mail
+    this._mailText = new Map(); // ganzer Text je Mail (nach „Ganzen Text anzeigen“)
+    this._mailWahl = {}; // Zuordnen/Ablegen je Mail: {ziel, anhaenge: Set, mail_pdf, label, archivieren}
+    this._mailEntfernen = null;
   }
 
   static getStubConfig() { return {}; }
@@ -2062,6 +2095,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._fehler = err?.message || String(err);
     }
     if (!this._tab) this._tab = this._offeneAufgaben().length ? "zu_tun" : "dokumente";
+    if (this._tab === "mails") await this._mailsLaden();
     // Hat eine Weitergabe etwas ergeben (z. B. Tankung vorgeschlagen), die Entscheidungen gleich neu holen
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
     this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
@@ -2239,9 +2273,12 @@ class PebsAssistentKarte extends HTMLElement {
 
   _dokumente() { return this._d?.dokumente || []; }
 
+  /* Dokumente und Mails mit Aufgaben oder Rückfragen – alles, was unter „Zu tun“ stehen kann. */
+  _eintraege() { return [...this._dokumente(), ...(this._d?.mails || [])]; }
+
   _offeneAufgaben() {
     const aus = [];
-    for (const d of this._dokumente()) for (const a of d.aufgaben || []) if (!a.erledigt && !a.geloescht) aus.push({ a, d });
+    for (const d of this._eintraege()) for (const a of d.aufgaben || []) if (!a.erledigt && !a.geloescht) aus.push({ a, d });
     return aus.sort((x, y) => String(x.a.bis || "9999").localeCompare(String(y.a.bis || "9999")) || (x.a.stufe === "muss" ? -1 : 1));
   }
 
@@ -2250,7 +2287,7 @@ class PebsAssistentKarte extends HTMLElement {
   _erledigteAufgaben() {
     const grenze = new Date(Date.now() - 30 * 86400000).toISOString();
     const aus = [];
-    for (const d of this._dokumente()) {
+    for (const d of this._eintraege()) {
       const alle = (d.aufgaben || []).filter((a) => !a.geloescht);
       if (alle.some((a) => !a.erledigt)) continue;
       for (const a of alle) if (String(a.erledigt) >= grenze) aus.push({ a, d });
@@ -2263,7 +2300,7 @@ class PebsAssistentKarte extends HTMLElement {
      „Erledigt“ zu wandern. true = verschoben. */
   _aufNachziehen() {
     const k = this._aufAufgabe;
-    const d = k && this._dokumente().find((x) => k.startsWith(`${x.id}:`));
+    const d = k && this._eintraege().find((x) => k.startsWith(`${x.id}:`));
     if (!d) return false;
     const a = (d.aufgaben || []).find((x) => String(x.id) === k.slice(String(d.id).length + 1));
     if (a && !a.erledigt && !a.geloescht) return false;
@@ -2273,7 +2310,7 @@ class PebsAssistentKarte extends HTMLElement {
     return true;
   }
 
-  _titelVon(d) { return d.auswertung?.titel || d.titel_eingabe || d.name; }
+  _titelVon(d) { return d.mail ? d.auswertung?.titel || d.betreff || "E-Mail" : d.auswertung?.titel || d.titel_eingabe || d.name; }
 
   /* Antworten von Claude zum Dokument, die noch keiner angesehen hat. mitOffen: auch die, die beim Aufklappen
      neu waren – sie bleiben markiert, bis das Dokument wieder zu ist. */
@@ -2317,6 +2354,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (z.antworten_neu) teile.push(`<button class="link gruen kopf-link" data-aktion="antworten" title="Anzeigen">${z.antworten_neu} ${z.antworten_neu === 1 ? "neue Antwort" : "neue Antworten"} von Claude</button>`);
       if (z.rueckfragen) teile.push(`${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen`);
       if (z.zahlung_vorschlaege) teile.push(`<button class="link kopf-link" data-aktion="rechnungen" data-wert="bestaetigen" title="Anzeigen">${z.zahlung_vorschlaege} ${z.zahlung_vorschlaege === 1 ? "Zahlung" : "Zahlungen"} zu bestätigen</button>`);
+      if (z.mails_neu) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="mails" title="Anzeigen">${z.mails_neu} ${z.mails_neu === 1 ? "neue Mail" : "neue Mails"}</button>`);
       if (this._d.einstellungen?.naechster_lauf) teile.push(`nächster Lauf ${zeit(this._d.einstellungen.naechster_lauf)}`);
       const uebertragung = (z.in_arbeit || 0) - (z.bei_paperless || 0);
       if (uebertragung > 0) teile.push(`${uebertragung} in Übertragung`);
@@ -2338,10 +2376,10 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d ? this._hilfeAllgemein() : ""}
         ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
-        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
+        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
@@ -2411,7 +2449,7 @@ class PebsAssistentKarte extends HTMLElement {
             <span class="chip ${a.stufe === "muss" ? "muss" : "sollte"}">${a.stufe === "muss" ? "muss" : "sollte"}</span>
             ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
             ${a.erledigt ? `<span class="chip">erledigt ${esc(zeit(a.erledigt))}</span>` : ""}
-            ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(d))}</button>${this._vergleichChip(d)}` : ""}
+            ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="${d.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon>${esc(this._titelVon(d))}</button>${this._vergleichChip(d)}` : ""}
             ${mitDok && d.herkunft?.pfad ? `<button class="chip herkunft" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}" title="Zurück, wo hochgeladen wurde"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(d.herkunft.text)}</button>` : ""}
             <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" title="Zustand ändern">${wahl}</select>
           </div>
@@ -2421,7 +2459,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (!auf) return zeile;
     // Aufgabe mit aufgeklapptem Dokument: beides in einem kräftigen Rahmen. Nach dem Zuklappen hält die Zeile allein.
     return `<div class="auf-block" data-anker="block:${esc(schluessel)}" data-anker-ersatz="${esc(anker)}">${zeile}
-      <div class="einbettung">${this._dokHtml(d, schluessel)}</div></div>`;
+      <div class="einbettung">${d.mail ? this._mailHtml(d, schluessel) : this._dokHtml(d, schluessel)}</div></div>`;
   }
 
   _zuTunHtml() {
@@ -2434,10 +2472,10 @@ class PebsAssistentKarte extends HTMLElement {
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     // Antworten zu Dokumenten ohne offene Aufgabe hätten hier sonst keinen Eintrag mit Marker
     const mitAufgabe = new Set(offen.map((x) => x.d.id));
-    const nurAntwort = this._dokumente().filter((d) => !mitAufgabe.has(d.id) && this._neueAntworten(d, false).length);
+    const nurAntwort = this._eintraege().filter((d) => !mitAufgabe.has(d.id) && this._neueAntworten(d, false).length);
     const zuBestaetigen = this._dokumente().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="rechnungen" data-wert="bestaetigen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
-    if (nurAntwort.length) html += `<div class="hinweis antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div>${nurAntwort.length === 1 ? "Neue Antwort von Claude zu einem Dokument ohne offene Aufgabe" : "Neue Antworten von Claude zu Dokumenten ohne offene Aufgabe"}: ${nurAntwort.map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}</div></div>`;
+    if (nurAntwort.length) html += `<div class="hinweis antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div>${nurAntwort.length === 1 ? "Neue Antwort von Claude zu einem Eintrag ohne offene Aufgabe" : "Neue Antworten von Claude zu Einträgen ohne offene Aufgabe"}: ${nurAntwort.map((d) => `<button class="link" data-aktion="${d.mail ? "zeige-mail" : "zeige"}" data-dok="${esc(d.id)}">${d.mail ? "✉ " : ""}${esc(this._titelVon(d))}</button>`).join(" · ")}</div></div>`;
     html += this._fragenHtml();
     if (!offen.length) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
     else {
@@ -2738,6 +2776,7 @@ class PebsAssistentKarte extends HTMLElement {
     const neue = this._neueAntworten(d);
     if (neue.length) html += `<div class="neue-antworten" data-anker="neu:${esc(d.id)}"><h4><ha-icon icon="mdi:robot-outline"></ha-icon> ${neue.length === 1 ? "Neue Antwort" : "Neue Antworten"} von Claude</h4>${neue.map((x) => this._auftragHtml(x, d)).join("")}</div>`;
     if (d.herkunft?.pfad) html += `<div class="herkunft-zeile"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}"><ha-icon icon="mdi:arrow-left"></ha-icon>Zurück zu „${esc(d.herkunft.text)}“</button><span class="klein">dort hochgeladen</span></div>`;
+    if (d.aus_mail?.id) html += `<div class="herkunft-zeile"><button class="knopf klein flach" data-aktion="zeige-mail" data-dok="${esc(d.aus_mail.id)}"><ha-icon icon="mdi:email-outline"></ha-icon>Aus der E-Mail „${esc(d.aus_mail.betreff || "")}“</button><span class="klein">${esc(d.aus_mail.von || "")}</span></div>`;
     const ents = this._entsFuerDok(d);
     if (ents.length) html += `<div class="ent-im-dok"><h4><ha-icon icon="mdi:scale-balance"></ha-icon> Jetzt entscheiden</h4>${ents.map((x) => this._entHtml(x.a, x.g, x.e, false, "dok-")).join("")}</div>`;
     else if (d.ziel_hinweis === "fahrtenbuch" && !(d.weitergaben || []).some((w) => w.ziel === "fahrtenbuch" && ["ok", "hinweis", "fehler"].includes(w.status))) html += `<div class="hinweis"><ha-icon icon="mdi:gas-station"></ha-icon>Sobald Paperless den Beleg gelesen hat, schlägt das Fahrtenbuch die Tankung vor – eintragen dann gleich hier (meist 1–2 Minuten).</div>`;
@@ -3183,6 +3222,8 @@ class PebsAssistentKarte extends HTMLElement {
 
       ${this._zieleHtml()}
 
+      ${this._postfachHtml()}
+
       <h4 data-anker="e:claude"><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
       <div class="kacheln">
         <div class="kachel"><div class="k-titel">Sofort nach dem Hochladen</div><div class="k-wert ${s.aktiv ? "gruen" : ""}">${s.aktiv ? "an" : "aus"}</div><div class="k-unter">${s.token ? `Token seit ${esc(datum(s.token_seit))}` : "kein Token"}${s.url ? "" : " · keine Aufgabe"}</div></div>
@@ -3219,6 +3260,265 @@ class PebsAssistentKarte extends HTMLElement {
       <div class="klein">Weitere Einstellungen (Paperless- und WebDAV-Zugang, Ordner, Tags, wer die Karte sehen darf): Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.</div>`;
   }
 
+  // ------------------------------------------------------------------ E-Mails
+
+  _pf() { return this._mailListe?.postfach || this._d?.postfach || {}; }
+
+  _mailFinden(id) {
+    return (this._mailListe?.mails || []).find((m) => m.id === id) || (this._d?.mails || []).find((m) => m.id === id) || null;
+  }
+
+  async _mailsLaden(zeigen = null) {
+    if (!this._hass) return;
+    try {
+      this._mailListe = await this._hass.callWS({ type: `${DOMAIN}/mails`, filter: this._mailFilter, suche: this._mailSuche.trim(), anzahl: this._mailAnzahl, ...(zeigen ? { id: zeigen } : {}) });
+      this._mailFehler = null;
+    } catch (err) {
+      this._mailFehler = err?.message || String(err);
+    }
+  }
+
+  /* Sprung zu einer Mail (aus Zu tun, einem Dokument oder einer Antwort): Reiter E-Mails, aufgeklappt. */
+  async _mailZeigen(id) {
+    this._tab = "mails";
+    this._mailFilter = "alle";
+    this._mailSuche = "";
+    this._mailAuf = id;
+    this._aufAufgabe = null;
+    await this._mailsLaden(id);
+    this._mailGesehen(id);
+    this._antwortenGelesen(id);
+    this._zielSetzen(`[data-anker="mail:${CSS.escape(id)}"]`, "start", 4000);
+    this._render();
+  }
+
+  _mailGesehen(id) {
+    const m = this._mailFinden(id);
+    if (m && !m.gesehen) {
+      m.gesehen = new Date().toISOString();
+      this._dienst("mail", { id, aktion: "gesehen" }, false);
+    }
+  }
+
+  _mailSatz() {
+    const pf = this._pf();
+    const plan = (this._d?.einstellungen?.plan || []).join(" und ");
+    const geplant = `beim nächsten geplanten Lauf${plan ? ` (${plan} Uhr)` : ""}`;
+    if (!this._d?.sofort?.aktiv) return `Claude wertet sie ${geplant} aus.`;
+    return {
+      sofort: "Claude wertet sie in etwa 10 Minuten aus (nachts beim Lauf am Morgen).",
+      1: "Claude wertet sie spätestens in einer Stunde aus (nachts beim Lauf am Morgen).",
+      3: "Claude wertet sie spätestens in drei Stunden aus (nachts beim Lauf am Morgen).",
+      lauf: `Claude wertet sie ${geplant} aus.`,
+    }[pf.claude || "3"] || `Claude wertet sie ${geplant} aus.`;
+  }
+
+  _mailsHtml() {
+    const pf = this._pf();
+    if (!pf.an) return `<div class="leer"><ha-icon icon="mdi:email-off-outline"></ha-icon><div>Noch kein Postfach eingerichtet.</div><div class="klein">Unter <button class="link" data-aktion="tab" data-wert="einstellungen">Einstellungen › E-Mail-Postfach</button> die IMAP-Integration wählen – dann stehen hier alle eingehenden Mails, von Claude ausgewertet.</div></div>`;
+    const l = this._mailListe;
+    const zahlen = l?.zahlen || {};
+    let html = `<div class="m-stand" data-anker="m-stand"><span>${esc(pf.konto || "Postfach")}${pf.zeit ? ` · geprüft ${esc(zeit(pf.zeit))}` : ""}${pf.mails_wartend ? ` · ${pf.mails_wartend} ${pf.mails_wartend === 1 ? "wartet" : "warten"} auf Claude` : ""}</span>
+      <button class="knopf klein flach" data-aktion="mails-abrufen" data-pebs-ak data-pebs-ak-text="Wird geprüft …|Geprüft|Nicht geprüft"><ha-icon icon="mdi:refresh"></ha-icon>Jetzt prüfen</button></div>`;
+    if (pf.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(pf.fehler)}<div class="klein">${esc(zeit(pf.fehler_zeit))}</div></div></div>`;
+    if (this._mailFehler) html += `<div class="meldung fehler">${esc(this._mailFehler)}</div>`;
+    html += `<div class="suchzeile" data-anker="m-suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="mail-suche" data-pebs-x="aus" placeholder="Suchen (Absender, Betreff, Inhalt, Label)" value="${esc(this._mailSuche)}">${this._mailSuche ? `<button class="x" data-aktion="mail-suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>`;
+    const sichtbar = MAIL_FILTER.filter(([k]) => ["alle", "ungesehen", "zu_tun", "wichtig"].includes(k) || zahlen[k] || this._mailFilter === k);
+    html += `<div class="pchips" data-anker="m-filter">${sichtbar.map(([k, n]) => `<button class="pchip ${this._mailFilter === k ? "an" : ""} ${k === "phishing" ? "rot-chip" : ""}" data-aktion="mail-filter" data-wert="${k}">${n}${zahlen[k] != null ? ` <span class="pz">${zahlen[k]}</span>` : ""}</button>`).join("")}</div>`;
+    if (!l) return html + `<div class="leer klein">Lade …</div>`;
+    if (!l.mails.length) return html + `<div class="leer klein">${this._mailSuche || this._mailFilter !== "alle" ? "Keine Mails für diese Auswahl." : "Noch keine Mails – das Postfach wird alle 10 Minuten angesehen."}</div>`;
+    if (zahlen.ungesehen && this._mailFilter !== "ausgeblendet") html += `<div class="knoepfe rechts"><button class="knopf klein flach" data-aktion="mails-gesehen"><ha-icon icon="mdi:email-open-multiple-outline"></ha-icon>Alle als gesehen markieren</button></div>`;
+    html += `<div class="liste">${l.mails.map((m) => this._mailHtml(m)).join("")}</div>`;
+    if (l.gesamt > l.mails.length) html += `<div class="knoepfe"><button class="knopf klein flach" data-aktion="mail-mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere laden (${l.gesamt - l.mails.length} älter)</button></div>`;
+    return html;
+  }
+
+  _mailChips(m) {
+    const c = [];
+    if (this._neueAntworten(m).length) c.push(`<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>`);
+    if (m.phishing) c.push(`<span class="chip fehler"><ha-icon icon="mdi:hook"></ha-icon>Phishing-Verdacht</span>`);
+    if (m.status === "wartet") c.push(`<span class="status warten"><ha-icon icon="mdi:timer-sand"></ha-icon>${m.warte_auf_neu ? "wird neu ausgewertet" : "wartet auf Claude"}</span>`);
+    const zumDok = m.uebergeben?.dok && !["muss", "sollte"].includes(m.handlung);
+    c.push(zumDok ? `<span class="chip"><ha-icon icon="mdi:file-move-outline"></ha-icon>Aufgaben beim Dokument</span>` : this._handlungChip(m));
+    if (m.wichtig && !["muss", "sollte"].includes(m.handlung)) c.push(`<span class="chip sollte"><ha-icon icon="mdi:star-outline"></ha-icon>wichtig</span>`);
+    if (m.kategorie_name) c.push(`<span class="chip">${esc(m.kategorie_name)}</span>`);
+    c.push(this._vergleichChip(m));
+    if ((m.anhaenge || []).length) c.push(`<span class="chip"><ha-icon icon="mdi:paperclip"></ha-icon>${m.anhaenge.length}</span>`);
+    for (const z of m.zuordnungen || []) c.push(`<span class="chip ${WEITER_KLASSE[z.status] || ""}"><ha-icon icon="mdi:arrow-right-circle-outline"></ha-icon>${esc(z.kurz || z.name)}</span>`);
+    if (m.ablage?.erledigt) c.push(`<span class="chip gut"><ha-icon icon="mdi:tag-check-outline"></ha-icon>${esc(m.ablage.label)}</span>`);
+    else if (m.ablage?.label) c.push(`<span class="chip"><ha-icon icon="mdi:tag-arrow-right-outline"></ha-icon>${esc(m.ablage.label)}?</span>`);
+    if (!this._neueAntworten(m).length && (m.auftraege || []).some((x) => ["geplant", "faellig", "laeuft"].includes(x.status))) c.push(`<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>`);
+    return c.filter(Boolean).join("");
+  }
+
+  /* einbettung: Schlüssel der Aufgabe, unter der die Mail in „Zu tun“ aufgeklappt ist (dann immer offen). */
+  _mailHtml(m, einbettung = null) {
+    const auf = einbettung ? true : this._mailAuf === m.id;
+    const klick = einbettung ? `data-aktion="aufgabe-auf" data-key="${esc(einbettung)}" data-dok="${esc(m.id)}"` : `data-aktion="mail" data-mail="${esc(m.id)}"`;
+    const von = m.von_name || m.von || "";
+    return `
+      <div class="dok mail ${auf ? "auf" : ""} ${m.gesehen ? "" : "ungesehen"}" data-id="${esc(m.id)}" data-anker="mail:${esc(m.id)}">
+        <button class="d-kopf" ${klick}>
+          <div class="d-bild m-bild ${m.phishing ? "rot" : ""}"><ha-icon icon="${m.phishing ? "mdi:hook" : KAT_ICON[m.kategorie] || "mdi:email-outline"}"></ha-icon></div>
+          <div class="d-text">
+            <div class="m-oben"><span class="m-von">${m.gesehen ? "" : `<span class="punkt" title="ungesehen"></span>`}${esc(von)}</span><span class="m-zeit">${esc(zeit(m.datum))}</span></div>
+            <div class="d-titel">${esc(m.betreff || "(ohne Betreff)")}</div>
+            ${m.vorschau ? `<div class="d-unter">${esc(m.vorschau)}</div>` : ""}
+            <div class="chips">${this._mailChips(m)}</div>
+          </div>
+          <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
+        </button>
+        ${auf ? this._mailDetailHtml(m) : ""}
+      </div>`;
+  }
+
+  /* Wohin eine Mail gehen kann: Integrationen mit eigener Mail-Auswertung (Dexcom), Dokument-Ziele, nur als Dokument. */
+  _mailZiele() {
+    const pf = this._pf();
+    const aus = (pf.ziele || []).filter((z) => z.da).map((z) => ({ wert: z.ziel, name: z.name, mail: true, ort: z.ort }));
+    for (const z of this._d?.ziele || []) if (z.da && z.ziel !== "kontoauszuege") aus.push({ wert: z.ziel, name: z.name, ort: z.ort });
+    aus.push({ wert: "dokument", name: "Nur als Dokument ablegen (Drive, Paperless)" });
+    return aus;
+  }
+
+  _mailWahlVon(m) {
+    let w = this._mailWahl[m.id];
+    if (w) return w;
+    const ziele = this._mailZiele();
+    const vorschlag = (m.ziel_vorschlag || []).find((z) => ziele.some((x) => x.wert === z));
+    const ueb = m.uebernehmen || [];
+    const dokumente = (m.anhaenge || []).filter((a) => a.dokument);
+    let anh = dokumente.filter((a) => ueb.includes(a.name)).map((a) => a.nr);
+    let pdf = ueb.includes("mail");
+    if (!anh.length && !pdf) { anh = dokumente.map((a) => a.nr); pdf = !anh.length; }
+    w = { ziel: vorschlag || "dokument", anhaenge: new Set(anh), mail_pdf: pdf, label: m.ablage?.label || "", archivieren: !!m.ablage?.archivieren };
+    this._mailWahl[m.id] = w;
+    return w;
+  }
+
+  _mailDetailHtml(m) {
+    const a = m.auswertung || {};
+    let html = `<div class="detail">`;
+    const neue = this._neueAntworten(m);
+    if (neue.length) html += `<div class="neue-antworten"><h4><ha-icon icon="mdi:robot-outline"></ha-icon> ${neue.length === 1 ? "Neue Antwort" : "Neue Antworten"} von Claude</h4>${neue.map((x) => this._auftragHtml(x, m)).join("")}</div>`;
+    if (m.phishing) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:hook"></ha-icon><div><b>Verdacht auf Phishing</b><div>${esc(a.hinweis || "Keine Links öffnen, keine Daten eingeben – im Zweifel beim Absender auf bekanntem Weg nachfragen.")}</div></div></div>`;
+    if (m.status === "wartet") html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${m.warte_auf_neu ? "Wird neu ausgewertet" : "Noch nicht ausgewertet"} – ${esc(this._mailSatz())}</div>`;
+    if (m.auswertung) {
+      html += this._vergleichHtml(m);
+      html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
+      // Stehen die Aufgaben jetzt beim Dokument, sagt das der Hinweis darunter – kein „Nichts mehr zu tun“
+      if (!(m.uebergeben?.dok && !["muss", "sollte"].includes(m.handlung))) html += this._handlungHtml(a.handlung || {}, m);
+      const aufgaben = (m.aufgaben || []).filter((x) => !x.geloescht);
+      if (aufgaben.length) html += aufgaben.map((x) => this._aufgabeHtml(x, m, false)).join("");
+      const ueb = m.uebergeben;
+      if (ueb?.dok) html += `<div class="hinweis-box gut"><ha-icon icon="mdi:file-move-outline"></ha-icon><div>${ueb.anzahl ? `${ueb.anzahl === 1 ? "Die Aufgabe dieser Mail steht" : "Die Aufgaben dieser Mail stehen"} jetzt beim Dokument` : "Zu dieser Mail gibt es das Dokument"} <button class="link" data-aktion="zeige" data-dok="${esc(ueb.dok)}">${esc(ueb.titel || "Dokument")}</button> – dort abhaken, auch die Zahlung wird dort abgeglichen.</div></div>`;
+      if ((a.eckdaten || []).length) html += `<table class="eck">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
+      if (a.hinweis && !m.phishing) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
+      if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte die Mail selbst ansehen.</div>`;
+    }
+    html += this._mailZuordnenHtml(m);
+    html += this._mailAblageHtml(m);
+    const text = this._mailText.get(m.id);
+    html += `<h4><ha-icon icon="mdi:text-long"></ha-icon> Mail</h4>`;
+    if (text != null) html += `<div class="mailtext">${esc(text || "(kein Text)")}</div>`;
+    html += `<div class="knoepfe">${text == null ? `<button class="knopf klein flach" data-aktion="mail-text" data-mail="${esc(m.id)}"><ha-icon icon="mdi:text-box-outline"></ha-icon>Ganzen Text anzeigen</button>` : `<button class="knopf klein flach" data-aktion="mail-text-zu" data-mail="${esc(m.id)}"><ha-icon icon="mdi:chevron-up"></ha-icon>Text zuklappen</button>`}${m.gmail_link ? `<a class="knopf klein flach" href="${esc(m.gmail_link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>In Gmail öffnen</a>` : ""}</div>`;
+    if (m.auswertung) html += this._mailWg(m);
+    html += this._rueckfrageHtml(m, neue);
+    const an = (m.an || []).join(", ");
+    html += `<div class="meta">Von ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}${an ? ` · an ${esc(an)}` : ""} · ${esc(zeit(m.datum))}${(m.labels || []).length ? ` · Labels: ${esc(m.labels.join(", "))}` : ""}${m.posteingang ? " · im Posteingang" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
+    html += `<div class="knoepfe">
+      <button class="knopf klein flach" data-aktion="mail-aktion" data-wert="neu_auswerten" data-mail="${esc(m.id)}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert"><ha-icon icon="mdi:refresh"></ha-icon>${m.auswertung ? "Neu auswerten" : "Von Claude auswerten lassen"}</button>
+      <button class="knopf klein flach" data-aktion="mail-aktion" data-wert="${m.gesehen ? "ungesehen" : "gesehen"}" data-mail="${esc(m.id)}"><ha-icon icon="${m.gesehen ? "mdi:email-mark-as-unread" : "mdi:email-open-outline"}"></ha-icon>${m.gesehen ? "Ungesehen" : "Gesehen"}</button>
+      <button class="knopf klein flach" data-aktion="mail-aktion" data-wert="${m.ausgeblendet ? "einblenden" : "ausblenden"}" data-mail="${esc(m.id)}"><ha-icon icon="${m.ausgeblendet ? "mdi:eye-outline" : "mdi:eye-off-outline"}"></ha-icon>${m.ausgeblendet ? "Einblenden" : "Ausblenden"}</button>
+      <button class="knopf klein flach rot" data-aktion="mail-entfernen-frage" data-mail="${esc(m.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Aus der Liste nehmen</button>
+    </div>`;
+    if (this._mailEntfernen === m.id) html += `<div class="frage"><b>„${esc(m.betreff)}“ aus der Liste nehmen?</b><div class="klein">Im Postfach bleibt die Mail, wie sie ist; hier taucht sie nicht wieder auf.</div><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="mail-aktion" data-wert="entfernen" data-mail="${esc(m.id)}">Aus der Liste nehmen</button><button class="knopf klein flach" data-aktion="mail-entfernen-nein">Abbrechen</button></div></div>`;
+    return html + `</div>`;
+  }
+
+  _mailZuordnenHtml(m) {
+    const ziele = this._mailZiele();
+    const w = this._mailWahlVon(m);
+    let html = `<h4><ha-icon icon="mdi:share-variant-outline"></ha-icon> Zuordnen und als Dokument übernehmen</h4>`;
+    for (const z of m.zuordnungen || []) {
+      const ort = ziele.find((x) => x.wert === z.ziel)?.ort;
+      html += `<div class="hinweis-box ${WEITER_KLASSE[z.status] || ""}"><ha-icon icon="${WEITER_ICON[z.status] || "mdi:share-circle"}"></ha-icon><div><b>${esc(z.name)}</b>${z.von === "regel" ? ` <span class="klein">(automatisch)</span>` : z.von === "claude" ? ` <span class="klein">(von Claude)</span>` : ""}<div>${esc(z.text)}</div>${ort && ["ok", "hinweis"].includes(z.status) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(ort.pfad)}"><ha-icon icon="mdi:arrow-right"></ha-icon>${esc(ort.titel)} öffnen</button></div>` : ""}</div></div>`;
+    }
+    if ((m.dokumente || []).length) html += `<div class="klein">Als Dokument: ${m.dokumente.map((d) => d.da ? `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(d.titel || d.name)}</button>` : esc(d.name)).join(" · ")}</div>`;
+    const vorschlag = (m.ziel_vorschlag || [])[0];
+    const optionen = ziele.map((z) => `<option value="${esc(z.wert)}" ${w.ziel === z.wert ? "selected" : ""}>${esc(z.name)}${z.wert === vorschlag ? " – Vorschlag von Claude" : ""}</option>`).join("");
+    const mailZiel = ziele.find((z) => z.wert === w.ziel)?.mail;
+    html += `<div class="m-form"><select class="feld" name="m-ziel" data-mail="${esc(m.id)}">${optionen}</select>`;
+    if (!mailZiel) {
+      html += (m.anhaenge || []).map((x) => `<label class="schalter ${x.dokument ? "" : "aus"}"><input type="checkbox" name="m-anhang" data-mail="${esc(m.id)}" value="${x.nr}" ${w.anhaenge.has(x.nr) ? "checked" : ""} ${x.dokument ? "" : "disabled"}><span><ha-icon icon="mdi:paperclip"></ha-icon> ${esc(x.name)} <small>${groesse(x.groesse || 0)}${x.dokument ? "" : " – nicht als Dokument"}${(m.uebernehmen || []).includes(x.name) ? " – Vorschlag von Claude" : ""}</small></span></label>`).join("");
+      html += `<label class="schalter"><input type="checkbox" name="m-pdf" data-mail="${esc(m.id)}" ${w.mail_pdf ? "checked" : ""}><span><ha-icon icon="mdi:file-pdf-box"></ha-icon> Mailtext als PDF${(m.uebernehmen || []).includes("mail") ? " <small>– Vorschlag von Claude</small>" : ""}</span></label>`;
+    }
+    const knopf = mailZiel ? `An ${esc(ziele.find((z) => z.wert === w.ziel)?.name || "die Integration")} geben` : w.ziel === "dokument" ? "Als Dokument übernehmen" : "Übernehmen und weitergeben";
+    html += `<div class="knoepfe"><button class="knopf klein" data-aktion="mail-zuordnen" data-mail="${esc(m.id)}"><ha-icon icon="${mailZiel ? "mdi:send" : "mdi:file-move-outline"}"></ha-icon>${knopf}</button></div>`;
+    html += `<div class="klein">${mailZiel ? "Die Integration wertet die Mail selbst aus und meldet, was sie erkannt hat." : "Das Ausgewählte geht wie ein Upload nach Drive und Paperless, wird als Dokument ausgewertet und – mit Ziel – an die Integration weitergegeben."}</div></div>`;
+    return html;
+  }
+
+  _mailAblageHtml(m) {
+    if (!this._pf().gmail) return "";
+    const ab = m.ablage || {};
+    const w = this._mailWahlVon(m);
+    let html = `<h4><ha-icon icon="mdi:tag-outline"></ha-icon> In Gmail ablegen</h4>`;
+    if (ab.erledigt) return html + `<div class="hinweis-box gut"><ha-icon icon="mdi:tag-check-outline"></ha-icon><div>Abgelegt unter <b>${esc(ab.label)}</b> (${esc(zeit(ab.erledigt))})${ab.archiviert ? " und aus dem Posteingang genommen" : ""}.</div></div>`;
+    const labels = this._mailListe?.labels || [];
+    html += `<div class="ablage-zeile"><input class="feld" name="m-label" data-mail="${esc(m.id)}" list="pebs-labels" value="${esc(w.label)}" placeholder="Label, z. B. Finanzen/Versicherungen"><button class="knopf klein" data-aktion="mail-ablegen" data-mail="${esc(m.id)}"><ha-icon icon="mdi:tag-arrow-right-outline"></ha-icon>Ablegen</button></div>`;
+    if (labels.length) html += `<datalist id="pebs-labels">${labels.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`;
+    html += `<label class="schalter"><input type="checkbox" name="m-archiv" data-mail="${esc(m.id)}" ${w.archivieren ? "checked" : ""}><span>dabei aus dem Posteingang nehmen (archivieren)</span></label>`;
+    if (ab.label) html += `<div class="klein">Vorschlag von Claude: ${esc(ab.label)}${ab.neu ? " (neues Label)" : ""}${ab.grund ? ` – ${esc(ab.grund)}` : ""}</div>`;
+    if (ab.fehler) html += `<div class="klein rot">${esc(ab.fehler)}</div>`;
+    return html;
+  }
+
+  /* Weitergeben (Kopieren, Teilen, Als Aufgabe) unter der Auswertung einer Mail. */
+  _mailWg(m) {
+    const a = m.auswertung || {};
+    const h = a.handlung || {};
+    const titel = this._titelVon(m);
+    const stufe = { muss: "Du musst etwas tun", sollte: "Du solltest etwas tun", nein: "Nichts zu tun" }[h.stufe] || "";
+    const aufgaben = (m.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? " – erledigt" : ""}`);
+    const text = [
+      `E-Mail von ${m.von_name ? `${m.von_name} <${m.von}>` : m.von} · ${zeit(m.datum)}\nBetreff: ${m.betreff}`,
+      (m.vergleich || []).length ? `Vorher → nachher:\n${m.vergleich.map((v) => `• ${v.zeile}`).join("\n")}` : "",
+      a.zusammenfassung, h.text ? `${stufe ? `${stufe}: ` : ""}${h.text}` : "",
+      aufgaben.length ? `Aufgaben:\n${aufgaben.join("\n")}` : "",
+      (a.eckdaten || []).length ? `Eckdaten:\n${a.eckdaten.map((x) => `• ${x.name}: ${x.wert}`).join("\n")}` : "",
+      a.hinweis ? `Hinweis: ${a.hinweis}` : "",
+    ].filter(Boolean).join("\n\n");
+    const tun = ["muss", "sollte"].includes(h.stufe) && h.text && !["erledigt", "nein"].includes(m.handlung);
+    return PebsWeitergeben.knoepfe(this, { id: `mail:${m.id}`, titel: `E-Mail: ${titel}`, aufgabe: tun ? `${titel}: ${h.text}` : titel, text, quelle: HERKUNFT, tags: ["E-Mails"], fragen: false });
+  }
+
+  /* Einstellungen: Postfach, wann Claude Mails auswertet, Anhänge, Aufbewahren. */
+  _postfachHtml() {
+    const pf = this._d?.postfach || {};
+    const faecher = pf.postfaecher || [];
+    let html = `<h4 data-anker="e:postfach"><ha-icon icon="mdi:email-sync-outline"></ha-icon> E-Mail-Postfach</h4>`;
+    if (!faecher.length && !pf.an) return html + `<div class="klein">Dafür zuerst die IMAP-Integration einrichten (Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → IMAP; bei Gmail mit App-Passwort). Ihr Zugang wird hier mitbenutzt.</div>`;
+    html += `<select class="feld" name="postfach"><option value="" ${pf.an ? "" : "selected"}>Aus – keine Mails</option>${faecher.map((f) => `<option value="${esc(f.wert)}" ${pf.quelle === f.wert ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>`;
+    if (!pf.an) return html + `<div class="klein">Der Assistent liest nur: Im Postfach wird nichts als gelesen markiert, verschoben oder gelöscht – außer du legst eine Mail per Knopf in Gmail ab.</div>`;
+    if (!pf.eintrag_da) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Die gewählte IMAP-Integration gibt es nicht mehr – bitte ein Postfach wählen.</div></div>`;
+    html += `<div class="kacheln">
+      <div class="kachel"><div class="k-titel">Zuletzt geprüft</div><div class="k-wert klein-wert">${esc(zeit(pf.zeit))}</div><div class="k-unter">alle 10 Minuten und bei jeder neuen Mail</div></div>
+      <div class="kachel"><div class="k-titel">In der Liste</div><div class="k-wert">${pf.mails || 0}</div><div class="k-unter">${pf.mails_wartend || 0} warten auf Claude · ${pf.mails_neu || 0} ungesehen</div></div>
+      <div class="kachel"><div class="k-titel">Mails ab</div><div class="k-wert klein-wert">${esc(datum(pf.ab))}</div><div class="k-unter">beim Einschalten die letzten 3 Tage</div></div>
+    </div>`;
+    if (pf.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(pf.fehler)}</div></div>`;
+    html += `<div class="knoepfe"><button class="knopf klein flach" data-aktion="mails-abrufen" data-pebs-ak data-pebs-ak-text="Wird geprüft …|Geprüft|Nicht geprüft"><ha-icon icon="mdi:refresh"></ha-icon>Jetzt prüfen</button>
+      <input class="feld kurz" type="date" name="mails-ab" title="Ältere Mails ab diesem Tag"><button class="knopf klein flach" data-aktion="mails-ab"><ha-icon icon="mdi:history"></ha-icon>Ältere Mails dazuholen</button></div>`;
+    html += `<div class="unter-titel">Neue Mails von Claude auswerten lassen</div><div class="wahlen">${MAIL_CLAUDE.map(([k, n, t]) => `<button class="wahl ${pf.claude === k ? "an" : ""}" data-aktion="mail-claude" data-wert="${k}"><b>${n}</b><small>${t}</small></button>`).join("")}</div>
+      <div class="klein">Nachts (22:00–06:30) startet kein eigener Lauf für Mails – der Lauf am Morgen übernimmt sie.${this._d?.sofort?.aktiv ? "" : " Ohne Token (unten) nur bei den geplanten Läufen."}</div>`;
+    html += `<div class="unter-titel">Anhänge, die Claude als Dokument vorschlägt</div><div class="wahlen">${MAIL_UEBERNEHMEN.map(([k, n, t]) => `<button class="wahl ${pf.uebernehmen === k ? "an" : ""}" data-aktion="mail-uebernehmen-art" data-wert="${k}"><b>${n}</b><small>${t}</small></button>`).join("")}</div>`;
+    html += `<div class="frage-zeile"><span class="klein">Mails ohne offene Aufgaben bleiben</span><select class="feld kurz" name="mail-aufbewahren">${(this._d?.einstellungen?.mail_aufbewahren_tage || [14, 30, 45, 90, 180]).map((t) => `<option value="${t}" ${Number(pf.aufbewahren) === t ? "selected" : ""}>${t} Tage</option>`).join("")}</select><span class="klein">in der Liste (Werbung 14 Tage).</span></div>`;
+    const ziele = pf.ziele || [];
+    if (ziele.length) html += `<div class="klein">Bekommen ihre Mails direkt: ${ziele.map((z) => `${z.da ? "✓" : "–"} <b>${esc(z.name)}</b>${z.da ? "" : " (nicht eingerichtet oder zu alt)"}`).join(" · ")}</div>`;
+    return html;
+  }
+
   // ------------------------------------------------------------------ Erklärungen
 
   /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
@@ -3249,6 +3549,7 @@ class PebsAssistentKarte extends HTMLElement {
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Übersicht im Reiter Dokumente unter „Rechnungen“, unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument.`,
+      `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
@@ -3268,7 +3569,7 @@ class PebsAssistentKarte extends HTMLElement {
   _hilfeTab(tab) {
     const e = this._d?.einstellungen || {};
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
-      `Hier stehen die Aufgaben aus allen Dokumenten, nach Fälligkeit geordnet: überfällig, nächste 7 Tage, später, ohne Frist. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
+      `Hier stehen die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen), nach Fälligkeit geordnet: überfällig, nächste 7 Tage, später, ohne Frist. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
@@ -3280,10 +3581,24 @@ class PebsAssistentKarte extends HTMLElement {
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden.`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
     ]);
+    if (tab === "mails") return this._hilfe("mails", "So funktioniert's", [
+      `Hier stehen <b>alle eingehenden Mails</b> deines Postfachs, neueste zuerst – auch archivierte und mit Labels, nicht aber Gesendetes und Entwürfe. Geholt wird alle 10 Minuten und sofort, wenn die IMAP-Integration eine neue Mail meldet; „Jetzt prüfen“ holt gleich. Der Assistent liest nur: nichts wird als gelesen markiert, verschoben oder gelöscht.`,
+      `Ein <b>blauer Punkt</b> heißt ungesehen – aufklappen markiert die Mail als gesehen; „Alle als gesehen markieren“ für den Rest. Die Zahl am Reiter zählt die ungesehenen.`,
+      `<b>Claude wertet jede Mail aus</b>: Zusammenfassung, Kategorie, ob du etwas tun <b>musst</b> oder <b>solltest</b> – mit Frist. Diese Aufgaben stehen zusätzlich unter „Zu tun“ (mit ✉) und in der To-do-Liste. Werbung und Newsletter bekommen nur eine kurze Einordnung. Bei Verdacht auf <b class="rot">Phishing</b> steht ein roter Hinweis an der Mail. Wann Claude auswertet, stellst du unter Einstellungen ein (sofort, stündlich, alle 3 Stunden oder nur bei den geplanten Läufen; nachts nicht).`,
+      `<b>Zuordnen und als Dokument übernehmen</b>: Wähle das Ziel – z. B. peBs Versicherungen &amp; Verträge, Krankenkasse, Strom &amp; Wasser, Fahrtenbuch oder „Nur als Dokument ablegen“ – und was übernommen wird: Anhänge (PDF, Fotos, Office) und/oder der Mailtext als PDF. Das geht wie ein Upload nach Drive und Paperless, wird als Dokument ausgewertet und an die Integration weitergegeben; das Dokument zeigt dann „Aus der E-Mail …“. Was Claude vorschlägt, ist vorausgewählt und markiert.`,
+      `<b>Aufgaben gehen mit dem Dokument mit</b>: Ist ein übernommener Anhang ausgewertet, stehen die Aufgaben der Mail beim Dokument (Claude kennt sie dabei) – an der Mail steht dann „Aufgaben beim Dokument“. So steht nichts doppelt unter „Zu tun“, und eine Rechnung wird am Dokument mit peBs Kontoauszüge abgeglichen und dort abgehakt.`,
+      `<b>peBs Dexcom Sensorbestand</b> bekommt seine Mails (Dexcom, Dexcom-Support, DHL zu Dexcom-Sendungen) automatisch – sie brauchen Claude nicht; an der Mail steht, was Dexcom erkannt hat. Andere Mails kannst du ihm über „Zuordnen“ geben.`,
+      `<b>In Gmail ablegen</b>: Claude schlägt ein Label vor (vorhandene bevorzugt). „Ablegen“ setzt es – fehlt es, wird es angelegt –, auf Wunsch nimmt es die Mail aus dem Posteingang. Das ist das Einzige, was der Assistent im Postfach ändert, und nur auf deinen Knopfdruck.`,
+      `<b>Rückfrage an Claude</b> und <b>Kopieren, Teilen, Als Aufgabe</b> funktionieren wie bei Dokumenten – etwa „Ist das schon bezahlt?“.`,
+      `„Ganzen Text anzeigen“ zeigt den gespeicherten Text (Links nur als Adresse der Seite, damit nichts versehentlich angetippt wird); „In Gmail öffnen“ zeigt die Original-Mail. „Neu auswerten“ lässt Claude noch einmal ran – auf Wunsch auch sofort und nachts.`,
+      `Filter: ungesehen, mit Aufgaben, wichtig, wartet auf Claude, zugeordnet, Werbung &amp; Newsletter, Phishing-Verdacht, ausgeblendet. „Ausblenden“ nimmt eine Mail aus „Alle“, „Aus der Liste nehmen“ ganz heraus – im Postfach bleibt sie unverändert.`,
+      `Die Liste hält Mails ${esc(String(this._pf().aufbewahren || 45))} Tage (Werbung 14 Tage) – mit offenen Aufgaben oder Rückfragen länger. Ihr Text liegt in Home Assistant und geht zur Auswertung an Claude; IBANs und lange Nummern werden dabei unkenntlich gemacht.`,
+    ]);
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
+      `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts nie extra. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch.`,
       `<b>Auswertung sofort</b>: Mit Token und Startadresse der Claude-Aufgabe beginnt die Auswertung direkt nach dem Hochladen, sonst zu den geplanten Zeiten. Der Token wird verschlüsselt übertragen und nirgends angezeigt.`,
       `Dieselbe Claude-Aufgabe beantwortet auch die <b>Rückfragen an Claude</b> aus peBs Versicherungen &amp; Verträge und peBs Hausanalyse Live. Für „sofort“ bitten diese Integrationen den Assistenten, sie zu starten – mit diesem Token, der kurzen Sammelpause und der Grenze an Starts je Stunde; läuft gerade ein Lauf, kommt der Start direkt danach. Ohne Token beantwortet Claude sie beim nächsten geplanten Lauf. Die Antworten stehen in der Karte der jeweiligen Integration. Ebenso die Fragen aus allen anderen peBs-Karten (Knopf „Claude fragen“) – die laufen über den Assistenten selbst.`,
       `<b>Zahlungen</b>: Nach jedem Import in peBs Kontoauszüge, nach jeder Auswertung, nach dem Start und spätestens alle 6 Stunden werden alle Rechnungen mit den Buchungen verglichen; „Jetzt abgleichen“ startet das sofort. Gefundene Rechnungen bekommen in Paperless den Tag „${esc(e.bezahlt_tag || "Bezahlt")}“ (Name oder aus: Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren, leer = kein Tag).`,
@@ -3350,6 +3665,39 @@ class PebsAssistentKarte extends HTMLElement {
       el.blur();
       this._ladenBald();
     }));
+    const mSuche = r.querySelector("input[name=mail-suche]");
+    if (mSuche) mSuche.addEventListener("input", () => {
+      this._mailSuche = mSuche.value;
+      clearTimeout(this._mst);
+      this._mst = setTimeout(async () => {
+        await this._mailsLaden();
+        const pos = mSuche.selectionStart;
+        this._render();
+        const neu = this.shadowRoot.querySelector("input[name=mail-suche]");
+        if (neu) { neu.focus(); neu.setSelectionRange(pos, pos); }
+      }, 350);
+    });
+    const wahl = (el) => this._mailWahlVon(this._mailFinden(el.dataset.mail) || { id: el.dataset.mail });
+    r.querySelectorAll("select[name=m-ziel]").forEach((el) => el.addEventListener("change", () => { wahl(el).ziel = el.value; el.blur(); this._render(); }));
+    r.querySelectorAll("input[name=m-anhang]").forEach((el) => el.addEventListener("change", () => { const w = wahl(el); if (el.checked) w.anhaenge.add(Number(el.value)); else w.anhaenge.delete(Number(el.value)); }));
+    r.querySelectorAll("input[name=m-pdf]").forEach((el) => el.addEventListener("change", () => { wahl(el).mail_pdf = el.checked; }));
+    r.querySelectorAll("input[name=m-archiv]").forEach((el) => el.addEventListener("change", () => { wahl(el).archivieren = el.checked; }));
+    r.querySelectorAll("input[name=m-label]").forEach((el) => el.addEventListener("input", () => { wahl(el).label = el.value; }));
+    const postfach = r.querySelector("select[name=postfach]");
+    if (postfach) postfach.addEventListener("change", async () => {
+      const wert = postfach.value;
+      if (wert && !window.confirm("Dieses Postfach im Assistenten einschalten? Alle eingehenden Mails (ab den letzten 3 Tagen) erscheinen dann im Reiter E-Mails, und Claude wertet sie aus – nur lesend, im Postfach ändert sich nichts.")) { postfach.value = this._d?.postfach?.quelle || ""; return; }
+      const r2 = await this._dienst("einstellungen", { postfach: wert });
+      if (r2?.ok) this._meldung(wert ? "Postfach eingeschaltet – die ersten Mails erscheinen in etwa einer Minute." : "Postfach ausgeschaltet.");
+      else if (r2) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      setTimeout(() => this._laden(), 2000);
+    });
+    const aufbewahren = r.querySelector("select[name=mail-aufbewahren]");
+    if (aufbewahren) aufbewahren.addEventListener("change", async () => {
+      const r2 = await this._dienst("einstellungen", { mail_aufbewahren: Number(aufbewahren.value) });
+      if (r2?.ok) this._meldung("Gespeichert."); else if (r2) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      setTimeout(() => this._laden(), 1500);
+    });
     r.querySelectorAll("textarea[name=frage]").forEach((el) => el.addEventListener("input", () => { (this._entwurf[el.dataset.dok] ||= {}).text = el.value; }));
     r.querySelectorAll("select[name=wann]").forEach((el) => el.addEventListener("change", () => { (this._entwurf[el.dataset.dok] ||= {}).wann = el.value; }));
     r.querySelectorAll("input, textarea, select").forEach((el) => el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); }));
@@ -3477,7 +3825,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Neue Antworten als gelesen melden – in der Karte bleiben sie markiert, bis das Dokument wieder zu ist. */
   _antwortenGelesen(dokId) {
-    const d = this._dokumente().find((x) => x.id === dokId);
+    const d = this._eintraege().find((x) => x.id === dokId) || this._mailFinden(dokId);
     for (const x of d?.auftraege || []) {
       if (x.status === "beantwortet" && !x.gelesen && !this._neuGezeigt.has(x.id)) {
         this._neuGezeigt.set(x.id, dokId);
@@ -3494,6 +3842,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Ein Dokument mit neuer Antwort zeigen: unter der Aufgabe in „Zu tun“ (key) oder im Reiter Dokumente. */
   _antwortZeigen(dok, key = null) {
+    if (!key && String(dok).startsWith("m") && this._mailFinden(dok)) { this._mailZeigen(dok); return; }
     if (key) { this._aufAufgabe = key; } else { this._tab = "dokumente"; this._offen = dok; }
     this._entfernenFrage = null;
     this._antwortenGelesen(dok);
@@ -3548,14 +3897,129 @@ class PebsAssistentKarte extends HTMLElement {
       this._ebenZu.clear();
       if (this._filter === "antworten" && !this._dokumente().some((d) => this._neueAntworten(d).length)) this._filter = "alle";
       this._render();
+      if (this._tab === "mails") { await this._mailsLaden(); this._render(); }
       return;
     }
     if (a === "laden") {
-      // Animierter Knopf: ⟳ dreht sich, bis Dokumente und Entscheidungen neu geladen sind, danach ✓
+      // Animierter Knopf: ⟳ dreht sich, bis Dokumente, Mails und Entscheidungen neu geladen sind, danach ✓
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
         await Promise.all([this._laden(), this._entsLaden(true)]);
         return this._fehler || true;
       });
+    }
+    // ---------------------------------------------------------------- E-Mails
+    const mailId = el.dataset.mail;
+    if (a === "mail") {
+      this._mailAuf = this._mailAuf === mailId ? null : mailId;
+      this._mailEntfernen = null;
+      if (this._mailAuf) { this._mailGesehen(mailId); this._antwortenGelesen(mailId); this._zielSetzen(`[data-anker="mail:${CSS.escape(mailId)}"]`); }
+      this._gezeigteAufraeumen();
+      this._render();
+      return;
+    }
+    if (a === "zeige-mail") { this._mailZeigen(dok); return; }
+    if (a === "mail-filter") { this._mailFilter = el.dataset.wert; this._mailAnzahl = 50; this._mailAuf = null; await this._mailsLaden(); this._render(); return; }
+    if (a === "mail-suche-leer") { this._mailSuche = ""; await this._mailsLaden(); this._render(); return; }
+    if (a === "mail-mehr") { this._mailAnzahl += 50; await this._mailsLaden(); this._render(); return; }
+    if (a === "mails-abrufen") {
+      // Animierter Knopf: ⟳ dreht sich, bis das Postfach angesehen ist, danach ✓ bzw. Grund
+      return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
+        const r = await this._dienst("mails_abrufen");
+        if (r?.ok) this._meldung(r.neu ? `${r.neu} neue ${r.neu === 1 ? "Mail" : "Mails"}${r.mehr ? " – weitere folgen gleich" : ""}.` : "Keine neuen Mails.");
+        else if (r) this._meldung(r.fehler || "Postfach nicht erreichbar.", true);
+        await this._laden();
+        if (this._tab === "mails") { await this._mailsLaden(); this._render(); }
+        return r?.ok ? true : r?.fehler || this._letzterFehler || false;
+      });
+    }
+    if (a === "mails-ab") {
+      const ab = this.shadowRoot.querySelector("input[name=mails-ab]")?.value || "";
+      if (!ab) { this._meldung("Bitte ein Datum wählen.", true); return; }
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("mails_abrufen", { ab });
+        if (r?.ok) { this._meldung(`${r.neu} ältere ${r.neu === 1 ? "Mail" : "Mails"} dazugeholt${r.mehr ? " – weitere folgen gleich" : ""}.`); this._ladenBald(); return true; }
+        return r?.fehler || this._letzterFehler || false;
+      }, { laeuft: "Wird geholt …", ok: "✓ Geholt", fehler: "✗ Nicht geholt" });
+      return;
+    }
+    if (a === "mails-gesehen") { await this._dienst("mail", { aktion: "gesehen", alle: true }, false); await this._laden(); return; }
+    if (a === "mail-text") {
+      try {
+        const r = await this._hass.callWS({ type: `${DOMAIN}/mail_text`, id: mailId });
+        this._mailText.set(mailId, r?.text || "");
+      } catch (err) {
+        this._meldung(`Text nicht geladen: ${err?.message || err}`, true);
+      }
+      this._render();
+      return;
+    }
+    if (a === "mail-text-zu") { this._mailText.delete(mailId); this._render(); return; }
+    if (a === "mail-zuordnen") {
+      const m = this._mailFinden(mailId);
+      if (!m) return;
+      const w = this._mailWahlVon(m);
+      const mailZiel = this._mailZiele().find((z) => z.wert === w.ziel)?.mail;
+      const daten = { id: mailId, aktion: "zuordnen", ziel: w.ziel };
+      if (!mailZiel) {
+        daten.anhaenge = [...w.anhaenge];
+        daten.mail_pdf = !!w.mail_pdf;
+        if (!daten.anhaenge.length && !daten.mail_pdf) { this._meldung("Bitte Anhänge oder den Mailtext ankreuzen.", true); return; }
+      }
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("mail", daten);
+        if (r?.ok) {
+          this._meldung(mailZiel ? r.text || "Übergeben." : `Übernommen: ${(r.uebernommen || []).join(", ")}${r.fehler ? ` · ${r.fehler}` : ""}`);
+          this._ladenBald();
+          return true;
+        }
+        this._ladenBald();
+        return r?.fehler || this._letzterFehler || false;
+      }, mailZiel ? { laeuft: "Wird übergeben …", ok: "✓ Übergeben", fehler: "✗ Nicht übergeben" } : { laeuft: "Wird übernommen …", ok: "✓ Übernommen", fehler: "✗ Nicht übernommen" });
+      return;
+    }
+    if (a === "mail-ablegen") {
+      const m = this._mailFinden(mailId);
+      if (!m) return;
+      const w = this._mailWahlVon(m);
+      const label = (this.shadowRoot.querySelector(`input[name="m-label"][data-mail="${CSS.escape(mailId)}"]`)?.value || w.label || "").trim();
+      if (!label) { this._meldung("Bitte ein Label eingeben.", true); return; }
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("mail", { id: mailId, aktion: "ablegen", label, archivieren: !!w.archivieren });
+        if (r?.ok) { this._meldung(`In Gmail abgelegt: ${r.label}${r.neu ? " (neues Label)" : ""}${r.archiviert ? ", aus dem Posteingang genommen" : ""}.`); this._ladenBald(); return true; }
+        this._ladenBald();
+        return r?.fehler || this._letzterFehler || false;
+      }, { laeuft: "Wird abgelegt …", ok: "✓ Abgelegt", fehler: "✗ Nicht abgelegt" });
+      return;
+    }
+    if (a === "mail-aktion") {
+      const aktion = el.dataset.wert;
+      if (aktion === "neu_auswerten") {
+        return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
+          const r = await this._dienst("mail", { id: mailId, aktion });
+          if (r?.ok) this._meldung(r.sofort === "geplant" ? "Claude wertet die Mail gleich aus." : "Claude wertet die Mail beim nächsten geplanten Lauf aus.");
+          else if (r) this._meldung(r.fehler, true);
+          this._ladenBald();
+          return r?.ok ? true : r?.fehler || this._letzterFehler || false;
+        });
+      }
+      const r = await this._dienst("mail", { id: mailId, aktion });
+      if (r && !r.ok) this._meldung(r.fehler || "Nicht gespeichert.", true);
+      if (aktion === "entfernen" && r?.ok) { this._mailAuf = null; this._mailEntfernen = null; this._meldung("Aus der Liste genommen."); }
+      if (aktion === "ungesehen") this._mailAuf = null;
+      this._ladenBald();
+      return;
+    }
+    if (a === "mail-entfernen-frage") { this._mailEntfernen = mailId; this._render(); return; }
+    if (a === "mail-entfernen-nein") { this._mailEntfernen = null; this._render(); return; }
+    if (a === "mail-claude" || a === "mail-uebernehmen-art") {
+      const feld = a === "mail-claude" ? "mail_claude" : "mail_uebernehmen";
+      if (el.classList.contains("an")) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("einstellungen", { [feld]: el.dataset.wert });
+        if (r?.ok) { setTimeout(() => this._laden(), 1500); return true; }
+        return r?.fehler || this._letzterFehler || false;
+      });
+      return;
     }
     if (a === "zurueck") { const z = this._kontext?.zurueck; if (z && pfadOk(z)) navigieren(z); return; }
     if (a === "kontext-alle") { if (this._kontext) this._kontext.alle = true; this._render(); return; }
@@ -3698,13 +4162,14 @@ class PebsAssistentKarte extends HTMLElement {
       this._aufAufgabe = auf ? k : null;
       this._entfernenFrage = null;
       if (auf) { this._antwortenGelesen(dok); this._zielSetzen(`[data-anker="block:${CSS.escape(k)}"]`); }
+      if (auf && String(dok).startsWith("m")) this._mailGesehen(dok);
       this._gezeigteAufraeumen();
       this._render();
       return;
     }
     if (a === "antwort") { this._antwortZeigen(dok, el.dataset.key); return; }
     if (a === "antworten") {
-      const doks = this._dokumente().filter((d) => this._neueAntworten(d).length);
+      const doks = this._eintraege().filter((d) => this._neueAntworten(d).length);
       this._filter = "antworten";
       this._suche = "";
       if (doks.length === 1) { this._antwortZeigen(doks[0].id); return; }
@@ -4394,6 +4859,22 @@ class PebsAssistentKarte extends HTMLElement {
       .rechnungen-kopf .pchips { align-items: center; } .rechnungen-kopf .pchip b { margin-left: 2px; }
       .hinweis.zahlung ha-icon { color: var(--akzent); }
       .chip.herkunft { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); }
+      .m-stand { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); margin: 2px 0 4px; }
+      .m-bild { height: 42px; border-radius: 50%; } .m-bild ha-icon { --mdc-icon-size: 22px; } .m-bild.rot ha-icon { color: var(--rot); }
+      .mail.ungesehen { border-color: color-mix(in srgb, var(--akzent) 45%, var(--rand)); } .mail.ungesehen .d-titel { font-weight: 700; }
+      .mail:not(.ungesehen) .d-titel { font-weight: 500; }
+      .m-oben { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; } .m-von { font-weight: 600; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 5px; }
+      .m-zeit { color: var(--ink2); white-space: nowrap; flex: none; }
+      .punkt { width: 8px; height: 8px; border-radius: 50%; background: var(--akzent); flex: none; display: inline-block; }
+      .mail .d-unter { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .mailtext { white-space: pre-wrap; font-size: 13px; line-height: 1.45; max-height: 420px; overflow: auto; background: var(--wash); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+      .m-form { border: 1px dashed var(--rand); border-radius: 10px; padding: 6px 10px; margin: 6px 0; } .m-form .schalter { margin: 4px 0; align-items: flex-start; } .m-form .schalter ha-icon { --mdc-icon-size: 15px; vertical-align: -2px; }
+      .m-form .schalter.aus { opacity: .6; } .m-form .knoepfe { margin-bottom: 2px; }
+      .pz { font-size: 11px; color: var(--ink2); margin-left: 2px; } .pchip.an .pz { color: inherit; }
+      .pchip.rot-chip:not(.an) { color: var(--rot); border-color: color-mix(in srgb, var(--rot) 60%, transparent); }
+      .knoepfe.rechts { justify-content: flex-end; margin: 0 0 6px; }
+      .unter-titel { font-size: 12px; color: var(--ink2); margin: 10px 0 4px; font-weight: 600; }
+      .feld.kurz { width: auto; min-width: 140px; margin: 0; }
     `;
   }
 }

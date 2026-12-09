@@ -7,14 +7,17 @@ vor allem: **musst oder solltest du etwas tun, bis wann?** Die Aufgaben stehen i
 Titel, Absender, Typ, Datum, Tags und eine Notiz kommen nach Paperless. Auf Wunsch wird die Datei in Synology Drive
 einsortiert (passender Ordner, neue Ordner bei Bedarf, sprechender Dateiname). Der Assistent ist der **eine
 Posteingang** für die anderen peBs-Integrationen: Finanzguru-Exporte gehen an peBs Kontoauszüge, Tankbelege ans
-Fahrtenbuch, Unterlagen der Krankenkasse, Versicherungen und Strom & Wasser an die passende Integration.
+Fahrtenbuch, Unterlagen der Krankenkasse, Versicherungen und Strom & Wasser an die passende Integration. Auch alle
+**eingehenden E-Mails** landen hier: Claude beurteilt sie, schlägt ein Gmail-Label und die Anhänge vor, die als
+Dokument abgelegt werden sollten, und Mails für peBs Dexcom Sensorbestand gehen direkt dorthin.
 
 *English: Upload letters, invoices and notices in Home Assistant (also multi-page phone photos) or drop them into the
 Synology Drive import folder. The file is stored in Synology Drive (import folder) and Paperless-ngx (OCR). A scheduled Claude task analyses it: what it is, a short
 summary and – most importantly – whether you must or should do something, and by when. Tasks show up in the card and
 a to-do list; title, sender, type, date, tags and a note are written to Paperless. Optionally the file is filed into a
 matching Synology Drive folder. Single inbox for the other peBs integrations (Finanzguru exports, fuel receipts, health
-insurance, insurance and utility documents). German user interface.*
+insurance, insurance and utility documents) – including all incoming e-mails (IMAP), judged by Claude with a suggested
+Gmail label and attachments to file as documents. German user interface.*
 
 ## Funktionen
 
@@ -43,6 +46,31 @@ insurance, insurance and utility documents). German user interface.*
   - Nach der Auswertung (Feld `ziel`): **peBs Krankenkassenleistungen**, **peBs Versicherungen & Verträge** und
     **peBs Strom & Wasser** werden angestoßen, Paperless neu zu lesen (mehrere Dokumente → ein Anstoß). Kam der
     Upload aus deren Karte, bekommen sie das Dokument schon nach der Texterkennung.
+- **E-Mail-Postfach** (Reiter „E-Mails“, eingeschaltet unter Einstellungen › E-Mail-Postfach): Der Assistent benutzt
+  den Zugang einer **IMAP-Integration** (bei Gmail mit App-Passwort) und sieht das Postfach alle 10 Minuten und bei
+  jeder neuen Mail an – beim Einschalten die letzten 3 Tage, ältere auf Wunsch („Ältere Mails dazuholen“). Er liest
+  nur: im Postfach wird nichts als gelesen markiert, verschoben oder gelöscht – außer du legst eine Mail per Knopf in
+  Gmail ab.
+  - **Vorsortiert** nach festen Regeln (Newsletter, Werbung, Versand …). Mails von Dexcom und DHL-Mails zu
+    Dexcom-Sendungen gehen sofort an **peBs Dexcom Sensorbestand** (Dienst `mails_uebernehmen`), ohne Claude – dessen
+    Knopf „Mails holen“ lässt einfach den Assistenten nachsehen.
+  - **Claude wertet alle anderen aus** – mit derselben Aufgabe wie die Dokumente, wählbar sofort (nach etwa 10
+    Minuten), höchstens stündlich, höchstens alle 3 Stunden (Standard) oder nur bei den geplanten Läufen; nachts
+    (22:00–06:30) startet kein eigener Lauf. Ergebnis: Kategorie, Zusammenfassung, **muss / sollte / nichts zu tun**
+    mit Aufgaben (unter „Zu tun“ mit ✉ und in der To-do-Liste), wichtig, **Phishing-Verdacht**, ein **Gmail-Label**
+    als Ablage-Vorschlag, welche **Anhänge** (oder der Mailtext als PDF) als Dokument abgelegt werden sollten und
+    zu welcher **peBs-Integration** sie gehören. Die Regeln dafür liefert der Assistent der Aufgabe selbst mit
+    (`mail_anleitung`).
+  - **Zuordnen und übernehmen**: Anhänge und/oder der Mailtext als PDF gehen wie ein Upload nach Drive und Paperless,
+    werden als Dokument ausgewertet und – mit Ziel – an peBs Strom & Wasser, Versicherungen, Krankenkasse oder
+    Fahrtenbuch weitergegeben. Einstellbar: Claude schlägt vor und du übernimmst per Knopf (Standard) oder
+    automatisch. Ist das Dokument ausgewertet, stehen die Aufgaben der Mail dort (die Auswertung des Dokuments kennt
+    sie) – nichts doppelt unter „Zu tun“, und die Zahlung wird am Dokument abgeglichen.
+  - **In Gmail ablegen**: Label setzen (fehlende werden angelegt), auf Wunsch aus dem Posteingang nehmen.
+  - Filter (ungesehen, zu tun, wichtig, wartet auf Claude, Werbung, zugeordnet, Phishing, ausgeblendet), Suche,
+    „Alle als gesehen markieren“, Rückfrage an Claude zu einer Mail, Link „In Gmail öffnen“. Mails ohne offene
+    Aufgaben verschwinden nach 45 Tagen aus der Liste (einstellbar 14–180, Werbung nach 14 Tagen) – im Postfach
+    bleiben sie.
 - **Zentrale Stelle für die anderen peBs-Karten:** Ihre Hochladen-Knöpfe (Fahrtenbuch „+ Tanken“ und „Beleg
   hochladen“, Krankenkasse) springen hierher – oben steht, wofür hochgeladen wird, dazu „Zurück zu …“; das Dokument
   behält den Link zurück. Hinweise wie „8 Tankzahlungen laut Konto ohne Eintrag“ springen in „Zu entscheiden“,
@@ -149,6 +177,7 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 - Integration **Paperless-ngx** (Token mit Schreibrechten) – Pflicht
 - Integration **WebDAV** mit Zugang zu Synology Drive – für die Ablage in Drive
 - Claude mit geplanten Aufgaben und einer MCP-Verbindung zu Home Assistant (z. B. ha-mcp) für die Auswertung
+- für die E-Mails: Integration **IMAP** (ihr Zugang wird mitbenutzt)
 
 ## Installation
 
@@ -165,7 +194,10 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
    claude.ai/code/routines eine zweite Aufgabe mit derselben Anweisung, Auslöser **API** und dem Konnektor zu Home
    Assistant anlegen (der Token erscheint beim Erstellen) und deren Fire URL eintragen.
 4. Karte `type: custom:pebs-assistent-karte` in ein Dashboard setzen (wird automatisch geladen, keine Ressource nötig).
-   Optionen: `tab` (zu_tun, dokumente, einstellungen), `titel`.
+   Optionen: `tab` (zu_tun, mails, dokumente, einstellungen), `titel`.
+5. Für die E-Mails: die Integration **IMAP** einrichten (Einstellungen → Geräte & Dienste → Integration hinzufügen →
+   IMAP; bei Gmail `imap.gmail.com` mit einem App-Passwort) und in der Karte unter **Einstellungen › E-Mail-Postfach**
+   auswählen.
 
 ## Für andere peBs-Karten
 
@@ -225,6 +257,15 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
+| `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) – auch der Knopf „Mails holen“ in peBs Dexcom |
+| `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
+| `pebs_assistent.postfach_lesen` | für andere peBs-Integrationen: bestimmte Mails lesen (`suche` als Gmail-Suche, `absender`, `ab`, `bekannte`, `uids`, `max`, `text_len`; nur Administratoren) |
+
+Mails geben `offene_dokumente` (in `mails`, mit `mail_anleitung`) und `auswertung_speichern` (Kennung `m…`, mehrere
+auf einmal mit `auswertungen`) mit aus bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
+`auftrag` und `vergleich` wie bei Dokumenten. Eine Integration mit eigener Mail-Auswertung meldet sich in
+`const.MAIL_ZIELE` an und bietet einen Dienst, der `{"mails": [{uid, datum, von, betreff, text, id}]}` annimmt und
+`{"ok": true, "mails": {"<uid>": {"typ": "…", "text": "…"}}}` antwortet (`typ` „andere“ oder leer = nicht erkannt).
 
 ## Datenschutz
 
@@ -233,6 +274,10 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 - Konto-, Steuer-, Versicherten- und Ausweisnummern werden aus den Eckdaten herausgefiltert, IBANs in Texten
   unkenntlich gemacht – auch in Suchergebnissen aus Paperless und peBs Kontoauszüge, die die Claude-Aufgabe für
   Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
+- E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem Label, das du per Knopf setzt.
+  Kopfzeilen und Auswertung liegen in `.storage/pebs_assistent.mails`, der Text je Mail in
+  `<config>/pebs_assistent/mails/` – beides wird mit der Mail aus der Liste gelöscht. Claude bekommt den Text ohne
+  IBANs und lange Nummern, Links nur als Domain; Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
 
