@@ -40,6 +40,11 @@
   braucht dafür nichts Eigenes. Abbrechen, Entfernen, gelesen über `auftrag`. Der Websocket `pebs_assistent/fragen`
   (herkunft) liefert sie der Karte, aus der gefragt wurde. Ändern sich Dienst, Felder oder Antwort: den Baustein
   „Weitergeben“ in allen peBs-Karten mitziehen.
+- Karte, Reiter „Zu tun“ (die zentrale Liste): Aufgaben (Zeile je Aufgabe, `_aufAufgabe` = `<Eintrag>:<Aufgabe>`) und
+  „Rückfragen an Claude“ (`_rueckfragen()`, Zeile je Dokument, Mail oder Frage mit Rückfragen, `<Eintrag>:rueckfrage`).
+  Aufgeklappt zeigen beide denselben Eintrag wie „Dokumente“ bzw. „E-Mails“ (`_dokHtml`/`_mailHtml` mit einbettung) –
+  keine Kopie. Eine Rückfrage ist erledigt, sobald ihre Antwort (oder „nicht beantwortet“) gelesen ist (`auftrag` mit
+  `gelesen`); dann steht sie zugeklappt unter „Beantwortete Rückfragen“ (30 Tage).
 - Ablage & Abschluss: `dok["abgeschlossen"]` (Zeitpunkt oder leer) nimmt ein Dokument nur aus der Liste – Auswertung,
   Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). `ablage.von` ist der Pfad im Import-Ordner vor
   dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene

@@ -109,18 +109,23 @@ Gmail label and attachments to file as documents. German user interface.*
   Ausstellungsdatum und eine Notiz mit Zusammenfassung, vorher → nachher und Aufgaben. Solange etwas zu tun ist,
   trägt das Dokument den Tag „Zu erledigen“; ist die Zahlung einer Rechnung gefunden, den Tag „Bezahlt“ (beide Namen
   einstellbar).
-- **Zu tun**: Aufgaben nach Fälligkeit (überfällig, nächste 7 Tage, später, ohne Frist) in der Karte und in der
-  To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen. Jede Aufgabe hat einen Zustand (offen,
-  zu prüfen, zu klären, wartet auf Antwort, erledigt) und eine Notiz; aufgeklappt zeigt sie das ganze Dokument.
-  Unter „Erledigt“ (letzte 30 Tage) steht ein Dokument erst, wenn alle seine Aufgaben erledigt sind; hakt man im
-  aufgeklappten Dokument eine Aufgabe ab, bleibt es unter der nächsten offenen aufgeklappt.
-- **Rückfrage an Claude**: zu jedem Dokument eine Frage oder einen Auftrag stellen – sofort, in 1–12 Stunden, heute
-  Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude sucht dafür bei
-  Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt Zustände für die
-  Aufgaben vor, die man mit einem Tipp übernimmt. Ungelesene Antworten sind an den Aufgaben und Dokumenten grün
-  markiert („neue Antwort von Claude“); ein Tipp darauf klappt das Dokument auf, die neue Antwort steht dann ganz oben.
-  Antworten zu Dokumenten ohne offene Aufgabe nennt ein Hinweis in „Zu tun“, und „… neue Antworten von Claude“ oben in
-  der Karte führt direkt zu ihnen.
+- **Zu tun** – die zentrale Liste: Aufgaben nach Fälligkeit (überfällig, nächste 7 Tage, später, ohne Frist) in der
+  Karte und in der To-do-Liste `todo.pebs_assistent_zu_tun` – abhaken, Frist ändern, umbenennen. Jede Aufgabe hat einen
+  Zustand (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) und eine Notiz; aufgeklappt zeigt sie das ganze
+  Dokument bzw. die ganze Mail – denselben Eintrag wie unter „Dokumente“ und „E-Mails“, keine Kopie. Darüber stehen
+  die **Rückfragen an Claude** (siehe unten). Unter „Erledigt“ (letzte 30 Tage) steht ein Dokument erst, wenn alle
+  seine Aufgaben erledigt sind; hakt man im aufgeklappten Dokument eine Aufgabe ab, bleibt es unter der nächsten
+  offenen aufgeklappt.
+- **Rückfrage an Claude**: zu jedem Dokument und jeder Mail eine Frage oder einen Auftrag stellen – sofort, in 1–12
+  Stunden, heute Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude
+  sucht dafür bei Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt
+  Zustände für die Aufgaben vor, die man mit einem Tipp übernimmt. Jede Rückfrage steht unter „Zu tun“ ›
+  **Rückfragen an Claude** als eigener Eintrag – auch die aus anderen peBs-Karten („Claude fragen“): solange Claude
+  noch dran ist mit dem geplanten Zeitpunkt, beantwortet grün markiert („neue Antwort von Claude“) mit dem Anfang der
+  Antwort. Aufgeklappt zeigt der Eintrag das ganze Dokument bzw. die ganze Mail mit Frage und Antwort (die neue ganz
+  oben). Ist die Antwort gelesen (aufgeklappt und wieder zugeklappt), steht der Eintrag zugeklappt unter
+  „Beantwortete Rückfragen“ (letzte 30 Tage). „… neue Antworten von Claude“ und „… Rückfragen offen“ oben in der Karte
+  führen direkt dorthin.
 - **Rückfragen anderer peBs-Integrationen**: Dieselbe Claude-Aufgabe beantwortet auch die Rückfragen aus
   [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht) und
   [peBs Hausanalyse Live](https://github.com/bryce2071/peBs-hausanalyse-live-ha). Diese starten die Aufgabe über

@@ -9,6 +9,10 @@
  * Unter der Auswertung jedes Dokuments und jeder Antwort von Claude: Kopieren, Teilen (Android: Auswahl der App) und Als
  * Aufgabe in peBs Familienaufgaben (Baustein „Weitergeben“). Fragen aus anderen peBs-Karten (Knopf „Claude fragen“)
  * beantwortet dieselbe Claude-Aufgabe; sie stehen unter „Zu tun“ (Dienst frage, Websocket pebs_assistent/fragen).
+ * „Zu tun“ ist die zentrale Liste: Aufgaben (je Aufgabe eine Zeile, Schlüssel <Eintrag>:<Aufgabe>) und „Rückfragen an
+ * Claude“ (je Dokument, Mail oder Frage aus einer anderen Karte eine Zeile, Schlüssel <Eintrag>:rueckfrage). Aufgeklappt
+ * steht darunter der ganze Eintrag – derselbe wie in „Dokumente“ bzw. „E-Mails“, keine Kopie. Erledigte Aufgaben und
+ * beantwortete Rückfragen der letzten 30 Tage stehen zugeklappt darunter.
  * E-Mails (Reiter „E-Mails“): alle eingehenden Mails des Postfachs (IMAP-Integration), ausgewertet von derselben
  * Claude-Aufgabe – zuordnen (peBs Dexcom direkt, sonst als Dokument mit Ziel), als Dokument übernehmen, in Gmail ablegen.
  * Liste über den Websocket-Befehl pebs_assistent/mails, Text über pebs_assistent/mail_text, Aktionen über den Dienst mail.
@@ -26,7 +30,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.22.1";
+const VERSION = "1.23.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -64,6 +68,9 @@ const ordnerName = (pfad) => String(pfad || "").split("/").filter(Boolean).pop()
 const statusIcon = (d) => (d.status === "paperless" && d.paperless_stand === "wartet" ? "mdi:tray-full" : STATUS_ICON[d.status] || "mdi:circle-small");
 const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"]];
 const STATUS_NAME = Object.fromEntries(AUFGABE_STATUS);
+// „Zu tun“ › Rückfragen an Claude: aufgeklappte Zeile „<Eintrag>:rueckfrage“; Stände, in denen Claude noch dran ist
+const RF = "rueckfrage";
+const RF_OFFEN = ["geplant", "faellig", "laeuft"];
 const euro = (x) => `${Number(x || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const EINSORTIEREN = [
   ["aus", "Aus", "Alles bleibt im Import-Ordner – deine übrigen Ordner werden nicht angesehen."],
@@ -1966,7 +1973,8 @@ class PebsAssistentKarte extends HTMLElement {
     this._fortschritt = [];
     this._signiert = new Map();
     this._erledigtAuf = false;
-    this._aufAufgabe = null; // in „Zu tun“ aufgeklappte Aufgabe (Dokument:Aufgabe)
+    this._rfAuf = false; // „Beantwortete Rückfragen“ in „Zu tun“ aufgeklappt
+    this._aufAufgabe = null; // in „Zu tun“ aufgeklappte Zeile (Eintrag:Aufgabe bzw. Eintrag:rueckfrage)
     this._entwurf = {}; // angefangene Rückfragen je Dokument {text, wann}
     this._neuGezeigt = new Map(); // Rückfrage → Dokument: Antworten, die beim Öffnen neu waren (bleiben markiert, bis es wieder zu ist)
     this._d = null;
@@ -2094,7 +2102,7 @@ class PebsAssistentKarte extends HTMLElement {
     } catch (err) {
       this._fehler = err?.message || String(err);
     }
-    if (!this._tab) this._tab = this._offeneAufgaben().length ? "zu_tun" : "dokumente";
+    if (!this._tab) this._tab = this._offeneAufgaben().length || this._rueckfragen().oben.length ? "zu_tun" : "dokumente";
     if (this._tab === "mails") await this._mailsLaden();
     // Hat eine Weitergabe etwas ergeben (z. B. Tankung vorgeschlagen), die Entscheidungen gleich neu holen
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
@@ -2276,6 +2284,40 @@ class PebsAssistentKarte extends HTMLElement {
   /* Dokumente und Mails mit Aufgaben oder Rückfragen – alles, was unter „Zu tun“ stehen kann. */
   _eintraege() { return [...this._dokumente(), ...(this._d?.mails || [])]; }
 
+  /* Alles, wozu es Rückfragen an Claude gibt: Dokumente, Mails und Fragen aus anderen peBs-Karten. */
+  _rfEintraege() { return [...this._eintraege(), ...(this._d?.fragen || []).map((f) => ({ ...f, frage: true }))]; }
+
+  /* Rückfrage noch nicht erledigt: Claude ist noch dran, die Antwort (bzw. „nicht beantwortet“) ist ungelesen – oder sie
+     ist gerade aufgeklappt (dann bleibt sie stehen, bis sie wieder zu ist). */
+  _rfAktuell(x, grenze) {
+    if (RF_OFFEN.includes(x.status) || this._neuGezeigt.has(x.id)) return true;
+    if (x.status === "beantwortet") return !x.gelesen;
+    return x.status === "fehler" && !x.gelesen && String(x.erstellt || "") >= grenze;
+  }
+
+  /* „Zu tun“ › Rückfragen an Claude, je Eintrag eine Zeile mit der wichtigsten Rückfrage. oben: noch nicht erledigt –
+     neue Antworten zuerst, dann nicht beantwortete, dann was Claude noch beantwortet. unten: alle Rückfragen erledigt,
+     die letzte in den vergangenen 30 Tagen – neueste zuerst. */
+  _rueckfragen() {
+    const grenze = new Date(Date.now() - 30 * 86400000).toISOString();
+    const rang = { beantwortet: 0, fehler: 1, laeuft: 2, faellig: 3, geplant: 4 };
+    const oben = [];
+    const unten = [];
+    for (const d of this._rfEintraege()) {
+      const alle = d.auftraege || [];
+      if (!alle.length) continue;
+      const aktuell = alle.filter((x) => this._rfAktuell(x, grenze)).sort((x, y) => (rang[x.status] ?? 9) - (rang[y.status] ?? 9));
+      if (aktuell.length) { oben.push({ d, x: aktuell[0], zahl: aktuell.length }); continue; }
+      const x = alle[alle.length - 1];
+      const wann = String(x.beantwortet || x.beendet || x.erstellt || "");
+      if (wann >= grenze) unten.push({ d, x, zahl: alle.length, wann });
+    }
+    const zuletzt = (e) => String(e.x.beantwortet || e.x.gestartet || e.x.erstellt || "");
+    oben.sort((a, b) => (rang[a.x.status] ?? 9) - (rang[b.x.status] ?? 9) || zuletzt(b).localeCompare(zuletzt(a)));
+    unten.sort((a, b) => b.wann.localeCompare(a.wann));
+    return { oben, unten };
+  }
+
   _offeneAufgaben() {
     const aus = [];
     for (const d of this._eintraege()) for (const a of d.aufgaben || []) if (!a.erledigt && !a.geloescht) aus.push({ a, d });
@@ -2300,7 +2342,8 @@ class PebsAssistentKarte extends HTMLElement {
      „Erledigt“ zu wandern. true = verschoben. */
   _aufNachziehen() {
     const k = this._aufAufgabe;
-    const d = k && this._eintraege().find((x) => k.startsWith(`${x.id}:`));
+    if (!k || k.endsWith(`:${RF}`)) return false; // aufgeklappte Rückfrage: bleibt, wo sie ist
+    const d = this._eintraege().find((x) => k.startsWith(`${x.id}:`));
     if (!d) return false;
     const a = (d.aufgaben || []).find((x) => String(x.id) === k.slice(String(d.id).length + 1));
     if (a && !a.erledigt && !a.geloescht) return false;
@@ -2352,7 +2395,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (ne) teile.push(`<button class="link kopf-link" data-aktion="ents-zeigen" title="Anzeigen">${ne} ${ne === 1 ? "Entscheidung" : "Entscheidungen"} offen</button>`);
       if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
       if (z.antworten_neu) teile.push(`<button class="link gruen kopf-link" data-aktion="antworten" title="Anzeigen">${z.antworten_neu} ${z.antworten_neu === 1 ? "neue Antwort" : "neue Antworten"} von Claude</button>`);
-      if (z.rueckfragen) teile.push(`${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen`);
+      if (z.rueckfragen) teile.push(`<button class="link kopf-link" data-aktion="rueckfragen-zeigen" title="Anzeigen">${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen</button>`);
       if (z.zahlung_vorschlaege) teile.push(`<button class="link kopf-link" data-aktion="rechnungen" data-wert="bestaetigen" title="Anzeigen">${z.zahlung_vorschlaege} ${z.zahlung_vorschlaege === 1 ? "Zahlung" : "Zahlungen"} zu bestätigen</button>`);
       if (z.mails_neu) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="mails" title="Anzeigen">${z.mails_neu} ${z.mails_neu === 1 ? "neue Mail" : "neue Mails"}</button>`);
       if (this._d.einstellungen?.naechster_lauf) teile.push(`nächster Lauf ${zeit(this._d.einstellungen.naechster_lauf)}`);
@@ -2376,7 +2419,8 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d ? this._hilfeAllgemein() : ""}
         ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : 0;
+          // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
@@ -2468,16 +2512,14 @@ class PebsAssistentKarte extends HTMLElement {
     const offen = this._offeneAufgaben();
     const erledigt = this._erledigteAufgaben();
     const wartend = this._dokumente().filter((d) => ["neu", "drive", "paperless", "wartet"].includes(d.status));
+    const rf = this._rueckfragen();
     let html = this._entsHtml(null);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
-    // Antworten zu Dokumenten ohne offene Aufgabe hätten hier sonst keinen Eintrag mit Marker
-    const mitAufgabe = new Set(offen.map((x) => x.d.id));
-    const nurAntwort = this._eintraege().filter((d) => !mitAufgabe.has(d.id) && this._neueAntworten(d, false).length);
     const zuBestaetigen = this._dokumente().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="rechnungen" data-wert="bestaetigen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
-    if (nurAntwort.length) html += `<div class="hinweis antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div>${nurAntwort.length === 1 ? "Neue Antwort von Claude zu einem Eintrag ohne offene Aufgabe" : "Neue Antworten von Claude zu Einträgen ohne offene Aufgabe"}: ${nurAntwort.map((d) => `<button class="link" data-aktion="${d.mail ? "zeige-mail" : "zeige"}" data-dok="${esc(d.id)}">${d.mail ? "✉ " : ""}${esc(this._titelVon(d))}</button>`).join(" · ")}</div></div>`;
-    html += this._fragenHtml();
-    if (!offen.length) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
+    if (rf.oben.length) html += `<h4 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfragen an Claude</h4>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
+    if (!offen.length) html += rf.oben.length ? `<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
     else {
       const gruppen = [["Überfällig", (a) => tageBis(a.bis) !== null && tageBis(a.bis) < 0], ["Nächste 7 Tage", (a) => tageBis(a.bis) !== null && tageBis(a.bis) <= 7], ["Später", (a) => a.bis], ["Ohne Frist", () => true]];
       const vergeben = new Set();
@@ -2491,34 +2533,58 @@ class PebsAssistentKarte extends HTMLElement {
       html += `<button class="aufklapp" data-aktion="erledigt-auf" data-anker="aufklapp:erledigt"><ha-icon icon="${this._erledigtAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Erledigt in den letzten 30 Tagen (${erledigt.length})</button>`;
       if (this._erledigtAuf) html += erledigt.map((x) => this._aufgabeHtml(x.a, x.d)).join("");
     }
+    if (rf.unten.length) {
+      html += `<button class="aufklapp" data-aktion="rueckfragen-auf" data-anker="aufklapp:rueckfragen"><ha-icon icon="${this._rfAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Beantwortete Rückfragen der letzten 30 Tage (${rf.unten.length})</button>`;
+      if (this._rfAuf) html += rf.unten.map((e) => this._rfZeileHtml(e, true)).join("");
+    }
     return html;
   }
 
-  /* Fragen an Claude aus anderen peBs-Karten (Knopf „Claude fragen“): offene und neue Antworten oben, ältere zugeklappt.
-     Eine neue Antwort gilt als gelesen, sobald sie hier zu sehen ist (bleibt bis zum Neuladen grün umrandet). */
-  _fragenHtml() {
-    const fragen = this._d?.fragen || [];
-    if (!fragen.length) return "";
-    const aktuell = (f) => (f.auftraege || []).some((x) => ["geplant", "faellig", "laeuft"].includes(x.status) || (x.status === "beantwortet" && (!x.gelesen || this._neuGezeigt.has(x.id))));
-    const oben = fragen.filter(aktuell);
-    const rest = fragen.filter((f) => !aktuell(f));
-    for (const f of oben) {
-      for (const x of f.auftraege || []) {
-        if (x.status === "beantwortet" && !x.gelesen && !this._neuGezeigt.has(x.id)) {
-          this._neuGezeigt.set(x.id, `frage:${f.id}`);
-          this._dienst("auftrag", { auftrag: x.id, aktion: "gelesen" }, false);
-        }
-      }
-    }
-    const eintrag = (f) => `<div class="frage-eintrag" data-frage-id="${esc(f.id)}" data-anker="frage:${esc(f.id)}"><div class="fe-kopf"><ha-icon icon="mdi:chat-question-outline"></ha-icon><b>${esc(f.titel || "Eintrag")}</b><span class="chip">${esc(f.herkunft || "")}</span></div>
+  /* Eine Zeile unter „Rückfragen an Claude“: die Frage, ihr Stand bzw. der Anfang der Antwort und der Eintrag dazu.
+     Aufgeklappt steht darunter der ganze Eintrag – Dokument oder Mail wie in den anderen Reitern (mit allen Rückfragen
+     und dem Feld für die nächste), bei einer Frage aus einer anderen Karte deren Fragen und Antworten. Wer aufklappt,
+     hat die Antwort gelesen; nach dem Zuklappen wandert die Zeile zu den beantworteten (fertig). */
+  _rfZeileHtml({ d, x, zahl }, fertig = false) {
+    const key = `${d.id}:${RF}`;
+    const auf = this._aufAufgabe === key;
+    const neu = x.status === "beantwortet" && (!x.gelesen || this._neuGezeigt.has(x.id));
+    // Halt beim Neuzeichnen: oben und unten getrennt, damit eine gelesene Rückfrage nicht „mitwandert“
+    const anker = `${fertig ? "rf-fertig" : "rf"}:${d.id}`;
+    const [icon, klasse] = neu ? ["mdi:robot-outline", "gut"] : x.status === "fehler" ? ["mdi:alert-circle-outline", "fehler"]
+      : RF_OFFEN.includes(x.status) ? [x.status === "laeuft" ? "mdi:progress-clock" : "mdi:timer-sand", "warten"] : ["mdi:chat-question-outline", ""];
+    const stand = neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>`
+      : `<span class="chip ${x.status === "fehler" ? "fehler" : RF_OFFEN.includes(x.status) ? "warten" : ""}"><ha-icon icon="${x.status === "beantwortet" ? "mdi:check" : icon}"></ha-icon>${esc(this._auftragStand(x, true))}</span>`;
+    const mehr = fertig ? (zahl > 1 ? `${zahl} Rückfragen` : "") : zahl > 1 ? `+${zahl - 1} weitere` : "";
+    const titel = d.frage ? d.titel || "Eintrag" : this._titelVon(d);
+    const symbol = d.frage ? "mdi:chat-question-outline" : d.mail ? "mdi:email-outline" : "mdi:file-document-outline";
+    const antwort = String(x.antwort || "").replace(/\s+/g, " ").trim();
+    const vorschau = antwort.length > 160 ? `${antwort.slice(0, 157).trimEnd()} …` : antwort;
+    const zeile = `
+      <div class="aufgabe rf ${fertig ? "fertig" : ""} ${auf ? "auf" : ""}" data-anker="${esc(anker)}">
+        <span class="rf-symbol ${klasse}"><ha-icon icon="${icon}"></ha-icon></span>
+        <div class="a-text">
+          <div>${esc(String(x.text || "").split("\n")[0])}</div>
+          ${vorschau ? `<div class="a-notiz rf-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><span>${esc(vorschau)}</span></div>` : ""}
+          <div class="chips">
+            ${stand}${mehr ? `<span class="chip">${esc(mehr)}</span>` : ""}
+            <button class="link" data-aktion="aufgabe-auf" data-key="${esc(key)}" data-dok="${esc(d.id)}"><ha-icon icon="${symbol}"></ha-icon>${esc(titel)}</button>${d.frage ? "" : this._vergleichChip(d)}
+            ${d.frage && d.herkunft ? `<span class="chip">aus ${esc(d.herkunft)}</span>` : ""}
+          </div>
+        </div>
+        <button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(key)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>
+      </div>`;
+    if (!auf) return zeile;
+    const inhalt = d.frage ? this._frageInhaltHtml(d) : d.mail ? this._mailHtml(d, key) : this._dokHtml(d, key);
+    return `<div class="auf-block" data-anker="block:${esc(key)}" data-anker-ersatz="${esc(anker)}">${zeile}
+      <div class="einbettung">${inhalt}</div></div>`;
+  }
+
+  /* Aufgeklappte Frage aus einer anderen peBs-Karte (Knopf „Claude fragen“): zurück zum Eintrag, dann alle Fragen mit
+     Antworten. „Entfernen“ an der letzten löscht die Frage hier und dort. */
+  _frageInhaltHtml(f) {
+    return `<div class="frage-eintrag" data-frage-id="${esc(f.id)}">
       ${f.pfad ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(f.pfad)}"><ha-icon icon="mdi:arrow-left"></ha-icon>Zum Eintrag in ${esc(f.herkunft || "der Karte")}</button></div>` : ""}
-      ${(f.auftraege || []).map((x) => this._auftragHtml(x, { ...f, frage: true })).join("")}</div>`;
-    let html = oben.length ? `<h4 data-anker="fragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Fragen an Claude aus anderen Karten</h4>${oben.map(eintrag).join("")}` : "";
-    if (rest.length) {
-      html += `<button class="aufklapp" data-aktion="fragen-auf" data-anker="aufklapp:fragen"><ha-icon icon="${this._fragenAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Beantwortete Fragen aus anderen Karten (${rest.length})</button>`;
-      if (this._fragenAuf) html += rest.map(eintrag).join("");
-    }
-    return html;
+      ${(f.auftraege || []).map((x) => this._auftragHtml(x, f)).join("")}</div>`;
   }
 
   _sofortSatz() {
@@ -2681,17 +2747,23 @@ class PebsAssistentKarte extends HTMLElement {
     return opt;
   }
 
-  _auftragHtml(x, d = null) {
-    const e = this._d.einstellungen || {};
+  /* Stand einer Rückfrage in Worten; kurz für die Zeile unter „Rückfragen an Claude“. */
+  _auftragStand(x, kurz = false) {
+    const e = this._d?.einstellungen || {};
     const lauf = `beim nächsten Lauf${e.naechster_lauf ? ` (${zeit(e.naechster_lauf)})` : ""}`;
-    const stand = {
+    return {
       geplant: `geplant für ${zeit(x.faellig)}`,
-      faellig: x.wann === "lauf" || !this._d.sofort?.aktiv ? lauf : "Claude wird gestartet …",
-      laeuft: `Claude arbeitet daran (seit ${zeit(x.gestartet)})`,
+      faellig: x.wann === "lauf" || !this._d?.sofort?.aktiv ? lauf : "Claude wird gestartet …",
+      laeuft: kurz ? "Claude arbeitet daran" : `Claude arbeitet daran (seit ${zeit(x.gestartet)})`,
       beantwortet: `beantwortet ${zeit(x.beantwortet)}`,
       abgebrochen: "abgebrochen",
-      fehler: x.fehler || "nicht beantwortet",
+      fehler: kurz ? "nicht beantwortet" : x.fehler || "nicht beantwortet",
     }[x.status] || x.status;
+  }
+
+  _auftragHtml(x, d = null) {
+    const e = this._d.einstellungen || {};
+    const stand = this._auftragStand(x);
     const offen = ["geplant", "faellig", "laeuft"].includes(x.status);
     const neu = x.status === "beantwortet" && (!x.gelesen || this._neuGezeigt.has(x.id));
     let html = `<div class="auftrag ${neu ? "neu" : ""}" data-anker="auftrag:${esc(x.id)}"><div class="q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div>${esc(x.text).replace(/\n/g, "<br>")}</div><div class="klein">${esc(stand)}</div></div></div>`;
@@ -3641,17 +3713,18 @@ class PebsAssistentKarte extends HTMLElement {
   _hilfeTab(tab) {
     const e = this._d?.einstellungen || {};
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
-      `Hier stehen die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen), nach Fälligkeit geordnet: überfällig, nächste 7 Tage, später, ohne Frist. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
+      `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen), nach Fälligkeit geordnet – überfällig, nächste 7 Tage, später, ohne Frist –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft an den oberen Rand. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch. „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
-      `Grün markiert „neue Antwort von Claude“ ist eine ungelesene Antwort auf deine Rückfrage – antippen zeigt sie.`,
-      `<b>Fragen an Claude aus anderen Karten</b> (Knopf „Claude fragen“, z. B. zu einer Buchung): offene Fragen und neue Antworten stehen hier, beantwortete zugeklappt darunter. „Zum Eintrag in …“ springt zurück; „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
+      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
+      `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden.`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
+      `<b>Beantwortete Rückfragen</b> der letzten 30 Tage stehen darunter, ebenfalls zum Aufklappen: Eine Rückfrage wandert dorthin, sobald du ihre Antwort aufgeklappt und wieder zugeklappt hast – abgebrochene und nicht beantwortete ebenso. Fragst du zum selben Eintrag noch einmal, steht er wieder oben.`,
     ]);
     if (tab === "mails") return this._hilfe("mails", "So funktioniert's", [
       `Hier stehen <b>alle eingehenden Mails</b> deines Postfachs, neueste zuerst – auch archivierte und mit Labels, nicht aber Gesendetes und Entwürfe. Geholt wird alle 10 Minuten und sofort, wenn die IMAP-Integration eine neue Mail meldet; „Jetzt prüfen“ holt gleich. Der Assistent liest nur: nichts wird als gelesen markiert, verschoben oder gelöscht.`,
@@ -3897,11 +3970,12 @@ class PebsAssistentKarte extends HTMLElement {
     this._ladenBald();
   }
 
-  /* Neue Antworten als gelesen melden – in der Karte bleiben sie markiert, bis das Dokument wieder zu ist. */
+  /* Neue Antworten (und nicht beantwortete Rückfragen) als gelesen melden – in der Karte bleiben sie markiert und unter
+     „Rückfragen an Claude“ stehen, bis der Eintrag wieder zu ist. Auch für Fragen aus anderen Karten. */
   _antwortenGelesen(dokId) {
-    const d = this._eintraege().find((x) => x.id === dokId) || this._mailFinden(dokId);
+    const d = this._rfEintraege().find((x) => x.id === dokId) || this._mailFinden(dokId);
     for (const x of d?.auftraege || []) {
-      if (x.status === "beantwortet" && !x.gelesen && !this._neuGezeigt.has(x.id)) {
+      if (["beantwortet", "fehler"].includes(x.status) && !x.gelesen && !this._neuGezeigt.has(x.id)) {
         this._neuGezeigt.set(x.id, dokId);
         this._dienst("auftrag", { auftrag: x.id, aktion: "gelesen" }, false);
       }
@@ -4109,6 +4183,18 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       return;
     }
+    if (a === "rueckfragen-zeigen") {
+      this._tab = "zu_tun";
+      this._zielSetzen('[data-anker="rueckfragen"]');
+      this._render();
+      return;
+    }
+    if (a === "rueckfragen-auf") {
+      this._rfAuf = !this._rfAuf;
+      if (this._rfAuf) this._zielSetzen('[data-anker="aufklapp:rueckfragen"]');
+      this._render();
+      return;
+    }
     if (a === "verworfen-auf") {
       const k = el.dataset.key;
       if (this._verworfenAuf.has(k)) this._verworfenAuf.delete(k);
@@ -4217,12 +4303,6 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "suche-leer") { this._suche = ""; this._render(); return; }
-    if (a === "fragen-auf") {
-      this._fragenAuf = !this._fragenAuf;
-      if (this._fragenAuf) this._zielSetzen('[data-anker="aufklapp:fragen"]');
-      this._render();
-      return;
-    }
     // Aufklappen: das Dokument bleibt erst stehen, wo es angetippt wurde, und gleitet dann an den oberen Rand
     if (a === "dok") {
       const auf = this._offen !== dok;
@@ -4249,11 +4329,11 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (a === "antwort") { this._antwortZeigen(dok, el.dataset.key); return; }
     if (a === "antworten") {
-      const doks = this._eintraege().filter((d) => this._neueAntworten(d).length);
-      this._filter = "antworten";
-      this._suche = "";
-      if (doks.length === 1) { this._antwortZeigen(doks[0].id); return; }
-      this._tab = "dokumente";
+      // Neue Antworten stehen unter „Zu tun“ › Rückfragen an Claude – ist es nur eine, gleich aufgeklappt
+      const neu = this._rueckfragen().oben.filter((e) => e.x.status === "beantwortet" && !e.x.gelesen);
+      this._tab = "zu_tun";
+      if (neu.length === 1) { this._antwortZeigen(neu[0].d.id, `${neu[0].d.id}:${RF}`); return; }
+      this._zielSetzen('[data-anker="rueckfragen"]');
       this._render();
       return;
     }
@@ -4880,6 +4960,10 @@ class PebsAssistentKarte extends HTMLElement {
       .st-wahl.st-wartet { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .st-wahl.st-erledigt { color: var(--gruen); }
       .chip.neu-antwort { background: var(--gruen); color: var(--auf-gruen); border-color: var(--gruen); font-weight: 600; }
+      .chip.warten { color: var(--gelb); border-color: color-mix(in srgb, var(--gelb) 55%, transparent); }
+      .rf-symbol { flex: none; display: flex; color: var(--ink2); } .rf-symbol ha-icon { --mdc-icon-size: 24px; }
+      .rf-symbol.gut { color: var(--gruen); } .rf-symbol.fehler { color: var(--rot); } .rf-symbol.warten { color: var(--gelb); }
+      .aufgabe.rf.fertig .a-text > div:first-child { color: var(--ink2); } .rf-antwort span { overflow-wrap: anywhere; }
       button.chip { font-family: inherit; line-height: inherit; margin: 0; cursor: pointer; }
       .link.gruen { color: var(--gruen); } .kopf-link { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
       .hinweis.antwort { color: var(--gruen); background: color-mix(in srgb, var(--gruen) 10%, transparent); } .hinweis.antwort .link { color: var(--gruen); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
