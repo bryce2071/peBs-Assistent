@@ -10,7 +10,12 @@ Ablauf
    ist es, muss oder sollte man etwas tun (Aufgaben unter „Zu tun“), Kategorie, Gmail-Label als Ablage-Vorschlag,
    welche Anhänge (oder der Mailtext) als Dokument abgelegt werden sollten und zu welcher peBs-Integration sie gehört.
 4. In der Karte: zuordnen (Dexcom direkt, sonst als Dokument mit Ziel – Paperless, Drive und Weitergabe wie bei
-   jedem Upload), in Gmail ablegen (Label, auf Wunsch aus dem Posteingang), gesehen, ausblenden, Rückfrage an Claude.
+   jedem Upload), in Gmail ablegen (Label, auf Wunsch aus dem Posteingang), gesehen, ausblenden, Rückfrage an Claude,
+   als erledigt markieren, im Postfach löschen (Papierkorb) oder in den Spam-Ordner verschieben – beides nimmt die Mail
+   sofort aus der Liste –, vom Newsletter abmelden (Ein-Klick über Home Assistant oder Abmeldeseite, nur nach Prüfung).
+5. Spam-Prüfung: Jede Auswertung sagt spam/phishing und – wenn die Mail einen Abmelde-Weg hat – ob Abmelden
+   unbedenklich ist. Mails, die vor dieser Prüfung ausgewertet wurden, prüft Claude auf Knopfdruck nach
+   („Claude prüfen lassen“: nur_pruefen, Antwort pruefung statt auswertung).
 """
 
 from __future__ import annotations
@@ -20,9 +25,12 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 import email
 from functools import partial
+import ipaddress
 import logging
 import os
+import socket
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -37,11 +45,16 @@ from .const import (
     CONF_MAIL_CLAUDE,
     CONF_MAIL_UEBERNEHMEN,
     CONF_POSTFACH,
+    MAIL_ABMELDUNGEN_MAX,
     MAIL_ABRUF_S,
     MAIL_ERSTER_ABRUF_TAGE,
+    MAIL_JE_LAUF,
+    MAIL_KOPF_V,
     MAIL_LABELS_S,
     MAIL_MAX,
     MAIL_MAX_JE_ABRUF,
+    MAIL_NACH_ABMELDUNG_TAGE,
+    MAIL_NACHLESEN_JE_ABRUF,
     MAIL_ORDNER,
     MAIL_RUHE,
     MAIL_SOFORT_PAUSE_S,
@@ -55,6 +68,7 @@ from .const import (
     MAX_SOFORT_JE_MAIL,
     ORDNER,
     SIGNAL_NEU,
+    VERSION,
     ZIEL_DOKUMENT,
     ZIELE,
 )
@@ -62,8 +76,12 @@ from .logik import datum_sauber, handlung_gesamt, naechste_frist, offene_aufgabe
 
 _LOGGER = logging.getLogger(__name__)
 
-FILTER = ("alle", "ungesehen", "zu_tun", "wichtig", "wartet", "werbung", "zugeordnet", "phishing", "ausgeblendet")
+FILTER = ("alle", "ungesehen", "zu_tun", "wichtig", "wartet", "abmelden", "werbung", "zugeordnet", "spam", "phishing",
+          "erledigt", "ausgeblendet")
+# Wo erledigte Mails mitzählen (sonst stehen sie nur unter „Erledigt“ und in der Suche)
+MIT_ERLEDIGTEN = ("erledigt", "zu_tun", "abmelden", "werbung", "zugeordnet", "spam", "phishing")
 AUFGABEN_ERLEDIGT_TAGE = 30
+VERSCHIEBEN_ZIELE = {"loeschen": "papierkorb", "spam": "spam"}
 
 
 def _iso(zeit: datetime | None = None) -> str:
@@ -95,10 +113,13 @@ class Mailkorb:
         self.k = kern
         self.hass: HomeAssistant = kern.hass
         self._store: Store = Store(kern.hass, 1, MAIL_SPEICHER)
-        self.daten: dict[str, Any] = {"mails": {}, "stand": {}, "bekannt": {}, "labels": []}
+        # abmeldungen: je Mailingliste bzw. Absender (mail_logik.abmeldung_schluessel) {zeit, art, absender}
+        self.daten: dict[str, Any] = {"mails": {}, "stand": {}, "bekannt": {}, "labels": [], "abmeldungen": {}}
         self._sperre = asyncio.Lock()
+        self._nachlesen_sperre = asyncio.Lock()
         self._abmelden: list[Callable[[], None]] = []
         self._timer: Callable[[], None] | None = None
+        self._web: Any = None  # eigene Sitzung für die Ein-Klick-Abmeldung (ohne Cookies)
         self._stopp = False
 
     # ------------------------------------------------------------ Lebenszyklus
@@ -126,6 +147,12 @@ class Mailkorb:
         if self._timer:
             self._timer()
             self._timer = None
+        if self._web is not None:  # Sitzung der Ein-Klick-Abmeldung lösen (die Verbindungen gehören Home Assistant)
+            try:
+                self._web.detach()
+            except Exception:  # noqa: BLE001
+                pass
+            self._web = None
 
     async def async_sichern(self) -> None:
         await self._store.async_save(self.daten)
@@ -182,9 +209,31 @@ class Mailkorb:
     def aelteste_zuerst(self) -> list[dict[str, Any]]:
         return list(reversed(self.neueste_zuerst()))
 
+    @staticmethod
+    def wartet(m: dict[str, Any]) -> bool:
+        """Wartet auf Claude: noch nicht ausgewertet oder zur Spam-Prüfung vorgemerkt – erledigte nur auf Wunsch."""
+        offen = m.get("status") == "wartet" or bool(m.get("pruefen"))
+        return offen and (not m.get("erledigt") or bool(m.get("wunsch")))
+
     def wartend(self) -> list[dict[str, Any]]:
-        """Mails, die auf die Auswertung durch Claude warten – neueste zuerst."""
-        return [m for m in self.neueste_zuerst() if m.get("status") == "wartet"]
+        """Mails, die auf die Auswertung (oder nur die Spam-Prüfung) durch Claude warten – neueste zuerst."""
+        return [m for m in self.neueste_zuerst() if self.wartet(m)]
+
+    def ungeprueft(self, *, ohne_angefordert: bool = False) -> list[dict[str, Any]]:
+        """Mails, die Claude noch nicht auf Spam und Abmelde-Links geprüft hat: noch nicht ausgewertete und solche, die
+        vor der Spam-Prüfung (1.24.0) ausgewertet wurden – ohne ausgeblendete, erledigte und die, die eine Integration
+        nach fester Regel selbst auswertet (peBs Dexcom). ohne_angefordert: ohne die, für die „Claude prüfen lassen“
+        schon gedrückt wurde (Zahl am Knopf)."""
+        aus = []
+        for m in self.neueste_zuerst():
+            if m.get("ausgeblendet") or m.get("erledigt") or (m.get("status") in ("regel", "zugeordnet") and
+                                                               not m.get("auswertung")):
+                continue
+            if ohne_angefordert and m.get("wunsch"):
+                continue
+            if m.get("status") == "wartet" or not (m.get("auswertung") or {}).get("spam_geprueft"):
+                aus.append(m)
+        return aus
 
     async def text(self, mail_id: str) -> str:
         return await self.hass.async_add_executor_job(dateien.text_lesen, self._pfad(mail_id))
@@ -214,6 +263,7 @@ class Mailkorb:
             await self.abrufen(grund="zeitplan")
             await self._uebergaben_nachholen()
             self.aufraeumen(dt_util.now())
+            await self.nachlesen()
         except Exception:  # noqa: BLE001 – der Zeitplan läuft weiter
             _LOGGER.exception("peBs Assistent: Postfach-Abruf fehlgeschlagen")
 
@@ -338,8 +388,25 @@ class Mailkorb:
             "gesehen": _iso(jetzt) if gesehen else None, "ausgeblendet": False, "starts": 0,
         }
         m["name"] = m["betreff"]  # wie bei Dokumenten (Titel in Listen, Zahlungsabgleich)
+        self._kopf_setzen(m, roh, jetzt)
         self.daten["mails"][mail_id] = m
         return m, text
+
+    def _kopf_setzen(self, m: dict[str, Any], angaben: dict[str, Any], jetzt: datetime) -> None:
+        """Echtheit, Abmelde-Wege und Listenkennung an der Mail merken – und ob schon eine Abmeldung von dieser Liste
+        bzw. diesem Absender vorliegt (kommt danach noch Post, steht das an der Mail und Claude sieht es)."""
+        e = angaben.get("echtheit")
+        m["echtheit"] = e if isinstance(e, dict) else {}
+        m["abmelde_wege"] = angaben.get("abmelden") if isinstance(angaben.get("abmelden"), dict) else {}
+        m["liste_id"] = str(angaben.get("liste_id") or "")
+        m["kopf_v"] = MAIL_KOPF_V
+        frueher = self.daten["abmeldungen"].get(ML.abmeldung_schluessel(m))
+        eingang = _zeit(m.get("datum")) or jetzt
+        seit = _zeit((frueher or {}).get("zeit"))
+        # nach einer Abmeldung darf der Absender ein paar Tage brauchen – nach „Spam“ zählt jede weitere Mail
+        warten = 0 if (frueher or {}).get("art") == "spam" else MAIL_NACH_ABMELDUNG_TAGE
+        if frueher and seit and eingang > seit and (eingang - seit).days >= warten:
+            m["nach_abmeldung"] = {"zeit": frueher["zeit"], "art": frueher.get("art") or ""}
 
     # ------------------------------------------------------------ Übergabe an Integrationen mit eigener Auswertung
 
@@ -452,9 +519,14 @@ class Mailkorb:
     # ------------------------------------------------------------ Auswertung durch Claude
 
     async def fuer_claude(self, anzahl: int) -> list[dict[str, Any]]:
+        auswahl = self.wartend()[:anzahl]
+        if any(m.get("kopf_v") != MAIL_KOPF_V for m in auswahl):  # ältere Mails: Echtheit und Abmelde-Wege nachlesen
+            await self.nachlesen([m for m in auswahl if m.get("kopf_v") != MAIL_KOPF_V])
         aus = []
-        for m in self.wartend()[:anzahl]:
-            text, gekuerzt = ML.text_fuer_claude(await self.text(m["id"]), m.get("kategorie") or "")
+        for m in auswahl:
+            nur_pruefen = bool(m.get("pruefen")) and m.get("status") != "wartet" and bool(m.get("auswertung"))
+            text, gekuerzt = ML.text_fuer_claude(await self.text(m["id"]), "werbung" if nur_pruefen else
+                                                 m.get("kategorie") or "")
             eintrag = {
                 "id": m["id"], "quelle": "mail", "datum": m.get("datum"), "von": _absender(m), "an": m.get("an")[:5],
                 "antwort_an": m.get("antwort_an") or "", "betreff": m.get("betreff"),
@@ -477,6 +549,19 @@ class Mailkorb:
                 eintrag["als_dokument"] = als_dokument
             if m.get("warte_auf_neu") and m.get("auswertung"):
                 eintrag["bisher"] = {k: m["auswertung"].get(k) for k in ("titel", "kategorie", "art")}
+            if (echt := ML.echtheit_fuer_claude(m.get("echtheit") if m.get("kopf_v") else None)) is not None:
+                eintrag["echtheit"] = echt
+            if abm := ML.abmelden_fuer_claude(m):
+                eintrag["abmelden"] = abm
+            if nach := m.get("nach_abmeldung"):
+                if nach.get("art") == "spam":
+                    eintrag["spam_verschoben_am"] = str(nach.get("zeit") or "")[:10]
+                else:
+                    eintrag["abgemeldet_am"] = str(nach.get("zeit") or "")[:10]
+                    eintrag["abmeldung_art"] = {"one_click": "ein_klick"}.get(nach.get("art"), "nur geöffnet")
+            if nur_pruefen:  # schon ausgewertet: nur Spam und Abmelde-Link prüfen (Antwort pruefung)
+                eintrag["nur_pruefen"] = True
+                eintrag["bisher"] = {k: m["auswertung"].get(k) for k in ("titel", "kategorie", "zusammenfassung")}
             aus.append(eintrag)
         return aus
 
@@ -498,10 +583,29 @@ class Mailkorb:
         self._store.async_delay_save(lambda: self.daten, 5)
         return list(self.daten["labels"])
 
-    def auswertung_speichern(self, mail_id: str, roh: Any) -> dict[str, Any]:
+    def pruefung_speichern(self, m: dict[str, Any], roh: Any) -> dict[str, Any]:
+        """Nur die Spam-Prüfung einer schon ausgewerteten Mail (nur_pruefen): spam, phishing, abmelden_ok … kommen zur
+        bisherigen Auswertung dazu; Aufgaben, Ablage und Zuordnungen bleiben."""
+        if not m.get("auswertung"):
+            return {"ok": False, "id": m["id"], "fehler": "Die Mail ist noch nicht ausgewertet – bitte eine ganze "
+                                                          "auswertung senden."}
+        pruefung, fehler = ML.pruefung_pruefen(roh)
+        if fehler:
+            return {"ok": False, "id": m["id"], "fehler": " ".join(fehler)}
+        a = m["auswertung"]
+        a.update(pruefung, geprueft=_iso())
+        if pruefung["phishing"] and not a.get("hinweis"):
+            a["hinweis"] = "Verdacht auf Phishing – keine Links öffnen, keine Daten eingeben."
+        m.update(pruefen=False, wunsch=False)
+        self.speichern()
+        return {"ok": True, "id": m["id"], "pruefung": True}
+
+    def auswertung_speichern(self, mail_id: str, roh: Any, pruefung: Any = None) -> dict[str, Any]:
         m = self.mail(mail_id)
         if m is None:
             return {"ok": False, "fehler": f"Unbekannte Mail-Kennung {txt(mail_id, 30)}."}
+        if roh is None and pruefung is not None:
+            return self.pruefung_speichern(m, pruefung)
         heute = dt_util.now().date()
         aus, fehler, hinweise = ML.mail_auswertung_pruefen(
             roh, heute=heute, ziele_erlaubt=tuple(self.ziele_fuer_auswertung()), labels=self.daten.get("labels") or [],
@@ -513,11 +617,15 @@ class Mailkorb:
         if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
             aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
         m["aufgaben"] = logik.aufgaben_zusammenfuehren(m.get("aufgaben") or [], aus.pop("aufgaben"))
+        if m.get("erledigt"):  # als erledigt markiert, bevor Claude dran war: neue Aufgaben gleich mit abhaken
+            for x in offene_aufgaben(m):
+                x.update(erledigt=m["erledigt"], status="erledigt", mit_mail=True)
         m["auswertung"] = aus
         m["kategorie"] = aus["kategorie"]
         m["status"] = "ausgewertet"
         m["warte_auf_neu"] = False
         m["wunsch"] = False
+        m["pruefen"] = False
         if aus["ablage"] and not (m.get("ablage") or {}).get("erledigt"):
             m["ablage"] = {**aus["ablage"], "fehler": ""}
         ziele = list(aus.get("ziel") or [])
@@ -710,12 +818,133 @@ class Mailkorb:
         self.speichern()
         return {"ok": True, "label": label, "neu": bool(r.get("neu")), "archiviert": archivieren}
 
+    async def verschieben(self, mails: list[dict[str, Any]], aktion: str) -> dict[str, Any]:
+        """„Im Postfach löschen“ (Papierkorb) bzw. „In den Spam-Ordner“: im Postfach verschieben und die Mail sofort aus
+        der Liste nehmen. Ist sie im Postfach schon weg (z. B. in Gmail gelöscht), kommt sie ebenfalls aus der Liste."""
+        ziel = VERSCHIEBEN_ZIELE[aktion]
+        zugang = self.zugang()
+        if zugang is None:
+            return {"ok": False, "fehler": "Kein Postfach eingerichtet."}
+        eintraege = [{"id": m["id"], "uid": m.get("uid") or "", "gm_msgid": m.get("gm_msgid") or ""} for m in mails]
+        try:
+            r = await self.hass.async_add_executor_job(partial(
+                postfach.verschieben, zugang, eintraege=eintraege, ziel=ziel,
+                uidvalidity=self.daten["stand"].get("uidvalidity") or ""))
+        except postfach.AnmeldungFehler:
+            return {"ok": False, "fehler": "Anmeldung am Postfach fehlgeschlagen – Zugangsdaten der IMAP-Integration "
+                                           "prüfen (bei Gmail ein App-Passwort)."}
+        except Exception as err:  # noqa: BLE001
+            return {"ok": False, "fehler": f"Postfach gerade nicht erreichbar ({txt(err, 150) or type(err).__name__})."}
+        je_mail = r.get("mails") or {}
+        verschoben = fehlte = 0
+        fehler: list[str] = []
+        for m in mails:
+            e = je_mail.get(m["id"]) or {}
+            if e.get("ok") or e.get("fehlt"):
+                verschoben += bool(e.get("ok"))
+                fehlte += bool(e.get("fehlt"))
+                if ziel == "spam" and e.get("ok"):  # Absender merken: kommt mehr, steht es gleich an der Mail
+                    self._abmeldung_merken(m, "spam")
+                self._weg(m)
+            else:
+                fehler.append(f"„{txt(m.get('betreff'), 60)}“: {e.get('fehler') or 'nicht verschoben'}")
+        self.speichern()
+        _LOGGER.info("peBs Assistent: %s Mails %s (%s schon nicht mehr im Postfach)", verschoben,
+                     "in den Spam-Ordner verschoben" if ziel == "spam" else "in den Papierkorb gelegt", fehlte)
+        return {"ok": bool(verschoben or fehlte), "anzahl": verschoben, "fehlte": fehlte,
+                "ordner": r.get("ordner") or "", "fehler": " ".join(fehler)}
+
+    # ------------------------------------------------------------ Abmelden vom Newsletter
+
+    def _abmeldung_merken(self, m: dict[str, Any], art: str) -> None:
+        ab = self.daten.setdefault("abmeldungen", {})
+        ab[ML.abmeldung_schluessel(m)] = {"zeit": _iso(), "art": art, "absender": txt(_absender(m), 120)}
+        if len(ab) > MAIL_ABMELDUNGEN_MAX:
+            for schluessel, _w in sorted(ab.items(), key=lambda kv: str(kv[1].get("zeit") or ""))[
+                    :len(ab) - MAIL_ABMELDUNGEN_MAX]:
+                ab.pop(schluessel, None)
+
+    async def abmelden(self, m: dict[str, Any]) -> dict[str, Any]:
+        """Vom Newsletter abmelden – nur, was abmelden_bewerten freigibt. Ein-Klick: Home Assistant schickt die
+        Abmeldung selbst (POST nach RFC 8058, ohne Cookies, ohne Weiterleitungen, nur an öffentliche Adressen) – es
+        öffnet sich keine Webseite. Abmeldeseite bzw. Abmelde-Mail öffnet die Karte; hier wird nur gemerkt, dass sie
+        geöffnet wurde."""
+        b = ML.abmelden_bewerten(m)
+        if b["status"] != "ok":
+            return {"ok": False, "fehler": b.get("text") or "Für diese Mail ist Abmelden nicht freigegeben."}
+        jetzt = _iso()
+        if b["art"] != "one_click":
+            m["abgemeldet"] = {"zeit": jetzt, "art": b["art"], "status": "geoeffnet", "domain": b["domain"]}
+            self._abmeldung_merken(m, b["art"])
+            self.speichern()
+            return {"ok": True, "art": b["art"], "url": b["url"]}
+        status, text = await self._ein_klick(b["url"])
+        ok = 200 <= status < 300
+        if not text:
+            text = "Abgemeldet." if ok else (f"Der Absender hat weitergeleitet (HTTP {status}) – sicherheitshalber die "
+                                            "Abmeldeseite öffnen." if 300 <= status < 400 else
+                                            f"Der Absender hat die Abmeldung abgelehnt (HTTP {status}).")
+        m["abgemeldet"] = {"zeit": jetzt, "art": "one_click", "status": "ok" if ok else "fehler", "text": text,
+                           "domain": b["domain"], "http": status}
+        if ok:
+            self._abmeldung_merken(m, "one_click")
+        self.speichern()
+        _LOGGER.info("peBs Assistent: Ein-Klick-Abmeldung bei %s – HTTP %s", b["domain"], status)
+        return {"ok": ok, "art": "one_click", "text": text, "fehler": "" if ok else text,
+                "url": "" if ok else b["url"]}
+
+    async def _ein_klick(self, url: str) -> tuple[int, str]:
+        """POST „List-Unsubscribe=One-Click“ (RFC 8058). Rückgabe (HTTP-Status, Text bei einem Fehler vorher)."""
+        host = (urlsplit(url).hostname or "").lower()
+        if not await self.hass.async_add_executor_job(oeffentliche_adresse, host):
+            return 0, "Die Adresse führt nicht ins Internet – abgebrochen."
+        try:
+            return await abmelden_senden(self, url), ""
+        except Exception as err:  # noqa: BLE001
+            return 0, f"Der Absender war nicht erreichbar ({txt(err, 100) or type(err).__name__})."
+
+    # ------------------------------------------------------------ Ältere Mails: Kopfangaben nachlesen
+
+    async def nachlesen(self, mails: list[dict[str, Any]] | None = None) -> int:
+        """Echtheit, Abmelde-Wege und Listenkennung für Mails nachlesen, die vor 1.24.0 geholt wurden – ohne Angabe die
+        neuesten MAIL_NACHLESEN_JE_ABRUF (läuft nach jedem Abruf, bis alle durch sind)."""
+        if mails is None:
+            mails = [m for m in self.neueste_zuerst() if m.get("kopf_v") != MAIL_KOPF_V][:MAIL_NACHLESEN_JE_ABRUF]
+        zugang = self.zugang()
+        if not mails or zugang is None:
+            return 0
+        async with self._nachlesen_sperre:
+            mails = [m for m in mails if m.get("kopf_v") != MAIL_KOPF_V and m["id"] in self.daten["mails"]]
+            if not mails:
+                return 0
+            try:
+                r = await self.hass.async_add_executor_job(partial(
+                    postfach.nachlesen, zugang, eintraege=[{"id": m["id"], "uid": m.get("uid") or "",
+                                                            "gm_msgid": m.get("gm_msgid") or "",
+                                                            "groesse": m.get("groesse") or 0} for m in mails],
+                    uidvalidity=self.daten["stand"].get("uidvalidity") or ""))
+            except Exception as err:  # noqa: BLE001 – beim nächsten Abruf wieder
+                _LOGGER.debug("peBs Assistent: Kopfangaben nicht nachgelesen: %s", err)
+                return 0
+            jetzt = dt_util.now()
+            for m in mails:
+                angaben = (r.get("mails") or {}).get(m["id"])
+                if angaben is None:
+                    continue
+                if angaben.get("fehlt"):  # nicht mehr im Postfach: nicht immer wieder versuchen
+                    m.update(echtheit=m.get("echtheit") or {}, kopf_v=MAIL_KOPF_V, im_postfach=False)
+                else:
+                    self._kopf_setzen(m, angaben, jetzt)
+            self.speichern()
+            return len(mails)
+
     def aktion(self, daten: dict[str, Any]) -> dict[str, Any] | None:
         """Einfache Aktionen ohne Postfach: gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen,
-        neu_auswerten. None = keine einfache Aktion."""
+        neu_auswerten, erledigt (mit aufgaben_erledigen), wieder_oeffnen, pruefen_lassen (ids oder alle ungeprüften).
+        None = keine einfache Aktion."""
         aktion = str(daten.get("aktion") or "").strip().lower()
         if aktion not in ("gesehen", "ungesehen", "ausblenden", "einblenden", "behalten", "entfernen",
-                          "neu_auswerten"):
+                          "neu_auswerten", "erledigt", "wieder_oeffnen", "pruefen_lassen"):
             return None
         if aktion == "gesehen" and wahr(daten.get("alle")):
             jetzt = _iso()
@@ -726,11 +955,16 @@ class Mailkorb:
                     anzahl += 1
             self.speichern()
             return {"ok": True, "anzahl": anzahl}
+        if aktion == "pruefen_lassen" and wahr(daten.get("alle")):
+            return self.pruefen_lassen(self.ungeprueft())
         roh = daten.get("ids") or daten.get("id")
         ids = roh if isinstance(roh, list) else [roh]
-        mails = [m for m in (self.mail(i) for i in ids) if m is not None]
+        mails = [m for m in (self.mail(i) for i in ids[:MAIL_MAX]) if m is not None]
         if not mails:
             return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+        if aktion == "pruefen_lassen":
+            return self.pruefen_lassen(mails)
+        erledigt = 0
         for m in mails:
             if aktion == "gesehen":
                 m["gesehen"] = m.get("gesehen") or _iso()
@@ -743,16 +977,73 @@ class Mailkorb:
             elif aktion == "behalten":
                 m["behalten"] = wahr(daten.get("wert", True))
             elif aktion == "neu_auswerten":  # auf Wunsch: auch nachts und ohne Abstand zum letzten Start
-                m.update(status="wartet", warte_auf_neu=bool(m.get("auswertung")), starts=0, wunsch=True)
+                m.update(status="wartet", warte_auf_neu=bool(m.get("auswertung")), starts=0, wunsch=True,
+                         erledigt=None)  # wer neu auswerten lässt, arbeitet wieder daran
+            elif aktion == "erledigt":
+                erledigt += self._erledigen(m, wahr(daten.get("aufgaben_erledigen", True)))
+            elif aktion == "wieder_oeffnen":
+                self._wieder_oeffnen(m)
             elif aktion == "entfernen":
-                self.daten["mails"].pop(m["id"], None)
-                self.k.entry.async_create_background_task(self.hass, self._datei_loeschen(m["id"]),
-                                                          "pebs_assistent mail löschen")
+                self._weg(m)
         self.speichern()
         erg: dict[str, Any] = {"ok": True, "anzahl": len(mails)}
         if aktion == "neu_auswerten":
             erg["sofort"] = self.k._sofort_planen()  # noqa: SLF001
+        if aktion == "erledigt":
+            erg["aufgaben_erledigt"] = erledigt
+            erg["aufgaben_offen"] = sum(len(offene_aufgaben(m)) for m in mails)
         return erg
+
+    @staticmethod
+    def _erledigen(m: dict[str, Any], aufgaben_erledigen: bool) -> int:
+        """Mail als erledigt markieren (gesehen, aus „Alle“, nicht mehr zu Claude); offene Aufgaben auf Wunsch mit
+        abhaken – gemerkt (mit_mail), damit „Wieder öffnen“ genau diese zurückholt."""
+        jetzt = _iso()
+        m.update(erledigt=m.get("erledigt") or jetzt, gesehen=m.get("gesehen") or jetzt, wunsch=False)
+        anzahl = 0
+        if aufgaben_erledigen:
+            for x in offene_aufgaben(m):
+                x.update(erledigt=jetzt, status="erledigt", mit_mail=True)
+                anzahl += 1
+        return anzahl
+
+    @staticmethod
+    def _wieder_oeffnen(m: dict[str, Any]) -> None:
+        m["erledigt"] = None
+        for x in m.get("aufgaben") or []:
+            if x.pop("mit_mail", False) and x.get("erledigt"):
+                x["erledigt"] = None
+                if x.get("status") == "erledigt":
+                    x["status"] = "offen"
+
+    def _weg(self, m: dict[str, Any]) -> None:
+        """Aus der Liste nehmen (die UID bleibt bekannt – die Mail kommt nicht wieder), Text löschen."""
+        self.daten["mails"].pop(m["id"], None)
+        self.k.entry.async_create_background_task(self.hass, self._datei_loeschen(m["id"]),
+                                                  "pebs_assistent mail löschen")
+
+    def pruefen_lassen(self, mails: list[dict[str, Any]]) -> dict[str, Any]:
+        """Knopf „Claude prüfen lassen“: noch nicht ausgewertete Mails gleich auswerten, schon ausgewertete nur auf Spam
+        und den Abmelde-Link prüfen – sofort (auch nachts), je Lauf bis zu MAIL_JE_LAUF Mails; weitere Läufe folgen
+        von selbst. Ohne Sofort-Start nimmt sie der nächste geplante Lauf."""
+        if not mails:
+            return {"ok": True, "anzahl": 0, "sofort": "nichts", "hinweis": "Alle Mails sind schon geprüft."}
+        neu = pruefen = 0
+        for m in mails:
+            if m.get("status") == "wartet" or not m.get("auswertung"):
+                m.update(status="wartet", wunsch=True, starts=0)
+                neu += 1
+            else:
+                m.update(pruefen=True, wunsch=True, starts=0)
+                pruefen += 1
+        self.speichern()
+        fehlt = [m for m in mails if m.get("kopf_v") != MAIL_KOPF_V]
+        if fehlt:  # Echtheit und Abmelde-Wege schon einmal nachlesen, bis Claude die Mails holt
+            self.k.entry.async_create_background_task(self.hass, self.nachlesen(fehlt[:200]),
+                                                      "pebs_assistent mails nachlesen")
+        sofort = self.k._sofort_planen()  # noqa: SLF001
+        return {"ok": True, "anzahl": len(mails), "auswerten": neu, "pruefen": pruefen, "sofort": sofort,
+                "laeufe": -(-len(mails) // MAIL_JE_LAUF), "naechster_lauf": self.k.naechster_lauf_iso()}
 
     # ------------------------------------------------------------ Für andere peBs-Integrationen
 
@@ -815,8 +1106,10 @@ class Mailkorb:
         return [m["id"] for m in wartend]
 
     def gestartet(self, ids: list[str], jetzt: datetime) -> None:
+        """Ein Lauf nimmt höchstens MAIL_JE_LAUF Mails (die neuesten, wie fuer_claude sie liefert) – nur sie zählen als
+        gestartet. So kommen bei vielen wartenden Mails (z. B. nach „Claude prüfen lassen“) alle nacheinander dran."""
         self.daten["stand"]["sofort_start"] = _iso(jetzt)
-        for mail_id in ids:
+        for mail_id in ids[:MAIL_JE_LAUF]:
             if (m := self.mail(mail_id)) is not None:
                 m["starts"] = int(m.get("starts") or 0) + 1
 
@@ -892,10 +1185,17 @@ class Mailkorb:
         mails = [m for m in self.daten["mails"].values() if not m.get("ausgeblendet")]
         return {
             "mails": len(mails),
-            "mails_wartend": sum(1 for m in mails if m.get("status") == "wartet"),
+            "mails_wartend": sum(1 for m in mails if self.wartet(m)),
             "mails_neu": sum(1 for m in mails if not m.get("gesehen")),
             "mails_zu_tun": sum(1 for m in mails if offene_aufgaben(m)),
+            "mails_ungeprueft": len(self.ungeprueft(ohne_angefordert=True)),
+            "mails_spam": sum(1 for m in mails if self._spam(m) and not m.get("erledigt")),
         }
+
+    @staticmethod
+    def _spam(m: dict[str, Any]) -> bool:
+        a = m.get("auswertung") or {}
+        return bool(a.get("spam") or a.get("phishing"))
 
     def status(self) -> dict[str, Any]:
         st = self.daten["stand"]
@@ -936,16 +1236,28 @@ class Mailkorb:
             if self.daten["stand"].get("gmail") else "",
             phishing=bool(a.get("phishing")), wichtig=bool(a.get("wichtig")),
             uebernehmen=a.get("uebernehmen") or [],
+            erledigt=m.get("erledigt") or None, spam=bool(a.get("spam")), spam_grund=a.get("spam_grund") or "",
+            wartet=self.wartet(m), pruefen=bool(m.get("pruefen")),
+            ungeprueft=bool(m.get("auswertung")) and not a.get("spam_geprueft"),
+            abmelden=ML.abmelden_bewerten(m), nach_abmeldung=m.get("nach_abmeldung") or None,
+            echtheit=ML.echtheit_stufe(m.get("echtheit"), m.get("von") or "")[1] if m.get("kopf_v") else "",
+            im_postfach=m.get("im_postfach", True) is not False,
         )
         if kurz:
             aus.pop("auftraege", None)
         return aus
 
-    @staticmethod
-    def _passt(m: dict[str, Any], filter_: str) -> bool:
+    @classmethod
+    def _passt(cls, m: dict[str, Any], filter_: str, *, mit_erledigten: bool = False) -> bool:
+        """Gehört die Mail zu diesem Filter? Erledigte stehen nur unter „Erledigt“, bei den Aufräum-Filtern (Spam,
+        Abmelden, Werbung …) und in der Suche (mit_erledigten)."""
         if filter_ == "ausgeblendet":
             return bool(m.get("ausgeblendet"))
         if m.get("ausgeblendet"):
+            return False
+        if filter_ == "erledigt":
+            return bool(m.get("erledigt"))
+        if m.get("erledigt") and not mit_erledigten and filter_ not in MIT_ERLEDIGTEN:
             return False
         a = m.get("auswertung") or {}
         if filter_ == "ungesehen":
@@ -955,11 +1267,15 @@ class Mailkorb:
         if filter_ == "wichtig":
             return bool(a.get("wichtig")) or bool(offene_aufgaben(m)) or bool(a.get("phishing"))
         if filter_ == "wartet":
-            return m.get("status") == "wartet"
+            return cls.wartet(m)
+        if filter_ == "abmelden":
+            return ML.abmelden_bewerten(m)["status"] in ("ok", "pruefen")
         if filter_ == "werbung":
             return m.get("kategorie") in ML.WERBUNG
         if filter_ == "zugeordnet":
             return bool(m.get("zuordnungen") or m.get("dokumente"))
+        if filter_ == "spam":
+            return cls._spam(m)
         if filter_ == "phishing":
             return bool(a.get("phishing"))
         return True
@@ -981,7 +1297,9 @@ class Mailkorb:
         woerter = [w for w in str(suche or "").lower().split() if w][:8]
         alle = self.neueste_zuerst()
         zahlen = {f: sum(1 for m in alle if self._passt(m, f)) for f in FILTER}
-        treffer = [m for m in alle if self._passt(m, filter_) and self._suche_passt(m, woerter)]
+        # die Suche findet auch erledigte Mails (wie abgeschlossene Dokumente)
+        treffer = [m for m in alle if self._passt(m, filter_, mit_erledigten=bool(woerter))
+                   and self._suche_passt(m, woerter)]
         anzahl = max(1, min(400, int(anzahl or 50)))
         ab = max(0, int(ab or 0))
         seite = treffer[ab:ab + anzahl]
@@ -1001,3 +1319,38 @@ def _pdf_bauen(titel: str, kopf: list[tuple[str, str]], text: str, fuss: str) ->
     from .pdf_bauen import text_zu_pdf  # noqa: PLC0415
 
     return text_zu_pdf(titel, kopf, text, fuss)
+
+
+def oeffentliche_adresse(host: str) -> bool:
+    """Löst der Name nur zu Adressen im Internet auf (nicht ins eigene Netz, nicht auf Home Assistant selbst)? Schutz
+    davor, dass ein Abmelde-Link Home Assistant Anfragen ins Heimnetz schicken lässt. Blockierend (DNS)."""
+    if not host or "." not in host:
+        return False
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError:
+            return False
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
+async def abmelden_senden(korb: Mailkorb, url: str) -> int:
+    """Ein-Klick-Abmeldung nach RFC 8058: POST mit „List-Unsubscribe=One-Click“ – ohne Cookies (eigene Sitzung), ohne
+    Weiterleitungen zu folgen. Rückgabe: HTTP-Status."""
+    import aiohttp  # noqa: PLC0415
+    from homeassistant.helpers.aiohttp_client import async_create_clientsession  # noqa: PLC0415
+
+    if korb._web is None:  # noqa: SLF001 – eine Sitzung je Start, Home Assistant schließt sie beim Beenden
+        korb._web = async_create_clientsession(korb.hass, cookie_jar=aiohttp.DummyCookieJar())  # noqa: SLF001
+    async with korb._web.post(  # noqa: SLF001
+        url, data=b"List-Unsubscribe=One-Click", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=20),
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "User-Agent": f"HomeAssistant-peBs-Assistent/{VERSION} (List-Unsubscribe One-Click)"},
+    ) as antwort:
+        return int(antwort.status or 0)

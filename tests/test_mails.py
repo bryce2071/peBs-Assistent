@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import base64
-from datetime import timedelta
+from datetime import date, timedelta
+import email
 from email.message import EmailMessage
 import io
+import os
 from typing import Any
 
 import pytest
@@ -15,6 +17,7 @@ import ha_attrappe
 from conftest import ROUTINE, TOKEN, dienst, einrichten, fertig
 
 from custom_components.pebs_assistent import mail_logik as ML
+from custom_components.pebs_assistent import mails as mails_modul
 from custom_components.pebs_assistent import postfach
 from custom_components.pebs_assistent.pdf_bauen import text_zu_pdf
 
@@ -57,9 +60,9 @@ NEWSLETTER = roh_mail("Musterladen <news@musterladen.example>", "Nur heute: 20 %
 
 def mail_aus(roh: bytes, uid: str, *, msgid: str, kategorie: str = "", labels: list[str] | None = None) -> dict:
     m = ML.mail_lesen(roh)
-    m.pop("datum_roh", None)
+    datum = postfach._datum(m.pop("datum_roh", ""), ha_attrappe.ZEITZONE)  # noqa: SLF001
     m.update(uid=uid, gm_msgid=msgid, gm_thrid=msgid, labels=labels or [], gelesen=False, gmail_wichtig=False,
-             posteingang=True, groesse=len(roh), datum="2026-12-09T10:15+01:00", gmail_kategorie=kategorie)
+             posteingang=True, groesse=len(roh), datum=datum or "2026-12-09T10:15+01:00", gmail_kategorie=kategorie)
     return m
 
 
@@ -74,6 +77,8 @@ class FakePostfach:
         self.gesetzt: list[dict[str, Any]] = []
         self.abrufe: list[dict[str, Any]] = []
         self.textarten: list[str] = []
+        self.verschoben: list[tuple[str, str]] = []
+        self.nachgelesen: list[str] = []
         self.fehler: Exception | None = None
 
     def abrufen(self, zugang, *, seit, bekannte, max_neu, text_len, tz):
@@ -117,11 +122,40 @@ class FakePostfach:
                                             "betreff": "Ihre Sendung von Dexcom kommt heute", "text": "…"}],
                 "ordner": "[Gmail]/Alle Nachrichten", "gmail": True, "abfrage": gmail_abfrage}
 
+    def _uid(self, e: dict) -> str | None:
+        return next((u for u, (_roh, msgid, _k) in self.mails.items() if msgid == e.get("gm_msgid")
+                     or u == e.get("uid")), None)
+
+    def verschieben(self, zugang, *, eintraege, ziel, uidvalidity=""):
+        """In den Papierkorb bzw. den Spam-Ordner: aus „Alle Nachrichten“ heraus."""
+        if self.fehler:
+            raise self.fehler
+        aus = {}
+        for e in eintraege:
+            u = self._uid(e)
+            if u is None:
+                aus[e["id"]] = {"ok": False, "fehlt": True}
+                continue
+            self.verschoben.append((u, ziel))
+            self.mails.pop(u)
+            aus[e["id"]] = {"ok": True}
+        return {"ordner": "[Gmail]/Papierkorb" if ziel == "papierkorb" else "[Gmail]/Spam", "gmail": True,
+                "mails": aus}
+
+    def nachlesen(self, zugang, *, eintraege, uidvalidity="", max_bytes=0):
+        aus = {}
+        for e in eintraege:
+            self.nachgelesen.append(e["id"])
+            u = self._uid(e)
+            aus[e["id"]] = ML.kopf_angaben(__import__("email").message_from_bytes(self.mails[u][0])) if u else \
+                {"fehlt": True}
+        return {"mails": aus}
+
 
 @pytest.fixture
 def fach(monkeypatch) -> FakePostfach:
     f = FakePostfach()
-    for name in ("abrufen", "roh_holen", "labels_lesen", "label_setzen", "suchen"):
+    for name in ("abrufen", "roh_holen", "labels_lesen", "label_setzen", "suchen", "verschieben", "nachlesen"):
         monkeypatch.setattr(postfach, name, getattr(f, name))
     return f
 
@@ -468,3 +502,415 @@ async def test_websocket_befehle_ohne_feld_id(hass, paperless, webdav, fach):
         felder = {str(k) for k in getattr(befehl, "ws_schema", {})}
         assert "id" not in felder, befehl.__name__
 
+
+
+# ---------------------------------------------------------------- 1.24.0: Echtheit, Abmelden, Spam, erledigt, löschen
+
+def newsletter_echt(betreff: str = "Neue Angebote", datum: str = "Wed, 09 Dec 2026 11:00:00 +0100", *,
+                    one_click: bool = True) -> bytes:
+    """Newsletter eines erfundenen Ladens: vom Mailserver geprüft (DKIM, SPF, DMARC), Abmelden per Ein-Klick und als
+    Link im Text."""
+    msg = EmailMessage()
+    msg["Authentication-Results"] = ("mx.google.com; dkim=pass header.i=@news.musterladen.example header.s=s1; "
+                                     "spf=pass smtp.mailfrom=bounce@mail.musterladen.example; "
+                                     "dmarc=pass header.from=musterladen.example")
+    msg["DKIM-Signature"] = ("v=1; a=rsa-sha256; d=musterladen.example; s=s1; "
+                             "h=from:to:subject:list-unsubscribe:list-unsubscribe-post; bh=abc; b=def")
+    msg["From"] = "Musterladen <news@musterladen.example>"
+    msg["To"] = "Max Muster <max@example.org>"
+    msg["Subject"] = betreff
+    msg["Date"] = datum
+    msg["Message-ID"] = f"<{abs(hash(betreff + datum))}@musterladen.example>"
+    msg["List-Id"] = "Musterladen <123.news.musterladen.example>"
+    msg["List-Unsubscribe"] = "<https://news.musterladen.example/abmelden?t=AB12>"
+    if one_click:
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    msg.set_content("Jetzt sparen!\nNewsletter abbestellen: https://news.musterladen.example/u/AB12")
+    msg.add_alternative("<p>Jetzt sparen!</p><p><a href='https://news.musterladen.example/u/AB12'>Hier abmelden</a>"
+                        "</p>", subtype="html")
+    return msg.as_bytes()
+
+
+def test_echtheit_und_abmelde_wege_lesen():
+    msg = email.message_from_bytes(newsletter_echt())
+    e = ML.echtheit_lesen(msg)
+    assert e["dkim"] == e["spf"] == e["dmarc"] == "pass" and e["pruefer"] == "mx.google.com"
+    assert e["dkim_d"] == ["news.musterladen.example"] and e["lu_signiert"] and e["lup_signiert"]
+    w = ML.abmelden_lesen(msg)
+    assert w["https"] == ["https://news.musterladen.example/abmelden?t=AB12"] and w["one_click"]
+    assert w["text"][0] == {"url": "https://news.musterladen.example/u/AB12", "wort": "Hier abmelden"}
+    assert ML.liste_kennung(msg) == "123.news.musterladen.example"
+    assert ML.echtheit_lesen(email.message_from_bytes(RECHNUNG)) == {}  # ohne Prüfung durch den Server
+    assert ML.abmelden_lesen(email.message_from_bytes(RECHNUNG)) == {}
+    # eine nachträglich eingefügte, gefälschte Prüfung weiter unten zählt nicht – nur die oberste
+    falsch = b"Authentication-Results: mx.google.com; dkim=fail; spf=softfail smtp.mailfrom=x@betrug.example\r\n" + \
+        newsletter_echt()
+    assert ML.echtheit_lesen(email.message_from_bytes(falsch))["dkim"] == "fail"
+    claude = ML.abmelden_fuer_claude({"abmelde_wege": w})
+    assert claude["domains"][0] == "news.musterladen.example" and claude["one_click"] and "AB12" not in str(claude)
+
+
+def test_abmelden_bewerten():
+    msg = email.message_from_bytes(newsletter_echt())
+    e = ML.echtheit_lesen(msg)
+    m = {"von": "news@musterladen.example", "echtheit": e, "abmelde_wege": ML.abmelden_lesen(msg), "auswertung": None}
+    assert ML.abmelden_bewerten(m)["status"] == "pruefen"  # Claude hat noch nicht geprüft
+    m["auswertung"] = {"spam_geprueft": True, "abmelden_ok": True}
+    b = ML.abmelden_bewerten(m)
+    assert b["status"] == "ok" and b["art"] == "one_click" and b["domain"] == "news.musterladen.example"
+    assert b["geprueft"][0] == "Absender bestätigt (DMARC)" and "gehört zum Absender" in b["geprueft"][1]
+    m["echtheit"] = {**e, "lup_signiert": False}  # ohne Signatur über List-Unsubscribe-Post: nur die Seite
+    assert ML.abmelden_bewerten(m)["art"] == "link"
+    m["echtheit"] = e
+    m["abgemeldet"] = {"art": "one_click", "status": "fehler"}  # Ein-Klick ging nicht: Seite anbieten
+    assert ML.abmelden_bewerten(m)["art"] == "link"
+    m["abgemeldet"] = {"art": "one_click", "status": "ok", "zeit": "2026-12-09T12:00:00+01:00"}
+    assert ML.abmelden_bewerten(m)["status"] == "abgemeldet"
+    m.pop("abgemeldet")
+    m["auswertung"] = {"spam_geprueft": True, "spam": True}
+    assert ML.abmelden_bewerten(m)["status"] == "spam"  # bei Spam nie abmelden
+    m["auswertung"] = {"spam_geprueft": True, "abmelden_ok": False, "abmelden_grund": "Domain unbekannt"}
+    b = ML.abmelden_bewerten(m)
+    assert b["status"] == "gesperrt" and "Domain unbekannt" in b["text"]
+    m["auswertung"] = {"spam_geprueft": True, "abmelden_ok": True}
+    m["echtheit"] = {"dkim": "fail", "spf": "softfail", "dmarc": "fail", "dkim_d": []}  # gefälschter Absender
+    assert ML.abmelden_bewerten(m)["status"] == "gesperrt"
+    m["echtheit"] = e
+    m["auswertung"] = {"spam_geprueft": True}
+    leer = {"https": [], "http": [], "mailto": [], "one_click": False}
+    m["abmelde_wege"] = {**leer, "text": [{"url": "https://fremd.example/x", "wort": "Abmelden"}]}
+    b = ML.abmelden_bewerten(m)
+    assert b["status"] == "gesperrt" and "fremd.example" in b["text"]  # kein Bezug zum Absender
+    m["abmelde_wege"] = {**leer, "text": [{"url": "https://musterladen.us1.list-manage.com/unsubscribe?u=1",
+                                           "wort": "Abmelden"}]}
+    b = ML.abmelden_bewerten(m)
+    assert b["status"] == "ok" and b["art"] == "link" and "Mailchimp" in b["geprueft"][1]
+    for url in ("http://news.musterladen.example/x", "https://192.0.2.7/x", "https://bit.ly/abc",
+                "https://ich@news.musterladen.example/x", "https://news.musterladen.example:8443/x"):
+        m["abmelde_wege"] = {**leer, "text": [{"url": url, "wort": "Abmelden"}]}
+        assert ML.abmelden_bewerten({**m, "auswertung": {"spam_geprueft": True, "abmelden_ok": True}})["status"] == \
+            "gesperrt", url
+    m["abmelde_wege"] = {**leer, "mailto": ["mailto:abmelden@musterladen.example?subject=stop"], "text": []}
+    b = ML.abmelden_bewerten(m)
+    assert b["status"] == "ok" and b["art"] == "mail"
+    assert ML.abmelden_bewerten({"von": "a@b.example"})["status"] == ""
+
+
+def test_spam_in_der_auswertung():
+    heute = date(2026, 12, 9)
+    aus, fehler, _h = ML.mail_auswertung_pruefen(
+        {"zusammenfassung": "Gewinnspiel.", "kategorie": "werbung", "spam": True, "spam_grund": "Fremdes Gewinnspiel",
+         "abmelden_ok": "false"}, heute=heute, ziele_erlaubt=(), labels=[], anhaenge_namen=[],
+        betreff="Sie haben gewonnen")
+    assert not fehler and aus["spam"] and aus["spam_grund"] == "Fremdes Gewinnspiel" and aus["abmelden_ok"] is False
+    assert aus["spam_geprueft"]
+    aus, _f, _h = ML.mail_auswertung_pruefen({"zusammenfassung": "Rechnung.", "spam_grund": "?"}, heute=heute,
+                                             ziele_erlaubt=(), labels=[], anhaenge_namen=[], betreff="Rechnung")
+    assert aus["spam"] is False and aus["spam_grund"] == "" and aus["abmelden_ok"] is None and aus["spam_geprueft"]
+    assert ML.pruefung_pruefen("kaputt")[1]
+
+
+@pytest.mark.asyncio
+async def test_erledigt_und_wieder_oeffnen(hass, paperless, webdav, fach):
+    dexcom_anmelden(hass)
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    r = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "101")
+    w = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "103")
+    assert (await dienst(hass, "auswertung_speichern", id=r["id"], auswertung={
+        "titel": "Stromrechnung 4711", "zusammenfassung": "Rechnung über 123,45 €.", "kategorie": "rechnung",
+        "aufgaben": [{"text": "123,45 € überweisen (Rechnung 4711)", "bis": "2026-12-20", "stufe": "muss"}]}))["ok"]
+    assert kern.zaehler()["muss"] == 1
+
+    # eine neue Mail, die noch auf Claude wartet: als erledigt braucht sie keine Auswertung mehr
+    assert kern.mail.wartet(w)
+    assert (await dienst(hass, "mail", id=w["id"], aktion="erledigt"))["ok"]
+    assert w["erledigt"] and w["gesehen"] and not kern.mail.wartet(w)
+    assert (await dienst(hass, "offene_dokumente"))["mails_offen"] == 0
+
+    # mit Aufgaben: abgehakt (Standard), aus „Alle“, unter „Erledigt“ und in der Suche
+    erg = await dienst(hass, "mail", id=r["id"], aktion="erledigt")
+    assert erg["aufgaben_erledigt"] == 1 and erg["aufgaben_offen"] == 0 and kern.zaehler()["muss"] == 0
+    liste = kern.mail.liste("alle")
+    assert {m["id"] for m in liste["mails"]}.isdisjoint({r["id"], w["id"]}) and liste["zahlen"]["erledigt"] == 2
+    assert {m["id"] for m in kern.mail.liste("erledigt")["mails"]} == {r["id"], w["id"]}
+    assert kern.mail.liste("alle", "stromrechnung")["gesamt"] == 1
+    assert kern.mail.liste("werbung")["gesamt"] == 1  # Aufräum-Filter zeigen auch Erledigte
+    assert kern.mail.fuer_karte(r)["erledigt"]
+
+    # wieder öffnen: genau die mit abgehakten Aufgaben sind wieder offen
+    assert (await dienst(hass, "mail", id=r["id"], aktion="wieder_oeffnen"))["ok"]
+    assert not r["erledigt"] and kern.zaehler()["muss"] == 1 and "mit_mail" not in r["aufgaben"][0]
+    # eine Aufgabe, die du danach von Hand abhakst, bleibt beim nächsten „Wieder öffnen“ abgehakt
+    assert (await dienst(hass, "mail", id=r["id"], aktion="erledigt"))["aufgaben_erledigt"] == 1
+    aufgabe = r["aufgaben"][0]["id"]
+    assert (await dienst(hass, "aufgabe", id=r["id"], aufgabe=aufgabe, erledigt=False))["ok"]
+    assert (await dienst(hass, "aufgabe", id=r["id"], aufgabe=aufgabe, erledigt=True))["ok"]
+    assert (await dienst(hass, "mail", id=r["id"], aktion="wieder_oeffnen"))["ok"]
+    assert r["aufgaben"][0]["erledigt"] and kern.zaehler()["muss"] == 0
+    assert (await dienst(hass, "aufgabe", id=r["id"], aufgabe=aufgabe, erledigt=False))["ok"]
+    erg = await dienst(hass, "mail", id=r["id"], aktion="erledigt", aufgaben_erledigen=False)
+    assert erg["aufgaben_offen"] == 1 and kern.zaehler()["muss"] == 1
+    # neu auswerten lassen holt die Mail zurück in die Liste
+    assert (await dienst(hass, "mail", id=w["id"], aktion="neu_auswerten"))["ok"]
+    assert not w["erledigt"] and kern.mail.wartet(w)
+
+
+@pytest.mark.asyncio
+async def test_im_postfach_loeschen_und_spam(hass, paperless, webdav, fach):
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    r = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "101")
+    d = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "102")
+    w = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "103")
+    pfad = kern.mail._pfad(r["id"])  # noqa: SLF001
+    assert os.path.exists(pfad)
+
+    # Postfach nicht erreichbar: die Mail bleibt in der Liste
+    fach.fehler = postfach.VerbindungFehler("weg")
+    erg = await dienst(hass, "mail", id=r["id"], aktion="loeschen")
+    assert not erg["ok"] and "nicht erreichbar" in erg["fehler"] and kern.mail.mail(r["id"]) is not None
+    fach.fehler = None
+
+    # in den Papierkorb – und sofort aus der Liste (samt Text); kommt nicht wieder
+    erg = await dienst(hass, "mail", id=r["id"], aktion="loeschen")
+    await fertig(kern)
+    assert erg["ok"] and erg["anzahl"] == 1 and fach.verschoben == [("101", "papierkorb")]
+    assert kern.mail.mail(r["id"]) is None and not os.path.exists(pfad)
+    assert (await dienst(hass, "mails_abrufen"))["neu"] == 0
+
+    # in den Spam-Ordner: sofort aus der Liste, der Absender wird gemerkt
+    erg = await dienst(hass, "mail", ids=[w["id"]], aktion="spam")
+    assert erg["ok"] and fach.verschoben[-1] == ("103", "spam") and kern.mail.mail(w["id"]) is None
+    assert ML.abmeldung_schluessel(w) in kern.mail.daten["abmeldungen"]
+    # kommt danach doch wieder etwas von diesem Absender: steht gleich an der Mail, und Claude sieht es
+    fach.mails["105"] = (roh_mail("Musterladen <news@musterladen.example>", "Noch ein Angebot", "Jetzt kaufen!",
+                                  liste=True), "1785000000000000105", "promotions")
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    wieder = kern.mail.mail(ML.mail_id("1785000000000000105"))
+    assert wieder["nach_abmeldung"]["art"] == "spam"
+    eintrag = next(x for x in (await dienst(hass, "offene_dokumente"))["mails"] if x["id"] == wieder["id"])
+    assert eintrag["spam_verschoben_am"] and "abgemeldet_am" not in eintrag
+
+    # im Postfach schon weg (z. B. in Gmail gelöscht): trotzdem aus der Liste
+    fach.mails.pop("102")
+    erg = await dienst(hass, "mail", id=d["id"], aktion="loeschen")
+    assert erg["ok"] and erg["fehlte"] == 1 and erg["anzahl"] == 0 and kern.mail.mail(d["id"]) is None
+    assert not (await dienst(hass, "mail", id="m0123456789abcdef", aktion="spam"))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_abmelden_erst_nach_pruefung(hass, paperless, webdav, fach, monkeypatch):
+    fach.mails = {"201": (newsletter_echt(), "1785000000000000201", "promotions")}
+    gesendet: list[str] = []
+    antworten = [200]
+
+    async def senden(korb, url):
+        gesendet.append(url)
+        return antworten.pop(0)
+
+    monkeypatch.setattr(mails_modul, "abmelden_senden", senden)
+    monkeypatch.setattr(mails_modul, "oeffentliche_adresse", lambda host: host.endswith(".example"))
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    m = kern.mail.mail(ML.mail_id("1785000000000000201"))
+    assert m["echtheit"]["dmarc"] == "pass" and m["abmelde_wege"]["one_click"] and m["kopf_v"] == 1
+    karte = kern.mail.fuer_karte(m)
+    assert karte["abmelden"]["status"] == "pruefen" and karte["echtheit"] == "Absender bestätigt (DMARC)"
+    assert kern.mail.liste("abmelden")["gesamt"] == 1
+
+    # vor der Prüfung durch Claude geht nichts raus
+    erg = await dienst(hass, "mail", id=m["id"], aktion="abmelden")
+    assert not erg["ok"] and not gesendet
+
+    # Claude sieht Echtheit und die Domains der Abmeldung – nie den Link selbst
+    offen = await dienst(hass, "offene_dokumente")
+    eintrag = offen["mails"][0]
+    assert eintrag["echtheit"]["dmarc"].startswith("pass") and eintrag["abmelden"]["one_click"]
+    assert eintrag["abmelden"]["domains"][0] == "news.musterladen.example" and "AB12" not in str(eintrag)
+    assert "abmelden_ok" in offen["mail_anleitung"] and "nur_pruefen" in offen["mail_anleitung"]
+    assert (await dienst(hass, "auswertung_speichern", id=m["id"], auswertung={
+        "zusammenfassung": "Werbung.", "kategorie": "newsletter", "spam": False, "abmelden_ok": True}))["ok"]
+    assert kern.mail.fuer_karte(m)["abmelden"]["art"] == "one_click"
+
+    # Ein-Klick: Home Assistant schickt die Abmeldung, es öffnet sich keine Seite
+    erg = await dienst(hass, "mail", id=m["id"], aktion="abmelden")
+    assert erg["ok"] and erg["art"] == "one_click" and gesendet == ["https://news.musterladen.example/abmelden?t=AB12"]
+    assert m["abgemeldet"]["status"] == "ok" and kern.mail.fuer_karte(m)["abmelden"]["status"] == "abgemeldet"
+    assert kern.mail.liste("abmelden")["gesamt"] == 0
+    assert kern.mail.daten["abmeldungen"]["123.news.musterladen.example"]["art"] == "one_click"
+
+    # kommt zehn Tage später doch wieder Post von der Liste: steht an der Mail, und Claude sieht es
+    fach.mails["202"] = (newsletter_echt("Noch mehr Angebote", "Sat, 19 Dec 2026 11:00:00 +0100"),
+                         "1785000000000000202", "promotions")
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    neu = kern.mail.mail(ML.mail_id("1785000000000000202"))
+    assert neu["nach_abmeldung"]["art"] == "one_click" and kern.mail.fuer_karte(neu)["nach_abmeldung"]
+    eintrag = next(x for x in (await dienst(hass, "offene_dokumente"))["mails"] if x["id"] == neu["id"])
+    assert eintrag["abgemeldet_am"] == m["abgemeldet"]["zeit"][:10] and eintrag["abmeldung_art"] == "ein_klick"
+
+    # lehnt der Absender ab: Fehler merken und die Abmeldeseite anbieten (dann ohne Ein-Klick)
+    assert (await dienst(hass, "auswertung_speichern", id=neu["id"], auswertung={
+        "zusammenfassung": "Werbung.", "kategorie": "newsletter", "abmelden_ok": True}))["ok"]
+    antworten.append(400)
+    erg = await dienst(hass, "mail", id=neu["id"], aktion="abmelden")
+    assert not erg["ok"] and "HTTP 400" in erg["fehler"] and neu["abgemeldet"]["status"] == "fehler"
+    b = kern.mail.fuer_karte(neu)["abmelden"]
+    assert b["status"] == "ok" and b["art"] == "link" and b["url"].startswith("https://news.musterladen.example/")
+    erg = await dienst(hass, "mail", id=neu["id"], aktion="abmelden")
+    assert erg["ok"] and erg["art"] == "link" and len(gesendet) == 2 and neu["abgemeldet"]["status"] == "geoeffnet"
+
+    # Adressen ins eigene Netz nimmt Home Assistant nicht
+    monkeypatch.setattr(mails_modul, "oeffentliche_adresse", lambda host: False)
+    neu["abgemeldet"] = None
+    erg = await dienst(hass, "mail", id=neu["id"], aktion="abmelden")
+    assert not erg["ok"] and "nicht ins Internet" in erg["fehler"] and len(gesendet) == 2
+
+
+@pytest.mark.asyncio
+async def test_claude_prueft_vorhandene_mails(hass, paperless, webdav, fach):
+    dexcom_anmelden(hass)
+    kern = await mit_postfach(hass, paperless, webdav)
+    schluessel = await dienst(hass, "schluessel_vorbereiten")
+    block = base64.b64decode(schluessel["schluessel"])
+    wert = base64.b64encode(bytes(a ^ b for a, b in zip(TOKEN.encode(), block, strict=False))).decode()
+    assert (await dienst(hass, "schluessel_setzen", id=schluessel["id"], wert=wert, adresse=ROUTINE))["ok"]
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    r = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "101")
+    w = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "103")
+    # r wurde vor 1.24.0 ausgewertet (ohne Spam-Prüfung), w noch gar nicht; die Dexcom-Mail braucht keine Prüfung
+    assert (await dienst(hass, "auswertung_speichern", id=r["id"], auswertung={
+        "titel": "Stromrechnung 4711", "zusammenfassung": "Rechnung über 123,45 €.", "kategorie": "rechnung",
+        "aufgaben": [{"text": "123,45 € überweisen (Rechnung 4711)", "bis": "2026-12-20", "stufe": "muss"}]}))["ok"]
+    for schluessel_alt in ("spam", "spam_grund", "abmelden_ok", "abmelden_grund", "spam_geprueft"):
+        r["auswertung"].pop(schluessel_alt)
+    assert {m["id"] for m in kern.mail.ungeprueft()} == {r["id"], w["id"]}
+    assert kern.mail.status()["mails_ungeprueft"] == 2 and kern.mail.fuer_karte(r)["ungeprueft"]
+
+    ha_attrappe.SITZUNG.aufrufe.clear()
+    erg = await dienst(hass, "mail", aktion="pruefen_lassen", alle=True)
+    await fertig(kern)
+    assert erg["ok"] and erg["auswerten"] == 1 and erg["pruefen"] == 1 and erg["sofort"] == "geplant"
+    assert kern.mail.status()["mails_ungeprueft"] == 0  # angefordert: der Knopf zählt sie nicht mehr
+    assert await hass.spaeter_ausloesen() >= 1
+    assert "assistent-mails anzahl=2" in ha_attrappe.SITZUNG.aufrufe[-1]["data"]
+
+    offen = await dienst(hass, "offene_dokumente")
+    e_r = next(x for x in offen["mails"] if x["id"] == r["id"])
+    assert e_r["nur_pruefen"] and e_r["bisher"]["titel"] == "Stromrechnung 4711"
+    assert "nur_pruefen" not in next(x for x in offen["mails"] if x["id"] == w["id"])
+    antwort = await dienst(hass, "auswertung_speichern", auswertungen=[
+        {"id": r["id"], "pruefung": {"spam": False, "phishing": False}},
+        {"id": w["id"], "auswertung": {"zusammenfassung": "Gewinnspiel.", "kategorie": "werbung", "spam": True,
+                                       "spam_grund": "Fremdes Gewinnspiel"}}])
+    assert antwort["ok"], antwort
+    assert r["auswertung"]["spam_geprueft"] and r["auswertung"]["titel"] == "Stromrechnung 4711"
+    assert r["aufgaben"] and not r["pruefen"]  # Aufgaben und Auswertung bleiben
+    assert kern.mail.ungeprueft() == [] and (await dienst(hass, "offene_dokumente"))["mails_offen"] == 0
+    assert [m["id"] for m in kern.mail.liste("spam")["mails"]] == [w["id"]] and kern.zaehler()["mails_spam"] == 1
+    assert kern.mail.fuer_karte(w)["spam"] and kern.mail.fuer_karte(w)["spam_grund"] == "Fremdes Gewinnspiel"
+    # eine Prüfung ohne Auswertung gibt es nicht
+    w2 = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "102")
+    assert not (await dienst(hass, "auswertung_speichern", id=w2["id"], pruefung={"spam": False}))["ok"]
+    assert (await dienst(hass, "mail", aktion="pruefen_lassen", alle=True))["anzahl"] == 0
+
+
+@pytest.mark.asyncio
+async def test_viele_mails_kommen_nacheinander_dran(hass, paperless, webdav, fach, monkeypatch):
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    monkeypatch.setattr(mails_modul, "MAIL_JE_LAUF", 1)
+    ids = [m["id"] for m in kern.mail.wartend()]
+    assert len(ids) == 3
+    kern.mail.gestartet(ids, ha_attrappe.UHR.now())
+    assert [kern.mail.mail(i)["starts"] for i in ids] == [1, 0, 0]  # nur die, die der Lauf nimmt
+
+
+@pytest.mark.asyncio
+async def test_aeltere_mails_nachlesen(hass, paperless, webdav, fach):
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    for m in kern.mail.daten["mails"].values():  # so, wie vor 1.24.0 geholt
+        for schluessel in ("echtheit", "abmelde_wege", "liste_id", "kopf_v"):
+            m.pop(schluessel, None)
+    n = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "103")
+    assert kern.mail.fuer_karte(n)["abmelden"]["status"] == "" and kern.mail.fuer_karte(n)["echtheit"] == ""
+    assert await kern.mail.nachlesen() == 3
+    assert n["kopf_v"] == 1 and n["abmelde_wege"]["https"] == ["https://news.example.org/abmelden"]
+    assert len(fach.nachgelesen) == 3 and await kern.mail.nachlesen() == 0
+    # vor dem Abholen durch Claude werden fehlende Angaben nachgelesen
+    n.pop("kopf_v")
+    fach.nachgelesen.clear()
+    await dienst(hass, "offene_dokumente")
+    assert fach.nachgelesen == [n["id"]]
+    # nicht mehr im Postfach: nicht immer wieder versuchen
+    n.pop("kopf_v")
+    fach.mails.pop("103")
+    assert await kern.mail.nachlesen([n]) == 1 and n["kopf_v"] == 1 and n["im_postfach"] is False
+
+
+class FakeImap:
+    """Gmail über IMAP im Kleinen: MOVE und UIDPLUS erst nach der Anmeldung, Ordner mit Merkmalen (deutsch)."""
+
+    faehig = b"IMAP4rev1 X-GM-EXT-1 UIDPLUS MOVE"
+    letzte: FakeImap | None = None
+
+    def __init__(self, server, port, ssl_context=None, timeout=None):
+        self.capabilities = ("IMAP4REV1", "X-GM-EXT-1", "AUTH=PLAIN")
+        self.befehle: list[tuple] = []
+        FakeImap.letzte = self
+
+    def login(self, benutzer, passwort):
+        return "OK", [b"ok"]
+
+    def capability(self):
+        return "OK", [self.faehig]
+
+    def list(self):
+        return "OK", [b'(\\HasNoChildren \\All) "/" "[Gmail]/Alle Nachrichten"',
+                      b'(\\HasNoChildren \\Trash) "/" "[Gmail]/Papierkorb"',
+                      b'(\\HasNoChildren \\Junk) "/" "[Gmail]/Spam"', b'(\\HasNoChildren) "/" "INBOX"']
+
+    def select(self, ordner, readonly=True):
+        self.befehle.append(("SELECT", ordner, readonly))
+        return "OK", [b"3"]
+
+    def response(self, name):
+        return name, [b"7"]
+
+    def uid(self, befehl, *args):
+        self.befehle.append((befehl, *args))
+        if befehl == "SEARCH" and args[0] == "X-GM-MSGID":
+            return "OK", [b"101" if args[1] == "17" else b""]
+        return "OK", [None]
+
+    def logout(self):
+        return "BYE", []
+
+
+def test_postfach_verschieben_imap(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeImap)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    r = postfach.verschieben(zugang, eintraege=[{"id": "m1", "uid": "101", "gm_msgid": "17"},
+                                                {"id": "m2", "uid": "102", "gm_msgid": "18"}], ziel="papierkorb")
+    assert r["ordner"] == "[Gmail]/Papierkorb" and r["mails"] == {"m1": {"ok": True}, "m2": {"ok": False, "fehlt": True}}
+    befehle = FakeImap.letzte.befehle
+    assert ("SELECT", '"[Gmail]/Alle Nachrichten"', False) in befehle  # zum Ändern geöffnet
+    assert ("MOVE", "101", '"[Gmail]/Papierkorb"') in befehle
+    # ohne MOVE: kopieren, als gelöscht markieren, genau diese Mail entfernen
+    monkeypatch.setattr(FakeImap, "faehig", b"IMAP4rev1 X-GM-EXT-1 UIDPLUS")
+    r = postfach.verschieben(zugang, eintraege=[{"id": "m1", "uid": "101", "gm_msgid": "17"}], ziel="spam")
+    assert r["ordner"] == "[Gmail]/Spam" and r["mails"]["m1"]["ok"]
+    befehle = FakeImap.letzte.befehle
+    assert ("COPY", "101", '"[Gmail]/Spam"') in befehle and ("STORE", "101", "+FLAGS.SILENT", "(\\Deleted)") in befehle
+    assert ("EXPUNGE", "101") in befehle
+    with pytest.raises(postfach.PostfachFehler):
+        postfach.verschieben(zugang, eintraege=[], ziel="woanders")

@@ -187,7 +187,13 @@
         "einblenden": "Einblenden",
         "behalten": "Behalten",
         "entfernen": "Aus der Liste nehmen",
-        "neu_auswerten": "Neu auswerten"
+        "neu_auswerten": "Neu auswerten",
+        "erledigt": "Als erledigt markieren",
+        "wieder_oeffnen": "Wieder öffnen",
+        "loeschen": "Im Postfach löschen (Papierkorb)",
+        "spam": "In den Spam-Ordner verschieben",
+        "abmelden": "Vom Newsletter abmelden",
+        "pruefen_lassen": "Von Claude prüfen lassen"
       }
     }
   },
@@ -745,7 +751,7 @@
     },
     "mail": {
       "name": "Mail bearbeiten",
-      "description": "Mail zuordnen (z. B. an peBs Dexcom oder als Dokument an Versicherungen), als Dokument übernehmen, in Gmail ablegen, als gesehen markieren, ausblenden oder neu auswerten lassen.",
+      "description": "Mail zuordnen (z. B. an peBs Dexcom oder als Dokument an Versicherungen), als Dokument übernehmen, in Gmail ablegen, als erledigt markieren, im Postfach löschen oder in den Spam-Ordner verschieben (dann auch aus der Liste), vom Newsletter abmelden, als gesehen markieren, ausblenden oder von Claude auswerten bzw. prüfen lassen.",
       "fields": {
         "id": {
           "name": "Mail",
@@ -753,7 +759,11 @@
         },
         "aktion": {
           "name": "Aktion",
-          "description": "zuordnen, uebernehmen, ablegen, gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten"
+          "description": "zuordnen, uebernehmen, ablegen, erledigt, wieder_oeffnen, loeschen, spam, abmelden, pruefen_lassen, gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten"
+        },
+        "ids": {
+          "name": "Mehrere Mails",
+          "description": "Kennungen m… – für loeschen, spam, erledigt, pruefen_lassen und die einfachen Aktionen."
         },
         "ziel": {
           "name": "Ziel",
@@ -775,9 +785,13 @@
           "name": "Aus dem Posteingang",
           "description": "Beim Ablegen aus dem Posteingang nehmen."
         },
+        "aufgaben_erledigen": {
+          "name": "Aufgaben mit abhaken",
+          "description": "Mit „erledigt“: offene Aufgaben der Mail mit abhaken (Standard: ja)."
+        },
         "alle": {
           "name": "Alle",
-          "description": "Mit „gesehen“: alle Mails als gesehen markieren."
+          "description": "Mit „gesehen“: alle Mails als gesehen markieren; mit „pruefen_lassen“: alle noch nicht geprüften Mails."
         }
       }
     },

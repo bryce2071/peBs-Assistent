@@ -1,8 +1,8 @@
 """Postfach lesen (IMAP) – blockierend, über ``hass.async_add_executor_job`` aufrufen.
 
 Gelesen wird ausschließlich mit ``BODY.PEEK`` aus einem schreibgeschützt geöffneten Ordner: nichts wird als gelesen
-markiert, verschoben oder gelöscht. Einzige Ausnahme ist ``label_setzen`` (Gmail-Label setzen, auf Wunsch aus dem
-Posteingang nehmen) – nur auf Knopfdruck in der Karte.
+markiert, verschoben oder gelöscht. Ausnahmen – nur auf Knopfdruck in der Karte – sind ``label_setzen`` (Gmail-Label
+setzen, auf Wunsch aus dem Posteingang nehmen) und ``verschieben`` (in den Papierkorb oder den Spam-Ordner).
 
 - Gmail (erkannt an der Server-Fähigkeit ``X-GM-EXT-1``): Ordner „Alle Nachrichten“ (Merkmal ``\\All``), Suche mit
   der Gmail-Syntax; eingehend = alles außer Gesendet, Entwürfe und Chats (an sich selbst geschickte Mails im
@@ -25,6 +25,14 @@ from . import mail_logik as ML
 ZEITLIMIT_S = 60
 MAX_MAIL_BYTES = 40 * 1024 * 1024  # größere Mails: nur Kopfzeilen
 _MONATE = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+# Ziele von „verschieben“ (Merkmal nach RFC 6154) und Namen, falls der Server kein Merkmal nennt
+ZIEL_MERKMAL = {"papierkorb": "\\Trash", "spam": "\\Junk"}
+SONDERORDNER_NAMEN = {
+    "\\Trash": ("[Gmail]/Papierkorb", "[Google Mail]/Papierkorb", "[Gmail]/Trash", "[Google Mail]/Trash", "Papierkorb",
+                "Trash", "Gelöschte Elemente", "Deleted Items", "Deleted", "INBOX.Trash", "INBOX.Papierkorb"),
+    "\\Junk": ("[Gmail]/Spam", "[Google Mail]/Spam", "Spam", "Junk", "Junk-E-Mail", "Junk E-Mail", "Spamverdacht",
+               "INBOX.Spam", "INBOX.Junk"),
+}
 
 
 class PostfachFehler(Exception):
@@ -244,6 +252,52 @@ class Sitzung:
         uids = ((daten or [b""])[0] or b"").split()
         return uids[0].decode() if uids else None
 
+    def faehigkeiten(self) -> set[str]:
+        """Fähigkeiten des Servers nach der Anmeldung (Gmail nennt MOVE und UIDPLUS erst dann)."""
+        try:
+            typ, daten = self.v.capability()  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001
+            typ, daten = "NO", []
+        roh = " ".join(_antwort_text(x) for x in (daten or []) if x) if typ == "OK" else ""
+        return {x.upper() for x in roh.split()} | {str(x).upper() for x in (self.v.capabilities or ())}  # type: ignore[union-attr]
+
+    def sonderordner(self, merkmal: str) -> str:
+        """Papierkorb (\\Trash) bzw. Spam-Ordner (\\Junk): am Merkmal des Servers (RFC 6154; Gmail auch auf Deutsch
+        „[Gmail]/Papierkorb“), sonst an üblichen Namen."""
+        liste = self.ordner_liste()
+        for merkmale, name in liste:
+            if merkmal.lower() in (m.lower() for m in merkmale):
+                return name
+        for wunsch in SONDERORDNER_NAMEN.get(merkmal, ()):
+            for merkmale, name in liste:
+                if name.lower() == wunsch.lower() and "\\noselect" not in (m.lower() for m in merkmale):
+                    return name
+        return ""
+
+    def vorhanden(self, uid: str) -> bool:
+        typ, daten = self.v.uid("FETCH", str(uid), "(UID)")  # type: ignore[union-attr]
+        return typ == "OK" and any(isinstance(x, (bytes, tuple)) and x for x in daten or [])
+
+    def uid_verschieben(self, uid: str, ordner: str, faehig: set[str]) -> None:
+        """Eine Mail in einen anderen Ordner: MOVE (RFC 6851), sonst kopieren, als gelöscht markieren und – mit UIDPLUS
+        – genau diese Mail endgültig aus dem bisherigen Ordner nehmen."""
+        v = self.v
+        assert v is not None
+        ziel = _quote(ML.utf7_kodieren(ordner))
+        if "MOVE" in faehig:
+            typ, daten = v.uid("MOVE", str(uid), ziel)
+            if typ != "OK":
+                raise PostfachFehler(f"Verschieben abgelehnt: {_antwort_text((daten or [b''])[0])[:120]}")
+            return
+        typ, daten = v.uid("COPY", str(uid), ziel)
+        if typ != "OK":
+            raise PostfachFehler(f"Kopieren abgelehnt: {_antwort_text((daten or [b''])[0])[:120]}")
+        typ, daten = v.uid("STORE", str(uid), "+FLAGS.SILENT", "(\\Deleted)")
+        if typ != "OK":
+            raise PostfachFehler("Kopiert, aber am alten Platz nicht als gelöscht markiert.")
+        if "UIDPLUS" in faehig:
+            v.uid("EXPUNGE", str(uid))
+
 
 def _datum(roh_datum: str, tz: Any) -> str:
     try:
@@ -399,3 +453,62 @@ def label_setzen(zugang: dict[str, Any], *, uid: str, gm_msgid: str, label: str,
             if typ != "OK":
                 raise PostfachFehler("Label gesetzt, aber die Mail ließ sich nicht aus dem Posteingang nehmen.")
         return {"ok": True, "neu": neu}
+
+
+def _echte_uid(s: Sitzung, e: dict[str, Any], uidvalidity: str) -> str | None:
+    """UID der Mail in dieser Sitzung: bei Gmail über die Nachrichtenkennung (sonst nicht mehr in „Alle Nachrichten“ –
+    gelöscht, im Papierkorb oder im Spam), sonst die gespeicherte UID, solange der Ordner gleich nummeriert ist."""
+    if s.gmail and e.get("gm_msgid"):
+        return s.uid_von_msgid(str(e["gm_msgid"]))
+    uid = str(e.get("uid") or "")
+    if not uid.isdigit() or (uidvalidity and s.uidvalidity and uidvalidity != s.uidvalidity):
+        return None
+    return uid if s.vorhanden(uid) else None
+
+
+def verschieben(zugang: dict[str, Any], *, eintraege: list[dict[str, Any]], ziel: str,
+                uidvalidity: str = "") -> dict[str, Any]:
+    """Mails in den Papierkorb (ziel „papierkorb“) oder den Spam-Ordner („spam“) – nur auf Knopfdruck in der Karte.
+    eintraege: [{id, uid, gm_msgid}]. Bei Gmail wird die Mail über ihre Nachrichtenkennung gefunden und aus „Alle
+    Nachrichten“ verschoben: Danach liegt sie wirklich im Papierkorb (30 Tage) bzw. im Spam, und Gmail lernt daraus.
+    Antwort: ordner und je Kennung {"ok": True}, {"fehlt": True} (nicht mehr im Postfach) oder {"fehler": "…"}."""
+    merkmal = ZIEL_MERKMAL.get(ziel)
+    if merkmal is None:
+        raise PostfachFehler(f"Unbekanntes Ziel „{ziel}“.")
+    with Sitzung(zugang, schreiben=True) as s:
+        ordner = s.sonderordner(merkmal)
+        if not ordner:
+            raise PostfachFehler("Papierkorb im Postfach nicht gefunden." if ziel == "papierkorb" else
+                                 "Spam-Ordner im Postfach nicht gefunden.")
+        faehig = s.faehigkeiten()
+        aus: dict[str, dict[str, Any]] = {}
+        for e in eintraege:
+            kennung = str(e.get("id") or e.get("uid") or "")
+            try:
+                echte = _echte_uid(s, e, uidvalidity)
+                if not echte:
+                    aus[kennung] = {"ok": False, "fehlt": True}
+                    continue
+                s.uid_verschieben(echte, ordner, faehig)
+            except (PostfachFehler, imaplib.IMAP4.error) as err:
+                aus[kennung] = {"ok": False, "fehler": str(err)[:150] or type(err).__name__}
+                continue
+            aus[kennung] = {"ok": True}
+        return {"ordner": ordner, "gmail": s.gmail, "mails": aus}
+
+
+def nachlesen(zugang: dict[str, Any], *, eintraege: list[dict[str, Any]], uidvalidity: str = "",
+              max_bytes: int = 2 * 1024 * 1024) -> dict[str, Any]:
+    """Für Mails, die vor 1.24.0 geholt wurden: Echtheit des Absenders, Abmelde-Wege und Listenkennung nachlesen – nur
+    lesend (``BODY.PEEK``). eintraege: [{id, uid, gm_msgid, groesse}]; größere Mails nur mit den Kopfzeilen. Antwort je
+    Kennung die Angaben von ``mail_logik.kopf_angaben`` oder {"fehlt": True}."""
+    aus: dict[str, dict[str, Any]] = {}
+    with Sitzung(zugang) as s:
+        for e in eintraege:
+            kennung = str(e.get("id") or e.get("uid") or "")
+            echte = _echte_uid(s, e, uidvalidity)
+            roh = None
+            if echte:
+                roh = s.kopf_roh(echte) if int(e.get("groesse") or 0) > max_bytes else s.roh(echte)
+            aus[kennung] = ML.kopf_angaben(email.message_from_bytes(roh)) if roh else {"fehlt": True}
+    return {"mails": aus}

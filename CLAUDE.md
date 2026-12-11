@@ -19,7 +19,7 @@
 
 ## Aufbau
 
-- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen`).
+- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`, Echtheit des Absenders und Abmelde-Wege lesen und bewerten), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen` und `verschieben`, beides nur auf Knopfdruck in der Karte).
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten und nach einem Wechsel umziehen, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Import-Ordner: Ordner mit „_“ vorne bleiben liegen (`logik.ignorieren(name, ordner=True)`) – peBs Ordnerstruktur legt Unsortierbares nach `00 Eingang/_Unsortiert/<Ordner>`, weil „00 Eingang“ der Import-Ordner ist; ändert sich eins davon, im anderen Repo mitziehen. Wechselt der Import-Ordner, zieht `posteingang._umzug_pruefen` den Inhalt um (Stand in `daten["import"]`: `bisher`, `umzug` mit allen Wegen alt → neu).
 - Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
@@ -65,7 +65,23 @@
   (`dok["aus_mail"]`), sieht dessen Auswertung die offenen Aufgaben der Mail (`aus_mail.aufgaben`), und nach dem
   Speichern blendet `aufgaben_uebergeben` sie an der Mail aus (`m["uebergeben"]`). Die Regeln für Claude stehen in
   `mail_logik.MAIL_ANLEITUNG` und kommen mit `offene_dokumente` (Feld `mail_anleitung`) – Änderungen dort brauchen
-  kein neues Einfügen der Anweisung.
+  kein neues Einfügen der Anweisung (die Arbeitsanweisung ist fast an der 20.000-Zeichen-Grenze: Mail-Regeln deshalb
+  immer in `MAIL_ANLEITUNG`).
+- Mails ab 1.24.0: `m["erledigt"]` (Zeitpunkt) nimmt eine Mail aus „Alle“ und aus der Warteschlange für Claude
+  (`Mailkorb.wartet`; nur `wunsch` holt sie zurück); mit erledigt abgehakte Aufgaben tragen `mit_mail`, damit
+  `wieder_oeffnen` genau sie zurückholt (von Hand geänderte verlieren die Marke). `loeschen`/`spam` verschieben über
+  `postfach.verschieben` (Sonderordner `\Trash`/`\Junk`, `MOVE`, sonst COPY + `\Deleted` + UID EXPUNGE; bei Gmail über
+  X-GM-MSGID aus „Alle Nachrichten“) und nehmen die Mail sofort aus der Liste (`_weg`). Spam-Prüfung: Felder `spam`,
+  `spam_grund`, `abmelden_ok`, `abmelden_grund`, `spam_geprueft` in jeder Auswertung (`mail_logik.pruefung_pruefen`);
+  ältere Auswertungen ohne `spam_geprueft` prüft „Claude prüfen lassen“ nach (`m["pruefen"]`, in `offene_dokumente`
+  `nur_pruefen`, Antwort `pruefung` statt `auswertung`). Je Lauf nimmt Claude höchstens `MAIL_JE_LAUF` Mails – nur sie
+  zählen in `gestartet` als gestartet (sonst blieben viele wartende nach zwei Starts liegen). Kopfangaben
+  (`m["echtheit"]`, `m["abmelde_wege"]`, `m["liste_id"]`, Stand `kopf_v`) liest der Abruf mit; ältere Mails liest
+  `Mailkorb.nachlesen` nach (je Abruf 25, vor dem Abholen durch Claude die fehlenden). Abmelden: Was anklickbar ist,
+  entscheidet allein `mail_logik.abmelden_bewerten` (Absender bestätigt, Claude geprüft, saubere https-Adresse mit
+  Bezug zum Absender); Ein-Klick nach RFC 8058 schickt `mails.abmelden_senden` (eigene Sitzung ohne Cookies, keine
+  Weiterleitungen, vorher `oeffentliche_adresse`). Claude bekommt von Abmelde-Links nur die Domains, nie den Link.
+  Abmeldungen und „Spam“ merkt `daten["abmeldungen"]` je Liste/Absender – spätere Post davon trägt `nach_abmeldung`.
 - Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,
   `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
   text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und

@@ -187,7 +187,13 @@
         "einblenden": "Show",
         "behalten": "Keep",
         "entfernen": "Remove",
-        "neu_auswerten": "Analyse again"
+        "neu_auswerten": "Analyse again",
+        "erledigt": "Mark as done",
+        "wieder_oeffnen": "Reopen",
+        "loeschen": "Delete in mailbox (trash)",
+        "spam": "Move to spam folder",
+        "abmelden": "Unsubscribe",
+        "pruefen_lassen": "Have Claude check"
       }
     }
   },
@@ -745,7 +751,7 @@
     },
     "mail": {
       "name": "Handle mail",
-      "description": "Assign a mail (e.g. to peBs Dexcom or as a document), take it over as a document, file it in Gmail, mark as seen, hide or analyse again.",
+      "description": "Assign a mail (e.g. to peBs Dexcom or as a document), take it over as a document, file it in Gmail, mark as done, delete it in the mailbox or move it to spam (also removes it from the list), unsubscribe, mark as seen, hide or have Claude analyse or check it.",
       "fields": {
         "id": {
           "name": "Mail",
@@ -753,7 +759,11 @@
         },
         "aktion": {
           "name": "Action",
-          "description": "zuordnen, uebernehmen, ablegen, gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten"
+          "description": "zuordnen, uebernehmen, ablegen, erledigt, wieder_oeffnen, loeschen, spam, abmelden, pruefen_lassen, gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten"
+        },
+        "ids": {
+          "name": "Several mails",
+          "description": "IDs m… – for loeschen, spam, erledigt, pruefen_lassen and the simple actions."
         },
         "ziel": {
           "name": "Target",
@@ -775,9 +785,13 @@
           "name": "Archive",
           "description": "Remove from the inbox when filing."
         },
+        "aufgaben_erledigen": {
+          "name": "Tick off tasks",
+          "description": "With \"erledigt\": also tick off the open tasks of the mail (default: yes)."
+        },
         "alle": {
           "name": "All",
-          "description": "With \"gesehen\": mark all mails as seen."
+          "description": "With \"gesehen\": mark all mails as seen; with \"pruefen_lassen\": all mails not checked yet."
         }
       }
     },

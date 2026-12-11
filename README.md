@@ -8,16 +8,20 @@ Titel, Absender, Typ, Datum, Tags und eine Notiz kommen nach Paperless. Auf Wuns
 einsortiert (passender Ordner, neue Ordner bei Bedarf, sprechender Dateiname). Der Assistent ist der **eine
 Posteingang** für die anderen peBs-Integrationen: Finanzguru-Exporte gehen an peBs Kontoauszüge, Tankbelege ans
 Fahrtenbuch, Unterlagen der Krankenkasse, Versicherungen und Strom & Wasser an die passende Integration. Auch alle
-**eingehenden E-Mails** landen hier: Claude beurteilt sie, schlägt ein Gmail-Label und die Anhänge vor, die als
-Dokument abgelegt werden sollten, und Mails für peBs Dexcom Sensorbestand gehen direkt dorthin.
+**eingehenden E-Mails** landen hier: Claude beurteilt sie, prüft sie auf Spam und Phishing, schlägt ein Gmail-Label
+und die Anhänge vor, die als Dokument abgelegt werden sollten, und Mails für peBs Dexcom Sensorbestand gehen direkt
+dorthin. Mails lassen sich als erledigt markieren, im Postfach löschen, in den Spam-Ordner verschieben – und von
+Newslettern meldest du dich mit einem Tipp ab, sobald Absender und Link geprüft sind.
 
 *English: Upload letters, invoices and notices in Home Assistant (also multi-page phone photos) or drop them into the
 Synology Drive import folder. The file is stored in Synology Drive (import folder) and Paperless-ngx (OCR). A scheduled Claude task analyses it: what it is, a short
 summary and – most importantly – whether you must or should do something, and by when. Tasks show up in the card and
 a to-do list; title, sender, type, date, tags and a note are written to Paperless. Optionally the file is filed into a
 matching Synology Drive folder. Single inbox for the other peBs integrations (Finanzguru exports, fuel receipts, health
-insurance, insurance and utility documents) – including all incoming e-mails (IMAP), judged by Claude with a suggested
-Gmail label and attachments to file as documents. German user interface.*
+insurance, insurance and utility documents) – including all incoming e-mails (IMAP), judged by Claude (spam and
+phishing check, suggested Gmail label, attachments to file as documents); mark mails as done, delete them or move them
+to spam, and unsubscribe from newsletters (RFC 8058 one-click via Home Assistant) once sender and link are verified.
+German user interface.*
 
 ## Funktionen
 
@@ -58,7 +62,7 @@ Gmail label and attachments to file as documents. German user interface.*
   den Zugang einer **IMAP-Integration** (bei Gmail mit App-Passwort) und sieht das Postfach alle 10 Minuten und bei
   jeder neuen Mail an – beim Einschalten die letzten 3 Tage, ältere auf Wunsch („Ältere Mails dazuholen“). Er liest
   nur: im Postfach wird nichts als gelesen markiert, verschoben oder gelöscht – außer du legst eine Mail per Knopf in
-  Gmail ab.
+  Gmail ab, löschst sie oder verschiebst sie in den Spam-Ordner.
   - **Vorsortiert** nach festen Regeln (Newsletter, Werbung, Versand …). Mails von Dexcom und DHL-Mails zu
     Dexcom-Sendungen gehen sofort an **peBs Dexcom Sensorbestand** (Dienst `mails_uebernehmen`), ohne Claude – dessen
     Knopf „Mails holen“ lässt einfach den Assistenten nachsehen.
@@ -74,11 +78,35 @@ Gmail label and attachments to file as documents. German user interface.*
     Fahrtenbuch weitergegeben. Einstellbar: Claude schlägt vor und du übernimmst per Knopf (Standard) oder
     automatisch. Ist das Dokument ausgewertet, stehen die Aufgaben der Mail dort (die Auswertung des Dokuments kennt
     sie) – nichts doppelt unter „Zu tun“, und die Zahlung wird am Dokument abgeglichen.
-  - **In Gmail ablegen**: Label setzen (fehlende werden angelegt), auf Wunsch aus dem Posteingang nehmen.
-  - Filter (ungesehen, zu tun, wichtig, wartet auf Claude, Werbung, zugeordnet, Phishing, ausgeblendet), Suche,
-    „Alle als gesehen markieren“, Rückfrage an Claude zu einer Mail, Link „In Gmail öffnen“. Mails ohne offene
-    Aufgaben verschwinden nach 45 Tagen aus der Liste (einstellbar 14–180, Werbung nach 14 Tagen) – im Postfach
-    bleiben sie.
+  - **In Gmail ablegen**: Label setzen (fehlende werden angelegt), auf Wunsch aus dem Posteingang nehmen. Zum Suchen
+    ins Feld tippen: darunter stehen die passenden vorhandenen Labels zum Antippen (Wortteile in beliebiger
+    Reihenfolge; steht ein Label fest, seine Unterlabels).
+  - **Erledigt**: nimmt eine Mail aus „Alle“ (Filter „Erledigt“, Suche, „Wieder öffnen“); offene Aufgaben werden auf
+    Wunsch mit abgehakt – „Wieder öffnen“ holt genau diese zurück. Eine noch nicht ausgewertete Mail braucht danach
+    keine Auswertung mehr.
+  - **Im Postfach löschen** (Papierkorb, bei Gmail 30 Tage wiederherstellbar) und **In den Spam-Ordner** (Gmail lernt
+    daraus): nach einer Rückfrage im Postfach verschoben (IMAP `MOVE`, gefunden über die Gmail-Nachrichtenkennung)
+    und sofort aus der Liste genommen; im Filter „Spam-Verdacht“ auch alle auf einmal.
+  - **Spam-Prüfung**: Jede Auswertung sagt `spam` (mit Grund) und `phishing`. Claude sieht dazu, was der Mailserver
+    beim Empfang über den Absender festgestellt hat (Authentication-Results: DKIM, SPF, DMARC). „Von Claude prüfen
+    lassen“ (mit Anzahl) startet die Auswertung bzw. Prüfung aller noch nicht geprüften Mails sofort – je Lauf bis zu
+    40, weitere Läufe folgen von selbst; schon ausgewertete Mails werden nur geprüft (`nur_pruefen` → `pruefung`),
+    Zusammenfassung und Aufgaben bleiben.
+  - **Vom Newsletter abmelden**: Der Assistent liest die Abmelde-Wege jeder Mail (List-Unsubscribe mit https und
+    mailto, Ein-Klick nach RFC 8058, Abmelde-Links im Text) und zeigt eine Abmelde-Box. Anklickbar wird sie nur, wenn
+    alles passt: Absender vom Mailserver bestätigt (DMARC, ausgerichtete DKIM-Signatur oder SPF – sonst nur mit
+    ausdrücklichem OK von Claude), Claude sieht weder Spam noch Phishing und hält das Abmelden für unbedenklich, und
+    die Adresse ist sauber (https, keine IP-Adresse, keine Anmeldedaten, kein ungewöhnlicher Port, kein Kurzlink, keine
+    verwechselbare Schreibweise) und gehört zum Absender, zur signierenden Domain oder zu einem bekannten
+    Newsletter-Dienst. Mit Ein-Klick (DKIM-Signatur über List-Unsubscribe und List-Unsubscribe-Post) meldet Home
+    Assistant selbst ab – ein POST ohne Cookies, ohne Weiterleitungen, nur an öffentliche Adressen –, sonst öffnet die
+    Karte die Abmeldeseite bzw. eine vorbereitete Abmelde-Mail. Bei Spam gibt es bewusst keinen Abmelde-Knopf. Kommt
+    nach einer Abmeldung (oder nach „Spam“) wieder Post von diesem Absender, steht das an der Mail, und Claude sieht
+    es. Mails von vor 1.24.0 werden einmal nachgelesen (nur lesend).
+  - Filter (ungesehen, zu tun, wichtig, wartet auf Claude, Abmelden möglich, Werbung, zugeordnet, Spam-Verdacht,
+    erledigt, ausgeblendet), Suche, „Alle als gesehen markieren“, Rückfrage an Claude zu einer Mail, Link „In Gmail
+    öffnen“. Mails ohne offene Aufgaben verschwinden nach 45 Tagen aus der Liste (einstellbar 14–180, Werbung nach
+    14 Tagen) – im Postfach bleiben sie.
 - **Zentrale Stelle für die anderen peBs-Karten:** Ihre Hochladen-Knöpfe (Fahrtenbuch „+ Tanken“ und „Beleg
   hochladen“, Krankenkasse) springen hierher – oben steht, wofür hochgeladen wird, dazu „Zurück zu …“; das Dokument
   behält den Link zurück. Hinweise wie „8 Tankzahlungen laut Konto ohne Eintrag“ springen in „Zu entscheiden“,
@@ -279,11 +307,13 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) – auch der Knopf „Mails holen“ in peBs Dexcom |
-| `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
+| `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), als erledigt markieren (`erledigt`, `aufgaben_erledigen`) bzw. `wieder_oeffnen`, im Postfach löschen (`loeschen`) oder in den Spam-Ordner verschieben (`spam`; beide auch mit `ids`, die Mail kommt sofort aus der Liste), vom Newsletter abmelden (`abmelden`), von Claude prüfen lassen (`pruefen_lassen`, mit `alle` alle ungeprüften), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
 | `pebs_assistent.postfach_lesen` | für andere peBs-Integrationen: bestimmte Mails lesen (`suche` als Gmail-Suche, `absender`, `ab`, `bekannte`, `uids`, `max`, `text_len`; nur Administratoren) |
 
-Mails geben `offene_dokumente` (in `mails`, mit `mail_anleitung`) und `auswertung_speichern` (Kennung `m…`, mehrere
-auf einmal mit `auswertungen`) mit aus bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
+Mails geben `offene_dokumente` (in `mails`, mit `mail_anleitung`, `echtheit`, `abmelden` – nur Domains – und bei
+schon ausgewerteten `nur_pruefen`) und `auswertung_speichern` (Kennung `m…`, mehrere auf einmal mit `auswertungen`,
+statt `auswertung` auch nur `pruefung` mit `spam`, `spam_grund`, `phishing`, `abmelden_ok`, `abmelden_grund`) mit aus
+bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 `auftrag` und `vergleich` wie bei Dokumenten. Eine Integration mit eigener Mail-Auswertung meldet sich in
 `const.MAIL_ZIELE` an und bietet einen Dienst, der `{"mails": [{uid, datum, von, betreff, text, id}]}` annimmt und
 `{"ok": true, "mails": {"<uid>": {"typ": "…", "text": "…"}}}` antwortet (`typ` „andere“ oder leer = nicht erkannt).
@@ -295,10 +325,14 @@ auf einmal mit `auswertungen`) mit aus bzw. nehmen sie an; Aufgaben, Rückfragen
 - Konto-, Steuer-, Versicherten- und Ausweisnummern werden aus den Eckdaten herausgefiltert, IBANs in Texten
   unkenntlich gemacht – auch in Suchergebnissen aus Paperless und peBs Kontoauszüge, die die Claude-Aufgabe für
   Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
-- E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem Label, das du per Knopf setzt.
-  Kopfzeilen und Auswertung liegen in `.storage/pebs_assistent.mails`, der Text je Mail in
-  `<config>/pebs_assistent/mails/` – beides wird mit der Mail aus der Liste gelöscht. Claude bekommt den Text ohne
-  IBANs und lange Nummern, Links nur als Domain; Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.
+- E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
+  Label setzen, in den Papierkorb, in den Spam-Ordner. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
+  `.storage/pebs_assistent.mails`, der Text je Mail in `<config>/pebs_assistent/mails/` – beides wird mit der Mail aus
+  der Liste gelöscht. Claude bekommt den Text ohne IBANs und lange Nummern, Links nur als Domain (auch die
+  Abmelde-Links – nie den Link selbst); Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.
+- Abmelden: Die Ein-Klick-Abmeldung schickt Home Assistant nur auf deinen Tipp an den Server des Absenders (POST
+  „List-Unsubscribe=One-Click“ ohne Cookies und Weiterleitungen; Adressen im eigenen Netz werden abgelehnt).
+  Abmeldeseiten öffnest du selbst im Browser – ohne Referrer.
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
 

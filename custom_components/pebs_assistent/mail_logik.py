@@ -6,7 +6,11 @@
   (peBs Dexcom Sensorbestand bekommt seine Mails direkt).
 - Kennung, Link in Gmail, Gmail-Labels (Namen in IMAP-UTF-7).
 - Auswertung der Claude-Aufgabe für eine Mail prüfen – wie bei Dokumenten, dazu Kategorie, Label-Vorschlag, was als
-  Dokument übernommen werden soll, „wichtig“ und Verdacht auf Phishing.
+  Dokument übernommen werden soll, „wichtig“, Verdacht auf Phishing oder Spam und ob Abmelden unbedenklich ist; bei
+  schon ausgewerteten Mails nur die Prüfung (``pruefung_pruefen``).
+- Echtheit des Absenders (Authentication-Results des Mailservers, DKIM-Signaturen) und Abmelde-Wege (List-Unsubscribe,
+  Ein-Klick nach RFC 8058, Abmelde-Links im Text) lesen und bewerten: Ein Link wird in der Karte nur anklickbar, wenn
+  der Absender bestätigt ist, Claude die Mail geprüft hat (kein Spam, kein Phishing) und die Adresse sauber ist.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import hashlib
 import html as html_mod
 import re
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from . import logik
 from .logik import ERLAUBTE_ENDUNGEN, endung, maskieren, txt, wahr
@@ -55,6 +60,20 @@ MAIL_ANLEITUNG = (
     "Gesundheit, Sicherheit des Kontos). "
     "phishing = true bei begründetem Verdacht (Absender passt nicht zu Inhalt oder Links – [Link: domain] –, Drängen "
     "auf Anmeldung, Zahlung oder Daten); dann keine Aufgaben aus der Mail, handlung „nein“, in hinweis kurz warum. "
+    "spam = true, wenn die Mail unerwünscht ist und er sie sehr wahrscheinlich nie bestellt hat: fremde Massenwerbung, "
+    "Gewinnspiel-, Kredit-, Krypto- oder Medikamenten-Angebote, Betrug, gefälschte Rechnungen oder Paketmeldungen – "
+    "auch bei phishing; dann keine Aufgaben. Kein Spam sind Newsletter und Werbung von Firmen, bei denen er Kunde ist "
+    "oder sich angemeldet hat, Benachrichtigungen und persönliche Mails. spam_grund = ein kurzer Satz (bei spam). "
+    "echtheit (wenn da) = was der Mailserver beim Empfang geprüft hat (dkim, spf, dmarc: pass, fail, softfail, none): "
+    "fail – oder eine bekannte Firma als Absender ganz ohne pass – spricht für Fälschung. "
+    "abmelden (wenn da) = wohin die Abmeldung vom Newsletter führt (domains, quelle kopfzeile oder text, one_click). "
+    "Dann abmelden_ok = true, wenn er sich gefahrlos abmelden kann: kein Spam, kein Phishing, der Absender ist echt "
+    "und die Domains gehören zum Absender oder zu einem bekannten Newsletter-Dienst (z. B. Mailchimp, Brevo, "
+    "CleverReach, Salesforce); sonst false und abmelden_grund = ein kurzer Satz. Links nie öffnen; nur bei Zweifel an einer Domain "
+    "darfst du die Domain allein (ohne den Rest des Links) im Web nachschlagen. abgemeldet_am (wenn da): Er hat sich "
+    "bei diesem Absender schon abgemeldet (abmeldung_art ein_klick = sicher abgemeldet, „nur geöffnet“ = Abmeldeseite "
+    "geöffnet) und die Mail kam mehr als 7 Tage danach – nach ein_klick spricht das für spam. spam_verschoben_am (wenn "
+    "da): Er hat Mails dieses Absenders schon in den Spam-Ordner verschoben – spricht für spam. "
     "ablage (nur wenn mail_labels da ist) = {label, neu, archivieren, grund}: Gmail-Label als Ablage-Vorschlag – ein "
     "passendes aus mail_labels, genau so geschrieben; passt keins, ein neues unter dem passendsten vorhandenen "
     "(„Oberlabel/Unterlabel“, neu: true); archivieren: true, wenn die Mail danach nicht im Posteingang bleiben muss "
@@ -69,8 +88,10 @@ MAIL_ANLEITUNG = (
     "Sache in einem Anhang steckt, der übernommen werden soll: die Aufgaben gehen dann mit dem Dokument mit. Stehen "
     "unter als_dokument schon übernommene Dokumente, deren Aufgaben nicht noch einmal anlegen. Newsletter, Werbung, "
     "Benachrichtigungen und Versandinfos: handlung „nein“, keine Aufgaben, zusammenfassung ein Satz. "
+    "nur_pruefen = true: Die Mail ist schon ausgewertet (bisher) – dann statt auswertung nur pruefung = {spam, "
+    "spam_grund, phishing, abmelden_ok, abmelden_grund} senden. "
     "Speichern gesammelt: pebs_assistent.auswertung_speichern {\"auswertungen\": [{\"id\": \"m…\", "
-    "\"auswertung\": {…}}, …]}."
+    "\"auswertung\": {…}}, {\"id\": \"m…\", \"pruefung\": {…}}, …]}."
 )
 GMAIL_KATEGORIEN = ("promotions", "social", "updates", "forums")
 NICHT_IMPORTIERBAR = "nicht übernehmbar"
@@ -286,7 +307,8 @@ def ist_liste(msg: Message) -> bool:
 
 
 def mail_lesen(roh: bytes, *, text_len: int = 20000) -> dict[str, Any]:
-    """Felder einer Mail aus ihrem Rohtext (ohne Datum-Umrechnung, ohne IMAP-Angaben)."""
+    """Felder einer Mail aus ihrem Rohtext (ohne Datum-Umrechnung, ohne IMAP-Angaben) – dazu die Echtheit des Absenders
+    und die Abmelde-Wege (noch ungeprüft, siehe ``abmelden_bewerten``)."""
     msg = email.message_from_bytes(roh)
     name, adr = adresse(msg.get("From"))
     return {
@@ -294,8 +316,14 @@ def mail_lesen(roh: bytes, *, text_len: int = 20000) -> dict[str, Any]:
         "antwort_an": adresse(msg.get("Reply-To"))[1] if msg.get("Reply-To") else "",
         "betreff": kopf(msg.get("Subject")) or "(ohne Betreff)", "datum_roh": str(msg.get("Date") or ""),
         "message_id": txt(msg.get("Message-ID"), 300), "text": text_aus(msg, text_len),
-        "anhaenge": anhaenge(msg), "liste": ist_liste(msg),
+        "anhaenge": anhaenge(msg), "liste": ist_liste(msg), **kopf_angaben(msg),
     }
+
+
+def kopf_angaben(msg: Message) -> dict[str, Any]:
+    """Was beim Abruf (und beim Nachlesen älterer Mails) aus Kopf und Text gemerkt wird: Echtheit, Abmelde-Wege,
+    Kennung der Mailingliste."""
+    return {"echtheit": echtheit_lesen(msg), "abmelden": abmelden_lesen(msg), "liste_id": liste_kennung(msg)}
 
 
 # ---------------------------------------------------------------- Kennung, Link, Labels
@@ -496,11 +524,27 @@ def mail_auswertung_pruefen(
                 uebernehmen.append(namen[s.lower()])
         else:
             hinweise.append(f"Anhang „{s}“ gibt es nicht – weggelassen.")
-    aus.update(kategorie=kategorie, wichtig=wahr(roh.get("wichtig")), phishing=wahr(roh.get("phishing")),
-               ablage=ablage, uebernehmen=uebernehmen)
+    aus.update(kategorie=kategorie, wichtig=wahr(roh.get("wichtig")), ablage=ablage, uebernehmen=uebernehmen)
+    aus.update(pruefung_pruefen(roh)[0])  # spam, phishing, abmelden_ok …
     if aus["phishing"] and not aus["hinweis"]:
         aus["hinweis"] = "Verdacht auf Phishing – keine Links öffnen, keine Daten eingeben."
     return aus, fehler, hinweise
+
+
+def pruefung_pruefen(roh: Any) -> tuple[dict[str, Any], list[str]]:
+    """Spam-Prüfung einer Mail (Teil jeder Auswertung – oder allein für eine schon ausgewertete Mail mit nur_pruefen):
+    spam, spam_grund, phishing, abmelden_ok (True, False oder None = nicht gesagt), abmelden_grund. spam_geprueft
+    zeigt, dass Claude die Mail mit dieser Prüfung angesehen hat (ältere Auswertungen haben es nicht)."""
+    if not isinstance(roh, dict):
+        return {}, ["„pruefung“ muss ein Objekt sein."]
+    abm = roh.get("abmelden_ok")
+    aus = {"spam": wahr(roh.get("spam")), "spam_grund": txt(roh.get("spam_grund"), 300),
+           "phishing": wahr(roh.get("phishing")),
+           "abmelden_ok": None if abm is None or str(abm).strip() == "" else wahr(abm),
+           "abmelden_grund": txt(roh.get("abmelden_grund"), 300), "spam_geprueft": True}
+    if not aus["spam"]:
+        aus["spam_grund"] = ""
+    return aus, []
 
 
 def text_fuer_claude(text: str, kategorie: str, maximal: int = 6000, kurz: int = 1500) -> tuple[str, bool]:
@@ -526,3 +570,401 @@ def pdf_dateiname(datum: str, absender: str, betreff: str) -> str:
     if betreff:
         stamm = f"{stamm} – {txt(betreff, 80)}" if stamm else txt(betreff, 80)
     return logik.dateiname_sauber(stamm or "E-Mail", ".pdf")
+
+
+# ---------------------------------------------------------------- Echtheit des Absenders
+
+def _ohne_kommentare(s: str) -> str:
+    """Kommentare in Klammern aus einer Kopfzeile entfernen (sie dürfen „;“ enthalten)."""
+    vorher = None
+    while vorher != s:
+        vorher, s = s, re.sub(r"\([^()]*\)", " ", s)
+    return s
+
+
+def _dkim_tags(wert: Any) -> dict[str, str]:
+    """Tags einer DKIM-Signatur (d=…; h=from:to:…) – Leerraum zählt dort nicht."""
+    aus: dict[str, str] = {}
+    for teil in re.sub(r"\s+", "", str(wert or "")).split(";"):
+        schluessel, gleich, wert_ = teil.partition("=")
+        if gleich and schluessel:
+            aus.setdefault(schluessel.lower(), wert_)
+    return aus
+
+
+def echtheit_lesen(msg: Message) -> dict[str, Any]:
+    """Was der empfangende Mailserver geprüft hat – die oberste Kopfzeile Authentication-Results (die neueste; Gmail
+    setzt sie über alles, was ein Absender selbst hineinschreiben könnte): dkim, spf und dmarc (pass, fail, softfail,
+    none …), die Domains mit gültiger DKIM-Signatur, die Domains aus smtp.mailfrom und header.from – dazu, ob eine
+    gültige DKIM-Signatur die Kopfzeilen List-Unsubscribe und List-Unsubscribe-Post mit abdeckt (Voraussetzung für die
+    Ein-Klick-Abmeldung nach RFC 8058). Leer, wenn der Server nichts eingetragen hat."""
+    alle = msg.get_all("Authentication-Results") or []
+    if not alle:
+        return {}
+    teile = [t.strip() for t in _ohne_kommentare(" ".join(str(alle[0]).split())).split(";")]
+    erstes = teile[0].split() if teile else []
+    aus: dict[str, Any] = {"pruefer": txt(erstes[0] if erstes else "", 80).lower(), "dkim": "", "spf": "",
+                           "dmarc": "", "dkim_d": [], "spf_d": "", "dmarc_d": "", "lu_signiert": False,
+                           "lup_signiert": False}
+    for teil in teile[1:]:
+        m = re.match(r"(dkim|spf|dmarc)\s*=\s*([a-z]+)", teil, re.IGNORECASE)
+        if not m:
+            continue
+        art, ergebnis = m.group(1).lower(), m.group(2).lower()
+        if art == "dkim":
+            d = re.search(r"header\.[di]\s*=\s*([^\s;]+)", teil, re.IGNORECASE)
+            dom = domain_von(d.group(1)) if d else ""
+            if ergebnis == "pass":
+                aus["dkim"] = "pass"
+                if dom and dom not in aus["dkim_d"]:
+                    aus["dkim_d"].append(txt(dom, 120))
+            elif aus["dkim"] != "pass":
+                aus["dkim"] = ergebnis
+        elif art == "spf" and not aus["spf"]:
+            aus["spf"] = ergebnis
+            d = re.search(r"smtp\.mailfrom\s*=\s*([^\s;]+)", teil, re.IGNORECASE)
+            aus["spf_d"] = txt(domain_von(d.group(1)), 120) if d else ""
+        elif art == "dmarc" and not aus["dmarc"]:
+            aus["dmarc"] = ergebnis
+            d = re.search(r"header\.from\s*=\s*([^\s;]+)", teil, re.IGNORECASE)
+            aus["dmarc_d"] = txt(domain_von(d.group(1)), 120) if d else ""
+    if aus["dkim"] == "pass":
+        for signatur in msg.get_all("DKIM-Signature") or []:
+            tags = _dkim_tags(signatur)
+            d = tags.get("d", "").lower()
+            if not d or not any(x == d or x.endswith("." + d) for x in aus["dkim_d"]):
+                continue  # nur Signaturen, die der Server als gültig gemeldet hat
+            felder = {f.strip().lower() for f in tags.get("h", "").split(":")}
+            aus["lu_signiert"] = aus["lu_signiert"] or "list-unsubscribe" in felder
+            aus["lup_signiert"] = aus["lup_signiert"] or "list-unsubscribe-post" in felder
+    aus["dkim_d"] = aus["dkim_d"][:5]
+    return aus
+
+
+# Zweiteilige Endungen, unter denen erst der dritte Teil die Domain des Betreibers ist (vereinfacht, ohne volle Liste)
+_ZWEI_TEILE = {
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "com.au", "net.au", "org.au", "co.nz",
+    "co.jp", "ne.jp", "or.jp", "com.br", "com.mx", "co.za", "com.tr", "co.at", "or.at", "gv.at", "ac.at", "com.cn",
+    "com.hk", "com.sg", "co.in", "co.il", "com.pl", "co.kr", "com.tw", "com.ar", "com.es", "com.ua", "co.id",
+}
+
+
+def registrierbar(host: Any) -> str:
+    """Domain des Betreibers: „news.example.co.uk“ → „example.co.uk“, „mail@info.example.de“ → „example.de“."""
+    h = str(host or "").strip().lower().rstrip(".").rsplit("@", 1)[-1]
+    teile = [t for t in h.split(".") if t]
+    if len(teile) <= 2:
+        return ".".join(teile)
+    if ".".join(teile[-2:]) in _ZWEI_TEILE:
+        return ".".join(teile[-3:])
+    return ".".join(teile[-2:])
+
+
+def echtheit_stufe(e: dict[str, Any] | None, von: str) -> tuple[str, str]:
+    """(ja | teils | nein | unbekannt, Satz): Ist der Absender der, der er zu sein vorgibt? „teils“ = über einen
+    Versanddienst signiert, die Absender-Domain selbst aber nicht bestätigt."""
+    if e is None:
+        return "unbekannt", ""
+    if not e:
+        return "unbekannt", "Der Mailserver hat den Absender nicht geprüft."
+    reg = registrierbar(domain_von(von))
+
+    def passt(d: Any) -> bool:
+        return bool(d) and registrierbar(d) == reg
+
+    if e.get("dmarc") == "pass":
+        return "ja", "Absender bestätigt (DMARC)"
+    if e.get("dkim") == "pass" and any(passt(d) for d in e.get("dkim_d") or []):
+        return "ja", "Absender bestätigt (DKIM-Signatur)"
+    if e.get("spf") == "pass" and passt(e.get("spf_d")):
+        return "ja", "Absender bestätigt (SPF)"
+    if e.get("dmarc") == "fail" or (e.get("dkim") != "pass" and e.get("spf") in ("fail", "softfail")):
+        return "nein", "Absender nicht bestätigt – die Mail könnte gefälscht sein"
+    if e.get("dkim") == "pass" or e.get("spf") == "pass":
+        return "teils", "Über einen Versanddienst verschickt – die Absender-Domain selbst ist nicht bestätigt"
+    return "unbekannt", "Absender nicht bestätigt"
+
+
+def echtheit_fuer_claude(e: dict[str, Any] | None) -> dict[str, str] | None:
+    """Kurz für die Auswertung: {"dkim": "pass (example.de)", "spf": "pass (bounce.example.de)", "dmarc": "pass"}."""
+    if e is None:
+        return None
+    if not e:
+        return {"hinweis": "keine Prüfung durch den Mailserver"}
+    aus = {}
+    for art, dom in (("dkim", ", ".join(e.get("dkim_d") or [])), ("spf", e.get("spf_d")), ("dmarc", e.get("dmarc_d"))):
+        if e.get(art):
+            aus[art] = f"{e[art]} ({dom})" if dom else str(e[art])
+    return aus or {"hinweis": "keine Angaben zu dkim, spf und dmarc"}
+
+
+# ---------------------------------------------------------------- Abmelde-Wege lesen (noch ungeprüft)
+
+_ABMELDE_WORT = re.compile(
+    r"abmeld|abbestell|austrag|unsubscri|opt[\s-]?out|newsletter\s+(?:kündigen|beenden)|désabonn|uitschrijven|"
+    r"keine\s+(?:weiteren\s+)?(?:e-?mails|mails|newsletter|werbung|nachrichten)\s+mehr", re.IGNORECASE)
+_ABMELDE_PFAD = re.compile(r"unsub|abmeld|abbestell|austrag|opt-?out|/remove\b", re.IGNORECASE)
+_A_HREF = re.compile(r"""(?is)<a\s[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a>""")
+_LINK_ROH = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
+
+
+def _uri_sauber(wert: Any) -> str:
+    """Adresse aus Kopfzeile oder Text: nur https, http und mailto, ohne Leer- und Steuerzeichen, höchstens 2000
+    Zeichen – sonst leer."""
+    u = html_mod.unescape(str(wert or "")).strip().strip("<>").strip()
+    if not u or len(u) > 2000 or re.search(r"[\s\"<>\\`\x00-\x1f\x7f]", u):
+        return ""
+    return u if re.match(r"(?i)^(https?://|mailto:)", u) else ""
+
+
+def liste_kennung(msg: Message) -> str:
+    """Kennung der Mailingliste (List-Id, „<12345.news.example.de>“ → „12345.news.example.de“) – leer ohne."""
+    lid = kopf(msg.get("List-Id"))
+    m = re.search(r"<([^<>]+)>", lid)
+    return txt((m.group(1) if m else lid).strip().lower(), 200)
+
+
+def abmelden_lesen(msg: Message) -> dict[str, Any]:
+    """Abmelde-Wege einer Mail, wie sie drinstehen – noch nicht geprüft: Adressen aus List-Unsubscribe (https, http,
+    mailto), ob Ein-Klick angeboten wird (List-Unsubscribe-Post, RFC 8058), und Abmelde-Links aus dem Text (Linktext
+    „Abmelden“, „Newsletter abbestellen“, „unsubscribe“ … oder eine solche Adresse). {} ohne Abmelde-Weg."""
+    aus: dict[str, Any] = {"https": [], "http": [], "mailto": [], "one_click": False, "text": []}
+    lu = " ".join(str(msg.get("List-Unsubscribe") or "").split())
+    if lu:
+        for roh in re.findall(r"<([^<>]*)>", lu) or lu.split(","):
+            u = _uri_sauber(roh)
+            if not u:
+                continue
+            art = "https" if u.lower().startswith("https:") else "http" if u.lower().startswith("http:") else "mailto"
+            if u not in aus[art] and len(aus[art]) < 2:
+                aus[art].append(u)
+    post = re.sub(r"\s+", "", str(msg.get("List-Unsubscribe-Post") or "")).lower()
+    aus["one_click"] = "list-unsubscribe=one-click" in post and bool(aus["https"])
+    kandidaten: list[tuple[int, str, str]] = []
+    for teil in msg.walk():
+        if teil.is_multipart() or teil.get_filename() or teil.get_content_disposition() == "attachment":
+            continue
+        typ = teil.get_content_type()
+        if typ == "text/html":
+            for m in _A_HREF.finditer(_teil_text(teil)[:400_000]):
+                href = _uri_sauber(m.group(1) or m.group(2) or m.group(3))
+                if not href or href.lower().startswith("mailto:"):
+                    continue
+                linktext = " ".join(html_mod.unescape(re.sub(r"(?s)<[^>]+>", " ", m.group(4))).split())
+                if _ABMELDE_WORT.search(linktext):
+                    kandidaten.append((2, href, txt(linktext, 60)))
+                elif _ABMELDE_PFAD.search(href):
+                    kandidaten.append((1, href, txt(linktext, 60)))
+        elif typ == "text/plain":
+            zeilen = _teil_text(teil)[:200_000].splitlines()
+            for i, zeile in enumerate(zeilen):
+                if not _ABMELDE_WORT.search(zeile):
+                    continue
+                for z in (zeile, zeilen[i + 1] if i + 1 < len(zeilen) else ""):
+                    for roh in _LINK_ROH.findall(z):
+                        u = _uri_sauber(roh.rstrip(".,;:!?"))
+                        if u:
+                            kandidaten.append((1, u, txt(zeile.strip(), 60)))
+    gesehen = set(aus["https"]) | set(aus["http"])
+    for _rang, u, wort in sorted(kandidaten, key=lambda k: -k[0]):
+        if u in gesehen:
+            continue
+        gesehen.add(u)
+        aus["text"].append({"url": u, "wort": wort})
+        if len(aus["text"]) >= 2:
+            break
+    if not (aus["https"] or aus["http"] or aus["mailto"] or aus["text"]):
+        return {}
+    return aus
+
+
+# ---------------------------------------------------------------- Abmelden bewerten (was die Karte anbietet)
+
+# Newsletter-Dienste (Domain des Betreibers → Name): Abmelde-Links dorthin gehören zum Versand des Absenders
+VERSANDDIENSTE: dict[str, str] = {
+    "list-manage.com": "Mailchimp", "mailchimp.com": "Mailchimp", "mcsv.net": "Mailchimp", "rsgsv.net": "Mailchimp",
+    "mailchi.mp": "Mailchimp", "mandrillapp.com": "Mailchimp", "sendgrid.net": "SendGrid", "sendgrid.com": "SendGrid",
+    "mailjet.com": "Mailjet", "mjt.lu": "Mailjet", "sendinblue.com": "Brevo", "brevo.com": "Brevo",
+    "sibforms.com": "Brevo", "newsletter2go.com": "Brevo", "cleverreach.com": "CleverReach",
+    "crsend.com": "CleverReach", "rapidmail.de": "rapidmail", "rapidmail.com": "rapidmail", "klaviyo.com": "Klaviyo",
+    "klaviyomail.com": "Klaviyo", "hubspot.com": "HubSpot", "hubspotemail.net": "HubSpot",
+    "hubspotlinks.com": "HubSpot", "exacttarget.com": "Salesforce Marketing Cloud",
+    "exct.net": "Salesforce Marketing Cloud", "marketingcloudapps.com": "Salesforce Marketing Cloud",
+    "salesforce.com": "Salesforce", "emarsys.net": "Emarsys", "emarsys.com": "Emarsys", "inxmail.com": "Inxmail",
+    "episerver.net": "Optimizely", "optimizely.com": "Optimizely", "createsend.com": "Campaign Monitor",
+    "cmail19.com": "Campaign Monitor", "cmail20.com": "Campaign Monitor", "constantcontact.com": "Constant Contact",
+    "rs6.net": "Constant Contact", "mailerlite.com": "MailerLite", "mlsend.com": "MailerLite",
+    "getresponse.com": "GetResponse", "activehosted.com": "ActiveCampaign", "activecampaign.com": "ActiveCampaign",
+    "aweber.com": "AWeber", "mailgun.org": "Mailgun", "mailgun.net": "Mailgun", "sparkpostmail.com": "SparkPost",
+    "amazonses.com": "Amazon SES", "awstrack.me": "Amazon SES", "postmarkapp.com": "Postmark",
+    "sailthru.com": "Sailthru", "braze.com": "Braze", "iterable.com": "Iterable", "customer.io": "Customer.io",
+    "sendpulse.com": "SendPulse", "mailpoet.com": "MailPoet", "substack.com": "Substack", "beehiiv.com": "beehiiv",
+    "convertkit.com": "Kit", "kit.com": "Kit", "mailup.com": "MailUp", "selligent.com": "Selligent",
+    "mapp.com": "Mapp", "maileon.com": "Maileon", "mailingwork.de": "Mailingwork", "artegic.net": "ELAINE",
+}
+# Kurzlink-Dienste: das eigentliche Ziel ist nicht zu sehen
+KURZLINKS = {"bit.ly", "bitly.com", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "buff.ly", "rebrand.ly",
+             "cutt.ly", "shorturl.at", "tiny.cc", "rb.gy", "t.ly", "s.id", "lnkd.in", "trib.al", "shorte.st"}
+
+
+def url_pruefen(url: str) -> tuple[str, list[str]]:
+    """(Host, Probleme) einer Abmelde-Adresse: nur https, ein Name statt einer IP-Adresse, keine Anmeldedaten in der
+    Adresse, kein ungewöhnlicher Port, kein Kurzlink."""
+    try:
+        teile = urlsplit(url)
+        port = teile.port
+    except ValueError:
+        return "", ["keine gültige Adresse"]
+    host = (teile.hostname or "").lower().rstrip(".")
+    probleme = []
+    if teile.scheme.lower() != "https":
+        probleme.append("keine verschlüsselte Verbindung (http statt https)")
+    if not host or "." not in host:
+        probleme.append("keine gültige Adresse")
+    elif re.fullmatch(r"[\d.]+", host) or ":" in host:
+        probleme.append("führt zu einer IP-Adresse statt zu einem Namen")
+    if "@" in teile.netloc:
+        probleme.append("enthält Anmeldedaten in der Adresse (Täuschung möglich)")
+    if port not in (None, 443):
+        probleme.append(f"ungewöhnlicher Port {port}")
+    if host in KURZLINKS or registrierbar(host) in KURZLINKS:
+        probleme.append("Kurzlink – das Ziel ist nicht zu sehen")
+    return host, probleme
+
+
+def _bezug(host: str, von: str, e: dict[str, Any]) -> str:
+    """Wie gehört der Host zur Mail? Ein Satz – leer, wenn kein Bezug zu sehen ist."""
+    reg = registrierbar(host)
+    if reg and reg == registrierbar(von):
+        return f"führt zu {host} – gehört zum Absender"
+    if any(reg == registrierbar(d) for d in e.get("dkim_d") or []):
+        return f"führt zu {host} – Domain der gültigen Signatur der Mail"
+    if e.get("spf_d") and reg == registrierbar(e["spf_d"]):
+        return f"führt zu {host} – Versand-Domain der Mail"
+    if reg in VERSANDDIENSTE:
+        return f"führt zu {host} – Newsletter-Dienst {VERSANDDIENSTE[reg]}"
+    return ""
+
+
+def abmelden_bewerten(m: dict[str, Any]) -> dict[str, Any]:
+    """Was die Karte zum Abmelden zeigt. status:
+    - "" – die Mail hat keinen Abmelde-Weg
+    - "ok" – geprüft: art "one_click" (Home Assistant meldet ab, keine Webseite), "link" (Abmeldeseite öffnen) oder
+      "mail" (Abmelde-Mail vorbereiten), mit url, domain und geprueft (was dafür spricht)
+    - "pruefen" – Claude hat die Mail noch nicht auf Spam und den Abmelde-Link geprüft
+    - "spam" – Spam- oder Phishing-Verdacht: nicht abmelden (bestätigt nur die Adresse), lieber in den Spam-Ordner
+    - "gesperrt" – Absender nicht bestätigt, Claude rät ab oder kein sauberer Link (text sagt warum)
+    - "abgemeldet" – per Ein-Klick erledigt
+    Anklickbar ist nur, was durch alle Prüfungen kommt: Absender bestätigt (oder Claude ausdrücklich einverstanden),
+    kein Spam, kein Phishing, saubere https-Adresse mit erkennbarem Bezug zum Absender. Ein-Klick nur, wenn eine gültige
+    DKIM-Signatur des Absenders List-Unsubscribe und List-Unsubscribe-Post abdeckt (RFC 8058)."""
+    wege = m.get("abmelde_wege") or {}
+    if not (wege.get("https") or wege.get("http") or wege.get("mailto") or wege.get("text")):
+        return {"status": ""}
+    a = m.get("auswertung") or {}
+    von = domain_von(m.get("von") or "")
+    ab = m.get("abgemeldet") or {}
+    aus: dict[str, Any] = {"status": "", "art": "", "url": "", "domain": "", "text": "", "geprueft": [],
+                           "gruende": [], "zeit": ab.get("zeit") or "", "bisher": ab.get("status") or ""}
+    if ab.get("status") == "ok":
+        aus.update(status="abgemeldet", art=ab.get("art") or "", domain=ab.get("domain") or "",
+                   text=ab.get("text") or "Abgemeldet.")
+        return aus
+    if a.get("phishing") or a.get("spam"):
+        was = "Phishing" if a.get("phishing") else "Spam"
+        aus.update(status="spam", text=f"Nicht abmelden – bei {was} bestätigt ein Klick nur, dass deine Adresse "
+                                       "gelesen wird. Besser in den Spam-Ordner verschieben.")
+        return aus
+    stufe, echt_text = echtheit_stufe(m.get("echtheit"), m.get("von") or "")
+    if stufe == "nein":
+        aus.update(status="gesperrt", text=f"{echt_text} – lieber nicht abmelden, sondern in den Spam-Ordner "
+                                           "verschieben.")
+        return aus
+    if not a.get("spam_geprueft"):
+        aus.update(status="pruefen", text="Abmelde-Link gefunden – Claude prüft vorher, ob er echt und ungefährlich "
+                                          "ist.")
+        return aus
+    if a.get("abmelden_ok") is False:
+        aus.update(status="gesperrt", text="Claude rät ab: " + (a.get("abmelden_grund") or "Der Abmelde-Link wirkt "
+                                                                                           "nicht vertrauenswürdig."))
+        return aus
+    claude_ok = a.get("abmelden_ok") is True
+    if stufe != "ja" and not claude_ok:
+        aus.update(status="gesperrt", text=(echt_text or "Absender nicht bestätigt") + " – lieber über Gmail "
+                                                                                        "abbestellen.")
+        return aus
+    e = m.get("echtheit") or {}
+    kandidaten = [("one_click" if wege.get("one_click") else "link", u, "kopfzeile") for u in wege.get("https") or []]
+    kandidaten += [("link", u, "kopfzeile") for u in wege.get("http") or []]
+    kandidaten += [("link", t.get("url") or "", "text") for t in wege.get("text") or []]
+    kandidaten += [("mail", u, "kopfzeile") for u in wege.get("mailto") or []]
+    for art, url, quelle in kandidaten:
+        if art == "mail":
+            ziel = unquote(urlsplit(url).path)
+            host = domain_von(ziel) if "@" in ziel else ""
+            probleme = [] if host and "." in host else ["keine gültige Adresse"]
+        else:
+            host, probleme = url_pruefen(url)
+        if host and "xn--" in host and "xn--" not in von:
+            probleme.append("internationale Schreibweise (xn--) – Verwechslungsgefahr")
+        if probleme:
+            aus["gruende"].append(f"{host or 'Link'}: {probleme[0]}")
+            continue
+        bezug = _bezug(host, von, e)
+        if not bezug and quelle == "kopfzeile" and e.get("lu_signiert") and e.get("dkim") == "pass":
+            bezug = f"führt zu {host} – vom Absender in der Kopfzeile signiert"
+        if not bezug and claude_ok:
+            bezug = f"führt zu {host} – laut Claude unbedenklich"
+        if not bezug:
+            aus["gruende"].append(f"{host} gehört nicht erkennbar zum Absender")
+            continue
+        if art == "one_click" and not (stufe == "ja" and e.get("lu_signiert") and e.get("lup_signiert")):
+            art = "link"  # ohne Signatur über beide Kopfzeilen kein Ein-Klick – dann die Seite öffnen
+        if art == "one_click" and ab.get("status") == "fehler" and ab.get("art") == "one_click":
+            art = "link"  # Ein-Klick hat nicht geklappt – dann die Seite öffnen
+        wort = {"one_click": "Ein-Klick-Abmeldung", "link": "Abmeldeseite", "mail": "Abmelde-Mail"}[art]
+        aus.update(status="ok", art=art, url=url, domain=host, geprueft=[x for x in (
+            echt_text if stufe == "ja" else "", f"{wort} {bezug}",
+            "Claude: kein Spam, kein Phishing" + (", Abmelden unbedenklich" if claude_ok else "")) if x])
+        if ab.get("status") == "geoeffnet":
+            aus["text"] = "Am " + _datum_kurz(ab.get("zeit")) + " geöffnet – musstest du dort noch etwas bestätigen?"
+        elif ab.get("status") == "fehler":
+            aus["text"] = (ab.get("text") or "Die Ein-Klick-Abmeldung hat nicht geklappt.") + " Jetzt die " \
+                                                                                               "Abmeldeseite öffnen."
+        return aus
+    aus.update(status="gesperrt", text="Kein sicherer Abmelde-Link: " + (aus["gruende"][0] if aus["gruende"] else
+                                                                          "keine passende Adresse") + ".")
+    return aus
+
+
+def _datum_kurz(iso: Any) -> str:
+    s = str(iso or "")
+    return f"{s[8:10]}.{s[5:7]}.{s[:4]}" if len(s) >= 10 else "–"
+
+
+def abmelden_fuer_claude(m: dict[str, Any]) -> dict[str, Any] | None:
+    """Für die Auswertung: wohin die Abmeldung führt (nur Domains – Links öffnet Claude nicht), woher sie stammt und
+    ob Ein-Klick angeboten wird."""
+    wege = m.get("abmelde_wege") or {}
+    if not wege:
+        return None
+    domains: list[str] = []
+    for u in [*(wege.get("https") or []), *(wege.get("http") or []), *[t.get("url") for t in wege.get("text") or []]]:
+        try:
+            host = (urlsplit(str(u)).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host and host not in domains:
+            domains.append(host)
+    for u in wege.get("mailto") or []:
+        dom = domain_von(unquote(urlsplit(u).path))
+        if dom and f"mail an {dom}" not in domains:
+            domains.append(f"mail an {dom}")
+    kopfzeile = bool(wege.get("https") or wege.get("http") or wege.get("mailto"))
+    return {"domains": domains[:4], "quelle": "kopfzeile" if kopfzeile else "text",
+            "one_click": bool(wege.get("one_click"))}
+
+
+def abmeldung_schluessel(m: dict[str, Any]) -> str:
+    """Wovon man sich abmeldet: die Mailingliste (List-Id), sonst die Absender-Adresse."""
+    return str(m.get("liste_id") or "") or ("von:" + str(m.get("von") or "").lower())

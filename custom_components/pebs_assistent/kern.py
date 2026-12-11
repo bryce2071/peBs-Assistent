@@ -1052,15 +1052,25 @@ class Dokumentenimport:
 
     async def _mail_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Karte: eine Mail zuordnen (ziel), als Dokument übernehmen (anhaenge, mail_pdf), in Gmail ablegen (label,
-        archivieren) – oder einfache Aktionen (gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen,
-        neu_auswerten)."""
+        archivieren), im Postfach löschen oder in den Spam-Ordner verschieben (loeschen, spam – auch mit ids; die Mail
+        kommt sofort aus der Liste), vom Newsletter abmelden (abmelden) – oder einfache Aktionen (gesehen, ungesehen,
+        ausblenden, einblenden, behalten, entfernen, neu_auswerten, erledigt, wieder_oeffnen, pruefen_lassen)."""
         einfach = self.mail.aktion(daten)
         if einfach is not None:
             return einfach
         aktion = str(daten.get("aktion") or "").strip().lower()
+        if aktion in ("loeschen", "spam"):
+            roh = daten.get("ids") or daten.get("id")
+            mails = [x for x in (self.mail.mail(i) for i in (roh if isinstance(roh, list) else [roh])[:200])
+                     if x is not None]
+            if not mails:
+                return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+            return await self.mail.verschieben(mails, aktion)
         m = self.mail.mail(daten.get("id"))
         if m is None:
             return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+        if aktion == "abmelden":
+            return await self.mail.abmelden(m)
         if aktion in ("zuordnen", "uebernehmen"):
             if aktion == "uebernehmen" and not daten.get("ziel"):
                 daten = {**daten, "ziel": "dokument"}
@@ -1071,8 +1081,8 @@ class Dokumentenimport:
         if aktion == "ablegen":
             return await self.mail.ablegen(m, daten.get("label"), wahr(daten.get("archivieren")))
         return {"ok": False, "fehler": f"Unbekannte Aktion „{txt(aktion, 30)}“ (zuordnen, uebernehmen, ablegen, "
-                                       "gesehen, ungesehen, ausblenden, einblenden, behalten, entfernen, "
-                                       "neu_auswerten)."}
+                                       "loeschen, spam, abmelden, erledigt, wieder_oeffnen, pruefen_lassen, gesehen, "
+                                       "ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten)."}
 
     async def _importieren(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Datei aus dem Konfigurationsordner, /share oder /media importieren (z. B. aus Automationen)."""
@@ -1127,8 +1137,8 @@ class Dokumentenimport:
 
     async def _auswertung_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
         kennung = str(daten.get("id") or "").strip().lower()
-        if ML.ist_mail_id(kennung):
-            return self.mail.auswertung_speichern(kennung, daten.get("auswertung"))
+        if ML.ist_mail_id(kennung):  # mit „pruefung“ statt „auswertung“: nur die Spam-Prüfung (nur_pruefen)
+            return self.mail.auswertung_speichern(kennung, daten.get("auswertung"), daten.get("pruefung"))
         dok = self.daten["dokumente"].get(kennung)
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
@@ -1385,8 +1395,9 @@ class Dokumentenimport:
         sofort["gemeldet"] = _iso()
         nachstarten = sofort.pop("nachstarten", False)
         self._speichern()
-        if (nachstarten or self._sofort_ids() or self._auftrag_ids_faellig() or self._fremd_wartet()) and \
-                self.start.aktiv:
+        # danach gleich weiter, wenn noch etwas wartet – auch Mails, die gewünscht geprüft werden (je Lauf höchstens 40)
+        if (nachstarten or self._sofort_ids() or self._auftrag_ids_faellig() or self._fremd_wartet() or
+                self.mail.sofort_ids()) and self.start.aktiv:
             self._sofort_planen()
         return {"ok": True}
 
@@ -1434,6 +1445,8 @@ class Dokumentenimport:
         aufgabe = next((a for a in dok.get("aufgaben") or [] if a.get("id") == daten.get("aufgabe")), None)
         if aufgabe is None:
             return {"ok": False, "fehler": "Unbekannte Aufgabe."}
+        if "status" in daten or "erledigt" in daten:
+            aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
         if "status" in daten:  # offen, zu_pruefen, zu_klaeren, wartet, erledigt
             status = logik.status_sauber(daten.get("status"))
             if status is None:

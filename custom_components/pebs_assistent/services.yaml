@@ -496,7 +496,17 @@ mail:
             - "behalten"
             - "entfernen"
             - "neu_auswerten"
+            - "erledigt"
+            - "wieder_oeffnen"
+            - "loeschen"
+            - "spam"
+            - "abmelden"
+            - "pruefen_lassen"
           translation_key: mail_aktion
+    ids:
+      example: '["m18c2f3a4b5d6e7f8", "m18c2f3a4b5d6e7f9"]'
+      selector:
+        object:
     ziel:
       example: "versicherungen"
       selector:
@@ -513,6 +523,10 @@ mail:
       selector:
         text:
     archivieren:
+      selector:
+        boolean:
+    aufgaben_erledigen:
+      default: true
       selector:
         boolean:
     alle:

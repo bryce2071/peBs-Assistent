@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.23.0"
+VERSION = "1.24.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -156,7 +156,8 @@ SOFORT_LAEUFT_S = 20 * 60  # so lange gilt ein gestarteter Lauf als „läuft no
 SCHLUESSEL_S = 300  # Einmalschlüssel für die Token-Eingabe in der Karte
 SCHLUESSEL_BYTES = 512
 
-# E-Mail-Postfach (IMAP, nur lesend – außer „In Gmail ablegen“ auf Knopfdruck)
+# E-Mail-Postfach (IMAP, nur lesend – außer „In Gmail ablegen“, „Im Postfach löschen“ und „In den Spam-Ordner“, alles
+# nur auf Knopfdruck in der Karte)
 MAIL_SPEICHER = f"{DOMAIN}.mails"
 MAIL_ORDNER = "mails"  # Texte der Mails: <config>/pebs_assistent/mails/<id>.txt
 MAIL_ABRUF_S = 10 * 60  # so oft wird das Postfach angesehen (dazu bei jeder neuen Mail laut IMAP-Integration)
@@ -165,6 +166,11 @@ MAIL_UEBERLAPPUNG_S = 2 * 86400  # gesucht wird ab dem letzten Abruf minus zwei 
 MAIL_MAX_JE_ABRUF = 40  # neue Mails je Abruf (danach geht es gleich weiter)
 MAIL_TEXT_MAX = 20000  # Zeichen je Mailtext
 MAIL_JE_CLAUDE_ABRUF = 8  # Mails je Abruf der Claude-Aufgabe (offene_dokumente)
+MAIL_JE_LAUF = 40  # so viele Mails nimmt ein Lauf höchstens (Arbeitsanweisung, Schritt 3a) – nur sie zählen als gestartet
+MAIL_KOPF_V = 1  # Stand der Angaben aus dem Kopf (Echtheit, Abmelde-Wege); ältere Mails werden einmal nachgelesen
+MAIL_NACHLESEN_JE_ABRUF = 25  # so viele ältere Mails werden je Abruf (alle 10 Minuten) nachgelesen
+MAIL_ABMELDUNGEN_MAX = 500  # gemerkte Abmeldungen (Liste bzw. Absender), die ältesten fallen weg
+MAIL_NACH_ABMELDUNG_TAGE = 7  # kommt danach noch Post von einer abgemeldeten Liste, steht das an der Mail
 MAIL_RUHE = ("22:00", "06:30")  # nachts keine Sofort-Starts für Mails (der Lauf um 06:33 übernimmt)
 MAIL_SOFORT_PAUSE_S = 10 * 60  # „sofort“: so lange sammeln
 MAIL_VOR_PLAN_S = 45 * 60  # so kurz vor einem geplanten Lauf startet kein eigener Lauf für Mails
