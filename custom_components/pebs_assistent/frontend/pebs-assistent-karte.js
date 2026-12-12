@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.29.0";
+const VERSION = "1.30.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -5246,7 +5246,7 @@ class PebsAssistentKarte extends HTMLElement {
           ${e.unter ? `<div class="klein">${esc(e.unter)}</div>` : ""}
           ${e.hinweis ? `<div class="klein ent-hinweis">${esc(e.hinweis)}</div>` : ""}
           ${dok && this._tab === "zu_tun" ? `<button class="link" data-aktion="zeige" data-dok="${esc(dok.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(dok))}</button>` : ""}
-          ${e.datei && !bild ? `<button class="link" data-aktion="ent-ansehen" data-key="${esc(key)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Beleg ansehen</button>` : ""}
+          ${e.datei && !bild ? `<button class="link" data-aktion="ent-ansehen" data-key="${esc(key)}"><ha-icon icon="${esc(e.datei_icon || "mdi:file-eye-outline")}"></ha-icon>${esc(e.datei_text || "Beleg ansehen")}</button>` : ""}
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>

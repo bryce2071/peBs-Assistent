@@ -301,7 +301,8 @@ die Rechnung zu einer Buchung.
 
 **Entscheidungen** liefert eine Integration über `<domain>.assistent_offen` (Antwort `{ok, name, gruppen: [{key,
 titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `titel`, `unter`, `betrag`, `hinweis`,
-`paperless_id`, `bild`/`datei` sowie `felder` (`key`, `name`, `typ` zahl|datum|ja_nein|text, `pflicht`, `wert`,
+`paperless_id`, `bild`/`datei` (zu `datei` auf Wunsch `datei_text` und `datei_icon` für den Knopf, sonst „Beleg
+ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `felder` (`key`, `name`, `typ` zahl|datum|ja_nein|text, `pflicht`, `wert`,
 `einheit`, `schritt`, `min`, `max`, `hinweis`) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
 `art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
 `trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
