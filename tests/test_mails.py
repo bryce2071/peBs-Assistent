@@ -1329,10 +1329,13 @@ def test_aehnliche_suchen_imap(monkeypatch):
                                   max_n=50, max_suche=600, tz=ha_attrappe.ZEITZONE)
     assert [x["uid"] for x in r["mails"]] == ["201"] and not r["mehr"]  # 203 steht schon in der Liste, 204 fremd
     assert r["mails"][0]["betreff"].startswith("Bericht vom 1.12.") and r["mails"][0]["gm_msgid"] == "20"
-    assert ("SEARCH", "X-GM-RAW", '"from:nas@example.org"') in FakeGmailSuche.letzte.befehle
+    # Gmail sucht schon mit den Wörtern des Betreffs (ohne Zahlen) – genau prüft danach das Muster
+    assert ("SEARCH", "X-GM-RAW", '"from:nas@example.org subject:(bericht vom laufwerksauslastung)"') in \
+        FakeGmailSuche.letzte.befehle
     r = postfach.aehnliche_suchen(zugang, von="nas@example.org", muster="", art="absender", ausser=set(),
                                   max_n=2, max_suche=600, tz=ha_attrappe.ZEITZONE)
-    assert len(r["mails"]) == 2 and r["mehr"]
+    assert [x["uid"] for x in r["mails"]] == ["203", "202"] and r["mehr"]  # neueste zuerst
+    assert ("SEARCH", "X-GM-RAW", '"from:nas@example.org"') in FakeGmailSuche.letzte.befehle
     # ohne „Alle Nachrichten“ fände sich nur der Posteingang: dann lieber gar nicht
     monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailOhneAlle)
     with pytest.raises(postfach.PostfachFehler, match="ausgeblendet"):

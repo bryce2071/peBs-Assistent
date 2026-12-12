@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.27.1";
+const VERSION = "1.27.2";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3816,6 +3816,7 @@ class PebsAssistentKarte extends HTMLElement {
     const nG = gmail.filter((x) => an(`p${x.gm_msgid}`)).length;
     html += `<div class="aehnlich-zahl"><b>${nL + nG} ${nL + nG === 1 ? "Mail" : "Mails"}</b> ausgewählt – ${nL} in der Liste${s.postfach && pf.gmail ? `, ${nG} nur noch in Gmail` : ""}${d.postfach_mehr ? ` (es gibt weitere – höchstens ${d.max} auf einmal)` : ""}</div>`;
     if (s.art === "betreff") html += `<div class="klein">Absender ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}, Betreff wie „${esc(m.betreff || "")}“ – Zahlen und Datum dürfen sich unterscheiden.</div>`;
+    else if (pf.konto && String(m.von || "").toLowerCase() === String(pf.konto).toLowerCase()) html += `<div class="klein orange-text">Achtung: Der Absender ist deine eigene Adresse (z. B. weil die NAS über dein Gmail-Konto verschickt) – „Alles von diesem Absender“ trifft auch deine eigenen Mails. Lieber „Gleicher Absender und Betreff“.</div>`;
     if (d.postfach_fehler) html += `<div class="klein orange-text">${esc(d.postfach_fehler)}</div>`;
     const zeile = (k, x, nurGmail) => `<label class="aehnlich-zeile"><input type="checkbox" data-aehnlich="${esc(k)}" ${an(k) ? "checked" : ""}><span class="ae-datum">${esc(datum(x.datum))}</span><span class="ae-text"><span class="ae-betreff">${esc(x.betreff || "(ohne Betreff)")}</span><span class="ae-von">${esc(x.von || "")}${x.diese ? " · diese Mail" : ""}${nurGmail ? " · nur in Gmail" : ""}${x.erledigt ? " · erledigt" : ""}${x.nicht_in_gmail ? " · nicht mehr in Gmail" : ""}</span></span></label>`;
     html += `<div class="aehnlich-liste">${liste.map((x) => zeile(x.id, x, false)).join("")}${gmail.map((x) => zeile(`p${x.gm_msgid}`, x, true)).join("")}</div>`;

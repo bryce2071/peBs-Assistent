@@ -578,7 +578,11 @@ def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str,
         if s.sonderordner("\\All") != s.ordner:
             raise PostfachFehler("„Alle Nachrichten“ ist per IMAP ausgeblendet – in Gmail unter Einstellungen › Labels "
                                  "„In IMAP anzeigen“ einschalten, dann wird das ganze Konto durchsucht")
-        uids = sorted(s.suchen(f"from:{adr}"), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
+        abfrage = f"from:{adr}"
+        woerter = [w for w in muster.split() if "#" not in w and len(w) >= 3][:12] if art == "betreff" else []
+        if woerter:  # Gmail sucht dann nur Mails mit diesen Wörtern im Betreff – genau prüft das Muster unten
+            abfrage += f" subject:({' '.join(woerter)})"
+        uids = sorted(s.suchen(abfrage), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
         aus: list[dict[str, Any]] = []
         mehr = len(uids) > max_suche
         for start in range(0, min(len(uids), max_suche), 100):
@@ -587,10 +591,9 @@ def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str,
                     continue
                 if art == "betreff" and ML.betreff_muster(e["betreff"]) != muster:
                     continue
-                if len(aus) >= max_n:
-                    return {"mails": aus, "mehr": True}
                 aus.append(e)
-        return {"mails": aus, "mehr": mehr}
+        aus.sort(key=lambda e: int(e["uid"]) if str(e["uid"]).isdigit() else 0, reverse=True)  # neueste zuerst
+        return {"mails": aus[:max_n], "mehr": mehr or len(aus) > max_n}
 
 
 def _echte_uids(s: Sitzung, eintraege: list[dict[str, Any]], uidvalidity: str = "") -> dict[str, str | None]:
