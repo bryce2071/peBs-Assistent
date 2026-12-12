@@ -91,6 +91,14 @@
   `MAIL_GMAIL_MAX_SUCHEN` je Abruf. Fehlende Mails nehmen `wartet`/`ungeprueft` aus der Warteschlange für Claude (nur
   `wunsch` holt sie zurück); die Karte zeigt „In Gmail nicht zu öffnen, da …“ (`gmail_grund` aus
   `mail_logik.POSTFACH_GRUND`). `roh_holen` liest Anhänge auch aus Papierkorb und Spam.
+- Abstellen ab 1.26.0: Jede Auswertung bzw. Prüfung hat `abstellen` (art, quelle, grund, schritte, geraet, app, name,
+  link – geprüft in `mail_logik.abstellen_pruefen`: Link nur https zur Domain des Absenders oder seiner gültigen
+  DKIM-Signatur) und `abstellen_geprueft` (bei Spam/Phishing immer); ohne sie zählt eine Mail als ungeprüft. Eigene
+  Geräte: `mail_logik.GERAETE` (NAS über `synology_dsm`, FRITZ!Box über `fritz`, Home Assistant), an Claude als
+  `mail_geraete` in `offene_dokumente`, in der Karte mit Link (`Mailkorb.geraete`, `_abstellen_karte`). `nas.py`:
+  DSM-Web-API mit dem Konto der Synology-Integration (POST an `webapi/entry.cgi`, Fehlercodes in `nas.FEHLER`);
+  Dienst `nas_berichte` liest die Berichtsprofile des Speicher-Analysators (`SYNO.Core.Report` list) – noch ohne
+  Schalten: Knöpfe zum Abschalten erst, wenn die Schnittstelle an der echten NAS geprüft ist.
 - Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,
   `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
   text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und

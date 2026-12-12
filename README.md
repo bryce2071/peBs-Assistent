@@ -87,6 +87,11 @@ German user interface.*
   - **Im Postfach löschen** (Papierkorb, bei Gmail 30 Tage wiederherstellbar) und **In den Spam-Ordner** (Gmail lernt
     daraus): nach einer Rückfrage im Postfach verschoben (IMAP `MOVE`, gefunden über die Gmail-Nachrichtenkennung)
     und sofort aus der Liste genommen; im Filter „Spam-Verdacht“ auch alle auf einmal.
+  - **Diese Mails abstellen**: Claude ermittelt bei jeder Mail, warum sie kommt und wie sie an der Quelle aufhört
+    (`abstellen`: abmelden, Einstellung in einem Konto oder einer App, eigenes Gerät, nicht nötig, nicht möglich) –
+    mit kurzen Schritten und, wo es passt, einem Knopf: zur Oberfläche der NAS (Adresse aus der Synology-Integration),
+    der FRITZ!Box oder zu den Automatisierungen von Home Assistant, bzw. zur Einstellungsseite des Absenders (nur
+    https auf seiner Domain). Filter „Abstellbar“; ältere Mails prüft „Von Claude prüfen lassen“ nach.
   - **Noch in Gmail?** Bei jedem Abruf (alle 10 Minuten, sofort mit „Mails holen“ oder ⟳ im Reiter E-Mails) sieht der
     Assistent nach, ob jede Mail der Liste noch in „Alle Nachrichten“ liegt (ein `UID FETCH` je 200 Mails). Fehlt eine,
     sucht er sie über ihre Nachrichtenkennung im Papierkorb und im Spam-Ordner (nur lesend). Dann heißt der Knopf
@@ -315,6 +320,7 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |
 | `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), als erledigt markieren (`erledigt`, `aufgaben_erledigen`) bzw. `wieder_oeffnen`, im Postfach löschen (`loeschen`) oder in den Spam-Ordner verschieben (`spam`; beide auch mit `ids`, die Mail kommt sofort aus der Liste), vom Newsletter abmelden (`abmelden`), von Claude prüfen lassen (`pruefen_lassen`, mit `alle` alle ungeprüften), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
+| `pebs_assistent.nas_berichte` | Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit Adresse und Konto der Synology-Integration (nur Administratoren, nur lesen) |
 | `pebs_assistent.postfach_lesen` | für andere peBs-Integrationen: bestimmte Mails lesen (`suche` als Gmail-Suche, `absender`, `ab`, `bekannte`, `uids`, `max`, `text_len`; nur Administratoren) |
 
 Mails geben `offene_dokumente` (in `mails`, mit `mail_anleitung`, `echtheit`, `abmelden` – nur Domains – und bei
@@ -334,7 +340,10 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
   Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
-  sagen, wo eine Mail geblieben ist. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
+  sagen, wo eine Mail geblieben ist.
+- NAS: Für den Link zur Oberfläche und `nas_berichte` nimmt der Assistent Adresse und Konto der Synology-Integration
+  von Home Assistant; er liest nur (Anmeldung per POST, danach Abmeldung). Der Speicher-Analysator ist nur für
+  Administratoren – sonst sagt die Antwort das. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
   `.storage/pebs_assistent.mails`, der Text je Mail in `<config>/pebs_assistent/mails/` – beides wird mit der Mail aus
   der Liste gelöscht. Claude bekommt den Text ohne IBANs und lange Nummern, Links nur als Domain (auch die
   Abmelde-Links – nie den Link selbst); Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.

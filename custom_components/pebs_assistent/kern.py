@@ -94,6 +94,7 @@ from .const import (
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_NAS_BERICHTE,
     DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
     DIENST_SCHLUESSEL_SETZEN,
@@ -175,6 +176,7 @@ from .logik import (
 )
 from . import mail_logik as ML
 from .mails import Mailkorb
+from .nas import Nas, NasFehler
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
 from .posteingang import Posteingang
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
@@ -285,6 +287,7 @@ class Dokumentenimport:
         self._stopp = False
         self.warte_pause = 3.0  # erste Pause beim Nachfragen in Paperless (Tests: 0)
         self.post = Posteingang(self)  # Import-Ordner beobachten, an andere peBs-Integrationen weitergeben
+        self.nas = Nas(hass)  # Synology-NAS über die Synology-Integration (Link zur Oberfläche, Berichte lesen)
         self.mail = Mailkorb(self)  # E-Mail-Postfach: Liste, Abruf, Auswertung, Zuordnen, Ablegen
 
     # ------------------------------------------------------------ Lebenszyklus
@@ -903,6 +906,11 @@ class Dokumentenimport:
             return await self._mail_dienst(daten)
         if name == DIENST_POSTFACH_LESEN:
             return await self.mail.postfach_lesen(daten)
+        if name == DIENST_NAS_BERICHTE:
+            try:
+                return {"ok": True, "adresse": self.nas.adresse(), **(await self.nas.berichte())}
+            except NasFehler as err:
+                return {"ok": False, "fehler": str(err), "adresse": self.nas.adresse()}
         if name == DIENST_LAUF:
             return self._lauf(daten)
         if name == DIENST_AUFGABE:
@@ -991,6 +999,7 @@ class Dokumentenimport:
             antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG
             antwort["mail_ziele"] = self.mail.ziele_fuer_auswertung()
             antwort["mail_kategorien"] = list(ML.KATEGORIEN)
+            antwort["mail_geraete"] = {s: g["name"] for s, g in self.mail.geraete().items()}
             if self.mail.daten["stand"].get("gmail"):
                 antwort["mail_labels"] = await self.mail.labels()
         if not wartend:

@@ -88,8 +88,21 @@ MAIL_ANLEITUNG = (
     "Sache in einem Anhang steckt, der übernommen werden soll: die Aufgaben gehen dann mit dem Dokument mit. Stehen "
     "unter als_dokument schon übernommene Dokumente, deren Aufgaben nicht noch einmal anlegen. Newsletter, Werbung, "
     "Benachrichtigungen und Versandinfos: handlung „nein“, keine Aufgaben, zusammenfassung ein Satz. "
+    "abstellen = wie er diese Art Post an der Quelle abstellt: {art, quelle, grund, schritte, geraet, app, name, "
+    "link}. art: abmelden (Newsletter oder Werbung – der Abmelde-Weg reicht), einstellung (Benachrichtigung in einem "
+    "Konto, einer App oder auf einer Website ausschalten), geraet (kommt von einem eigenen Gerät aus mail_geraete, "
+    "z. B. ein Bericht oder eine Benachrichtigung der NAS), nicht_noetig (persönliche Mail, Antwort auf eine eigene "
+    "Anfrage, einmalige Bestätigung), nicht_moeglich (Pflichtpost wie Rechnung, Vertrag, Bescheid, "
+    "Sicherheitswarnung). quelle = "
+    "was sie verschickt (z. B. „Synology NAS – Speicher-Analysator“), grund = ein Satz, warum sie kommt, schritte = "
+    "höchstens 5 kurze Schritte, wo und wie man es abschaltet (Menüpfad wie „Speicher-Analysator › Berichtsprofile › "
+    "Bearbeiten“; auch: Bericht ganz ausschalten oder löschen). geraet = Schlüssel aus mail_geraete, wenn sie von dort "
+    "kommt; bei der NAS app = speicher_analysator, benachrichtigung, sicherheitsberater, hyper_backup oder sonstiges "
+    "und name = Name des Berichts bzw. der Aufgabe genau wie in der Mail. link = https-Adresse der Einstellungsseite, "
+    "nur wenn du sie sicher kennst und sie zur Domain des Absenders gehört – sonst weglassen. Bei spam oder phishing "
+    "abstellen weglassen. "
     "nur_pruefen = true: Die Mail ist schon ausgewertet (bisher) – dann statt auswertung nur pruefung = {spam, "
-    "spam_grund, phishing, abmelden_ok, abmelden_grund} senden. "
+    "spam_grund, phishing, abmelden_ok, abmelden_grund, abstellen} senden. "
     "Speichern gesammelt: pebs_assistent.auswertung_speichern {\"auswertungen\": [{\"id\": \"m…\", "
     "\"auswertung\": {…}}, {\"id\": \"m…\", \"pruefung\": {…}}, …]}."
 )
@@ -475,7 +488,7 @@ def vorsortieren(von: str, betreff: str, text: str = "", *, liste: bool = False,
 
 def mail_auswertung_pruefen(
     roh: Any, *, heute: Any, ziele_erlaubt: tuple[str, ...] | list[str], labels: list[str],
-    anhaenge_namen: list[str], betreff: str = "",
+    anhaenge_namen: list[str], betreff: str = "", von: str = "", echtheit: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """Auswertung einer Mail prüfen: alles wie bei Dokumenten (Titel, Zusammenfassung, muss/sollte, Aufgaben, Eckdaten,
     Zahlung, Ziel, vorher → nachher), dazu kategorie, wichtig, phishing, ablage (Gmail-Label) und uebernehmen
@@ -525,26 +538,91 @@ def mail_auswertung_pruefen(
         else:
             hinweise.append(f"Anhang „{s}“ gibt es nicht – weggelassen.")
     aus.update(kategorie=kategorie, wichtig=wahr(roh.get("wichtig")), ablage=ablage, uebernehmen=uebernehmen)
-    aus.update(pruefung_pruefen(roh)[0])  # spam, phishing, abmelden_ok …
+    pruefung, _f, h = pruefung_pruefen(roh, von=von, echtheit=echtheit)  # spam, phishing, abmelden_ok, abstellen …
+    aus.update(pruefung)
+    hinweise += h
     if aus["phishing"] and not aus["hinweis"]:
         aus["hinweis"] = "Verdacht auf Phishing – keine Links öffnen, keine Daten eingeben."
     return aus, fehler, hinweise
 
 
-def pruefung_pruefen(roh: Any) -> tuple[dict[str, Any], list[str]]:
-    """Spam-Prüfung einer Mail (Teil jeder Auswertung – oder allein für eine schon ausgewertete Mail mit nur_pruefen):
-    spam, spam_grund, phishing, abmelden_ok (True, False oder None = nicht gesagt), abmelden_grund. spam_geprueft
-    zeigt, dass Claude die Mail mit dieser Prüfung angesehen hat (ältere Auswertungen haben es nicht)."""
+def pruefung_pruefen(roh: Any, *, von: str = "", echtheit: dict[str, Any] | None = None
+                     ) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Prüfung einer Mail (Teil jeder Auswertung – oder allein für eine schon ausgewertete Mail mit nur_pruefen):
+    spam, spam_grund, phishing, abmelden_ok (True, False oder None = nicht gesagt), abmelden_grund und abstellen (wie
+    diese Post aufhört, siehe ``abstellen_pruefen``). spam_geprueft bzw. abstellen_geprueft zeigen, dass Claude die Mail
+    mit dieser Prüfung angesehen hat (ältere Auswertungen haben sie nicht). Antwort (Prüfung, Fehler, Hinweise)."""
     if not isinstance(roh, dict):
-        return {}, ["„pruefung“ muss ein Objekt sein."]
+        return {}, ["„pruefung“ muss ein Objekt sein."], []
     abm = roh.get("abmelden_ok")
+    abstellen, hinweise = abstellen_pruefen(roh.get("abstellen"), von=von, echtheit=echtheit)
     aus = {"spam": wahr(roh.get("spam")), "spam_grund": txt(roh.get("spam_grund"), 300),
            "phishing": wahr(roh.get("phishing")),
            "abmelden_ok": None if abm is None or str(abm).strip() == "" else wahr(abm),
-           "abmelden_grund": txt(roh.get("abmelden_grund"), 300), "spam_geprueft": True}
+           "abmelden_grund": txt(roh.get("abmelden_grund"), 300), "spam_geprueft": True,
+           "abstellen": abstellen, "abstellen_geprueft": "abstellen" in roh or wahr(roh.get("spam")) or
+           wahr(roh.get("phishing"))}  # bei Spam hilft nur der Spam-Ordner
     if not aus["spam"]:
         aus["spam_grund"] = ""
-    return aus, []
+    return aus, [], hinweise
+
+
+# ---------------------------------------------------------------- Abstellen: wie hört diese Post auf?
+
+ABSTELL_ARTEN = ("abmelden", "einstellung", "geraet", "nicht_noetig", "nicht_moeglich")
+# Eigene Geräte, von denen Mails kommen können: Schlüssel → (Name, Integration in Home Assistant, die es kennt)
+GERAETE = {"nas": ("Synology NAS", "synology_dsm"), "fritzbox": ("FRITZ!Box", "fritz"),
+           "home_assistant": ("Home Assistant", "")}
+NAS_APPS = {"speicher_analysator": "Speicher-Analysator", "benachrichtigung": "Benachrichtigungen der Systemsteuerung",
+            "sicherheitsberater": "Sicherheitsberater", "hyper_backup": "Hyper Backup", "sonstiges": "eine andere App"}
+
+
+def _schluessel(wert: Any) -> str:
+    """„Nicht nötig“ → „nicht_noetig“, „Speicher-Analysator“ → „speicher_analysator“."""
+    s = str(wert or "").strip().lower()
+    for alt, neu in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        s = s.replace(alt, neu)
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_")[:40]
+
+
+def abstellen_pruefen(roh: Any, *, von: str = "", echtheit: dict[str, Any] | None = None
+                      ) -> tuple[dict[str, Any], list[str]]:
+    """Wie stellt er diese Art Post an der Quelle ab? art (ABSTELL_ARTEN), quelle, grund, schritte (höchstens 6),
+    geraet (eigenes Gerät aus GERAETE), bei der NAS app (NAS_APPS) und name (Bericht bzw. Aufgabe wie in der Mail),
+    link (nur https, kein Kurzlink, keine IP-Adresse – und nur zur Domain des Absenders oder seiner gültigen
+    Signatur; den Link denkt sich Claude aus seinem Wissen, er stammt nie aus der Mail). Ohne gültige art: leer."""
+    if not isinstance(roh, dict):
+        return {}, (["„abstellen“ ist kein Objekt – weggelassen."] if roh else [])
+    hinweise: list[str] = []
+    art = _schluessel(roh.get("art"))
+    if art not in ABSTELL_ARTEN:
+        if art:
+            hinweise.append(f"„abstellen.art“ „{txt(roh.get('art'), 30)}“ unbekannt – abstellen weggelassen.")
+        return {}, hinweise
+    schritte_roh = roh.get("schritte")
+    werte = schritte_roh if isinstance(schritte_roh, list) else ([schritte_roh] if schritte_roh else [])
+    schritte = [s for s in (txt(w, 160) for w in werte[:6]) if s]
+    geraet = _schluessel(roh.get("geraet"))
+    if geraet not in GERAETE:
+        geraet = ""
+    app = _schluessel(roh.get("app")) if geraet == "nas" else ""
+    if app and app not in NAS_APPS:
+        app = "sonstiges"
+    link = ""
+    if roh.get("link"):
+        url = txt(roh.get("link"), 500)
+        host, probleme = url_pruefen(url)
+        reg = registrierbar(host)
+        signiert = [registrierbar(d) for d in (echtheit or {}).get("dkim_d") or []]
+        if probleme:
+            hinweise.append(f"„abstellen.link“ weggelassen – {probleme[0]}.")
+        elif not reg or not (reg == registrierbar(von) or reg in signiert):
+            hinweise.append(f"„abstellen.link“ weggelassen – {host or 'die Adresse'} gehört nicht zum Absender.")
+        else:
+            link = url
+    return {"art": art, "quelle": txt(roh.get("quelle"), 80), "grund": txt(roh.get("grund"), 240),
+            "schritte": schritte, "geraet": geraet, "app": app, "name": txt(roh.get("name"), 80),
+            "link": link}, hinweise
 
 
 def text_fuer_claude(text: str, kategorie: str, maximal: int = 6000, kurz: int = 1500) -> tuple[str, bool]:

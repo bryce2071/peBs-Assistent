@@ -81,10 +81,10 @@ from .logik import datum_sauber, handlung_gesamt, naechste_frist, offene_aufgabe
 
 _LOGGER = logging.getLogger(__name__)
 
-FILTER = ("alle", "ungesehen", "zu_tun", "wichtig", "wartet", "abmelden", "werbung", "zugeordnet", "spam", "phishing",
-          "erledigt", "ausgeblendet")
+FILTER = ("alle", "ungesehen", "zu_tun", "wichtig", "wartet", "abmelden", "abstellbar", "werbung", "zugeordnet", "spam",
+          "phishing", "erledigt", "ausgeblendet")
 # Wo erledigte Mails mitzählen (sonst stehen sie nur unter „Erledigt“ und in der Suche)
-MIT_ERLEDIGTEN = ("erledigt", "zu_tun", "abmelden", "werbung", "zugeordnet", "spam", "phishing")
+MIT_ERLEDIGTEN = ("erledigt", "zu_tun", "abmelden", "abstellbar", "werbung", "zugeordnet", "spam", "phishing")
 AUFGABEN_ERLEDIGT_TAGE = 30
 VERSCHIEBEN_ZIELE = {"loeschen": "papierkorb", "spam": "spam"}
 
@@ -226,10 +226,10 @@ class Mailkorb:
         return [m for m in self.neueste_zuerst() if self.wartet(m)]
 
     def ungeprueft(self, *, ohne_angefordert: bool = False) -> list[dict[str, Any]]:
-        """Mails, die Claude noch nicht auf Spam und Abmelde-Links geprüft hat: noch nicht ausgewertete und solche, die
-        vor der Spam-Prüfung (1.24.0) ausgewertet wurden – ohne ausgeblendete, erledigte und die, die eine Integration
-        nach fester Regel selbst auswertet (peBs Dexcom). ohne_angefordert: ohne die, für die „Claude prüfen lassen“
-        schon gedrückt wurde (Zahl am Knopf)."""
+        """Mails, die Claude noch nicht ganz geprüft hat (Spam, Abmelde-Link, wie man sie abstellt): noch nicht
+        ausgewertete und solche, die vor der Spam-Prüfung (1.24.0) bzw. vor „abstellen“ (1.26.0) ausgewertet wurden –
+        ohne ausgeblendete, erledigte und die, die eine Integration nach fester Regel selbst auswertet (peBs Dexcom).
+        ohne_angefordert: ohne die, für die „Claude prüfen lassen“ schon gedrückt wurde (Zahl am Knopf)."""
         aus = []
         for m in self.neueste_zuerst():
             if m.get("ausgeblendet") or m.get("erledigt") or ML.stand_im_postfach(m) or (
@@ -237,7 +237,8 @@ class Mailkorb:
                 continue
             if ohne_angefordert and m.get("wunsch"):
                 continue
-            if m.get("status") == "wartet" or not (m.get("auswertung") or {}).get("spam_geprueft"):
+            a = m.get("auswertung") or {}
+            if m.get("status") == "wartet" or not a.get("spam_geprueft") or not a.get("abstellen_geprueft"):
                 aus.append(m)
         return aus
 
@@ -639,7 +640,7 @@ class Mailkorb:
         if not m.get("auswertung"):
             return {"ok": False, "id": m["id"], "fehler": "Die Mail ist noch nicht ausgewertet – bitte eine ganze "
                                                           "auswertung senden."}
-        pruefung, fehler = ML.pruefung_pruefen(roh)
+        pruefung, fehler, hinweise = ML.pruefung_pruefen(roh, von=m.get("von") or "", echtheit=m.get("echtheit"))
         if fehler:
             return {"ok": False, "id": m["id"], "fehler": " ".join(fehler)}
         a = m["auswertung"]
@@ -648,7 +649,7 @@ class Mailkorb:
             a["hinweis"] = "Verdacht auf Phishing – keine Links öffnen, keine Daten eingeben."
         m.update(pruefen=False, wunsch=False)
         self.speichern()
-        return {"ok": True, "id": m["id"], "pruefung": True}
+        return {"ok": True, "id": m["id"], "pruefung": True, "hinweise": hinweise}
 
     def auswertung_speichern(self, mail_id: str, roh: Any, pruefung: Any = None) -> dict[str, Any]:
         m = self.mail(mail_id)
@@ -659,7 +660,8 @@ class Mailkorb:
         heute = dt_util.now().date()
         aus, fehler, hinweise = ML.mail_auswertung_pruefen(
             roh, heute=heute, ziele_erlaubt=tuple(self.ziele_fuer_auswertung()), labels=self.daten.get("labels") or [],
-            anhaenge_namen=[a["name"] for a in m.get("anhaenge") or []], betreff=m.get("betreff") or "")
+            anhaenge_namen=[a["name"] for a in m.get("anhaenge") or []], betreff=m.get("betreff") or "",
+            von=m.get("von") or "", echtheit=m.get("echtheit"))
         if fehler:
             return {"ok": False, "id": m["id"], "fehler": " ".join(fehler), "hinweise": hinweise}
         aus["stand"] = _iso()
@@ -1293,11 +1295,42 @@ class Mailkorb:
             ungeprueft=bool(m.get("auswertung")) and not a.get("spam_geprueft"),
             abmelden=ML.abmelden_bewerten(m), nach_abmeldung=m.get("nach_abmeldung") or None,
             echtheit=ML.echtheit_stufe(m.get("echtheit"), m.get("von") or "")[1] if m.get("kopf_v") else "",
+            abstellen=self._abstellen_karte(m),
             **self._gmail_stand(m),
         )
         if kurz:
             aus.pop("auftraege", None)
         return aus
+
+    def geraete(self) -> dict[str, dict[str, str]]:
+        """Eigene Geräte, von denen Mails kommen können (für Claude: mail_geraete, für die Karte: Link zur
+        Oberfläche) – die NAS und die FRITZ!Box nur, wenn ihre Integration eingerichtet ist."""
+        aus: dict[str, dict[str, str]] = {}
+        for schluessel, (name, domain) in ML.GERAETE.items():
+            if schluessel == "nas":
+                if self.k.nas.da():
+                    aus[schluessel] = {"name": name, "link": self.k.nas.adresse(), "pfad": ""}
+            elif domain:
+                eintraege = self.hass.config_entries.async_entries(domain)
+                if eintraege:
+                    host = str((eintraege[0].data or {}).get("host") or "").strip()
+                    aus[schluessel] = {"name": name, "link": f"http://{host}/" if host else "", "pfad": ""}
+            else:  # Home Assistant selbst: Mails aus Automatisierungen
+                aus[schluessel] = {"name": name, "link": "", "pfad": "/config/automation/dashboard"}
+        return aus
+
+    def _abstellen_karte(self, m: dict[str, Any]) -> dict[str, Any]:
+        """Für die Karte: wie diese Post aufhört – mit Link zum eigenen Gerät (NAS, FRITZ!Box, Automatisierungen) bzw.
+        zur Einstellungsseite des Absenders (nur https auf seiner Domain, siehe mail_logik.abstellen_pruefen)."""
+        a = m.get("auswertung") or {}
+        ab = dict(a.get("abstellen") or {})
+        if not ab.get("art"):
+            return {"geprueft": bool(a.get("abstellen_geprueft"))}
+        g = self.geraete().get(ab.get("geraet") or "") or {}
+        ab.update(geprueft=True, geraet_name=g.get("name") or "", geraet_link=g.get("link") or "",
+                  geraet_pfad=g.get("pfad") or "", app_name=ML.NAS_APPS.get(ab.get("app") or "", ""),
+                  link_domain=urlsplit(ab["link"]).hostname or "" if ab.get("link") else "")
+        return ab
 
     def _gmail_stand(self, m: dict[str, Any]) -> dict[str, Any]:
         """Für die Karte: liegt die Mail noch im Postfach? Sonst der Grund für „In Gmail nicht zu öffnen, da …“, ein
@@ -1335,6 +1368,8 @@ class Mailkorb:
             return cls.wartet(m)
         if filter_ == "abmelden":
             return ML.abmelden_bewerten(m)["status"] in ("ok", "pruefen")
+        if filter_ == "abstellbar":
+            return (a.get("abstellen") or {}).get("art") in ("einstellung", "geraet")
         if filter_ == "werbung":
             return m.get("kategorie") in ML.WERBUNG
         if filter_ == "zugeordnet":

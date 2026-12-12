@@ -846,6 +846,10 @@
           "description": "Für Feiertage bei Fristen."
         }
       }
+    },
+    "nas_berichte": {
+      "name": "NAS-Berichte lesen",
+      "description": "Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit dem Konto der Synology-Integration (nur Administratoren)."
     }
   }
 }

@@ -18,6 +18,7 @@ from conftest import ROUTINE, TOKEN, dienst, einrichten, fertig
 
 from custom_components.pebs_assistent import mail_logik as ML
 from custom_components.pebs_assistent import mails as mails_modul
+from custom_components.pebs_assistent import nas as nas_modul
 from custom_components.pebs_assistent import postfach
 from custom_components.pebs_assistent.pdf_bauen import text_zu_pdf
 
@@ -831,11 +832,13 @@ async def test_claude_prueft_vorhandene_mails(hass, paperless, webdav, fach):
     assert e_r["nur_pruefen"] and e_r["bisher"]["titel"] == "Stromrechnung 4711"
     assert "nur_pruefen" not in next(x for x in offen["mails"] if x["id"] == w["id"])
     antwort = await dienst(hass, "auswertung_speichern", auswertungen=[
-        {"id": r["id"], "pruefung": {"spam": False, "phishing": False}},
+        {"id": r["id"], "pruefung": {"spam": False, "phishing": False,
+                                     "abstellen": {"art": "nicht_moeglich", "grund": "Rechnung zum Vertrag"}}},
         {"id": w["id"], "auswertung": {"zusammenfassung": "Gewinnspiel.", "kategorie": "werbung", "spam": True,
                                        "spam_grund": "Fremdes Gewinnspiel"}}])
     assert antwort["ok"], antwort
     assert r["auswertung"]["spam_geprueft"] and r["auswertung"]["titel"] == "Stromrechnung 4711"
+    assert r["auswertung"]["abstellen"]["art"] == "nicht_moeglich" and r["auswertung"]["abstellen_geprueft"]
     assert r["aufgaben"] and not r["pruefen"]  # Aufgaben und Auswertung bleiben
     assert kern.mail.ungeprueft() == [] and (await dienst(hass, "offene_dokumente"))["mails_offen"] == 0
     assert [m["id"] for m in kern.mail.liste("spam")["mails"]] == [w["id"]] and kern.zaehler()["mails_spam"] == 1
@@ -1066,3 +1069,127 @@ def test_ohne_alle_nachrichten_wird_nicht_nachgesehen(monkeypatch):
     zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
     with postfach.Sitzung(zugang) as s, pytest.raises(postfach.PostfachFehler):
         postfach.vorhanden_pruefen(s, [{"id": "a", "uid": "101", "gm_msgid": "17", "details": True}])
+
+
+# ---------------------------------------------------------------- 1.26.0: wie hört diese Post auf?
+
+def test_abstellen_pruefen():
+    ab, h = ML.abstellen_pruefen({"art": "Nicht nötig", "grund": "Persönliche Mail"})
+    assert ab["art"] == "nicht_noetig" and ab["grund"] == "Persönliche Mail" and not h
+    ab, h = ML.abstellen_pruefen({"art": "irgendwas"})
+    assert ab == {} and "unbekannt" in h[0]
+    assert ML.abstellen_pruefen(None) == ({}, [])
+    ab, _h = ML.abstellen_pruefen({"art": "geraet", "geraet": "NAS", "app": "Speicher-Analysator",
+                                   "name": "Laufwerksauslastung", "schritte": [f"Schritt {i}" for i in range(9)]})
+    assert ab["geraet"] == "nas" and ab["app"] == "speicher_analysator" and len(ab["schritte"]) == 6
+    ab, _h = ML.abstellen_pruefen({"art": "geraet", "geraet": "toaster", "app": "x"})
+    assert ab["geraet"] == "" and ab["app"] == ""
+    assert ML.abstellen_pruefen({"art": "geraet", "geraet": "nas", "app": "Fotos"})[0]["app"] == "sonstiges"
+    von = "news@musterladen.example"
+    ab, h = ML.abstellen_pruefen({"art": "einstellung", "link": "https://www.musterladen.example/konto/mails"},
+                                 von=von)
+    assert ab["link"] == "https://www.musterladen.example/konto/mails" and not h
+    for link, grund in (("https://konto.fremd.example/x", "gehört nicht zum Absender"),
+                        ("http://www.musterladen.example/x", "http statt https"),
+                        ("https://bit.ly/abc", "Kurzlink"), ("https://192.0.2.7/x", "IP-Adresse")):
+        ab, h = ML.abstellen_pruefen({"art": "einstellung", "link": link}, von=von)
+        assert ab["link"] == "" and grund in h[0], (link, h)
+    # die Domain der gültigen Signatur zählt wie der Absender
+    ab, _h = ML.abstellen_pruefen({"art": "einstellung", "link": "https://mail.versand.example/einstellungen"},
+                                  von=von, echtheit={"dkim_d": ["versand.example"]})
+    assert ab["link"]
+    # bei Spam braucht es keine Anleitung zum Abstellen
+    assert ML.pruefung_pruefen({"spam": True})[0]["abstellen_geprueft"]
+    assert not ML.pruefung_pruefen({"spam": False})[0]["abstellen_geprueft"]
+
+
+NAS_BERICHT = roh_mail("Muster-NAS <nas@example.org>", "Bericht „Laufwerksauslastung“ des Speicher-Analysators",
+                       "Der geplante Bericht „Laufwerksauslastung“ wurde erstellt.")
+
+
+def nas_anmelden(hass) -> None:
+    hass.config_entries.liste.append(ha_attrappe.ConfigEntry(
+        hass, {}, domain="synology_dsm", entry_id="nas1", title="Muster-NAS",
+        data={"host": "192.0.2.10", "port": 5001, "ssl": True, "verify_ssl": False, "username": "ha",
+              "password": "geheim"}))
+
+
+@pytest.mark.asyncio
+async def test_abstellen_in_der_auswertung(hass, paperless, webdav, fach):
+    nas_anmelden(hass)
+    fach.mails["120"] = (NAS_BERICHT, "1785000000000000120", "")
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    offen = await dienst(hass, "offene_dokumente")
+    assert offen["mail_geraete"] == {"nas": "Synology NAS", "home_assistant": "Home Assistant"}
+    assert "abstellen" in offen["mail_anleitung"]
+    n = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "120")
+    r = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "101")
+    antwort = await dienst(hass, "auswertung_speichern", auswertungen=[
+        {"id": n["id"], "auswertung": {
+            "zusammenfassung": "Bericht der NAS.", "kategorie": "benachrichtigung",
+            "abstellen": {"art": "geraet", "quelle": "Synology NAS – Speicher-Analysator",
+                          "grund": "Geplanter Bericht mit E-Mail-Versand",
+                          "schritte": ["Speicher-Analysator öffnen",
+                                       "Berichtsprofile › Laufwerksauslastung › Bearbeiten",
+                                       "E-Mail-Adresse entfernen oder den Zeitplan ausschalten"],
+                          "geraet": "nas", "app": "speicher_analysator", "name": "Laufwerksauslastung",
+                          "link": "https://fremd.example/nas"}}},
+        {"id": r["id"], "auswertung": {"zusammenfassung": "Rechnung.", "kategorie": "rechnung"}}])
+    assert antwort["ok"], antwort
+    assert any("abstellen.link" in x for x in antwort["ergebnisse"][0]["hinweise"])  # fremde Adresse fällt weg
+    k = kern.mail.fuer_karte(n)["abstellen"]
+    assert k["art"] == "geraet" and k["geraet_name"] == "Synology NAS"
+    assert k["geraet_link"] == "https://192.0.2.10:5001/"
+    assert k["app_name"] == "Speicher-Analysator" and k["name"] == "Laufwerksauslastung" and len(k["schritte"]) == 3
+    assert k["link"] == "" and k["geprueft"]
+    assert [m["id"] for m in kern.mail.liste("abstellbar")["mails"]] == [n["id"]]
+    # ohne „abstellen“ (ausgewertet vor 1.26.0): „Von Claude prüfen lassen“ holt das nach
+    assert kern.mail.fuer_karte(r)["abstellen"] == {"geprueft": False}
+    ungeprueft = {m["id"] for m in kern.mail.ungeprueft()}
+    assert r["id"] in ungeprueft and n["id"] not in ungeprueft
+
+
+class FakeDsm:
+    """DSM-Web-API im Kleinen: Anmeldung, Schnittstellen, Berichtsprofile, Abmeldung."""
+
+    def __init__(self) -> None:
+        self.admin = True
+        self.aufrufe: list[dict] = []
+
+    async def senden(self, params: dict) -> dict:
+        self.aufrufe.append(dict(params))
+        api, methode = params["api"], params["method"]
+        if api == "SYNO.API.Auth" and methode == "login":
+            if params["passwd"] != "geheim":
+                return {"success": False, "error": {"code": 400}}
+            return {"success": True, "data": {"sid": "sid-1"}}
+        if api == "SYNO.API.Auth":
+            return {"success": True}
+        if api == "SYNO.API.Info":
+            return {"success": True, "data": {"SYNO.Core.Report": {"path": "entry.cgi", "minVersion": 1,
+                                                                   "maxVersion": 1}}}
+        if api == "SYNO.Core.Report" and methode == "list":
+            if not self.admin:
+                return {"success": False, "error": {"code": 105}}
+            return {"success": True, "data": {"reports": [{"id": 3, "name": "Laufwerksauslastung"}]}}
+        return {"success": False, "error": {"code": 103}}
+
+
+@pytest.mark.asyncio
+async def test_nas_berichte(hass, paperless, webdav, monkeypatch):
+    await einrichten(hass, paperless, webdav)
+    erg = await dienst(hass, "nas_berichte")
+    assert not erg["ok"] and "nicht eingerichtet" in erg["fehler"]
+    nas_anmelden(hass)
+    dsm = FakeDsm()
+    monkeypatch.setattr(nas_modul.Nas, "_senden", lambda self, params: dsm.senden(params))
+    erg = await dienst(hass, "nas_berichte")
+    assert erg["ok"] and erg["adresse"] == "https://192.0.2.10:5001/"
+    assert erg["berichte"] == {"reports": [{"id": 3, "name": "Laufwerksauslastung"}]}
+    assert [a["method"] for a in dsm.aufrufe] == ["login", "query", "list", "logout"]
+    assert dsm.aufrufe[2]["_sid"] == "sid-1" and dsm.aufrufe[2]["version"] == "1"
+    dsm.admin = False
+    erg = await dienst(hass, "nas_berichte")
+    assert not erg["ok"] and "kein Administrator" in erg["fehler"] and dsm.aufrufe[-1]["method"] == "logout"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.25.0"
+VERSION = "1.26.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -248,10 +248,11 @@ DIENST_ANWEISUNG = "anweisung"  # Claude-Aufgabe (kurzer Text): Arbeitsanweisung
 DIENST_MAILS_ABRUFEN = "mails_abrufen"  # Postfach jetzt ansehen (Karte, peBs Dexcom „Mails holen“)
 DIENST_MAIL = "mail"  # Karte: Mail zuordnen, als Dokument übernehmen, in Gmail ablegen, gesehen, ausblenden …
 DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte Mails lesen (z. B. Dexcom neu)
-NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN)  # immer nur für Administratoren
+DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators der NAS lesen (Synology-Integration)
+NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE)  # immer nur für Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
-               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG)
+               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;

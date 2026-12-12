@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.25.0";
+const VERSION = "1.26.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -93,7 +93,7 @@ const KAT_ICON = {
 const POSTFACH_ICON = { papierkorb: "mdi:trash-can-outline", spam: "mdi:alert-octagon-outline", geloescht: "mdi:delete-forever-outline", weg: "mdi:email-off-outline" };
 const MAIL_FILTER = [
   ["alle", "Alle"], ["ungesehen", "Ungesehen"], ["zu_tun", "Mit Aufgaben"], ["wichtig", "Wichtig"], ["wartet", "Wartet auf Claude"],
-  ["abmelden", "Abmelden möglich"], ["zugeordnet", "Zugeordnet"], ["werbung", "Werbung & Newsletter"], ["spam", "Spam-Verdacht"],
+  ["abmelden", "Abmelden möglich"], ["abstellbar", "Abstellbar"], ["zugeordnet", "Zugeordnet"], ["werbung", "Werbung & Newsletter"], ["spam", "Spam-Verdacht"],
   ["erledigt", "Erledigt"], ["ausgeblendet", "Ausgeblendet"],
 ];
 const MAIL_CLAUDE = [
@@ -3493,6 +3493,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (!l) return html + `<div class="leer klein">Lade …</div>`;
     if (!l.mails.length) return html + `<div class="leer klein">${this._mailSuche || this._mailFilter !== "alle" ? "Keine Mails für diese Auswahl." : "Noch keine Mails – das Postfach wird alle 10 Minuten angesehen."}</div>`;
     if (this._mailFilter === "abmelden") html += `<div class="klein filter-satz">Alle Mails mit Abmelde-Weg. Aufklappen zeigt den Abmelde-Knopf – anklickbar erst, wenn Absender und Link geprüft sind und Claude keinen Spam sieht.</div>`;
+    if (this._mailFilter === "abstellbar") html += `<div class="klein filter-satz">Mails, die ein Konto, eine App oder eines deiner Geräte (z. B. die NAS) verschickt. Aufklappen zeigt, wo du sie abschaltest – mit Link dorthin.</div>`;
     if (this._mailFilter === "erledigt") html += `<div class="klein filter-satz">Als erledigt markierte Mails – „Wieder öffnen“ holt eine zurück in die Liste.</div>`;
     if (this._mailFilter === "spam") {
       const spam = l.mails.filter((m) => m.spam || m.phishing);
@@ -3515,10 +3516,11 @@ class PebsAssistentKarte extends HTMLElement {
     else if (m.spam) c.push(`<span class="chip fehler"><ha-icon icon="mdi:alert-octagon-outline"></ha-icon>Spam-Verdacht</span>`);
     if (m.nach_abmeldung) c.push(m.nach_abmeldung.art === "spam" ? `<span class="chip fehler"><ha-icon icon="mdi:alert-octagon-outline"></ha-icon>Absender schon als Spam verschoben</span>` : `<span class="chip ${m.nach_abmeldung.art === "one_click" ? "fehler" : "sollte"}"><ha-icon icon="mdi:bell-alert-outline"></ha-icon>trotz Abmeldung</span>`);
     if (m.status === "wartet" && m.wartet) c.push(`<span class="status warten"><ha-icon icon="mdi:timer-sand"></ha-icon>${m.warte_auf_neu ? "wird neu ausgewertet" : "wartet auf Claude"}</span>`);
-    else if (m.pruefen) c.push(`<span class="status warten"><ha-icon icon="mdi:timer-sand"></ha-icon>Spam-Prüfung wartet</span>`);
+    else if (m.pruefen) c.push(`<span class="status warten"><ha-icon icon="mdi:timer-sand"></ha-icon>Prüfung wartet</span>`);
     if (ab.status === "ok") c.push(`<span class="chip akzent"><ha-icon icon="mdi:bell-off-outline"></ha-icon>Abmelden möglich</span>`);
     else if (ab.status === "pruefen") c.push(`<span class="chip"><ha-icon icon="mdi:bell-off-outline"></ha-icon>Abmelde-Link – noch ungeprüft</span>`);
     else if (ab.status === "abgemeldet") c.push(`<span class="chip gut"><ha-icon icon="mdi:bell-check-outline"></ha-icon>abgemeldet</span>`);
+    if (["einstellung", "geraet"].includes(m.abstellen?.art)) c.push(`<span class="chip akzent" title="${esc(m.abstellen.quelle || "")}"><ha-icon icon="mdi:cog-outline"></ha-icon>abstellbar</span>`);
     const zumDok = m.uebergeben?.dok && !["muss", "sollte"].includes(m.handlung);
     c.push(zumDok ? `<span class="chip"><ha-icon icon="mdi:file-move-outline"></ha-icon>Aufgaben beim Dokument</span>` : this._handlungChip(m));
     if (m.wichtig && !["muss", "sollte"].includes(m.handlung)) c.push(`<span class="chip sollte"><ha-icon icon="mdi:star-outline"></ha-icon>wichtig</span>`);
@@ -3594,8 +3596,9 @@ class PebsAssistentKarte extends HTMLElement {
       html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:bell-alert-outline"></ha-icon><div>${satz}${this._spamKnopf(m)}</div></div>`;
     }
     html += this._mailAbmeldenHtml(m);
+    html += this._mailAbstellenHtml(m);
     if (m.status === "wartet" && m.wartet) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${m.warte_auf_neu ? "Wird neu ausgewertet" : "Noch nicht ausgewertet"} – ${esc(this._mailSatz())}</div>`;
-    else if (m.pruefen) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wartet auf die Spam-Prüfung – ${esc(this._d?.sofort?.aktiv ? "Claude ist gleich dran." : this._mailSatz())}</div>`;
+    else if (m.pruefen) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wartet auf die Prüfung (Spam, wie man sie abstellt) – ${esc(this._d?.sofort?.aktiv ? "Claude ist gleich dran." : this._mailSatz())}</div>`;
     else if (m.status === "wartet" && m.erledigt) html += `<div class="hinweis"><ha-icon icon="mdi:check"></ha-icon>Erledigt, bevor Claude sie ausgewertet hat – „Von Claude auswerten lassen“ unten holt das nach.</div>`;
     else if (m.status === "wartet" && m.postfach_stand) html += `<div class="hinweis"><ha-icon icon="mdi:timer-off-outline"></ha-icon>Nicht ausgewertet – sie liegt nicht mehr in Gmail, deshalb lässt Claude sie aus. „Von Claude auswerten lassen“ unten holt das trotzdem nach.</div>`;
     if (m.auswertung) {
@@ -3721,6 +3724,34 @@ class PebsAssistentKarte extends HTMLElement {
     if (b.status === "pruefen") return `<div class="hinweis-box akzent"><ha-icon icon="mdi:bell-off-outline"></ha-icon><div><b>Abmelde-Link gefunden</b><div class="klein">Claude prüft vorher, ob Absender und Link echt und ungefährlich sind – erst dann wird er hier anklickbar.${m.pruefen || m.wartet ? " Die Prüfung ist schon angefordert." : ""}</div><div class="knoepfe"><button class="knopf klein" data-aktion="mail-aktion" data-wert="pruefen_lassen" data-mail="${id}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert"><ha-icon icon="mdi:robot-outline"></ha-icon>Jetzt prüfen lassen</button></div></div></div>`;
     if (b.status === "spam") return `<div class="hinweis-box fehler"><ha-icon icon="mdi:bell-cancel-outline"></ha-icon><div>${esc(b.text)}</div></div>`;
     return `<div class="hinweis-box warnung"><ha-icon icon="mdi:bell-cancel-outline"></ha-icon><div><b>Abmelden hier nicht empfohlen</b><div class="klein">${esc(b.text)}</div>${m.gmail_link && !m.gmail_grund ? `<div class="klein">Hast du den Newsletter wirklich bestellt, geht es auch in Gmail über „Abbestellen“ neben dem Absender.</div>` : ""}</div></div>`;
+  }
+
+  /* Wie diese Post aufhört (Claude: abstellen): bei Newslettern reicht „Abmelden“ oben; bei Konten, Apps und
+     Websites die Einstellung beim Absender (Link nur auf dessen Domain); bei eigenen Geräten – NAS, FRITZ!Box, Home
+     Assistant – der Weg dorthin mit Link zur Oberfläche. Persönliches und Pflichtpost: eine Zeile. */
+  _mailAbstellenHtml(m) {
+    const ab = m.abstellen || {};
+    const id = esc(m.id);
+    if (!ab.art) {
+      if (ab.geprueft !== false || !m.auswertung || m.spam || m.phishing) return "";
+      return `<div class="klein abstellen-zeile"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>Wie du solche Mails abstellst, hat Claude noch nicht ermittelt.${m.pruefen || m.wartet ? " Die Prüfung ist angefordert." : ` <button class="link" data-aktion="mail-aktion" data-wert="pruefen_lassen" data-mail="${id}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert">Jetzt prüfen lassen</button>`}</span></div>`;
+    }
+    const grund = ab.grund ? ` – ${esc(ab.grund)}` : "";
+    if (ab.art === "nicht_noetig") return `<div class="klein abstellen-zeile"><ha-icon icon="mdi:account-outline"></ha-icon><span>Nichts abzustellen${grund}.</span></div>`;
+    if (ab.art === "nicht_moeglich") return `<div class="klein abstellen-zeile"><ha-icon icon="mdi:lock-outline"></ha-icon><span>Abstellen nicht möglich${grund}.</span></div>`;
+    if (ab.art === "abmelden" && m.abmelden?.status) return `<div class="klein abstellen-zeile"><ha-icon icon="mdi:bell-off-outline"></ha-icon><span>Abstellen: über „Vom Newsletter abmelden“ oben${grund}.</span></div>`;
+    let html = `<div class="abstellen-box" data-anker="abstellen:${id}"><div class="ab-kopf"><ha-icon icon="${ab.art === "geraet" ? "mdi:server-network" : "mdi:cog-outline"}"></ha-icon><b>Diese Mails abstellen</b></div>`;
+    if (ab.quelle) html += `<div><b>${esc(ab.quelle)}</b>${ab.name ? ` · „${esc(ab.name)}“` : ""}</div>`;
+    else if (ab.name) html += `<div><b>„${esc(ab.name)}“</b></div>`;
+    if (ab.grund) html += `<div class="klein">${esc(ab.grund)}</div>`;
+    if ((ab.schritte || []).length) html += `<ol class="ab-schritte">${ab.schritte.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`;
+    const knoepfe = [];
+    if (ab.geraet_link) knoepfe.push(`<a class="knopf klein" href="${esc(ab.geraet_link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>${esc(ab.geraet_name || "Gerät")} öffnen</a>`);
+    if (ab.geraet_pfad) knoepfe.push(`<button class="knopf klein" data-aktion="ort" data-pfad="${esc(ab.geraet_pfad)}"><ha-icon icon="mdi:robot-outline"></ha-icon>Automatisierungen öffnen</button>`);
+    if (ab.link) knoepfe.push(`<a class="knopf klein flach" href="${esc(ab.link)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><ha-icon icon="mdi:open-in-new"></ha-icon>Einstellungen bei ${esc(ab.link_domain || "dem Absender")} öffnen</a>`);
+    if (knoepfe.length) html += `<div class="knoepfe">${knoepfe.join("")}</div>`;
+    if (ab.art === "geraet" && ab.geraet === "nas" && !ab.geraet_link) html += `<div class="klein">Mit der Synology-Integration in Home Assistant steht hier ein Link zu deiner NAS.</div>`;
+    return html + `</div>`;
   }
 
   _mailZuordnenHtml(m) {
@@ -3935,7 +3966,8 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Im Postfach löschen</b> legt die Mail in den Papierkorb deines Postfachs (Gmail hebt sie dort 30 Tage auf), <b>Spam</b> verschiebt sie in den Spam-Ordner (Gmail lernt daraus) – beides nach einer kurzen Rückfrage, und die Mail ist sofort aus dieser Liste weg. „Aus der Liste nehmen“ (unten) entfernt sie dagegen nur hier.`,
       `<b>Claude wertet jede Mail aus</b>: Zusammenfassung, Kategorie, ob du etwas tun <b>musst</b> oder <b>solltest</b> – mit Frist. Diese Aufgaben stehen zusätzlich unter „Zu tun“ (mit ✉) und in der To-do-Liste. Werbung und Newsletter bekommen nur eine kurze Einordnung. Wann Claude auswertet, stellst du unter Einstellungen ein (sofort, stündlich, alle 3 Stunden oder nur bei den geplanten Läufen; nachts nicht).`,
       `<b>Spam-Prüfung</b>: Claude prüft jede Mail auf <b class="rot">Spam</b> und <b class="rot">Phishing</b> – mit Hilfe dessen, was dein Mailserver beim Empfang über den Absender festgestellt hat (DKIM, SPF, DMARC; steht klein unten an der Mail). Bei Verdacht steht ein roter Hinweis mit Grund an der Mail und der Knopf „In den Spam-Ordner verschieben“; der Filter „Spam-Verdacht“ zeigt alle und verschiebt auf Wunsch alle auf einmal.`,
-      `<b>Von Claude prüfen lassen</b> (oben, mit Anzahl): Mails, die noch nicht auf Spam geprüft sind – neue, die auf die Auswertung warten, und solche, die vor der Spam-Prüfung ausgewertet wurden. Ein Tipp startet die Prüfung sofort (auch nachts); Claude nimmt je Lauf bis zu 40 Mails, weitere Läufe folgen von selbst. Schon ausgewertete Mails werden dabei nur geprüft – Zusammenfassung und Aufgaben bleiben.`,
+      `<b>Diese Mails abstellen</b>: Claude ermittelt bei jeder Mail, warum sie kommt und wie du sie an der Quelle abstellst. Bei Newslettern reicht „Abmelden“. Kommt sie von einem Konto, einer App oder Website, steht dort, wo du die Benachrichtigung ausschaltest – mit Link zur Einstellungsseite, wenn Claude sie sicher kennt und sie zum Absender gehört. Kommt sie von einem deiner Geräte (z. B. ein Bericht der NAS: Speicher-Analysator › Berichtsprofile – dort E-Mail-Versand ausschalten, den Bericht ausschalten oder löschen), steht der Weg dorthin mit einem Knopf zur NAS (über die Synology-Integration). Persönliche Mails und Pflichtpost wie Rechnungen bekommen nur eine Zeile. Der Filter „Abstellbar“ zeigt alle Mails, die du so loswerden kannst.`,
+      `<b>Von Claude prüfen lassen</b> (oben, mit Anzahl): Mails, die noch nicht ganz geprüft sind – neue, die auf die Auswertung warten, und ältere, denen die Spam-Prüfung oder „Diese Mails abstellen“ noch fehlt. Ein Tipp startet die Prüfung sofort (auch nachts); Claude nimmt je Lauf bis zu 40 Mails, weitere Läufe folgen von selbst. Schon ausgewertete Mails werden dabei nur geprüft – Zusammenfassung und Aufgaben bleiben.`,
       `<b>Vom Newsletter abmelden</b>: Hat eine Mail einen Abmelde-Link (Newsletter, Abo, Werbung), steht oben eine Abmelde-Box. Anklickbar wird sie erst, wenn alles passt: Der Absender ist vom Mailserver bestätigt, Claude sieht keinen Spam und kein Phishing, und der Link ist sauber – verschlüsselt (https), ein Name statt einer IP-Adresse, kein Kurzlink, und er gehört zum Absender oder zu einem bekannten Newsletter-Dienst (z. B. Mailchimp, Brevo, CleverReach). Was geprüft wurde, steht mit ✓ darunter. Bietet der Absender die <b>Ein-Klick-Abmeldung</b> an (wie der Gmail-Knopf „Abbestellen“), meldet Home Assistant dich mit „Jetzt abmelden“ direkt ab – es öffnet sich keine Webseite. Sonst öffnet „Abmeldeseite öffnen“ die Seite des Absenders bzw. „Abmelde-Mail schreiben“ dein Mailprogramm. Bei Spam gibt es bewusst keinen Abmelde-Knopf: Ein Klick bestätigt dort nur, dass deine Adresse gelesen wird. Kommt nach einer Abmeldung trotzdem noch Post von diesem Absender, steht „trotz Abmeldung“ an der Mail. Der Filter „Abmelden möglich“ zeigt alle Mails mit Abmelde-Weg.`,
       `<b>Zuordnen und als Dokument übernehmen</b>: Wähle das Ziel – z. B. peBs Versicherungen &amp; Verträge, Krankenkasse, Strom &amp; Wasser, Fahrtenbuch oder „Nur als Dokument ablegen“ – und was übernommen wird: Anhänge (PDF, Fotos, Office) und/oder der Mailtext als PDF. Das geht wie ein Upload nach Drive und Paperless, wird als Dokument ausgewertet und an die Integration weitergegeben; das Dokument zeigt dann „Aus der E-Mail …“. Was Claude vorschlägt, ist vorausgewählt und markiert.`,
       `<b>Aufgaben gehen mit dem Dokument mit</b>: Ist ein übernommener Anhang ausgewertet, stehen die Aufgaben der Mail beim Dokument (Claude kennt sie dabei) – an der Mail steht dann „Aufgaben beim Dokument“. So steht nichts doppelt unter „Zu tun“, und eine Rechnung wird am Dokument mit peBs Kontoauszüge abgeglichen und dort abgehakt.`,
@@ -5337,6 +5369,9 @@ class PebsAssistentKarte extends HTMLElement {
       .m-schnell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 2px 0 8px; }
       .knopf.gruen-knopf { background: var(--gruen); border-color: var(--gruen); color: var(--auf-gruen, #fff); }
       .mail.erledigt:not(.auf) { opacity: .72; } .mail.erledigt:not(.auf) .d-titel { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink2) 60%, transparent); }
+      .abstellen-box { border: 1px solid color-mix(in srgb, var(--akzent) 55%, transparent); border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+      .ab-schritte { margin: 4px 0 2px; padding-left: 20px; } .ab-schritte li { margin: 2px 0; }
+      .abstellen-zeile { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; } .abstellen-zeile ha-icon { --mdc-icon-size: 15px; flex: none; color: var(--ink2); }
       .abmelden-box { border: 2px solid var(--akzent); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: color-mix(in srgb, var(--akzent) 7%, transparent); font-size: 13px; }
       .ab-kopf { display: flex; align-items: center; gap: 8px; font-size: 14px; } .ab-kopf ha-icon { color: var(--akzent); --mdc-icon-size: 22px; }
       .knopf.abmelden-knopf { font-size: 15px; font-weight: 600; }

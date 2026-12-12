@@ -846,6 +846,10 @@
           "description": "For public holidays in deadlines."
         }
       }
+    },
+    "nas_berichte": {
+      "name": "Read NAS reports",
+      "description": "Read the Storage Analyzer report profiles of the Synology NAS using the account of the Synology DSM integration (administrators only)."
     }
   }
 }
