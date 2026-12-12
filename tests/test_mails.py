@@ -1352,15 +1352,15 @@ def test_labels_setzen_imap(monkeypatch):
 
 
 def test_nas_bericht_finden_und_kurz():
-    berichte = [{"id": "Bericht Synology Nas Auslastung", "profile_name": "Bericht Synology Nas Auslastung",
+    berichte = [{"id": "Speicherbericht Musterhaus", "profile_name": "Speicherbericht Musterhaus",
                  "enable_schedule": True, "hour": "5", "minute": "0", "week_day": "1111111", "mail": ["a@example.org"]},
                 {"id": "Doppelte Dateien", "profile_name": "Doppelte Dateien", "enable_schedule": False, "mail": []}]
-    assert nas_modul.bericht_kurz(berichte[0]) == {"id": "Bericht Synology Nas Auslastung",
-                                                   "name": "Bericht Synology Nas Auslastung", "an": True,
+    assert nas_modul.bericht_kurz(berichte[0]) == {"id": "Speicherbericht Musterhaus",
+                                                   "name": "Speicherbericht Musterhaus", "an": True,
                                                    "zeitplan": "täglich um 05:00", "mail": ["a@example.org"]}
     assert nas_modul.bericht_kurz(berichte[1])["zeitplan"] == "ausgeschaltet"
-    assert nas_modul.bericht_finden(berichte, "Bericht Synology Nas Auslastung") == berichte[0]["id"]
-    assert nas_modul.bericht_finden(berichte, "Synology NAS Auslastung (Laufwerk)") == berichte[0]["id"]
+    assert nas_modul.bericht_finden(berichte, "Speicherbericht Musterhaus") == berichte[0]["id"]
+    assert nas_modul.bericht_finden(berichte, "Musterhaus Speicherbericht (Laufwerk)") == berichte[0]["id"]
     assert nas_modul.bericht_finden(berichte, "Fotos") == ""
     assert nas_modul.bericht_finden(berichte[:1], "Fotos") == berichte[0]["id"]  # der einzige
 
