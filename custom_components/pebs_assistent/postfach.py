@@ -261,10 +261,10 @@ class Sitzung:
         roh = " ".join(_antwort_text(x) for x in (daten or []) if x) if typ == "OK" else ""
         return {x.upper() for x in roh.split()} | {str(x).upper() for x in (self.v.capabilities or ())}  # type: ignore[union-attr]
 
-    def sonderordner(self, merkmal: str) -> str:
+    def sonderordner(self, merkmal: str, liste: list[tuple[list[str], str]] | None = None) -> str:
         """Papierkorb (\\Trash) bzw. Spam-Ordner (\\Junk): am Merkmal des Servers (RFC 6154; Gmail auch auf Deutsch
-        „[Gmail]/Papierkorb“), sonst an üblichen Namen."""
-        liste = self.ordner_liste()
+        „[Gmail]/Papierkorb“), sonst an üblichen Namen. liste: schon geholte Ordnerliste (spart ein LIST)."""
+        liste = self.ordner_liste() if liste is None else liste
         for merkmale, name in liste:
             if merkmal.lower() in (m.lower() for m in merkmale):
                 return name
@@ -333,8 +333,10 @@ def pruefen(zugang: dict[str, Any]) -> dict[str, Any]:
 
 
 def abrufen(zugang: dict[str, Any], *, seit: datetime, bekannte: set[str], max_neu: int, text_len: int,
-            tz: Any) -> dict[str, Any]:
-    """Eingegangene Mails seit „seit“, die noch nicht bekannt sind (neueste zuerst, höchstens max_neu)."""
+            tz: Any, pruefen: list[dict[str, Any]] | None = None, max_suchen: int = 150) -> dict[str, Any]:
+    """Eingegangene Mails seit „seit“, die noch nicht bekannt sind (neueste zuerst, höchstens max_neu). Bei Gmail
+    dazu in derselben Sitzung: Liegen die Mails aus pruefen ([{id, uid, gm_msgid, bisher, details}]) noch in „Alle
+    Nachrichten“ – also in Gmail zu öffnen? Ergebnis unter „stand“ (siehe ``vorhanden_pruefen``)."""
     with Sitzung(zugang) as s:
         epoch = int(seit.timestamp())
         if s.gmail:
@@ -359,14 +361,25 @@ def abrufen(zugang: dict[str, Any], *, seit: datetime, bekannte: set[str], max_n
             if m is not None:
                 m["gmail_kategorie"] = kategorien.get(uid, "")
                 mails.append(m)
-        return {"gmail": s.gmail, "ordner": s.ordner, "uidvalidity": s.uidvalidity, "anzahl": len(uids),
-                "neu": mails, "mehr": len(neu) > len(auswahl)}
+        aus = {"gmail": s.gmail, "ordner": s.ordner, "uidvalidity": s.uidvalidity, "anzahl": len(uids),
+               "neu": mails, "mehr": len(neu) > len(auswahl)}
+        if s.gmail and pruefen:  # zuletzt: wählt dafür eventuell Papierkorb und Spam aus
+            try:
+                aus["stand"] = vorhanden_pruefen(s, pruefen, max_suchen=max_suchen)
+            except (PostfachFehler, imaplib.IMAP4.error, OSError) as err:
+                aus["stand_fehler"] = str(err)[:150] or type(err).__name__
+        return aus
 
 
 def roh_holen(zugang: dict[str, Any], *, uid: str, gm_msgid: str = "", uidvalidity: str = "") -> bytes:
-    """Rohtext einer Mail (für Anhänge und den Mailtext als PDF). Bei Gmail über die Nachrichtenkennung."""
+    """Rohtext einer Mail (für Anhänge und den Mailtext als PDF). Bei Gmail über die Nachrichtenkennung – liegt sie
+    nicht mehr in „Alle Nachrichten“, auch aus dem Papierkorb oder dem Spam-Ordner (nur lesend)."""
     with Sitzung(zugang) as s:
         echte_uid = s.uid_von_msgid(gm_msgid) if gm_msgid else None
+        if echte_uid is None and s.gmail and gm_msgid:
+            echte_uid = _in_papierkorb_oder_spam(s, gm_msgid)  # wählt dabei diesen Ordner aus
+            if echte_uid is None:
+                raise PostfachFehler("Die Mail ist in Gmail nicht mehr zu finden – endgültig gelöscht.")
         if echte_uid is None:
             if uidvalidity and s.uidvalidity and uidvalidity != s.uidvalidity:
                 raise PostfachFehler("Die Mail ist im Postfach nicht mehr zu finden.")
@@ -453,6 +466,84 @@ def label_setzen(zugang: dict[str, Any], *, uid: str, gm_msgid: str, label: str,
             if typ != "OK":
                 raise PostfachFehler("Label gesetzt, aber die Mail ließ sich nicht aus dem Posteingang nehmen.")
         return {"ok": True, "neu": neu}
+
+
+def vorhanden_pruefen(s: Sitzung, eintraege: list[dict[str, Any]], *, max_suchen: int = 150) -> dict[str, Any]:
+    """Liegt jede Mail noch in Gmail unter „Alle Nachrichten“ – lässt sie sich also in Gmail öffnen? Erst alle
+    bekannten UIDs mit einem Befehl je 200 (dieselbe Nachrichtenkennung?), dann für die fehlenden mit „details“
+    (höchstens max_suchen): unter neuer UID wieder da (aus dem Papierkorb zurückgeholt), im Papierkorb, im Spam –
+    sonst endgültig gelöscht. Antwort je Kennung {"status": "da" | "papierkorb" | "spam" | "geloescht" | "weg"}, dazu
+    "uid" bei neuer UID und "ungeprueft" bei Mails ohne genaues Nachsehen (Status bleibt der bisherige)."""
+    v = s.v
+    assert v is not None
+    liste = s.ordner_liste()
+    if not s.ordner or s.sonderordner("\\All", liste) != s.ordner:
+        # Ist „Alle Nachrichten“ in Gmail für IMAP ausgeblendet, fehlten archivierte Mails nur scheinbar
+        raise PostfachFehler("„Alle Nachrichten“ ist per IMAP nicht sichtbar – Nachsehen nicht möglich")
+    nach_uid: dict[str, str] = {}
+    uids = [str(e.get("uid")) for e in eintraege if str(e.get("uid") or "").isdigit()]
+    for start in range(0, len(uids), 200):
+        typ, daten = v.uid("FETCH", ",".join(uids[start:start + 200]), "(UID X-GM-MSGID)")
+        if typ != "OK":
+            raise PostfachFehler(f"Nachsehen fehlgeschlagen: {_antwort_text((daten or [b''])[0])[:120]}")
+        for eintrag in daten or []:
+            meta = _meta_lesen(_antwort_text(eintrag)) if eintrag else {}
+            if meta.get("uid"):
+                nach_uid[meta["uid"]] = meta.get("gm_msgid") or ""
+    aus: dict[str, dict[str, Any]] = {}
+    offen = []
+    for e in eintraege:
+        if e.get("gm_msgid") and nach_uid.get(str(e.get("uid"))) == str(e["gm_msgid"]):
+            aus[str(e["id"])] = {"status": "da"}
+        else:
+            offen.append(e)
+    suchen = [e for e in offen if e.get("details") and e.get("gm_msgid")][:max(0, max_suchen)]
+    gesucht = {str(e["id"]) for e in suchen}
+    for e in offen:  # ohne genaues Nachsehen: bleibt, wie es war (eine bisher vorhandene gilt weiter als da)
+        if str(e["id"]) not in gesucht:
+            aus[str(e["id"])] = {"status": e.get("bisher") or "da", "ungeprueft": True}
+    rest = []
+    for e in suchen:
+        uid = s.uid_von_msgid(str(e["gm_msgid"]))
+        if uid:
+            aus[str(e["id"])] = {"status": "da", "uid": uid}
+        else:
+            rest.append(e)
+    alle_ordner = True
+    for merkmal, status in (("\\Trash", "papierkorb"), ("\\Junk", "spam")):
+        if not rest:
+            break
+        ordner = s.sonderordner(merkmal, liste)
+        typ = "NO"
+        if ordner:
+            typ, _ = v.select(_quote(ML.utf7_kodieren(ordner)), readonly=True)
+        if typ != "OK":
+            alle_ordner = False
+            continue
+        noch = []
+        for e in rest:
+            typ, daten = v.uid("SEARCH", "X-GM-MSGID", str(e["gm_msgid"]))
+            if typ == "OK" and ((daten or [b""])[0] or b"").split():
+                aus[str(e["id"])] = {"status": status}
+            else:
+                noch.append(e)
+        rest = noch
+    for e in rest:  # in keinem Ordner: endgültig gelöscht (fehlte ein Ordner, nur „nicht mehr zu finden“)
+        aus[str(e["id"])] = {"status": "geloescht" if alle_ordner else "weg"}
+    return aus
+
+
+def _in_papierkorb_oder_spam(s: Sitzung, gm_msgid: str) -> str | None:
+    """UID einer Gmail-Mail im Papierkorb oder im Spam-Ordner; wählt den Ordner, in dem sie liegt, nur lesend aus."""
+    liste = s.ordner_liste()
+    for merkmal in ("\\Trash", "\\Junk"):
+        ordner = s.sonderordner(merkmal, liste)
+        if not ordner:
+            continue
+        typ, _ = s.v.select(_quote(ML.utf7_kodieren(ordner)), readonly=True)  # type: ignore[union-attr]
+        if typ == "OK" and (uid := s.uid_von_msgid(gm_msgid)):
+            return uid
+    return None
 
 
 def _echte_uid(s: Sitzung, e: dict[str, Any], uidvalidity: str) -> str | None:

@@ -16,6 +16,9 @@ Ablauf
 5. Spam-Prüfung: Jede Auswertung sagt spam/phishing und – wenn die Mail einen Abmelde-Weg hat – ob Abmelden
    unbedenklich ist. Mails, die vor dieser Prüfung ausgewertet wurden, prüft Claude auf Knopfdruck nach
    („Claude prüfen lassen“: nur_pruefen, Antwort pruefung statt auswertung).
+6. Bei jedem Abruf (Gmail) wird nachgesehen, ob jede Mail der Liste noch in „Alle Nachrichten“ liegt, also in Gmail zu
+   öffnen ist – sonst steht an der Mail, warum nicht (Papierkorb, Spam, gelöscht: m["postfach_stand"]). Solche Mails
+   wertet Claude nicht mehr aus.
 """
 
 from __future__ import annotations
@@ -48,6 +51,8 @@ from .const import (
     MAIL_ABMELDUNGEN_MAX,
     MAIL_ABRUF_S,
     MAIL_ERSTER_ABRUF_TAGE,
+    MAIL_GMAIL_MAX_SUCHEN,
+    MAIL_GMAIL_NACHSEHEN_S,
     MAIL_JE_LAUF,
     MAIL_KOPF_V,
     MAIL_LABELS_S,
@@ -211,9 +216,10 @@ class Mailkorb:
 
     @staticmethod
     def wartet(m: dict[str, Any]) -> bool:
-        """Wartet auf Claude: noch nicht ausgewertet oder zur Spam-Prüfung vorgemerkt – erledigte nur auf Wunsch."""
+        """Wartet auf Claude: noch nicht ausgewertet oder zur Spam-Prüfung vorgemerkt – erledigte und solche, die nicht
+        mehr im Postfach liegen (Papierkorb, Spam, gelöscht), nur auf Wunsch."""
         offen = m.get("status") == "wartet" or bool(m.get("pruefen"))
-        return offen and (not m.get("erledigt") or bool(m.get("wunsch")))
+        return offen and (not (m.get("erledigt") or ML.stand_im_postfach(m)) or bool(m.get("wunsch")))
 
     def wartend(self) -> list[dict[str, Any]]:
         """Mails, die auf die Auswertung (oder nur die Spam-Prüfung) durch Claude warten – neueste zuerst."""
@@ -226,8 +232,8 @@ class Mailkorb:
         schon gedrückt wurde (Zahl am Knopf)."""
         aus = []
         for m in self.neueste_zuerst():
-            if m.get("ausgeblendet") or m.get("erledigt") or (m.get("status") in ("regel", "zugeordnet") and
-                                                               not m.get("auswertung")):
+            if m.get("ausgeblendet") or m.get("erledigt") or ML.stand_im_postfach(m) or (
+                    m.get("status") in ("regel", "zugeordnet") and not m.get("auswertung")):
                 continue
             if ohne_angefordert and m.get("wunsch"):
                 continue
@@ -324,7 +330,8 @@ class Mailkorb:
             try:
                 r = await self.hass.async_add_executor_job(partial(
                     postfach.abrufen, zugang, seit=seit, bekannte=set(self.daten["bekannt"]),
-                    max_neu=MAIL_MAX_JE_ABRUF, text_len=MAIL_TEXT_MAX, tz=jetzt.tzinfo))
+                    max_neu=MAIL_MAX_JE_ABRUF, text_len=MAIL_TEXT_MAX, tz=jetzt.tzinfo,
+                    pruefen=self._pruefliste(jetzt, genau=grund != "zeitplan"), max_suchen=MAIL_GMAIL_MAX_SUCHEN))
             except postfach.AnmeldungFehler:
                 st.update(fehler="Anmeldung am Postfach fehlgeschlagen – Zugangsdaten der IMAP-Integration prüfen "
                                  "(bei Gmail ein App-Passwort).", fehler_zeit=_iso(), laeuft="")
@@ -337,6 +344,9 @@ class Mailkorb:
                 return {"ok": False, "fehler": st["fehler"]}
             if r.get("uidvalidity") and st.get("uidvalidity") and r["uidvalidity"] != st["uidvalidity"]:
                 self.daten["bekannt"] = {}  # neu nummeriert: Mails werden über ihre Kennung wiedererkannt
+            stand_neu = self._stand_uebernehmen(r.get("stand") or {}, jetzt)
+            if r.get("stand_fehler"):
+                _LOGGER.debug("peBs Assistent: Nachsehen in Gmail fehlgeschlagen: %s", r["stand_fehler"])
             for roh in r.get("neu") or []:
                 eintrag = self._anlegen(roh, jetzt, gesehen=erst)
                 self.daten["bekannt"][str(roh["uid"])] = [eintrag[0]["id"] if eintrag else "", _iso(jetzt)]
@@ -350,8 +360,8 @@ class Mailkorb:
                 st["vollstaendig_bis"] = _iso(jetzt)
         for mail_id, text in texte:
             await self.hass.async_add_executor_job(dateien.text_schreiben, self._pfad(mail_id), text)
-        if neue or fehler_vorher or grund != "zeitplan":
-            self.speichern()  # ohne neue Mails nichts schreiben (der Abruf läuft alle 10 Minuten)
+        if neue or fehler_vorher or grund != "zeitplan" or stand_neu:
+            self.speichern()  # ohne Neues nichts schreiben (der Abruf läuft alle 10 Minuten)
         if r.get("mehr"):
             self.abruf_planen(20)
         weitergegeben = await self._regeln_anwenden(neue)
@@ -360,7 +370,46 @@ class Mailkorb:
             if not self.daten.get("labels_zeit"):
                 self.k.entry.async_create_background_task(self.hass, self.labels(neu=True), "pebs_assistent labels")
         return {"ok": True, "neu": len(neue), "mehr": bool(r.get("mehr")), "gesamt": len(self.daten["mails"]),
-                "weitergegeben": weitergegeben}
+                "weitergegeben": weitergegeben, "nicht_in_gmail": sum(
+                    1 for m in self.daten["mails"].values() if ML.stand_im_postfach(m)) if r.get("gmail") else 0}
+
+    def _pruefliste(self, jetzt: datetime, *, genau: bool) -> list[dict[str, Any]]:
+        """Für das Nachsehen in Gmail: alle Mails mit Gmail-Kennung. Wo eine schon fehlende jetzt ist (zurückgeholt,
+        Papierkorb, Spam), wird bei jedem Abruf von Hand und sonst alle 6 Stunden genau nachgesehen – bei endgültig
+        gelöschten nur noch alle 6 Stunden (zurück kommen sie nicht; so fällt nur ein Irrtum auf)."""
+        aus = []
+        for m in self.neueste_zuerst():
+            if not m.get("gm_msgid"):
+                continue
+            bisher = ML.stand_im_postfach(m)
+            geprueft = _zeit((m.get("postfach_stand") or {}).get("geprueft"))
+            details = not bisher or geprueft is None or (genau and bisher != "geloescht") or \
+                (jetzt - geprueft).total_seconds() > MAIL_GMAIL_NACHSEHEN_S
+            aus.append({"id": m["id"], "uid": m.get("uid") or "", "gm_msgid": m["gm_msgid"], "bisher": bisher,
+                        "details": details})
+        return aus
+
+    def _stand_uebernehmen(self, stand: dict[str, Any], jetzt: datetime) -> bool:
+        """Ergebnis des Nachsehens an die Mails schreiben; True, wenn sich bei einer etwas geändert hat."""
+        geaendert = False
+        for mail_id, s in stand.items():
+            m = self.mail(mail_id)
+            if m is None or not isinstance(s, dict):
+                continue
+            alt = m.get("postfach_stand") or {}
+            vorher = alt.get("status") or ("weg" if m.pop("im_postfach", None) is False else "da")
+            status = str(s.get("status") or "da")
+            if s.get("uid") and str(s["uid"]) != str(m.get("uid")):  # z. B. aus dem Papierkorb zurückgeholt
+                m["uid"] = str(s["uid"])
+                self.daten["bekannt"][str(s["uid"])] = [m["id"], _iso(jetzt)]
+                geaendert = True
+            m["postfach_stand"] = {
+                "status": status,
+                "geprueft": alt.get("geprueft") if s.get("ungeprueft") else _iso(jetzt),
+                "seit": alt.get("seit") if vorher == status and alt.get("seit") else _iso(jetzt),
+            }
+            geaendert = geaendert or status != vorher
+        return geaendert
 
     def _anlegen(self, roh: dict[str, Any], jetzt: datetime, *, gesehen: bool) -> tuple[dict[str, Any], str] | None:
         st = self.daten["stand"]
@@ -388,6 +437,7 @@ class Mailkorb:
             "gesehen": _iso(jetzt) if gesehen else None, "ausgeblendet": False, "starts": 0,
         }
         m["name"] = m["betreff"]  # wie bei Dokumenten (Titel in Listen, Zahlungsabgleich)
+        m["postfach_stand"] = {"status": "da", "geprueft": _iso(jetzt), "seit": _iso(jetzt)}
         self._kopf_setzen(m, roh, jetzt)
         self.daten["mails"][mail_id] = m
         return m, text
@@ -932,7 +982,9 @@ class Mailkorb:
                 if angaben is None:
                     continue
                 if angaben.get("fehlt"):  # nicht mehr im Postfach: nicht immer wieder versuchen
-                    m.update(echtheit=m.get("echtheit") or {}, kopf_v=MAIL_KOPF_V, im_postfach=False)
+                    m.update(echtheit=m.get("echtheit") or {}, kopf_v=MAIL_KOPF_V)
+                    if not ML.stand_im_postfach(m):  # wo genau, sieht der nächste Abruf nach
+                        m["postfach_stand"] = {"status": "weg", "geprueft": None, "seit": _iso(jetzt)}
                 else:
                     self._kopf_setzen(m, angaben, jetzt)
             self.speichern()
@@ -1241,11 +1293,24 @@ class Mailkorb:
             ungeprueft=bool(m.get("auswertung")) and not a.get("spam_geprueft"),
             abmelden=ML.abmelden_bewerten(m), nach_abmeldung=m.get("nach_abmeldung") or None,
             echtheit=ML.echtheit_stufe(m.get("echtheit"), m.get("von") or "")[1] if m.get("kopf_v") else "",
-            im_postfach=m.get("im_postfach", True) is not False,
+            **self._gmail_stand(m),
         )
         if kurz:
             aus.pop("auftraege", None)
         return aus
+
+    def _gmail_stand(self, m: dict[str, Any]) -> dict[str, Any]:
+        """Für die Karte: liegt die Mail noch im Postfach? Sonst der Grund für „In Gmail nicht zu öffnen, da …“, ein
+        Satz dazu, ein kurzer Chip und – bei Papierkorb und Spam – der Link zu diesem Ordner in Gmail."""
+        stand = ML.stand_im_postfach(m)
+        gmail = bool(self.daten["stand"].get("gmail"))
+        grund = ML.POSTFACH_GRUND.get(stand, "")
+        if gmail and not grund and not ML.gmail_link(self.konto(), m.get("gm_thrid"), m.get("gm_msgid")):
+            grund = ML.POSTFACH_GRUND["kennung"]
+        return {"im_postfach": not stand, "postfach_stand": stand, "gmail_grund": grund if gmail else "",
+                "postfach_satz": ML.POSTFACH_SATZ.get(stand, ""), "postfach_kurz": ML.POSTFACH_KURZ.get(stand, ""),
+                "gmail_ordner": ML.gmail_ordner_link(self.konto(), stand) if gmail else "",
+                "postfach_geprueft": ((m.get("postfach_stand") or {}).get("geprueft") or "") if gmail else ""}
 
     @classmethod
     def _passt(cls, m: dict[str, Any], filter_: str, *, mit_erledigten: bool = False) -> bool:

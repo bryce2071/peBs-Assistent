@@ -87,6 +87,13 @@ German user interface.*
   - **Im Postfach löschen** (Papierkorb, bei Gmail 30 Tage wiederherstellbar) und **In den Spam-Ordner** (Gmail lernt
     daraus): nach einer Rückfrage im Postfach verschoben (IMAP `MOVE`, gefunden über die Gmail-Nachrichtenkennung)
     und sofort aus der Liste genommen; im Filter „Spam-Verdacht“ auch alle auf einmal.
+  - **Noch in Gmail?** Bei jedem Abruf (alle 10 Minuten, sofort mit „Mails holen“ oder ⟳ im Reiter E-Mails) sieht der
+    Assistent nach, ob jede Mail der Liste noch in „Alle Nachrichten“ liegt (ein `UID FETCH` je 200 Mails). Fehlt eine,
+    sucht er sie über ihre Nachrichtenkennung im Papierkorb und im Spam-Ordner (nur lesend). Dann heißt der Knopf
+    „In Gmail nicht zu öffnen, da …“ mit dem Grund (im Papierkorb, im Spam-Ordner, endgültig gelöscht), oben in der
+    Mail steht derselbe Grund – bei Papierkorb und Spam mit Link zu diesem Ordner in Gmail –, und Claude wertet sie
+    nicht mehr aus. Anhänge lassen sich aus Papierkorb und Spam weiter übernehmen. Holst du eine Mail in Gmail
+    zurück, ist „In Gmail öffnen“ beim nächsten Abruf wieder da.
   - **Spam-Prüfung**: Jede Auswertung sagt `spam` (mit Grund) und `phishing`. Claude sieht dazu, was der Mailserver
     beim Empfang über den Absender festgestellt hat (Authentication-Results: DKIM, SPF, DMARC). „Von Claude prüfen
     lassen“ (mit Anzahl) startet die Auswertung bzw. Prüfung aller noch nicht geprüften Mails sofort – je Lauf bis zu
@@ -306,7 +313,7 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
-| `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) – auch der Knopf „Mails holen“ in peBs Dexcom |
+| `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |
 | `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), als erledigt markieren (`erledigt`, `aufgaben_erledigen`) bzw. `wieder_oeffnen`, im Postfach löschen (`loeschen`) oder in den Spam-Ordner verschieben (`spam`; beide auch mit `ids`, die Mail kommt sofort aus der Liste), vom Newsletter abmelden (`abmelden`), von Claude prüfen lassen (`pruefen_lassen`, mit `alle` alle ungeprüften), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
 | `pebs_assistent.postfach_lesen` | für andere peBs-Integrationen: bestimmte Mails lesen (`suche` als Gmail-Suche, `absender`, `ab`, `bekannte`, `uids`, `max`, `text_len`; nur Administratoren) |
 
@@ -326,7 +333,8 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   unkenntlich gemacht – auch in Suchergebnissen aus Paperless und peBs Kontoauszüge, die die Claude-Aufgabe für
   Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
-  Label setzen, in den Papierkorb, in den Spam-Ordner. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
+  Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
+  sagen, wo eine Mail geblieben ist. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
   `.storage/pebs_assistent.mails`, der Text je Mail in `<config>/pebs_assistent/mails/` – beides wird mit der Mail aus
   der Liste gelöscht. Claude bekommt den Text ohne IBANs und lange Nummern, Links nur als Domain (auch die
   Abmelde-Links – nie den Link selbst); Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.

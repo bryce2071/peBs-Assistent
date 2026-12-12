@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.24.0";
+const VERSION = "1.25.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -89,6 +89,8 @@ const KAT_ICON = {
   bank: "mdi:piggy-bank-outline", newsletter: "mdi:newspaper-variant-outline", werbung: "mdi:tag-outline", benachrichtigung: "mdi:bell-outline",
   sicherheit: "mdi:shield-key-outline", sonstiges: "mdi:email-outline",
 };
+// Liegt eine Mail nicht mehr in Gmail (Stand vom letzten Abruf): Symbol je Grund
+const POSTFACH_ICON = { papierkorb: "mdi:trash-can-outline", spam: "mdi:alert-octagon-outline", geloescht: "mdi:delete-forever-outline", weg: "mdi:email-off-outline" };
 const MAIL_FILTER = [
   ["alle", "Alle"], ["ungesehen", "Ungesehen"], ["zu_tun", "Mit Aufgaben"], ["wichtig", "Wichtig"], ["wartet", "Wartet auf Claude"],
   ["abmelden", "Abmelden möglich"], ["zugeordnet", "Zugeordnet"], ["werbung", "Werbung & Newsletter"], ["spam", "Spam-Verdacht"],
@@ -3507,6 +3509,7 @@ class PebsAssistentKarte extends HTMLElement {
     const c = [];
     const ab = m.abmelden || {};
     if (m.erledigt) c.push(`<span class="chip gut"><ha-icon icon="mdi:check-circle-outline"></ha-icon>erledigt</span>`);
+    if (m.postfach_kurz) c.push(`<span class="chip" title="${esc(m.postfach_satz || "")}"><ha-icon icon="${POSTFACH_ICON[m.postfach_stand] || "mdi:email-off-outline"}"></ha-icon>${esc(m.postfach_kurz)}</span>`);
     if (this._neueAntworten(m).length) c.push(`<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>`);
     if (m.phishing) c.push(`<span class="chip fehler"><ha-icon icon="mdi:hook"></ha-icon>Phishing-Verdacht</span>`);
     else if (m.spam) c.push(`<span class="chip fehler"><ha-icon icon="mdi:alert-octagon-outline"></ha-icon>Spam-Verdacht</span>`);
@@ -3594,6 +3597,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (m.status === "wartet" && m.wartet) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${m.warte_auf_neu ? "Wird neu ausgewertet" : "Noch nicht ausgewertet"} – ${esc(this._mailSatz())}</div>`;
     else if (m.pruefen) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wartet auf die Spam-Prüfung – ${esc(this._d?.sofort?.aktiv ? "Claude ist gleich dran." : this._mailSatz())}</div>`;
     else if (m.status === "wartet" && m.erledigt) html += `<div class="hinweis"><ha-icon icon="mdi:check"></ha-icon>Erledigt, bevor Claude sie ausgewertet hat – „Von Claude auswerten lassen“ unten holt das nach.</div>`;
+    else if (m.status === "wartet" && m.postfach_stand) html += `<div class="hinweis"><ha-icon icon="mdi:timer-off-outline"></ha-icon>Nicht ausgewertet – sie liegt nicht mehr in Gmail, deshalb lässt Claude sie aus. „Von Claude auswerten lassen“ unten holt das trotzdem nach.</div>`;
     if (m.auswertung) {
       html += this._vergleichHtml(m);
       html += `<p class="zusammenfassung">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
@@ -3612,11 +3616,11 @@ class PebsAssistentKarte extends HTMLElement {
     const text = this._mailText.get(m.id);
     html += `<h4><ha-icon icon="mdi:text-long"></ha-icon> Mail</h4>`;
     if (text != null) html += `<div class="mailtext">${esc(text || "(kein Text)")}</div>`;
-    html += `<div class="knoepfe">${text == null ? `<button class="knopf klein flach" data-aktion="mail-text" data-mail="${esc(m.id)}"><ha-icon icon="mdi:text-box-outline"></ha-icon>Ganzen Text anzeigen</button>` : `<button class="knopf klein flach" data-aktion="mail-text-zu" data-mail="${esc(m.id)}"><ha-icon icon="mdi:chevron-up"></ha-icon>Text zuklappen</button>`}${m.gmail_link ? `<a class="knopf klein flach" href="${esc(m.gmail_link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>In Gmail öffnen</a>` : ""}</div>`;
+    html += `<div class="knoepfe">${text == null ? `<button class="knopf klein flach" data-aktion="mail-text" data-mail="${esc(m.id)}"><ha-icon icon="mdi:text-box-outline"></ha-icon>Ganzen Text anzeigen</button>` : `<button class="knopf klein flach" data-aktion="mail-text-zu" data-mail="${esc(m.id)}"><ha-icon icon="mdi:chevron-up"></ha-icon>Text zuklappen</button>`}${this._gmailKnopf(m)}</div>`;
     if (m.auswertung) html += this._mailWg(m);
     html += this._rueckfrageHtml(m, neue);
     const an = (m.an || []).join(", ");
-    html += `<div class="meta">Von ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}${m.echtheit ? ` (${esc(m.echtheit)})` : ""}${an ? ` · an ${esc(an)}` : ""} · ${esc(zeit(m.datum))}${(m.labels || []).length ? ` · Labels: ${esc(m.labels.join(", "))}` : ""}${m.posteingang ? " · im Posteingang" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}${a.geprueft ? ` · auf Spam geprüft ${esc(zeit(a.geprueft))}` : ""}${m.im_postfach === false ? " · im Postfach nicht mehr gefunden" : ""}</div>`;
+    html += `<div class="meta">Von ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}${m.echtheit ? ` (${esc(m.echtheit)})` : ""}${an ? ` · an ${esc(an)}` : ""} · ${esc(zeit(m.datum))}${(m.labels || []).length ? ` · Labels: ${esc(m.labels.join(", "))}` : ""}${m.posteingang && !m.postfach_stand ? " · im Posteingang" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}${a.geprueft ? ` · auf Spam geprüft ${esc(zeit(a.geprueft))}` : ""}${m.postfach_geprueft ? ` · ${m.postfach_kurz ? esc(m.postfach_kurz) : "liegt in Gmail"} (nachgesehen ${esc(zeit(m.postfach_geprueft))})` : m.postfach_kurz ? ` · ${esc(m.postfach_kurz)}` : ""}</div>`;
     html += `<div class="knoepfe">
       <button class="knopf klein flach" data-aktion="mail-aktion" data-wert="neu_auswerten" data-mail="${esc(m.id)}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert"><ha-icon icon="mdi:refresh"></ha-icon>${m.auswertung ? "Neu auswerten" : "Von Claude auswerten lassen"}</button>
       <button class="knopf klein flach" data-aktion="mail-aktion" data-wert="${m.gesehen ? "ungesehen" : "gesehen"}" data-mail="${esc(m.id)}"><ha-icon icon="${m.gesehen ? "mdi:email-mark-as-unread" : "mdi:email-open-outline"}"></ha-icon>${m.gesehen ? "Ungesehen" : "Gesehen"}</button>
@@ -3641,9 +3645,20 @@ class PebsAssistentKarte extends HTMLElement {
     }
     html += `</div>`;
     if (m.erledigt) html += `<div class="klein">Erledigt ${esc(zeit(m.erledigt))} – steht nur noch unter „Erledigt“ und in der Suche.</div>`;
-    if (m.im_postfach === false) html += `<div class="klein">Im Postfach ist die Mail nicht mehr zu finden (dort gelöscht?) – „Aus der Liste nehmen“ unten räumt sie hier weg.</div>`;
+    if (m.postfach_stand) {
+      const ordner = m.gmail_ordner ? ` <a class="link m-ordner" href="${esc(m.gmail_ordner)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>${m.postfach_stand === "spam" ? "Spam-Ordner" : "Papierkorb"} in Gmail öffnen</a>` : "";
+      const weg = ["geloescht", "weg"].includes(m.postfach_stand) ? " „Aus der Liste nehmen“ unten räumt sie hier weg." : "";
+      html += `<div class="hinweis m-nicht-da"><ha-icon icon="${POSTFACH_ICON[m.postfach_stand] || "mdi:email-off-outline"}"></ha-icon><span>${esc(m.postfach_satz || "Die Mail liegt nicht mehr in Gmail.")}${weg}${ordner}</span></div>`;
+    }
     if (this._mailFrage?.id === m.id) html += this._mailFrageHtml(m);
     return html;
+  }
+
+  /* „In Gmail öffnen“ – liegt die Mail laut letztem Nachsehen nicht mehr in Gmail (Papierkorb, Spam, gelöscht) oder
+     fehlt ihr die Gmail-Kennung, steht dort stattdessen „In Gmail nicht zu öffnen, da …“ mit dem Grund. */
+  _gmailKnopf(m) {
+    if (m.gmail_grund) return `<button class="knopf klein flach m-gmail-nicht" disabled title="${esc(m.postfach_satz || "")}"><ha-icon icon="mdi:email-off-outline"></ha-icon><span>In Gmail nicht zu öffnen, da ${esc(m.gmail_grund)}</span></button>`;
+    return m.gmail_link ? `<a class="knopf klein flach" href="${esc(m.gmail_link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>In Gmail öffnen</a>` : "";
   }
 
   _spamKnopf(m) {
@@ -3705,7 +3720,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (b.status === "abgemeldet") return `<div class="hinweis-box gut"><ha-icon icon="mdi:bell-check-outline"></ha-icon><div><b>Abgemeldet</b> am ${esc(zeit(b.zeit))}${b.domain ? ` (${esc(b.domain)})` : ""}.<div class="klein">Kommt danach trotzdem noch Post von diesem Absender, steht das an der Mail. Die Mail selbst kannst du jetzt löschen oder als erledigt markieren.</div></div></div>`;
     if (b.status === "pruefen") return `<div class="hinweis-box akzent"><ha-icon icon="mdi:bell-off-outline"></ha-icon><div><b>Abmelde-Link gefunden</b><div class="klein">Claude prüft vorher, ob Absender und Link echt und ungefährlich sind – erst dann wird er hier anklickbar.${m.pruefen || m.wartet ? " Die Prüfung ist schon angefordert." : ""}</div><div class="knoepfe"><button class="knopf klein" data-aktion="mail-aktion" data-wert="pruefen_lassen" data-mail="${id}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert"><ha-icon icon="mdi:robot-outline"></ha-icon>Jetzt prüfen lassen</button></div></div></div>`;
     if (b.status === "spam") return `<div class="hinweis-box fehler"><ha-icon icon="mdi:bell-cancel-outline"></ha-icon><div>${esc(b.text)}</div></div>`;
-    return `<div class="hinweis-box warnung"><ha-icon icon="mdi:bell-cancel-outline"></ha-icon><div><b>Abmelden hier nicht empfohlen</b><div class="klein">${esc(b.text)}</div>${m.gmail_link ? `<div class="klein">Hast du den Newsletter wirklich bestellt, geht es auch in Gmail über „Abbestellen“ neben dem Absender.</div>` : ""}</div></div>`;
+    return `<div class="hinweis-box warnung"><ha-icon icon="mdi:bell-cancel-outline"></ha-icon><div><b>Abmelden hier nicht empfohlen</b><div class="klein">${esc(b.text)}</div>${m.gmail_link && !m.gmail_grund ? `<div class="klein">Hast du den Newsletter wirklich bestellt, geht es auch in Gmail über „Abbestellen“ neben dem Absender.</div>` : ""}</div></div>`;
   }
 
   _mailZuordnenHtml(m) {
@@ -3724,6 +3739,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (!mailZiel) {
       html += (m.anhaenge || []).map((x) => `<label class="schalter ${x.dokument ? "" : "aus"}"><input type="checkbox" name="m-anhang" data-mail="${esc(m.id)}" value="${x.nr}" ${w.anhaenge.has(x.nr) ? "checked" : ""} ${x.dokument ? "" : "disabled"}><span><ha-icon icon="mdi:paperclip"></ha-icon> ${esc(x.name)} <small>${groesse(x.groesse || 0)}${x.dokument ? "" : " – nicht als Dokument"}${(m.uebernehmen || []).includes(x.name) ? " – Vorschlag von Claude" : ""}</small></span></label>`).join("");
       html += `<label class="schalter"><input type="checkbox" name="m-pdf" data-mail="${esc(m.id)}" ${w.mail_pdf ? "checked" : ""}><span><ha-icon icon="mdi:file-pdf-box"></ha-icon> Mailtext als PDF${(m.uebernehmen || []).includes("mail") ? " <small>– Vorschlag von Claude</small>" : ""}</span></label>`;
+      if (["geloescht", "weg"].includes(m.postfach_stand) && (m.anhaenge || []).length) html += `<div class="klein">Anhänge lassen sich nicht mehr übernehmen, da ${esc(m.gmail_grund)} – der Mailtext als PDF geht weiter.</div>`;
     }
     const knopf = mailZiel ? `An ${esc(ziele.find((z) => z.wert === w.ziel)?.name || "die Integration")} geben` : w.ziel === "dokument" ? "Als Dokument übernehmen" : "Übernehmen und weitergeben";
     html += `<div class="knoepfe"><button class="knopf klein" data-aktion="mail-zuordnen" data-mail="${esc(m.id)}"><ha-icon icon="${mailZiel ? "mdi:send" : "mdi:file-move-outline"}"></ha-icon>${knopf}</button></div>`;
@@ -3737,6 +3753,7 @@ class PebsAssistentKarte extends HTMLElement {
     const w = this._mailWahlVon(m);
     let html = `<h4><ha-icon icon="mdi:tag-outline"></ha-icon> In Gmail ablegen</h4>`;
     if (ab.erledigt) return html + `<div class="hinweis-box gut"><ha-icon icon="mdi:tag-check-outline"></ha-icon><div>Abgelegt unter <b>${esc(ab.label)}</b> (${esc(zeit(ab.erledigt))})${ab.archiviert ? " und aus dem Posteingang genommen" : ""}.</div></div>`;
+    if (m.postfach_stand && m.gmail_grund) return html + `<div class="klein">Ablegen geht nur, solange die Mail in Gmail liegt – hier nicht, da ${esc(m.gmail_grund)}.</div>`;
     // Label suchen: beim Tippen erscheinen die passenden vorhandenen Labels zum Antippen (wie beim Ordner eines Dokuments)
     html += `<div class="ablage-zeile"><input class="feld" name="m-label" data-mail="${esc(m.id)}" data-label-feld="${esc(m.id)}" value="${esc(w.label)}" placeholder="Label suchen oder neu, z. B. Finanzen/Versicherungen" autocomplete="off" spellcheck="false"><button class="knopf klein" data-aktion="mail-ablegen" data-mail="${esc(m.id)}"><ha-icon icon="mdi:tag-arrow-right-outline"></ha-icon>Ablegen</button></div>`;
     html += `<div class="ordner-info" data-label-info="${esc(m.id)}">${this._labelInfo(w.label, m.id)}</div>`;
@@ -3926,6 +3943,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>In Gmail ablegen</b>: Claude schlägt ein Label vor (vorhandene bevorzugt). Zum <b>Suchen</b> einfach ins Feld tippen – darunter erscheinen die passenden vorhandenen Labels zum Antippen (Teile reichen, Reihenfolge egal, z. B. „vers kfz“); steht ein Label fest, siehst du seine Unterlabels. Grün heißt vorhanden, orange neu. „Ablegen“ setzt es – fehlt es, wird es angelegt –, auf Wunsch nimmt es die Mail aus dem Posteingang.`,
       `<b>Rückfrage an Claude</b> und <b>Kopieren, Teilen, Als Aufgabe</b> funktionieren wie bei Dokumenten – etwa „Ist das schon bezahlt?“.`,
       `„Ganzen Text anzeigen“ zeigt den gespeicherten Text (Links nur als Adresse der Seite, damit nichts versehentlich angetippt wird); „In Gmail öffnen“ zeigt die Original-Mail. „Neu auswerten“ lässt Claude noch einmal ran – auf Wunsch auch sofort und nachts.`,
+      `<b>Noch in Gmail?</b> Bei jedem Abruf sieht der Assistent nach, ob jede Mail der Liste noch in Gmail liegt – alle 10 Minuten von selbst und sofort mit „Mails holen“ oder ⟳ oben (im Reiter E-Mails). Liegt sie im <b>Papierkorb</b>, im <b>Spam-Ordner</b> oder ist sie <b>endgültig gelöscht</b>, heißt der Knopf unten „In Gmail nicht zu öffnen, da …“ mit dem Grund; oben in der Mail steht derselbe Grund, bei Papierkorb und Spam mit einem Link zu diesem Ordner in Gmail, und in der Liste ein Hinweis wie „im Gmail-Papierkorb“. Solche Mails wertet Claude nicht mehr aus. Holst du eine in Gmail zurück, ist „In Gmail öffnen“ beim nächsten Abruf wieder da. Wann zuletzt nachgesehen wurde, steht klein unten an der Mail.`,
       `Filter: ungesehen, mit Aufgaben, wichtig, wartet auf Claude, Abmelden möglich, zugeordnet, Werbung &amp; Newsletter, Spam-Verdacht, erledigt, ausgeblendet. „Ausblenden“ nimmt eine Mail aus „Alle“, „Aus der Liste nehmen“ ganz heraus – im Postfach bleibt sie bei beiden unverändert.`,
       `Die Liste hält Mails ${esc(String(this._pf().aufbewahren || 45))} Tage (Werbung 14 Tage) – mit offenen Aufgaben oder Rückfragen länger. Ihr Text liegt in Home Assistant und geht zur Auswertung an Claude; IBANs und lange Nummern werden dabei unkenntlich gemacht.`,
     ]);
@@ -4259,9 +4277,14 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "laden") {
-      // Animierter Knopf: ⟳ dreht sich, bis Dokumente, Mails und Entscheidungen neu geladen sind, danach ✓
+      // Animierter Knopf: ⟳ dreht sich, bis Dokumente, Mails und Entscheidungen neu geladen sind, danach ✓ – im Reiter
+      // E-Mails sieht er vorher ins Postfach: neue Mails, und liegt jede noch in Gmail (sonst „nicht zu öffnen, da …“)?
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
+        const holen = this._tab === "mails" && this._pf().an;
+        const r = holen ? await this._dienst("mails_abrufen") : null;
+        if (r?.ok && r.neu) this._meldung(`${r.neu} neue ${r.neu === 1 ? "Mail" : "Mails"}${r.mehr ? " – weitere folgen gleich" : ""}.`);
         await Promise.all([this._laden(), this._entsLaden(true)]);
+        if (holen && !r?.ok) return r?.fehler || this._letzterFehler || "Postfach nicht erreichbar";
         return this._fehler || true;
       });
     }
@@ -4347,7 +4370,8 @@ class PebsAssistentKarte extends HTMLElement {
       // Animierter Knopf: ⟳ dreht sich, bis das Postfach angesehen ist, danach ✓ bzw. Grund
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
         const r = await this._dienst("mails_abrufen");
-        if (r?.ok) this._meldung(r.neu ? `${r.neu} neue ${r.neu === 1 ? "Mail" : "Mails"}${r.mehr ? " – weitere folgen gleich" : ""}.` : "Keine neuen Mails.");
+        const weg = r?.nicht_in_gmail ? ` ${r.nicht_in_gmail} ${r.nicht_in_gmail === 1 ? "liegt" : "liegen"} nicht mehr in Gmail.` : "";
+        if (r?.ok) this._meldung((r.neu ? `${r.neu} neue ${r.neu === 1 ? "Mail" : "Mails"}${r.mehr ? " – weitere folgen gleich" : ""}.` : "Keine neuen Mails.") + weg);
         else if (r) this._meldung(r.fehler || "Postfach nicht erreichbar.", true);
         await this._laden();
         if (this._tab === "mails") { await this._mailsLaden(); this._render(); }
@@ -5086,6 +5110,8 @@ class PebsAssistentKarte extends HTMLElement {
       .knopf.gross { padding: 10px 16px; font-size: 14px; flex: 1; justify-content: center; }
       .knopf.rot { color: var(--rot); } .knopf.rot-voll { background: var(--rot); border-color: var(--rot); }
       .knopf[disabled] { opacity: .6; cursor: default; }
+      .knopf.m-gmail-nicht[disabled] { opacity: 1; white-space: normal; text-align: left; color: var(--ink2); border-style: dashed; }
+      .m-nicht-da .m-ordner { font-size: inherit; margin-left: 2px; text-decoration: underline; text-underline-offset: 2px; } .m-nicht-da .m-ordner ha-icon { --mdc-icon-size: 13px; }
       .rund { border: 0; background: transparent; color: var(--ink2); cursor: pointer; padding: 6px; border-radius: 50%; } .rund:hover { background: var(--wash); }
       .mini { border: 0; background: transparent; color: var(--ink2); cursor: pointer; padding: 2px; } .mini ha-icon { --mdc-icon-size: 18px; }
       .link { border: 0; background: none; color: var(--akzent); cursor: pointer; padding: 0; font: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 2px; text-align: left; }

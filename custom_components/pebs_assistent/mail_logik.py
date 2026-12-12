@@ -968,3 +968,44 @@ def abmelden_fuer_claude(m: dict[str, Any]) -> dict[str, Any] | None:
 def abmeldung_schluessel(m: dict[str, Any]) -> str:
     """Wovon man sich abmeldet: die Mailingliste (List-Id), sonst die Absender-Adresse."""
     return str(m.get("liste_id") or "") or ("von:" + str(m.get("von") or "").lower())
+
+
+# ---------------------------------------------------------------- Liegt die Mail noch in Gmail?
+
+POSTFACH_FEHLT = ("papierkorb", "spam", "geloescht", "weg")
+# Grund für „In Gmail nicht zu öffnen, da …“, ein Satz für die Mail und ein kurzer Chip je Stand
+POSTFACH_GRUND = {
+    "papierkorb": "sie im Papierkorb liegt",
+    "spam": "sie im Spam-Ordner liegt",
+    "geloescht": "sie endgültig gelöscht ist",
+    "weg": "sie im Postfach nicht mehr zu finden ist",
+    "kennung": "ihr die Gmail-Kennung fehlt",
+}
+POSTFACH_SATZ = {
+    "papierkorb": "Die Mail liegt in Gmail im Papierkorb – dort hebt Gmail sie 30 Tage auf.",
+    "spam": "Die Mail liegt in Gmail im Spam-Ordner – mit „Kein Spam“ holst du sie dort zurück.",
+    "geloescht": "Die Mail ist in Gmail endgültig gelöscht.",
+    "weg": "Die Mail ist im Postfach nicht mehr zu finden.",
+}
+POSTFACH_KURZ = {"papierkorb": "im Gmail-Papierkorb", "spam": "im Gmail-Spam", "geloescht": "in Gmail gelöscht",
+                 "weg": "nicht mehr im Postfach"}
+
+
+def stand_im_postfach(m: dict[str, Any]) -> str:
+    """Wo die Mail im Postfach liegt: "" (noch da bzw. nicht geprüft), papierkorb, spam, geloescht oder weg."""
+    status = str((m.get("postfach_stand") or {}).get("status") or "")
+    if status == "da":
+        return ""
+    if not status and m.get("im_postfach") is False:  # Merker aus 1.24.0 (beim Nachlesen nicht gefunden)
+        return "weg"
+    return status if status in POSTFACH_FEHLT else ""
+
+
+def gmail_ordner_link(konto: str, stand: str) -> str:
+    """Papierkorb bzw. Spam-Ordner in Gmail (dort lässt sich eine Mail zurückholen) – sonst leer."""
+    ansicht = {"papierkorb": "trash", "spam": "spam"}.get(stand)
+    if not ansicht:
+        return ""
+    konto = str(konto or "").strip()
+    teil = konto if re.fullmatch(r"[^@\s/]+@[^@\s/]+", konto) else "0"
+    return f"https://mail.google.com/mail/u/{teil}/#{ansicht}"

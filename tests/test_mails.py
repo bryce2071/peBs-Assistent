@@ -79,17 +79,42 @@ class FakePostfach:
         self.textarten: list[str] = []
         self.verschoben: list[tuple[str, str]] = []
         self.nachgelesen: list[str] = []
+        self.papierkorb: set[str] = set()  # Nachrichtenkennungen im Papierkorb bzw. im Spam-Ordner
+        self.spam_ordner: set[str] = set()
+        self.genau: list[list[str]] = []  # je Abruf: bei welchen Mails genau nachgesehen wurde
         self.fehler: Exception | None = None
 
-    def abrufen(self, zugang, *, seit, bekannte, max_neu, text_len, tz):
+    def abrufen(self, zugang, *, seit, bekannte, max_neu, text_len, tz, pruefen=None, max_suchen=150):
         if self.fehler:
             raise self.fehler
         self.abrufe.append({"seit": seit, "bekannte": set(bekannte), "zugang": zugang})
         neu = [u for u in sorted(self.mails, reverse=True) if u not in bekannte]
         mails = [mail_aus(self.mails[u][0], u, msgid=self.mails[u][1], kategorie=self.mails[u][2])
                  for u in neu[:max_neu]]
-        return {"gmail": True, "ordner": "[Gmail]/Alle Nachrichten", "uidvalidity": "7", "anzahl": len(self.mails),
-                "neu": mails, "mehr": len(neu) > max_neu}
+        aus = {"gmail": True, "ordner": "[Gmail]/Alle Nachrichten", "uidvalidity": "7", "anzahl": len(self.mails),
+               "neu": mails, "mehr": len(neu) > max_neu}
+        if pruefen:
+            self.genau.append([e["id"] for e in pruefen if e.get("details")])
+            aus["stand"] = self._stand(pruefen)
+        return aus
+
+    def _stand(self, pruefen):
+        """Wie postfach.vorhanden_pruefen: unter der UID noch da, unter neuer UID, Papierkorb, Spam, gelöscht."""
+        aus = {}
+        for e in pruefen:
+            if e["uid"] in self.mails and self.mails[e["uid"]][1] == e["gm_msgid"]:
+                aus[e["id"]] = {"status": "da"}
+            elif not e.get("details"):
+                aus[e["id"]] = {"status": e.get("bisher") or "da", "ungeprueft": True}
+            elif neu := next((u for u, (_r, msgid, _k) in self.mails.items() if msgid == e["gm_msgid"]), None):
+                aus[e["id"]] = {"status": "da", "uid": neu}
+            elif e["gm_msgid"] in self.papierkorb:
+                aus[e["id"]] = {"status": "papierkorb"}
+            elif e["gm_msgid"] in self.spam_ordner:
+                aus[e["id"]] = {"status": "spam"}
+            else:
+                aus[e["id"]] = {"status": "geloescht"}
+        return aus
 
     def roh_holen(self, zugang, *, uid, gm_msgid="", uidvalidity=""):
         for u, (roh, msgid, _k) in self.mails.items():
@@ -137,7 +162,7 @@ class FakePostfach:
                 aus[e["id"]] = {"ok": False, "fehlt": True}
                 continue
             self.verschoben.append((u, ziel))
-            self.mails.pop(u)
+            (self.papierkorb if ziel == "papierkorb" else self.spam_ordner).add(self.mails.pop(u)[1])
             aus[e["id"]] = {"ok": True}
         return {"ordner": "[Gmail]/Papierkorb" if ziel == "papierkorb" else "[Gmail]/Spam", "gmail": True,
                 "mails": aus}
@@ -854,7 +879,7 @@ async def test_aeltere_mails_nachlesen(hass, paperless, webdav, fach):
     # nicht mehr im Postfach: nicht immer wieder versuchen
     n.pop("kopf_v")
     fach.mails.pop("103")
-    assert await kern.mail.nachlesen([n]) == 1 and n["kopf_v"] == 1 and n["im_postfach"] is False
+    assert await kern.mail.nachlesen([n]) == 1 and n["kopf_v"] == 1 and ML.stand_im_postfach(n) == "weg"
 
 
 class FakeImap:
@@ -914,3 +939,130 @@ def test_postfach_verschieben_imap(monkeypatch):
     assert ("EXPUNGE", "101") in befehle
     with pytest.raises(postfach.PostfachFehler):
         postfach.verschieben(zugang, eintraege=[], ziel="woanders")
+
+
+# ---------------------------------------------------------------- 1.25.0: liegt die Mail noch in Gmail?
+
+@pytest.mark.asyncio
+async def test_nachsehen_ob_mails_noch_in_gmail_liegen(hass, paperless, webdav, fach):
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    r = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "101")
+    d = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "102")
+    w = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "103")
+    k = kern.mail.fuer_karte(r)
+    assert k["im_postfach"] and k["gmail_grund"] == "" and k["gmail_link"]
+
+    # in Gmail: 101 in den Papierkorb, 103 in den Spam-Ordner, 102 endgültig gelöscht
+    fach.papierkorb.add(fach.mails.pop("101")[1])
+    fach.spam_ordner.add(fach.mails.pop("103")[1])
+    fach.mails.pop("102")
+    erg = await dienst(hass, "mails_abrufen")  # von Hand: genau nachsehen
+    assert erg["ok"] and erg["nicht_in_gmail"] == 3
+    k = kern.mail.fuer_karte(r)
+    assert k["postfach_stand"] == "papierkorb" and k["gmail_grund"] == "sie im Papierkorb liegt"
+    assert not k["im_postfach"] and "30 Tage" in k["postfach_satz"]
+    assert k["gmail_ordner"] == "https://mail.google.com/mail/u/max@example.org/#trash"
+    assert k["postfach_kurz"] == "im Gmail-Papierkorb" and k["postfach_geprueft"]
+    k = kern.mail.fuer_karte(w)
+    assert k["gmail_grund"] == "sie im Spam-Ordner liegt" and k["gmail_ordner"].endswith("#spam")
+    k = kern.mail.fuer_karte(d)
+    assert k["gmail_grund"] == "sie endgültig gelöscht ist" and not k["gmail_ordner"]
+
+    # nicht mehr im Postfach: Claude muss sie nicht mehr auswerten oder prüfen
+    assert not kern.mail.wartet(w) and (await dienst(hass, "offene_dokumente"))["mails_offen"] == 0
+    assert kern.mail.ungeprueft() == []
+
+    # alle 10 Minuten nur kurz nachsehen – genau erst wieder nach 6 Stunden
+    fach.genau.clear()
+    await kern.mail.abrufen(grund="zeitplan")
+    assert fach.genau[-1] == [] and kern.mail.fuer_karte(r)["postfach_stand"] == "papierkorb"
+    ha_attrappe.UHR.vor(hours=7)
+    await kern.mail.abrufen(grund="zeitplan")
+    assert set(fach.genau[-1]) == {r["id"], d["id"], w["id"]}
+
+    # aus dem Papierkorb zurückgeholt (neue UID): wieder zu öffnen
+    fach.papierkorb.discard(r["gm_msgid"])
+    fach.mails["111"] = (RECHNUNG, r["gm_msgid"], "")
+    await dienst(hass, "mails_abrufen")
+    k = kern.mail.fuer_karte(r)
+    assert k["im_postfach"] and k["gmail_grund"] == "" and r["uid"] == "111"
+    assert r["id"] in fach.genau[-1] and d["id"] not in fach.genau[-1]  # gelöschte kommen nicht zurück
+
+    # ohne Gmail-Kennung lässt sich kein Link bauen – auch das steht dabei
+    r["gm_msgid"] = r["gm_thrid"] = ""
+    assert kern.mail.fuer_karte(r)["gmail_grund"] == "ihr die Gmail-Kennung fehlt"
+
+
+class FakeGmail(FakeImap):
+    """Gmail mit Ordnern: welche UIDs mit welcher Nachrichtenkennung wo liegen."""
+
+    inhalt = {"[Gmail]/Alle Nachrichten": {"101": "17", "120": "20"}, "[Gmail]/Papierkorb": {"5": "18"},
+              "[Gmail]/Spam": {"9": "19"}}
+
+    def select(self, ordner, readonly=True):
+        self.ordner = ordner.strip('"')
+        return super().select(ordner, readonly)
+
+    def uid(self, befehl, *args):
+        self.befehle.append((befehl, *args))
+        ordner = self.inhalt.get(self.ordner, {})
+        if befehl == "FETCH" and args[1] == "(UID X-GM-MSGID)":
+            return "OK", [f"{n} (UID {u} X-GM-MSGID {ordner[u]})".encode() for n, u in enumerate(args[0].split(","), 1)
+                          if u in ordner]
+        if befehl == "SEARCH" and args[0] == "X-GM-MSGID":
+            return "OK", [" ".join(u for u, msgid in ordner.items() if msgid == args[1]).encode()]
+        if befehl == "FETCH" and args[1] == "(BODY.PEEK[])" and args[0] in ordner:
+            return "OK", [(f"1 (UID {args[0]} BODY[] {{9}}".encode(), f"Mail {ordner[args[0]]}".encode()), b")"]
+        return "OK", [None]
+
+
+def test_roh_auch_aus_papierkorb_und_spam(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmail)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    assert postfach.roh_holen(zugang, uid="101", gm_msgid="17") == b"Mail 17"
+    assert postfach.roh_holen(zugang, uid="103", gm_msgid="18") == b"Mail 18"  # aus dem Papierkorb
+    assert ("SELECT", '"[Gmail]/Papierkorb"', True) in FakeGmail.letzte.befehle
+    assert postfach.roh_holen(zugang, uid="104", gm_msgid="19") == b"Mail 19"  # aus dem Spam-Ordner
+    with pytest.raises(postfach.PostfachFehler, match="endgültig gelöscht"):
+        postfach.roh_holen(zugang, uid="105", gm_msgid="21")
+
+
+def test_vorhanden_pruefen_imap(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmail)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    with postfach.Sitzung(zugang) as s:
+        aus = postfach.vorhanden_pruefen(s, [
+            {"id": "a", "uid": "101", "gm_msgid": "17", "details": True},  # noch da
+            {"id": "b", "uid": "102", "gm_msgid": "20", "details": True},  # unter neuer UID wieder da
+            {"id": "c", "uid": "103", "gm_msgid": "18", "details": True},  # im Papierkorb
+            {"id": "d", "uid": "104", "gm_msgid": "19", "details": True},  # im Spam-Ordner
+            {"id": "e", "uid": "105", "gm_msgid": "21", "details": True},  # endgültig gelöscht
+            {"id": "f", "uid": "106", "gm_msgid": "22", "details": False, "bisher": "papierkorb"},  # nur kurz
+        ])
+    assert aus == {"a": {"status": "da"}, "b": {"status": "da", "uid": "120"}, "c": {"status": "papierkorb"},
+                   "d": {"status": "spam"}, "e": {"status": "geloescht"},
+                   "f": {"status": "papierkorb", "ungeprueft": True}}
+    befehle = FakeGmail.letzte.befehle
+    assert ("FETCH", "101,102,103,104,105,106", "(UID X-GM-MSGID)") in befehle  # alle bekannten auf einmal
+    assert ("SELECT", '"[Gmail]/Papierkorb"', True) in befehle  # nur lesend nachgesehen
+    # höchstens so viele genau: die übrigen behalten ihren Stand
+    with postfach.Sitzung(zugang) as s:
+        aus = postfach.vorhanden_pruefen(s, [{"id": "c", "uid": "103", "gm_msgid": "18", "details": True}],
+                                         max_suchen=0)
+    assert aus == {"c": {"status": "da", "ungeprueft": True}}
+
+
+class FakeGmailOhneAlle(FakeGmail):
+    """„Alle Nachrichten“ ist in Gmail für IMAP ausgeblendet: gelesen wird dann nur INBOX."""
+
+    def list(self):
+        return "OK", [b'(\\HasNoChildren \\Trash) "/" "[Gmail]/Papierkorb"', b'(\\HasNoChildren) "/" "INBOX"']
+
+
+def test_ohne_alle_nachrichten_wird_nicht_nachgesehen(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailOhneAlle)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    with postfach.Sitzung(zugang) as s, pytest.raises(postfach.PostfachFehler):
+        postfach.vorhanden_pruefen(s, [{"id": "a", "uid": "101", "gm_msgid": "17", "details": True}])

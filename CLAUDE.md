@@ -82,6 +82,15 @@
   Bezug zum Absender); Ein-Klick nach RFC 8058 schickt `mails.abmelden_senden` (eigene Sitzung ohne Cookies, keine
   Weiterleitungen, vorher `oeffentliche_adresse`). Claude bekommt von Abmelde-Links nur die Domains, nie den Link.
   Abmeldungen und „Spam“ merkt `daten["abmeldungen"]` je Liste/Absender – spätere Post davon trägt `nach_abmeldung`.
+- Gmail-Stand ab 1.25.0: Jeder Abruf (`postfach.abrufen` mit `pruefen`) sieht in derselben Sitzung nach, ob die Mails
+  der Liste noch in „Alle Nachrichten“ liegen (`postfach.vorhanden_pruefen`: UID FETCH X-GM-MSGID je 200, fehlende
+  über X-GM-MSGID unter neuer UID, im Papierkorb, im Spam – sonst `geloescht`; nur, wenn der gelesene Ordner `\All`
+  ist). Ergebnis in `m["postfach_stand"]` (`status`, `geprueft`, `seit`; lesen mit `mail_logik.stand_im_postfach`,
+  alte `im_postfach: False` gelten als `weg`). Genau nachgesehen wird bei neu fehlenden, von Hand (`grund` ≠
+  „zeitplan“, außer bei endgültig gelöschten) und sonst alle `MAIL_GMAIL_NACHSEHEN_S`, höchstens
+  `MAIL_GMAIL_MAX_SUCHEN` je Abruf. Fehlende Mails nehmen `wartet`/`ungeprueft` aus der Warteschlange für Claude (nur
+  `wunsch` holt sie zurück); die Karte zeigt „In Gmail nicht zu öffnen, da …“ (`gmail_grund` aus
+  `mail_logik.POSTFACH_GRUND`). `roh_holen` liest Anhänge auch aus Papierkorb und Spam.
 - Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,
   `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
   text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und

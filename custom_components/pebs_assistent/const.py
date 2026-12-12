@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.24.0"
+VERSION = "1.25.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -171,6 +171,10 @@ MAIL_KOPF_V = 1  # Stand der Angaben aus dem Kopf (Echtheit, Abmelde-Wege); ält
 MAIL_NACHLESEN_JE_ABRUF = 25  # so viele ältere Mails werden je Abruf (alle 10 Minuten) nachgelesen
 MAIL_ABMELDUNGEN_MAX = 500  # gemerkte Abmeldungen (Liste bzw. Absender), die ältesten fallen weg
 MAIL_NACH_ABMELDUNG_TAGE = 7  # kommt danach noch Post von einer abgemeldeten Liste, steht das an der Mail
+# Liegt jede Mail noch in Gmail (zu öffnen)? Geprüft bei jedem Abruf; wo eine fehlende ist (Papierkorb, Spam, gelöscht),
+# sieht der Abruf alle 6 Stunden und bei jedem Abruf von Hand genauer nach – höchstens so oft je Abruf
+MAIL_GMAIL_NACHSEHEN_S = 6 * 3600
+MAIL_GMAIL_MAX_SUCHEN = 150
 MAIL_RUHE = ("22:00", "06:30")  # nachts keine Sofort-Starts für Mails (der Lauf um 06:33 übernimmt)
 MAIL_SOFORT_PAUSE_S = 10 * 60  # „sofort“: so lange sammeln
 MAIL_VOR_PLAN_S = 45 * 60  # so kurz vor einem geplanten Lauf startet kein eigener Lauf für Mails
