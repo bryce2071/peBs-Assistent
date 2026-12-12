@@ -244,7 +244,8 @@ def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_AEHNLICHE, vol.Required("mail"): str,
-                                  vol.Optional("art"): str, vol.Optional("postfach"): bool})
+                                  vol.Optional("art"): str, vol.Optional("postfach"): bool,
+                                  vol.Optional("muster"): str})
 @websocket_api.async_response
 async def ws_aehnliche(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Ähnliche Mails einer Mail (gleicher Absender, gleicher Betreff bzw. alle des Absenders) – aus der Liste und den
@@ -261,7 +262,8 @@ async def ws_aehnliche(hass: HomeAssistant, connection: websocket_api.ActiveConn
         connection.send_error(msg["id"], "unbekannt", "Diese Mail ist nicht mehr in der Liste.")
         return
     connection.send_result(msg["id"], await kern.mail.aehnliche(m, art=msg.get("art") or "betreff",
-                                                                postfach_auch=msg.get("postfach", True)))
+                                                                postfach_auch=msg.get("postfach", True),
+                                                                muster=msg.get("muster") or ""))
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_MAIL_TEXT, vol.Required("mail"): str})

@@ -913,24 +913,33 @@ class Mailkorb:
                 "anzahl": in_liste + nur_gmail, "nur_gmail": nur_gmail, "fehlte": fehlte, "archiviert": archivieren,
                 "fehler": fehler[0] if fehler else ""}
 
-    def aehnliche_in_liste(self, m: dict[str, Any], art: str) -> list[dict[str, Any]]:
-        """Mails der Liste vom selben Absender – bei art „betreff“ nur mit demselben Betreff-Muster (Zahlen egal)."""
+    def aehnliche_in_liste(self, m: dict[str, Any], art: str, muster: str = "") -> list[dict[str, Any]]:
+        """Mails der Liste vom selben Absender – bei art „betreff“ nur mit demselben Betreff-Muster (Zahlen egal), bei
+        „muster“ passend zum eigenen Betreff mit „*“."""
         von = str(m.get("von") or "").lower()
-        muster = ML.betreff_muster(m.get("betreff"))
-        return [x for x in self.neueste_zuerst() if str(x.get("von") or "").lower() == von and
-                (art != "betreff" or ML.betreff_muster(x.get("betreff")) == muster)]
+        gleich = ML.betreff_muster(m.get("betreff"))
 
-    async def aehnliche(self, m: dict[str, Any], *, art: str = "betreff", postfach_auch: bool = True
-                        ) -> dict[str, Any]:
+        def passt(x: dict[str, Any]) -> bool:
+            if art == "betreff":
+                return ML.betreff_muster(x.get("betreff")) == gleich
+            return art != "muster" or ML.betreff_passt(muster, x.get("betreff"))
+
+        return [x for x in self.neueste_zuerst() if str(x.get("von") or "").lower() == von and passt(x)]
+
+    async def aehnliche(self, m: dict[str, Any], *, art: str = "betreff", postfach_auch: bool = True,
+                        muster: str = "") -> dict[str, Any]:
         """„Ähnliche Mails“ für die Liste vor einer Aktion: gleicher Absender und gleiches Betreff-Muster (art
-        „betreff“) bzw. alle Mails des Absenders („absender“) – aus der Liste und (Gmail, postfach_auch) die älteren,
-        die nur noch im Postfach stehen. Zusammen höchstens MAIL_AEHNLICHE_MAX."""
-        art = "absender" if art == "absender" else "betreff"
+        „betreff“), eigener Betreff mit „*“ („muster“) bzw. alle Mails des Absenders („absender“) – aus der Liste und
+        (Gmail, postfach_auch) die älteren, die nur noch im Postfach stehen. Zusammen höchstens MAIL_AEHNLICHE_MAX."""
+        art = art if art in ("absender", "muster") else "betreff"
+        muster = ML.muster_sauber(muster) if art == "muster" else ""
+        if art == "muster" and not muster.replace("*", "").strip():
+            return {"ok": False, "fehler": "Bitte einen Betreff eingeben – „*“ steht für beliebigen Text."}
         gmail = bool(self.daten["stand"].get("gmail"))
-        liste = self.aehnliche_in_liste(m, art)[:MAIL_AEHNLICHE_MAX]
+        liste = self.aehnliche_in_liste(m, art, muster)[:MAIL_AEHNLICHE_MAX]
         aus: dict[str, Any] = {
             "ok": True, "id": m["id"], "art": art, "von": m.get("von") or "", "von_name": m.get("von_name") or "",
-            "muster": ML.betreff_muster(m.get("betreff")) if art == "betreff" else "", "gmail": gmail,
+            "muster": muster or (ML.betreff_muster(m.get("betreff")) if art == "betreff" else ""), "gmail": gmail,
             "liste": [{"id": x["id"], "betreff": x.get("betreff") or "", "von": _absender(x),
                        "datum": x.get("datum") or "", "diese": x["id"] == m["id"], "erledigt": bool(x.get("erledigt")),
                        "nicht_in_gmail": bool(ML.stand_im_postfach(x))} for x in liste],

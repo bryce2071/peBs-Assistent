@@ -565,7 +565,8 @@ def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str,
                      max_suche: int, tz: Any) -> dict[str, Any]:
     """Für „ähnliche Mails“: Mails desselben Absenders im ganzen Gmail-Konto („Alle Nachrichten“: Posteingang, Archiv,
     alle Labels – ohne Papierkorb und Spam), die nicht in der Liste stehen (ausser: deren Nachrichtenkennungen); bei
-    art „betreff“ nur mit demselben Betreff-Muster (mail_logik.betreff_muster). Nur lesend, neueste zuerst, höchstens
+    art „betreff“ nur mit demselben Betreff-Muster (mail_logik.betreff_muster), bei „muster“ passend zum eigenen
+    Betreff mit „*“ (mail_logik.betreff_passt). Nur lesend, neueste zuerst, höchstens
     max_suche Mails angesehen und max_n geliefert. Ist „Alle Nachrichten“ per IMAP ausgeblendet, wird nicht gesucht
     (sonst fände sich nur der Posteingang). Antwort {"mails": [{uid, gm_msgid, betreff, von, von_name, datum}],
     "mehr"}."""
@@ -579,7 +580,8 @@ def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str,
             raise PostfachFehler("„Alle Nachrichten“ ist per IMAP ausgeblendet – in Gmail unter Einstellungen › Labels "
                                  "„In IMAP anzeigen“ einschalten, dann wird das ganze Konto durchsucht")
         abfrage = f"from:{adr}"
-        woerter = [w for w in muster.split() if "#" not in w and len(w) >= 3][:12] if art == "betreff" else []
+        woerter = [w for w in muster.split() if "#" not in w and len(w) >= 3][:12] if art == "betreff" else (
+            ML.muster_woerter(muster) if art == "muster" else [])
         if woerter:  # Gmail sucht dann nur Mails mit diesen Wörtern im Betreff – genau prüft das Muster unten
             abfrage += f" subject:({' '.join(woerter)})"
         uids = sorted(s.suchen(abfrage), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
@@ -590,6 +592,8 @@ def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str,
                 if e["gm_msgid"] in ausser or e["von"] != adr:
                     continue
                 if art == "betreff" and ML.betreff_muster(e["betreff"]) != muster:
+                    continue
+                if art == "muster" and not ML.betreff_passt(muster, e["betreff"]):
                     continue
                 aus.append(e)
         aus.sort(key=lambda e: int(e["uid"]) if str(e["uid"]).isdigit() else 0, reverse=True)  # neueste zuerst

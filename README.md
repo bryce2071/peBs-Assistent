@@ -96,7 +96,9 @@ German user interface.*
     passende zuerst, mit Zeitplan und Empfängern) – mit „E-Mail-Versand aus“, „Bericht aus“ bzw. „wieder an“ und
     „Löschen“, jeweils nach einer Rückfrage. Das Profil geht unverändert bis auf diesen Punkt an die NAS zurück, danach
     liest der Assistent nach, ob sie es übernommen hat (und meldet, falls sie mehr geändert hat).
-  - **Ähnliche Mails**: Gleicher Absender und gleicher Betreff (Zahlen und Datum egal) oder alles von diesem Absender –
+  - **Ähnliche Mails**: Gleicher Absender und gleicher Betreff (Zahlen und Datum egal), ein eigener Betreff mit „*“ als
+    Platzhalter (der Betreff der Mail steht schon im Feld, z. B. „Container * wurde unerwartet beendet“) oder alles
+    von diesem Absender –
     aus der Liste und auf Wunsch aus dem ganzen Gmail-Konto („Alle Nachrichten“: Posteingang, Archiv, alle Labels –
     ohne Papierkorb und Spam; höchstens 300 auf einmal). Erst die Liste mit
     Datum, Betreff, Absender und Anzahl (einzelne abwählbar), dann für alle: ablegen (Label), erledigt, als Dokument

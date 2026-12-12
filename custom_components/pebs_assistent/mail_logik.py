@@ -596,6 +596,34 @@ def betreff_muster(betreff: Any) -> str:
     return " ".join(s.split())
 
 
+def muster_sauber(muster: Any) -> str:
+    """Eigener Betreff mit „*“ für „ähnliche Mails“: eine Zeile, Leerzeichen zusammengefasst, höchstens 200 Zeichen."""
+    return " ".join(str(muster or "").split())[:200]
+
+
+def betreff_passt(muster: Any, betreff: Any) -> bool:
+    """Passt der Betreff zum eigenen Muster? „*“ steht für beliebigen Text (auch keinen), sonst wie geschrieben – Groß-
+    und Kleinschreibung und Leerzeichen egal, der ganze Betreff muss passen („Container * beendet“)."""
+    teile = [r"\s+".join(re.escape(w) for w in t.split()) for t in muster_sauber(muster).split("*")]
+    if not any(teile):
+        return True  # nur „*“: alles
+    return re.fullmatch(".*".join(teile), " ".join(str(betreff or "").split()), re.IGNORECASE | re.DOTALL) is not None
+
+
+def muster_woerter(muster: Any) -> list[str]:
+    """Wörter des eigenen Musters für die Suche in Gmail (subject:): mindestens 3 Zeichen und nicht direkt an einem „*“
+    (das wäre nur ein Wortteil) – genau prüft danach ``betreff_passt``."""
+    s = muster_sauber(muster)
+    aus: list[str] = []
+    for treffer in re.finditer(r"\w+", s):
+        vor = s[treffer.start() - 1] if treffer.start() else " "
+        nach = s[treffer.end()] if treffer.end() < len(s) else " "
+        wort = treffer.group().lower()
+        if "*" not in (vor, nach) and len(wort) >= 3 and wort not in aus:
+            aus.append(wort)
+    return aus[:12]
+
+
 def abstellen_pruefen(roh: Any, *, von: str = "", echtheit: dict[str, Any] | None = None
                       ) -> tuple[dict[str, Any], list[str]]:
     """Wie stellt er diese Art Post an der Quelle ab? art (ABSTELL_ARTEN), quelle, grund, schritte (höchstens 6),

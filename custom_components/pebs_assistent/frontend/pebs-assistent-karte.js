@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.27.2";
+const VERSION = "1.28.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3804,10 +3804,15 @@ class PebsAssistentKarte extends HTMLElement {
     const pf = this._pf();
     let html = `<h4><ha-icon icon="mdi:email-multiple-outline"></ha-icon> Ähnliche Mails</h4>`;
     if (!s) return html + `<div class="klein">Dasselbe für alle Mails dieser Art – ablegen, erledigt, löschen, Spam, als Dokument: Erst siehst du die Liste mit Betreff, Absender, Datum und Anzahl${pf.gmail ? " – aus dem ganzen Gmail-Konto, nicht nur dem Posteingang" : ""}, dann führst du aus.</div><div class="knoepfe"><button class="knopf klein flach" data-aktion="aehnlich-suchen" data-mail="${id}"><ha-icon icon="mdi:magnify"></ha-icon>Ähnliche Mails suchen</button></div>`;
-    html += `<div class="pchips">${[["betreff", "Gleicher Absender und Betreff"], ["absender", "Alles von diesem Absender"]].map(([w, n]) => `<button class="pchip ${s.art === w ? "an" : ""}" data-aktion="aehnlich-art" data-wert="${w}" data-mail="${id}">${n}</button>`).join("")}</div>`;
+    html += `<div class="pchips">${[["betreff", "Gleicher Absender und Betreff"], ["muster", "Eigener Betreff mit *"], ["absender", "Alles von diesem Absender"]].map(([w, n]) => `<button class="pchip ${s.art === w ? "an" : ""}" data-aktion="aehnlich-art" data-wert="${w}" data-mail="${id}">${n}</button>`).join("")}</div>`;
+    if (s.art === "muster") {
+      html += `<div class="ablage-zeile"><input class="feld" name="aehnlich-muster" data-mail="${id}" value="${esc(s.muster ?? m.betreff ?? "")}" placeholder="Betreff, * für beliebigen Text" autocomplete="off" spellcheck="false"><button class="knopf klein" data-aktion="aehnlich-muster-suchen" data-mail="${id}"><ha-icon icon="mdi:magnify"></ha-icon>Suchen</button></div>`;
+      html += `<div class="klein">Der Betreff dieser Mail steht schon drin – ändere ihn und setze <b>*</b> für Text, der sich ändern darf, z. B. „… Container * in Container Manager wurde unerwartet beendet“. Groß- und Kleinschreibung ist egal; gesucht wird beim selben Absender.</div>`;
+    }
     if (pf.gmail) html += `<label class="schalter"><input type="checkbox" name="aehnlich-postfach" data-mail="${id}" ${s.postfach ? "checked" : ""}><span>im ganzen Gmail-Konto suchen – Posteingang, Archiv, alle Labels (ohne Papierkorb und Spam)</span></label>`;
     if (s.laedt) return html + `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird gesucht …</div>`;
     if (s.fehler) return html + `<div class="klein rot">${esc(s.fehler)}</div>`;
+    if (!s.daten) return html;
     const d = s.daten || {};
     const liste = d.liste || [];
     const gmail = s.postfach ? d.postfach || [] : [];
@@ -3816,6 +3821,7 @@ class PebsAssistentKarte extends HTMLElement {
     const nG = gmail.filter((x) => an(`p${x.gm_msgid}`)).length;
     html += `<div class="aehnlich-zahl"><b>${nL + nG} ${nL + nG === 1 ? "Mail" : "Mails"}</b> ausgewählt – ${nL} in der Liste${s.postfach && pf.gmail ? `, ${nG} nur noch in Gmail` : ""}${d.postfach_mehr ? ` (es gibt weitere – höchstens ${d.max} auf einmal)` : ""}</div>`;
     if (s.art === "betreff") html += `<div class="klein">Absender ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}, Betreff wie „${esc(m.betreff || "")}“ – Zahlen und Datum dürfen sich unterscheiden.</div>`;
+    else if (s.art === "muster") html += `<div class="klein">Absender ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}, Betreff passend zu „${esc(d.muster || s.muster || "")}“.</div>`;
     else if (pf.konto && String(m.von || "").toLowerCase() === String(pf.konto).toLowerCase()) html += `<div class="klein orange-text">Achtung: Der Absender ist deine eigene Adresse (z. B. weil die NAS über dein Gmail-Konto verschickt) – „Alles von diesem Absender“ trifft auch deine eigenen Mails. Lieber „Gleicher Absender und Betreff“.</div>`;
     if (d.postfach_fehler) html += `<div class="klein orange-text">${esc(d.postfach_fehler)}</div>`;
     const zeile = (k, x, nurGmail) => `<label class="aehnlich-zeile"><input type="checkbox" data-aehnlich="${esc(k)}" ${an(k) ? "checked" : ""}><span class="ae-datum">${esc(datum(x.datum))}</span><span class="ae-text"><span class="ae-betreff">${esc(x.betreff || "(ohne Betreff)")}</span><span class="ae-von">${esc(x.von || "")}${x.diese ? " · diese Mail" : ""}${nurGmail ? " · nur in Gmail" : ""}${x.erledigt ? " · erledigt" : ""}${x.nicht_in_gmail ? " · nicht mehr in Gmail" : ""}</span></span></label>`;
@@ -3845,18 +3851,26 @@ class PebsAssistentKarte extends HTMLElement {
     return html;
   }
 
-  async _aehnlichLaden(mailId, art, postfach) {
-    this._aehnlich = { mail: mailId, art, postfach, laedt: true, daten: null, fehler: "", aus: new Set(), frage: null };
+  /* muster: eigener Betreff mit „*“ (art „muster“). Ohne muster bei art „muster“ nur das Feld zeigen, noch nicht suchen. */
+  async _aehnlichLaden(mailId, art, postfach, muster = null) {
+    this._aehnlich = { mail: mailId, art, postfach, muster, laedt: art !== "muster" || muster !== null, daten: null, fehler: "", aus: new Set(), frage: null };
+    if (art === "muster" && muster === null) {
+      this._aehnlich.muster = this._mailFinden(mailId)?.betreff || "";
+      this._render();
+      return;
+    }
     this._render();
     let daten = null;
     let fehler = "";
     try {
-      daten = await this._hass.callWS({ type: `${DOMAIN}/aehnliche`, mail: mailId, art, postfach });
+      daten = await this._hass.callWS({ type: `${DOMAIN}/aehnliche`, mail: mailId, art, postfach, ...(art === "muster" ? { muster } : {}) });
+      if (daten && daten.ok === false) { fehler = daten.fehler || "Nicht gesucht."; daten = null; }
     } catch (err) {
       fehler = `Nicht gesucht: ${err?.message || err}`;
     }
-    if (this._aehnlich?.mail !== mailId || this._aehnlich.art !== art || this._aehnlich.postfach !== postfach) return;
-    Object.assign(this._aehnlich, { laedt: false, daten, fehler });
+    const s = this._aehnlich;
+    if (s?.mail !== mailId || s.art !== art || s.postfach !== postfach || (art === "muster" && s.muster !== muster)) return;
+    Object.assign(s, { laedt: false, daten, fehler });
     this._render();
   }
 
@@ -4079,7 +4093,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Aufgaben gehen mit dem Dokument mit</b>: Ist ein übernommener Anhang ausgewertet, stehen die Aufgaben der Mail beim Dokument (Claude kennt sie dabei) – an der Mail steht dann „Aufgaben beim Dokument“. So steht nichts doppelt unter „Zu tun“, und eine Rechnung wird am Dokument mit peBs Kontoauszüge abgeglichen und dort abgehakt.`,
       `<b>peBs Dexcom Sensorbestand</b> bekommt seine Mails (Dexcom, Dexcom-Support, DHL zu Dexcom-Sendungen) automatisch – sie brauchen Claude nicht; an der Mail steht, was Dexcom erkannt hat. Andere Mails kannst du ihm über „Zuordnen“ geben.`,
       `<b>In Gmail ablegen</b>: Claude schlägt ein Label vor (vorhandene bevorzugt). Zum <b>Suchen</b> einfach ins Feld tippen – darunter erscheinen die passenden vorhandenen Labels zum Antippen (Teile reichen, Reihenfolge egal, z. B. „vers kfz“); steht ein Label fest, siehst du seine Unterlabels. Grün heißt vorhanden, orange neu. „Ablegen“ setzt es – fehlt es, wird es angelegt –, auf Wunsch nimmt es die Mail aus dem Posteingang.`,
-      `<b>Ähnliche Mails</b> (unten in jeder Mail): „Ähnliche Mails suchen“ zeigt alle Mails vom selben Absender mit gleichem Betreff – Zahlen und Datum dürfen sich unterscheiden – oder auf Wunsch alles von diesem Absender. Gesucht wird im ganzen Gmail-Konto – Posteingang, Archiv und alle Labels; Papierkorb und Spam nicht, dort liegen sie ja schon (höchstens 300 auf einmal, neueste zuerst). Du siehst Datum, Betreff, Absender und die Anzahl und kannst einzelne abwählen. Erst dann: <b>alle ablegen</b> (unter dem Label, das oben bei „In Gmail ablegen“ steht – samt „aus dem Posteingang nehmen“), <b>alle erledigt</b>, <b>alle als Dokument</b> (mit dem Ziel aus „Zuordnen“), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Erledigt und als Dokument gibt es nur für Mails in der Liste.`,
+      `<b>Ähnliche Mails</b> (unten in jeder Mail): „Ähnliche Mails suchen“ zeigt alle Mails vom selben Absender mit gleichem Betreff – Zahlen und Datum dürfen sich unterscheiden – oder auf Wunsch alles von diesem Absender. Mit <b>„Eigener Betreff mit *“</b> steht der Betreff der Mail in einem Feld: ändere ihn und setze <b>*</b> für alles, was sich ändern darf (z. B. „… Container * in Container Manager wurde unerwartet beendet“), dann „Suchen“ oder Enter. Gesucht wird im ganzen Gmail-Konto – Posteingang, Archiv und alle Labels; Papierkorb und Spam nicht, dort liegen sie ja schon (höchstens 300 auf einmal, neueste zuerst). Du siehst Datum, Betreff, Absender und die Anzahl und kannst einzelne abwählen. Erst dann: <b>alle ablegen</b> (unter dem Label, das oben bei „In Gmail ablegen“ steht – samt „aus dem Posteingang nehmen“), <b>alle erledigt</b>, <b>alle als Dokument</b> (mit dem Ziel aus „Zuordnen“), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Erledigt und als Dokument gibt es nur für Mails in der Liste.`,
       `<b>Rückfrage an Claude</b> und <b>Kopieren, Teilen, Als Aufgabe</b> funktionieren wie bei Dokumenten – etwa „Ist das schon bezahlt?“.`,
       `„Ganzen Text anzeigen“ zeigt den gespeicherten Text (Links nur als Adresse der Seite, damit nichts versehentlich angetippt wird); „In Gmail öffnen“ zeigt die Original-Mail. „Neu auswerten“ lässt Claude noch einmal ran – auf Wunsch auch sofort und nachts.`,
       `<b>Noch in Gmail?</b> Bei jedem Abruf sieht der Assistent nach, ob jede Mail der Liste noch in Gmail liegt – alle 10 Minuten von selbst und sofort mit „Mails holen“ oder ⟳ oben (im Reiter E-Mails). Liegt sie im <b>Papierkorb</b>, im <b>Spam-Ordner</b> oder ist sie <b>endgültig gelöscht</b>, heißt der Knopf unten „In Gmail nicht zu öffnen, da …“ mit dem Grund; oben in der Mail steht derselbe Grund, bei Papierkorb und Spam mit einem Link zu diesem Ordner in Gmail, und in der Liste ein Hinweis wie „im Gmail-Papierkorb“. Solche Mails wertet Claude nicht mehr aus. Holst du eine in Gmail zurück, ist „In Gmail öffnen“ beim nächsten Abruf wieder da. Wann zuletzt nachgesehen wurde, steht klein unten an der Mail.`,
@@ -4192,8 +4206,18 @@ class PebsAssistentKarte extends HTMLElement {
     }));
     r.querySelectorAll("input[name=aehnlich-postfach]").forEach((el) => el.addEventListener("change", () => {
       const s = this._aehnlich;
-      if (s) this._aehnlichLaden(s.mail, s.art, el.checked);
+      if (s) this._aehnlichLaden(s.mail, s.art, el.checked, s.art === "muster" && s.daten ? s.muster : null);
     }));
+    // Eigener Betreff mit „*“: mittippen (ohne neu zu zeichnen), Enter sucht
+    r.querySelectorAll("input[name=aehnlich-muster]").forEach((el) => {
+      el.addEventListener("input", () => { if (this._aehnlich) this._aehnlich.muster = el.value; });
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        const s = this._aehnlich;
+        if (s) this._aehnlichLaden(s.mail, "muster", s.postfach, el.value);
+      });
+    });
     if (r.querySelector("input[data-label-feld]") && !this._labelListe().length) this._labelsLaden();
     // Abmeldeseite bzw. Abmelde-Mail: der Link öffnet sich wie gewohnt, die Karte merkt sich nur, dass er geöffnet wurde
     r.querySelectorAll("a[data-abmelden-link]").forEach((el) => el.addEventListener("click", () => {
@@ -4505,9 +4529,15 @@ class PebsAssistentKarte extends HTMLElement {
       }, aktion === "loeschen" ? { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" } : { laeuft: "Wird verschoben …", ok: "✓ Verschoben", fehler: "✗ Nicht verschoben" });
       return;
     }
-    if (a === "aehnlich-suchen" || a === "aehnlich-art") {
+    if (a === "aehnlich-suchen" || a === "aehnlich-art" || a === "aehnlich-muster-suchen") {
       const s = this._aehnlich?.mail === mailId ? this._aehnlich : null;
-      await this._aehnlichLaden(mailId, a === "aehnlich-art" ? el.dataset.wert : "betreff", s ? s.postfach : !!this._pf().gmail);
+      const postfach = s ? s.postfach : !!this._pf().gmail;
+      if (a === "aehnlich-muster-suchen") {
+        const text = this.shadowRoot.querySelector(`input[name="aehnlich-muster"][data-mail="${CSS.escape(mailId)}"]`)?.value ?? s?.muster ?? "";
+        await this._aehnlichLaden(mailId, "muster", postfach, text);
+        return;
+      }
+      await this._aehnlichLaden(mailId, a === "aehnlich-art" ? el.dataset.wert : "betreff", postfach);
       return;
     }
     if (a === "aehnlich-frage" || a === "aehnlich-nein") {

@@ -101,9 +101,10 @@
   NAS geprüft: `reports[]` mit `id` = Name, `profile_name`, `mail` (Liste), `enable_schedule`, `hour`, `minute`,
   `week_day`), `nas_bericht` schaltet (ab 1.27.0): `set` mit dem ganzen Profil außer `nas.NUR_LESEN` und genau einer
   Änderung, `delete` mit `id` (erst als Liste, bei Parameterfehler als Text), danach `list` zum Nachlesen.
-- Ähnliche Mails ab 1.27.0: Websocket `pebs_assistent/aehnliche` (mail, art betreff|absender, postfach) →
-  `Mailkorb.aehnliche` (Liste: gleicher Absender, `mail_logik.betreff_muster`; Gmail: `postfach.aehnliche_suchen`,
-  nur lesend, ohne Mails der Liste). Ausführen über den Dienst `mail` mit `ids` und `postfach` ([{uid, gm_msgid}],
+- Ähnliche Mails ab 1.27.0: Websocket `pebs_assistent/aehnliche` (mail, art betreff|muster|absender, postfach,
+  muster) → `Mailkorb.aehnliche` (Liste: gleicher Absender, `mail_logik.betreff_muster` bzw. ab 1.28.0 eigener
+  Betreff mit „*“: `betreff_passt`, Gmail-Suchwörter aus `muster_woerter`; Gmail: `postfach.aehnliche_suchen`, nur
+  lesend, mit subject:-Wörtern, ohne Mails der Liste). Ausführen über den Dienst `mail` mit `ids` und `postfach` ([{uid, gm_msgid}],
   Schlüssel `p<msgid>`, `kern._nur_postfach`): `ablegen` (`postfach.labels_setzen`, je 100 auf einmal), `loeschen`/
   `spam` (`postfach.verschieben`, jetzt mit `_echte_uids` und je 100), `erledigt`, `uebernehmen` (`_zuordnen_viele`).
 - Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,

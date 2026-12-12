@@ -155,7 +155,8 @@ class FakePostfach:
             msg = __import__("email").message_from_bytes(roh)
             name, adr = ML.adresse(msg.get("From"))
             betreff = ML.kopf(msg.get("Subject"))
-            if msgid in ausser or adr != von or (art == "betreff" and ML.betreff_muster(betreff) != muster):
+            if msgid in ausser or adr != von or (art == "betreff" and ML.betreff_muster(betreff) != muster) or (
+                    art == "muster" and not ML.betreff_passt(muster, betreff)):
                 continue
             aus.append({"uid": u, "gm_msgid": msgid, "betreff": betreff, "von": adr, "von_name": name,
                         "datum": "2026-10-01T05:00+02:00"})
@@ -1427,3 +1428,52 @@ async def test_nas_bericht_schalten(hass, paperless, webdav, monkeypatch):
     r = await dienst(hass, "nas_bericht", id="Laufwerksauslastung", aktion="loeschen")
     assert not r["ok"] and "gibt es auf der NAS nicht" in r["fehler"]
     assert not (await dienst(hass, "nas_bericht", id="x", aktion="sprengen"))["ok"]
+
+
+# ---------------------------------------------------------------- 1.28.0: eigener Betreff mit *
+
+def test_betreff_mit_stern():
+    muster = "Muster-NAS Container * in Container Manager wurde unerwartet beendet"
+    assert ML.betreff_passt(muster, "Muster-NAS Container Datenbank in Container Manager wurde unerwartet beendet")
+    assert ML.betreff_passt(muster, "MUSTER-NAS  container Webserver in Container Manager wurde unerwartet beendet")
+    assert not ML.betreff_passt(muster, "Muster-NAS Bericht über die Laufwerke wurde erstellt")
+    assert not ML.betreff_passt(muster, "WG: Muster-NAS Container X in Container Manager wurde unerwartet beendet")
+    assert ML.betreff_passt("* NAS Container *", "WG: Muster-NAS Container X in Container Manager")
+    assert ML.betreff_passt("Rechnung (*)", "Rechnung (4711)") and not ML.betreff_passt("Rechnung (*)", "Rechnung 4711")
+    assert ML.betreff_passt("*", "irgendwas")
+    # für Gmail nur ganze Wörter – nicht die direkt am * („Paperless*“ wäre nur ein Wortteil)
+    assert ML.muster_woerter(muster) == ["muster", "nas", "container", "manager", "wurde", "unerwartet", "beendet"]
+    assert ML.muster_woerter("Paperless* läuft") == ["läuft"]
+
+
+@pytest.mark.asyncio
+async def test_aehnliche_mit_eigenem_betreff(hass, paperless, webdav, fach):
+    def meldung(container: str) -> bytes:
+        return roh_mail("Muster-NAS <nas@example.org>", f"Container {container} wurde unerwartet beendet",
+                        "Bitte prüfen.")
+    fach.mails["110"] = (meldung("Datenbank"), "1785000000000000110", "")
+    fach.mails["111"] = (meldung("Suche"), "1785000000000000111", "")
+    fach.mails["112"] = (nas_bericht_mail(11), "1785000000000000112", "")
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    fach.mails["90"] = (meldung("Webserver"), "1785000000000000090", "")
+    m = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "111")
+    gleich = await kern.mail.aehnliche(m)
+    assert len(gleich["liste"]) == 1 and gleich["postfach"] == []  # gleicher Betreff: nur dieser Container
+    erg = await kern.mail.aehnliche(m, art="muster", muster="  Container *   wurde unerwartet beendet ")
+    assert erg["ok"] and erg["art"] == "muster" and erg["muster"] == "Container * wurde unerwartet beendet"
+    assert {x["betreff"] for x in erg["liste"]} == {"Container Datenbank wurde unerwartet beendet",
+                                                    "Container Suche wurde unerwartet beendet"}
+    assert [x["uid"] for x in erg["postfach"]] == ["90"]
+    assert not (await kern.mail.aehnliche(m, art="muster", muster=" * "))["ok"]  # ohne Text keine Suche
+
+
+def test_aehnliche_suchen_mit_stern_imap(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailSuche)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    r = postfach.aehnliche_suchen(zugang, von="nas@example.org", muster="Bericht vom * Laufwerksauslastung",
+                                  art="muster", ausser=set(), max_n=50, max_suche=600, tz=ha_attrappe.ZEITZONE)
+    assert [x["uid"] for x in r["mails"]] == ["203", "201"]
+    assert ("SEARCH", "X-GM-RAW", '"from:nas@example.org subject:(bericht vom laufwerksauslastung)"') in \
+        FakeGmailSuche.letzte.befehle
