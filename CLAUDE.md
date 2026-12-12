@@ -9,7 +9,7 @@
   - `custom_components/pebs_assistent/frontend/pebs-assistent-karte.js` (`VERSION`)
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
-- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-Assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-Assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Der Neustart über `ha_restart` kommt oft nach gut 4 Minuten ein zweites Mal an (der Aufruf wird wiederholt) – mit Prüfungen in Home Assistant bis danach warten.
 
 ## Datenschutz
 
@@ -97,8 +97,15 @@
   Geräte: `mail_logik.GERAETE` (NAS über `synology_dsm`, FRITZ!Box über `fritz`, Home Assistant), an Claude als
   `mail_geraete` in `offene_dokumente`, in der Karte mit Link (`Mailkorb.geraete`, `_abstellen_karte`). `nas.py`:
   DSM-Web-API mit dem Konto der Synology-Integration (POST an `webapi/entry.cgi`, Fehlercodes in `nas.FEHLER`);
-  Dienst `nas_berichte` liest die Berichtsprofile des Speicher-Analysators (`SYNO.Core.Report` list) – noch ohne
-  Schalten: Knöpfe zum Abschalten erst, wenn die Schnittstelle an der echten NAS geprüft ist.
+  Dienst `nas_berichte` liest die Berichtsprofile des Speicher-Analysators (`SYNO.Core.Report` list; an der echten
+  NAS geprüft: `reports[]` mit `id` = Name, `profile_name`, `mail` (Liste), `enable_schedule`, `hour`, `minute`,
+  `week_day`), `nas_bericht` schaltet (ab 1.27.0): `set` mit dem ganzen Profil außer `nas.NUR_LESEN` und genau einer
+  Änderung, `delete` mit `id` (erst als Liste, bei Parameterfehler als Text), danach `list` zum Nachlesen.
+- Ähnliche Mails ab 1.27.0: Websocket `pebs_assistent/aehnliche` (mail, art betreff|absender, postfach) →
+  `Mailkorb.aehnliche` (Liste: gleicher Absender, `mail_logik.betreff_muster`; Gmail: `postfach.aehnliche_suchen`,
+  nur lesend, ohne Mails der Liste). Ausführen über den Dienst `mail` mit `ids` und `postfach` ([{uid, gm_msgid}],
+  Schlüssel `p<msgid>`, `kern._nur_postfach`): `ablegen` (`postfach.labels_setzen`, je 100 auf einmal), `loeschen`/
+  `spam` (`postfach.verschieben`, jetzt mit `_echte_uids` und je 100), `erledigt`, `uebernehmen` (`_zuordnen_viele`).
 - Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,
   `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
   text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und

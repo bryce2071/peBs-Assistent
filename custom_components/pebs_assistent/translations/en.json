@@ -751,7 +751,7 @@
     },
     "mail": {
       "name": "Handle mail",
-      "description": "Assign a mail (e.g. to peBs Dexcom or as a document), take it over as a document, file it in Gmail, mark as done, delete it in the mailbox or move it to spam (also removes it from the list), unsubscribe, mark as seen, hide or have Claude analyse or check it.",
+      "description": "Assign a mail (e.g. to peBs Dexcom or as a document), take it over as a document, file it in Gmail, mark as done, delete it in the mailbox or move it to spam (also removes it from the list), unsubscribe, mark as seen, hide or have Claude analyse or check it – also for many similar mails at once (ids, postfach).",
       "fields": {
         "id": {
           "name": "Mail",
@@ -792,6 +792,10 @@
         "alle": {
           "name": "All",
           "description": "With \"gesehen\": mark all mails as seen; with \"pruefen_lassen\": all mails not checked yet."
+        },
+        "postfach": {
+          "name": "Only in Gmail",
+          "description": "Similar mails that are no longer in the list (list with uid and gm_msgid from “similar mails”) – for ablegen, loeschen and spam."
         }
       }
     },
@@ -849,7 +853,27 @@
     },
     "nas_berichte": {
       "name": "Read NAS reports",
-      "description": "Read the Storage Analyzer report profiles of the Synology NAS using the account of the Synology DSM integration (administrators only)."
+      "description": "Read the Storage Analyzer report profiles of the Synology NAS using the account of the Synology DSM integration (administrators only).",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Report name from a mail – the matching profile is marked (optional)."
+        }
+      }
+    },
+    "nas_bericht": {
+      "name": "Switch NAS report",
+      "description": "Switch a Storage Analyzer report on the NAS: turn off its email, turn it off or on, or delete it (administrators only). The result is read back from the NAS.",
+      "fields": {
+        "id": {
+          "name": "Report",
+          "description": "ID of the report profile (from nas_berichte)."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "mail_aus, aus, an or loeschen."
+        }
+      }
     }
   }
 }

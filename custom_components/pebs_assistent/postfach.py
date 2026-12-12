@@ -234,6 +234,35 @@ class Sitzung:
                 return stueck[1]
         return None
 
+    def kopf_kurz(self, uids: list[str], tz: Any) -> list[dict[str, Any]]:
+        """Betreff, Absender und Datum vieler Mails mit einem Befehl (nur lesend, BODY.PEEK) – mit UID und (Gmail)
+        Nachrichtenkennung. Für „ähnliche Mails“."""
+        if not uids:
+            return []
+        teile = "UID" + (" X-GM-MSGID" if self.gmail else "") + " BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)]"
+        typ, daten = self.v.uid("FETCH", ",".join(uids), f"({teile})")  # type: ignore[union-attr]
+        if typ != "OK":
+            raise PostfachFehler(f"Kopfzeilen nicht lesbar: {_antwort_text((daten or [b''])[0])[:120]}")
+        roh: list[tuple[dict[str, Any], bytes]] = []
+        for teil in daten or []:
+            if isinstance(teil, tuple) and len(teil) >= 2:
+                roh.append((_meta_lesen(_antwort_text(teil[0])), teil[1] if isinstance(teil[1], bytes) else b""))
+            elif isinstance(teil, bytes) and roh:  # UID oder Kennung erst nach dem Literal
+                rest = _meta_lesen(_antwort_text(teil))
+                for k in ("uid", "gm_msgid"):
+                    if not roh[-1][0].get(k) and rest.get(k):
+                        roh[-1][0][k] = rest[k]
+        aus = []
+        for meta, kopf in roh:
+            if not meta.get("uid"):
+                continue
+            msg = email.message_from_bytes(kopf)
+            name, adr = ML.adresse(msg.get("From"))
+            aus.append({"uid": meta["uid"], "gm_msgid": meta.get("gm_msgid") or "",
+                        "betreff": ML.kopf(msg.get("Subject")), "von": adr, "von_name": name,
+                        "datum": _datum(str(msg.get("Date") or ""), tz)})
+        return aus
+
     def kopf_roh(self, uid: str) -> bytes | None:
         typ, daten = self.v.uid("FETCH", str(uid), "(BODY.PEEK[HEADER])")  # type: ignore[union-attr]
         if typ != "OK":
@@ -441,6 +470,20 @@ def labels_lesen(zugang: dict[str, Any]) -> list[str]:
         return sorted(set(aus), key=str.lower)
 
 
+def _label_anlegen(s: Sitzung, label: str, anlegen: bool) -> bool:
+    """Fehlendes Gmail-Label anlegen (nur mit „anlegen“); True, wenn es neu ist."""
+    kodiert = ML.utf7_kodieren(label)
+    vorhanden = {name.lower() for _merkmale, name in s.ordner_liste()}
+    if label.lower() in vorhanden:
+        return False
+    if not anlegen:
+        raise PostfachFehler(f"Das Label „{label}“ gibt es nicht.")
+    typ, daten = s.v.create(_quote(kodiert))  # type: ignore[union-attr]
+    if typ != "OK" and "exist" not in _antwort_text((daten or [b""])[0]).lower():
+        raise PostfachFehler(f"Label „{label}“ ließ sich nicht anlegen.")
+    return True
+
+
 def label_setzen(zugang: dict[str, Any], *, uid: str, gm_msgid: str, label: str, archivieren: bool,
                  anlegen: bool) -> dict[str, Any]:
     """Gmail-Label setzen (fehlendes Label nur mit „anlegen“) und auf Wunsch aus dem Posteingang nehmen."""
@@ -449,15 +492,7 @@ def label_setzen(zugang: dict[str, Any], *, uid: str, gm_msgid: str, label: str,
             raise PostfachFehler("Labels gibt es nur bei Gmail.")
         echte_uid = s.uid_von_msgid(gm_msgid) or uid
         kodiert = ML.utf7_kodieren(label)
-        vorhanden = {name.lower() for _merkmale, name in s.ordner_liste()}
-        neu = False
-        if label.lower() not in vorhanden:
-            if not anlegen:
-                raise PostfachFehler(f"Das Label „{label}“ gibt es nicht.")
-            typ, daten = s.v.create(_quote(kodiert))  # type: ignore[union-attr]
-            if typ != "OK" and "exist" not in _antwort_text((daten or [b""])[0]).lower():
-                raise PostfachFehler(f"Label „{label}“ ließ sich nicht anlegen.")
-            neu = True
+        neu = _label_anlegen(s, label, anlegen)
         typ, daten = s.v.uid("STORE", echte_uid, "+X-GM-LABELS", f"({_quote(kodiert)})")  # type: ignore[union-attr]
         if typ != "OK":
             raise PostfachFehler(f"Label nicht gesetzt: {_antwort_text((daten or [b''])[0])[:120]}")
@@ -466,6 +501,117 @@ def label_setzen(zugang: dict[str, Any], *, uid: str, gm_msgid: str, label: str,
             if typ != "OK":
                 raise PostfachFehler("Label gesetzt, aber die Mail ließ sich nicht aus dem Posteingang nehmen.")
         return {"ok": True, "neu": neu}
+
+
+def labels_setzen(zugang: dict[str, Any], *, eintraege: list[dict[str, Any]], label: str, archivieren: bool,
+                  anlegen: bool) -> dict[str, Any]:
+    """Ein Gmail-Label für viele Mails in einer Sitzung (für „ähnliche Mails“): fehlendes Label einmal anlegen, die
+    Mails über ihre Nachrichtenkennung finden, Label je 100 auf einmal setzen (geht das nicht, einzeln) und auf Wunsch
+    aus dem Posteingang nehmen. eintraege: [{id, uid, gm_msgid}]. Antwort {"neu", "mails": {kennung: {"ok"} |
+    {"fehlt"} | {"fehler"}}}."""
+    with Sitzung(zugang, schreiben=True) as s:
+        if not s.gmail:
+            raise PostfachFehler("Labels gibt es nur bei Gmail.")
+        kodiert = _quote(ML.utf7_kodieren(label))
+        neu = _label_anlegen(s, label, anlegen)
+        uids = _echte_uids(s, eintraege)
+
+        def setzen(menge: str) -> None:
+            typ, daten = s.v.uid("STORE", menge, "+X-GM-LABELS", f"({kodiert})")  # type: ignore[union-attr]
+            if typ != "OK":
+                raise PostfachFehler(f"Label nicht gesetzt: {_antwort_text((daten or [b''])[0])[:120]}")
+            if archivieren:
+                typ, _d = s.v.uid("STORE", menge, "-X-GM-LABELS", "(\\Inbox)")  # type: ignore[union-attr]
+                if typ != "OK":
+                    raise PostfachFehler("Label gesetzt, aber nicht aus dem Posteingang genommen.")
+
+        return {"ok": True, "neu": neu, "mails": _je_hundert(eintraege, uids, setzen)}
+
+
+def _je_hundert(eintraege: list[dict[str, Any]], uids: dict[str, str | None], machen: Any) -> dict[str, Any]:
+    """machen(uid-Menge) für die gefundenen Mails je 100 auf einmal; schlägt ein Block fehl, einzeln – so steht je Mail
+    fest, ob es geklappt hat. Nicht gefundene: {"fehlt": True}."""
+    aus: dict[str, dict[str, Any]] = {}
+    gefunden: list[tuple[str, str]] = []
+    for e in eintraege:
+        kennung = str(e.get("id") or e.get("uid") or "")
+        uid = uids.get(kennung)
+        if uid:
+            gefunden.append((kennung, uid))
+        else:
+            aus[kennung] = {"ok": False, "fehlt": True}
+    for start in range(0, len(gefunden), 100):
+        block = gefunden[start:start + 100]
+        try:
+            machen(",".join(u for _k, u in block))
+        except (PostfachFehler, imaplib.IMAP4.error) as err:
+            if len(block) == 1:
+                aus[block[0][0]] = {"ok": False, "fehler": str(err)[:150] or type(err).__name__}
+                continue
+        else:
+            aus.update({k: {"ok": True} for k, _u in block})
+            continue
+        for kennung, uid in block:
+            try:
+                machen(uid)
+            except (PostfachFehler, imaplib.IMAP4.error) as err:
+                aus[kennung] = {"ok": False, "fehler": str(err)[:150] or type(err).__name__}
+                continue
+            aus[kennung] = {"ok": True}
+    return aus
+
+
+def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str, ausser: set[str], max_n: int,
+                     max_suche: int, tz: Any) -> dict[str, Any]:
+    """Für „ähnliche Mails“: Mails desselben Absenders in Gmail („Alle Nachrichten“ – ohne Papierkorb und Spam), die
+    nicht in der Liste stehen (ausser: deren Nachrichtenkennungen); bei art „betreff“ nur mit demselben Betreff-Muster
+    (mail_logik.betreff_muster). Nur lesend, neueste zuerst, höchstens max_suche Mails angesehen und max_n geliefert.
+    Antwort {"mails": [{uid, gm_msgid, betreff, von, von_name, datum}], "mehr"}."""
+    adr = str(von or "").strip().lower()
+    if not re.fullmatch(r"[\w.+%'-]+@[\w-]+(\.[\w-]+)+", adr):
+        return {"mails": [], "mehr": False}
+    with Sitzung(zugang) as s:
+        if not s.gmail:
+            raise PostfachFehler("Ältere Mails lassen sich nur bei Gmail durchsuchen.")
+        uids = sorted(s.suchen(f"from:{adr}"), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
+        aus: list[dict[str, Any]] = []
+        mehr = len(uids) > max_suche
+        for start in range(0, min(len(uids), max_suche), 100):
+            for e in s.kopf_kurz(uids[start:start + 100], tz):
+                if e["gm_msgid"] in ausser or e["von"] != adr:
+                    continue
+                if art == "betreff" and ML.betreff_muster(e["betreff"]) != muster:
+                    continue
+                if len(aus) >= max_n:
+                    return {"mails": aus, "mehr": True}
+                aus.append(e)
+        return {"mails": aus, "mehr": mehr}
+
+
+def _echte_uids(s: Sitzung, eintraege: list[dict[str, Any]], uidvalidity: str = "") -> dict[str, str | None]:
+    """UID je Kennung in dieser Sitzung – für viele Mails: bei Gmail erst alle gespeicherten UIDs mit einem Befehl je
+    200 gegen die Nachrichtenkennung prüfen, nur die übrigen einzeln suchen (``_echte_uid``)."""
+    aus: dict[str, str | None] = {}
+    if s.gmail:
+        bekannt: dict[str, str] = {}
+        uids = [str(e.get("uid")) for e in eintraege if str(e.get("uid") or "").isdigit() and e.get("gm_msgid")]
+        for start in range(0, len(uids), 200):
+            typ, daten = s.v.uid("FETCH", ",".join(uids[start:start + 200]), "(UID X-GM-MSGID)")  # type: ignore
+            if typ != "OK":
+                continue
+            for teil in daten or []:
+                meta = _meta_lesen(_antwort_text(teil)) if teil else {}
+                if meta.get("uid"):
+                    bekannt[meta["uid"]] = meta.get("gm_msgid") or ""
+        for e in eintraege:
+            uid = str(e.get("uid") or "")
+            if e.get("gm_msgid") and bekannt.get(uid) == str(e["gm_msgid"]):
+                aus[str(e.get("id") or uid)] = uid
+    for e in eintraege:
+        kennung = str(e.get("id") or e.get("uid") or "")
+        if kennung not in aus:
+            aus[kennung] = _echte_uid(s, e, uidvalidity)
+    return aus
 
 
 def vorhanden_pruefen(s: Sitzung, eintraege: list[dict[str, Any]], *, max_suchen: int = 150) -> dict[str, Any]:
@@ -572,19 +718,8 @@ def verschieben(zugang: dict[str, Any], *, eintraege: list[dict[str, Any]], ziel
             raise PostfachFehler("Papierkorb im Postfach nicht gefunden." if ziel == "papierkorb" else
                                  "Spam-Ordner im Postfach nicht gefunden.")
         faehig = s.faehigkeiten()
-        aus: dict[str, dict[str, Any]] = {}
-        for e in eintraege:
-            kennung = str(e.get("id") or e.get("uid") or "")
-            try:
-                echte = _echte_uid(s, e, uidvalidity)
-                if not echte:
-                    aus[kennung] = {"ok": False, "fehlt": True}
-                    continue
-                s.uid_verschieben(echte, ordner, faehig)
-            except (PostfachFehler, imaplib.IMAP4.error) as err:
-                aus[kennung] = {"ok": False, "fehler": str(err)[:150] or type(err).__name__}
-                continue
-            aus[kennung] = {"ok": True}
+        uids = _echte_uids(s, eintraege, uidvalidity)
+        aus = _je_hundert(eintraege, uids, lambda menge: s.uid_verschieben(menge, ordner, faehig))
         return {"ordner": ordner, "gmail": s.gmail, "mails": aus}
 
 

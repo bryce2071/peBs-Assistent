@@ -532,6 +532,10 @@ mail:
     alle:
       selector:
         boolean:
+    postfach:
+      example: '[{"uid": "4711", "gm_msgid": "1785000000000000095"}]'
+      selector:
+        object:
 postfach_lesen:
   fields:
     suche:
@@ -580,4 +584,25 @@ anweisung:
       example: "Baden-Württemberg"
       selector:
         text:
-nas_berichte: {}
+nas_berichte:
+  fields:
+    name:
+      example: "Laufwerksauslastung"
+      selector:
+        text:
+nas_bericht:
+  fields:
+    id:
+      required: true
+      example: "Bericht Laufwerksauslastung"
+      selector:
+        text:
+    aktion:
+      required: true
+      selector:
+        select:
+          options:
+            - "mail_aus"
+            - "aus"
+            - "an"
+            - "loeschen"

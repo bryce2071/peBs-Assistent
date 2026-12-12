@@ -50,6 +50,8 @@ from .const import (
     CONF_POSTFACH,
     MAIL_ABMELDUNGEN_MAX,
     MAIL_ABRUF_S,
+    MAIL_AEHNLICHE_MAX,
+    MAIL_AEHNLICHE_SUCHE,
     MAIL_ERSTER_ABRUF_TAGE,
     MAIL_GMAIL_MAX_SUCHEN,
     MAIL_GMAIL_NACHSEHEN_S,
@@ -870,14 +872,96 @@ class Mailkorb:
         self.speichern()
         return {"ok": True, "label": label, "neu": bool(r.get("neu")), "archiviert": archivieren}
 
-    async def verschieben(self, mails: list[dict[str, Any]], aktion: str) -> dict[str, Any]:
+    async def ablegen_viele(self, mails: list[dict[str, Any]], nur_postfach: list[dict[str, Any]], label_roh: Any,
+                            archivieren: bool) -> dict[str, Any]:
+        """„Ähnliche Mails“ in Gmail ablegen: ein Label für Mails der Liste und solche, die nur noch in Gmail stehen –
+        in einer Sitzung (postfach.labels_setzen)."""
+        label = ML.label_sauber(label_roh)
+        if label is None:
+            return {"ok": False, "fehler": "Bitte ein gültiges Label angeben, z. B. „Finanzen/Versicherungen“."}
+        zugang = self.zugang()
+        if zugang is None:
+            return {"ok": False, "fehler": "Kein Postfach eingerichtet."}
+        if not self.daten["stand"].get("gmail"):
+            return {"ok": False, "fehler": "Labels gibt es nur bei Gmail."}
+        eintraege = [{"id": m["id"], "uid": m.get("uid") or "", "gm_msgid": m.get("gm_msgid") or ""} for m in mails]
+        eintraege += list(nur_postfach)
+        try:
+            r = await self.hass.async_add_executor_job(partial(
+                postfach.labels_setzen, zugang, eintraege=eintraege, label=label, archivieren=archivieren,
+                anlegen=True))
+        except Exception as err:  # noqa: BLE001
+            return {"ok": False, "fehler": f"Nicht abgelegt: {txt(err, 150) or type(err).__name__}"}
+        je_mail = r.get("mails") or {}
+        jetzt = _iso()
+        in_liste = 0
+        for m in mails:
+            if (je_mail.get(m["id"]) or {}).get("ok"):
+                in_liste += 1
+                m.setdefault("ablage", {}).update(label=label, erledigt=jetzt, archiviert=archivieren, fehler="")
+                if label not in m.setdefault("labels", []):
+                    m["labels"].append(label)
+                if archivieren:
+                    m["posteingang"] = False
+        nur_gmail = sum(1 for x in nur_postfach if (je_mail.get(x["id"]) or {}).get("ok"))
+        fehlte = sum(1 for e in je_mail.values() if e.get("fehlt"))
+        fehler = [e["fehler"] for e in je_mail.values() if e.get("fehler")]
+        if r.get("neu") and label not in self.daten["labels"]:
+            self.daten["labels"] = sorted([*self.daten["labels"], label], key=str.lower)
+        self.speichern()
+        return {"ok": bool(in_liste or nur_gmail), "label": label, "neu": bool(r.get("neu")),
+                "anzahl": in_liste + nur_gmail, "nur_gmail": nur_gmail, "fehlte": fehlte, "archiviert": archivieren,
+                "fehler": fehler[0] if fehler else ""}
+
+    def aehnliche_in_liste(self, m: dict[str, Any], art: str) -> list[dict[str, Any]]:
+        """Mails der Liste vom selben Absender – bei art „betreff“ nur mit demselben Betreff-Muster (Zahlen egal)."""
+        von = str(m.get("von") or "").lower()
+        muster = ML.betreff_muster(m.get("betreff"))
+        return [x for x in self.neueste_zuerst() if str(x.get("von") or "").lower() == von and
+                (art != "betreff" or ML.betreff_muster(x.get("betreff")) == muster)]
+
+    async def aehnliche(self, m: dict[str, Any], *, art: str = "betreff", postfach_auch: bool = True
+                        ) -> dict[str, Any]:
+        """„Ähnliche Mails“ für die Liste vor einer Aktion: gleicher Absender und gleiches Betreff-Muster (art
+        „betreff“) bzw. alle Mails des Absenders („absender“) – aus der Liste und (Gmail, postfach_auch) die älteren,
+        die nur noch im Postfach stehen. Zusammen höchstens MAIL_AEHNLICHE_MAX."""
+        art = "absender" if art == "absender" else "betreff"
+        gmail = bool(self.daten["stand"].get("gmail"))
+        liste = self.aehnliche_in_liste(m, art)[:MAIL_AEHNLICHE_MAX]
+        aus: dict[str, Any] = {
+            "ok": True, "id": m["id"], "art": art, "von": m.get("von") or "", "von_name": m.get("von_name") or "",
+            "muster": ML.betreff_muster(m.get("betreff")) if art == "betreff" else "", "gmail": gmail,
+            "liste": [{"id": x["id"], "betreff": x.get("betreff") or "", "von": _absender(x),
+                       "datum": x.get("datum") or "", "diese": x["id"] == m["id"], "erledigt": bool(x.get("erledigt")),
+                       "nicht_in_gmail": bool(ML.stand_im_postfach(x))} for x in liste],
+            "postfach": [], "postfach_mehr": False, "postfach_fehler": "", "max": MAIL_AEHNLICHE_MAX}
+        zugang = self.zugang()
+        rest = MAIL_AEHNLICHE_MAX - len(liste)
+        if postfach_auch and gmail and zugang is not None and m.get("von") and rest > 0:
+            ausser = {str(x.get("gm_msgid")) for x in self.daten["mails"].values() if x.get("gm_msgid")}
+            try:
+                r = await self.hass.async_add_executor_job(partial(
+                    postfach.aehnliche_suchen, zugang, von=m["von"], muster=aus["muster"], art=art, ausser=ausser,
+                    max_n=rest, max_suche=MAIL_AEHNLICHE_SUCHE, tz=dt_util.now().tzinfo))
+                aus["postfach"] = [{**x, "von": f"{x['von_name']} <{x['von']}>" if x.get("von_name") else x["von"]}
+                                   for x in r.get("mails") or []]
+                aus["postfach_mehr"] = bool(r.get("mehr"))
+            except Exception as err:  # noqa: BLE001
+                aus["postfach_fehler"] = f"Gmail gerade nicht durchsuchbar ({txt(err, 120) or type(err).__name__})."
+        return aus
+
+    async def verschieben(self, mails: list[dict[str, Any]], aktion: str,
+                          nur_postfach: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """„Im Postfach löschen“ (Papierkorb) bzw. „In den Spam-Ordner“: im Postfach verschieben und die Mail sofort aus
-        der Liste nehmen. Ist sie im Postfach schon weg (z. B. in Gmail gelöscht), kommt sie ebenfalls aus der Liste."""
+        der Liste nehmen. Ist sie im Postfach schon weg (z. B. in Gmail gelöscht), kommt sie ebenfalls aus der Liste.
+        nur_postfach: ähnliche Mails, die nicht in der Liste stehen ([{id, uid, gm_msgid}] aus „ähnliche Mails“)."""
         ziel = VERSCHIEBEN_ZIELE[aktion]
         zugang = self.zugang()
         if zugang is None:
             return {"ok": False, "fehler": "Kein Postfach eingerichtet."}
+        extra = list(nur_postfach or [])
         eintraege = [{"id": m["id"], "uid": m.get("uid") or "", "gm_msgid": m.get("gm_msgid") or ""} for m in mails]
+        eintraege += extra
         try:
             r = await self.hass.async_add_executor_job(partial(
                 postfach.verschieben, zugang, eintraege=eintraege, ziel=ziel,
@@ -900,11 +984,18 @@ class Mailkorb:
                 self._weg(m)
             else:
                 fehler.append(f"„{txt(m.get('betreff'), 60)}“: {e.get('fehler') or 'nicht verschoben'}")
+        nur_gmail = 0
+        for x in extra:
+            e = je_mail.get(x["id"]) or {}
+            nur_gmail += bool(e.get("ok"))
+            fehlte += bool(e.get("fehlt"))
+            if e.get("fehler"):
+                fehler.append(f"„{txt(x.get('betreff'), 60) or 'Mail in Gmail'}“: {e['fehler']}")
         self.speichern()
-        _LOGGER.info("peBs Assistent: %s Mails %s (%s schon nicht mehr im Postfach)", verschoben,
+        _LOGGER.info("peBs Assistent: %s Mails %s (%s schon nicht mehr im Postfach)", verschoben + nur_gmail,
                      "in den Spam-Ordner verschoben" if ziel == "spam" else "in den Papierkorb gelegt", fehlte)
-        return {"ok": bool(verschoben or fehlte), "anzahl": verschoben, "fehlte": fehlte,
-                "ordner": r.get("ordner") or "", "fehler": " ".join(fehler)}
+        return {"ok": bool(verschoben or fehlte or nur_gmail), "anzahl": verschoben + nur_gmail,
+                "nur_gmail": nur_gmail, "fehlte": fehlte, "ordner": r.get("ordner") or "", "fehler": " ".join(fehler)}
 
     # ------------------------------------------------------------ Abmelden vom Newsletter
 

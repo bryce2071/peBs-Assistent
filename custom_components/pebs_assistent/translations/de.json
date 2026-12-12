@@ -751,7 +751,7 @@
     },
     "mail": {
       "name": "Mail bearbeiten",
-      "description": "Mail zuordnen (z. B. an peBs Dexcom oder als Dokument an Versicherungen), als Dokument übernehmen, in Gmail ablegen, als erledigt markieren, im Postfach löschen oder in den Spam-Ordner verschieben (dann auch aus der Liste), vom Newsletter abmelden, als gesehen markieren, ausblenden oder von Claude auswerten bzw. prüfen lassen.",
+      "description": "Mail zuordnen (z. B. an peBs Dexcom oder als Dokument an Versicherungen), als Dokument übernehmen, in Gmail ablegen, als erledigt markieren, im Postfach löschen oder in den Spam-Ordner verschieben (dann auch aus der Liste), vom Newsletter abmelden, als gesehen markieren, ausblenden oder von Claude auswerten bzw. prüfen lassen – auch für viele ähnliche Mails auf einmal (ids, postfach).",
       "fields": {
         "id": {
           "name": "Mail",
@@ -792,6 +792,10 @@
         "alle": {
           "name": "Alle",
           "description": "Mit „gesehen“: alle Mails als gesehen markieren; mit „pruefen_lassen“: alle noch nicht geprüften Mails."
+        },
+        "postfach": {
+          "name": "Nur in Gmail",
+          "description": "Ähnliche Mails, die nicht mehr in der Liste stehen (Liste mit uid und gm_msgid aus „ähnliche Mails“) – für ablegen, loeschen und spam."
         }
       }
     },
@@ -849,7 +853,27 @@
     },
     "nas_berichte": {
       "name": "NAS-Berichte lesen",
-      "description": "Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit dem Konto der Synology-Integration (nur Administratoren)."
+      "description": "Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit dem Konto der Synology-Integration (nur Administratoren).",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name des Berichts aus einer Mail – der passende ist in der Liste markiert (optional)."
+        }
+      }
+    },
+    "nas_bericht": {
+      "name": "NAS-Bericht schalten",
+      "description": "Bericht des Speicher-Analysators der NAS schalten: E-Mail-Versand aus, Bericht aus oder an, Bericht löschen (nur Administratoren). Danach wird nachgelesen, ob die NAS es übernommen hat.",
+      "fields": {
+        "id": {
+          "name": "Bericht",
+          "description": "Kennung des Berichtsprofils (aus nas_berichte)."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "mail_aus, aus, an oder loeschen."
+        }
+      }
     }
   }
 }

@@ -94,6 +94,7 @@ from .const import (
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
     DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
@@ -113,6 +114,7 @@ from .const import (
     KEIN,
     KONTOAUSZUEGE_DOMAIN,
     KONTOAUSZUEGE_EREIGNIS,
+    MAIL_AEHNLICHE_MAX,
     MAIL_AUFBEWAHREN_TAGE,
     MAIL_CLAUDE_ARTEN,
     MAIL_JE_CLAUDE_ABRUF,
@@ -908,9 +910,15 @@ class Dokumentenimport:
             return await self.mail.postfach_lesen(daten)
         if name == DIENST_NAS_BERICHTE:
             try:
-                return {"ok": True, "adresse": self.nas.adresse(), **(await self.nas.berichte())}
+                return {"ok": True, "adresse": self.nas.adresse(),
+                        **(await self.nas.berichte(txt(daten.get("name"), 120)))}
             except NasFehler as err:
                 return {"ok": False, "fehler": str(err), "adresse": self.nas.adresse()}
+        if name == DIENST_NAS_BERICHT:
+            try:
+                return await self.nas.bericht_schalten(txt(daten.get("id"), 200), str(daten.get("aktion") or ""))
+            except NasFehler as err:
+                return {"ok": False, "fehler": str(err)}
         if name == DIENST_LAUF:
             return self._lauf(daten)
         if name == DIENST_AUFGABE:
@@ -1068,13 +1076,21 @@ class Dokumentenimport:
         if einfach is not None:
             return einfach
         aktion = str(daten.get("aktion") or "").strip().lower()
+        roh = daten.get("ids") or daten.get("id")
+        mails = [x for x in (self.mail.mail(i) for i in (roh if isinstance(roh, list) else [roh])[:MAIL_AEHNLICHE_MAX])
+                 if x is not None]
+        nur_postfach = self._nur_postfach(daten.get("postfach"))  # „ähnliche Mails“, die nur noch in Gmail stehen
         if aktion in ("loeschen", "spam"):
-            roh = daten.get("ids") or daten.get("id")
-            mails = [x for x in (self.mail.mail(i) for i in (roh if isinstance(roh, list) else [roh])[:200])
-                     if x is not None]
-            if not mails:
+            if not mails and not nur_postfach:
                 return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
-            return await self.mail.verschieben(mails, aktion)
+            return await self.mail.verschieben(mails, aktion, nur_postfach)
+        if aktion == "ablegen" and (isinstance(daten.get("ids"), list) or nur_postfach):
+            if not mails and not nur_postfach:
+                return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+            return await self.mail.ablegen_viele(mails, nur_postfach, daten.get("label"),
+                                                 wahr(daten.get("archivieren")))
+        if aktion in ("zuordnen", "uebernehmen") and isinstance(daten.get("ids"), list):
+            return await self._zuordnen_viele(mails, aktion, daten)
         m = self.mail.mail(daten.get("id"))
         if m is None:
             return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
@@ -1092,6 +1108,38 @@ class Dokumentenimport:
         return {"ok": False, "fehler": f"Unbekannte Aktion „{txt(aktion, 30)}“ (zuordnen, uebernehmen, ablegen, "
                                        "loeschen, spam, abmelden, erledigt, wieder_oeffnen, pruefen_lassen, gesehen, "
                                        "ungesehen, ausblenden, einblenden, behalten, entfernen, neu_auswerten)."}
+
+    @staticmethod
+    def _nur_postfach(roh: Any) -> list[dict[str, Any]]:
+        """Ähnliche Mails aus Gmail, die nicht in der Liste stehen: [{uid, gm_msgid, betreff}] – nur Ziffern als
+        Kennungen; Schlüssel „p<Nachrichtenkennung>“."""
+        aus: list[dict[str, Any]] = []
+        for x in roh if isinstance(roh, list) else []:
+            if not isinstance(x, dict):
+                continue
+            uid, msgid = str(x.get("uid") or "").strip(), str(x.get("gm_msgid") or "").strip()
+            if msgid.isdigit() and (not uid or uid.isdigit()) and not any(e["gm_msgid"] == msgid for e in aus):
+                aus.append({"id": f"p{msgid}", "uid": uid, "gm_msgid": msgid, "betreff": txt(x.get("betreff"), 120)})
+        return aus[:MAIL_AEHNLICHE_MAX]
+
+    async def _zuordnen_viele(self, mails: list[dict[str, Any]], aktion: str, daten: dict[str, Any]
+                              ) -> dict[str, Any]:
+        """„Ähnliche Mails“ zuordnen bzw. als Dokument übernehmen – je Mail wie per Knopf, mit dem, was Claude zum
+        Übernehmen vorschlägt (sonst die Dokument-Anhänge, sonst der Mailtext als PDF)."""
+        if not mails:
+            return {"ok": False, "fehler": "Unbekannte Mail-Kennung."}
+        ziel = str(daten.get("ziel") or "").strip().lower() or ("dokument" if aktion == "uebernehmen" else "")
+        ok = 0
+        fehler: list[str] = []
+        for m in mails:
+            erg = await self.mail.zuordnen(m, {"ziel": ziel})
+            m["gesehen"] = m.get("gesehen") or _iso()
+            if erg.get("ok"):
+                ok += 1
+            else:
+                fehler.append(f"„{txt(m.get('betreff'), 50)}“: {erg.get('fehler') or 'nicht übernommen'}")
+        self.mail.speichern()
+        return {"ok": bool(ok), "anzahl": ok, "fehler": " ".join(fehler[:5])}
 
     async def _importieren(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Datei aus dem Konfigurationsordner, /share oder /media importieren (z. B. aus Automationen)."""

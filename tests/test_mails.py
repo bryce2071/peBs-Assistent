@@ -133,6 +133,34 @@ class FakePostfach:
             self.labels.append(label)
         return {"ok": True, "neu": neu}
 
+    def labels_setzen(self, zugang, *, eintraege, label, archivieren, anlegen):
+        neu = label not in self.labels
+        if neu:
+            self.labels.append(label)
+        aus = {}
+        for e in eintraege:
+            u = self._uid(e)
+            if u is None:
+                aus[e["id"]] = {"ok": False, "fehlt": True}
+                continue
+            self.gesetzt.append({"uid": u, "label": label, "archivieren": archivieren})
+            aus[e["id"]] = {"ok": True}
+        return {"ok": True, "neu": neu, "mails": aus}
+
+    def aehnliche_suchen(self, zugang, *, von, muster, art, ausser, max_n, max_suche, tz):
+        """Mails desselben Absenders in Gmail, die nicht in der Liste stehen (wie postfach.aehnliche_suchen)."""
+        aus = []
+        for u in sorted(self.mails, key=int, reverse=True):
+            roh, msgid, _k = self.mails[u]
+            msg = __import__("email").message_from_bytes(roh)
+            name, adr = ML.adresse(msg.get("From"))
+            betreff = ML.kopf(msg.get("Subject"))
+            if msgid in ausser or adr != von or (art == "betreff" and ML.betreff_muster(betreff) != muster):
+                continue
+            aus.append({"uid": u, "gm_msgid": msgid, "betreff": betreff, "von": adr, "von_name": name,
+                        "datum": "2026-10-01T05:00+02:00"})
+        return {"mails": aus[:max_n], "mehr": len(aus) > max_n}
+
     def suchen(self, zugang, *, gmail_abfrage, absender, ab, bekannte, max_n, text_len, tz, nur_uids=None,
                textart=""):
         self.textarten.append(textart)
@@ -181,7 +209,8 @@ class FakePostfach:
 @pytest.fixture
 def fach(monkeypatch) -> FakePostfach:
     f = FakePostfach()
-    for name in ("abrufen", "roh_holen", "labels_lesen", "label_setzen", "suchen", "verschieben", "nachlesen"):
+    for name in ("abrufen", "roh_holen", "labels_lesen", "label_setzen", "suchen", "verschieben", "nachlesen",
+                 "labels_setzen", "aehnliche_suchen"):
         monkeypatch.setattr(postfach, name, getattr(f, name))
     return f
 
@@ -1008,6 +1037,10 @@ class FakeGmail(FakeImap):
         self.ordner = ordner.strip('"')
         return super().select(ordner, readonly)
 
+    def create(self, ordner):
+        self.befehle.append(("CREATE", ordner))
+        return "OK", [b"angelegt"]
+
     def uid(self, befehl, *args):
         self.befehle.append((befehl, *args))
         ordner = self.inhalt.get(self.ordner, {})
@@ -1193,3 +1226,196 @@ async def test_nas_berichte(hass, paperless, webdav, monkeypatch):
     dsm.admin = False
     erg = await dienst(hass, "nas_berichte")
     assert not erg["ok"] and "kein Administrator" in erg["fehler"] and dsm.aufrufe[-1]["method"] == "logout"
+
+
+# ---------------------------------------------------------------- 1.27.0: ähnliche Mails, Berichte der NAS schalten
+
+def nas_bericht_mail(tag: int) -> bytes:
+    return roh_mail("Muster-NAS <nas@example.org>", f"Bericht vom {tag}.12.2026: Laufwerksauslastung",
+                    "Der geplante Bericht wurde erstellt.")
+
+
+def test_betreff_muster():
+    a, b = "Bericht vom 11.12.2026 (3 neu)", "AW: Bericht vom 12.12.2026 (15 neu)"
+    assert ML.betreff_muster(a) == ML.betreff_muster(b)
+    assert ML.betreff_muster("Ihre Rechnung 4711") == "ihre rechnung #"
+    assert ML.betreff_muster("Ihre Rechnung 4711") != ML.betreff_muster("Ihre Mahnung 4711")
+
+
+@pytest.mark.asyncio
+async def test_aehnliche_mails_ablegen_loeschen(hass, paperless, webdav, fach):
+    for u, tag in (("110", 9), ("111", 10), ("112", 11)):
+        fach.mails[u] = (nas_bericht_mail(tag), f"17850000000000{u}", "")
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    # ältere, die nur noch in Gmail stehen (nicht in der Liste)
+    fach.mails["90"] = (nas_bericht_mail(1), "1785000000000000090", "")
+    fach.mails["91"] = (nas_bericht_mail(2), "1785000000000000091", "")
+    fach.mails["92"] = (roh_mail("Muster-NAS <nas@example.org>", "Speicherpool beschädigt", "Bitte prüfen."),
+                        "1785000000000000092", "")
+    m = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "112")
+    erg = await kern.mail.aehnliche(m)
+    assert erg["ok"] and erg["art"] == "betreff" and erg["muster"] == "bericht vom # # # laufwerksauslastung"
+    assert [x["diese"] for x in erg["liste"]].count(True) == 1 and len(erg["liste"]) == 3
+    assert {x["gm_msgid"] for x in erg["postfach"]} == {"1785000000000000090", "1785000000000000091"}
+    alle = await kern.mail.aehnliche(m, art="absender")
+    assert len(alle["postfach"]) == 3  # mit „Speicherpool beschädigt“
+    assert (await kern.mail.aehnliche(m, postfach_auch=False))["postfach"] == []
+
+    # alle ablegen: Liste und Gmail zusammen, ein Label
+    ids = [x["id"] for x in erg["liste"]]
+    r = await dienst(hass, "mail", aktion="ablegen", ids=ids, postfach=erg["postfach"],
+                     label="NAS/Berichte", archivieren=True)
+    assert r["ok"] and r["anzahl"] == 5 and r["nur_gmail"] == 2 and r["neu"], r
+    assert {g["uid"] for g in fach.gesetzt} == {"110", "111", "112", "90", "91"}
+    assert all(kern.mail.mail(i)["ablage"]["label"] == "NAS/Berichte" for i in ids)
+
+    # alle löschen: aus Gmail in den Papierkorb, die aus der Liste sind gleich weg
+    r = await dienst(hass, "mail", aktion="loeschen", ids=ids, postfach=erg["postfach"])
+    assert r["ok"] and r["anzahl"] == 5 and r["nur_gmail"] == 2, r
+    assert all(kern.mail.mail(i) is None for i in ids) and "92" in fach.mails
+    # nur gültige Kennungen aus Gmail werden angenommen
+    kaputt = [{"uid": "1", "gm_msgid": "abc"}, {"uid": "x", "gm_msgid": "5"}, "kaputt"]
+    assert kern._nur_postfach(kaputt) == []  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_aehnliche_mails_erledigen_und_uebernehmen(hass, paperless, webdav, fach):
+    for u, tag in (("110", 9), ("111", 10)):
+        fach.mails[u] = (nas_bericht_mail(tag), f"17850000000000{u}", "")
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    m = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "111")
+    ids = [x["id"] for x in (await kern.mail.aehnliche(m, postfach_auch=False))["liste"]]
+    r = await dienst(hass, "mail", aktion="erledigt", ids=ids)
+    assert r["ok"] and r["anzahl"] == 2 and all(kern.mail.mail(i)["erledigt"] for i in ids)
+    r = await dienst(hass, "mail", aktion="uebernehmen", ids=ids)
+    await fertig(kern)
+    assert r["ok"] and r["anzahl"] == 2, r
+    assert all(kern.mail.mail(i)["dokumente"] for i in ids)  # je Mail der Mailtext als PDF
+
+
+class FakeGmailSuche(FakeGmail):
+    """Gmail mit Kopfzeilen: Suche nach dem Absender, Betreff und Datum je UID."""
+
+    koepfe = {"201": ("Muster-NAS <nas@example.org>", "Bericht vom 1.12.2026: Laufwerksauslastung", "20"),
+              "202": ("Muster-NAS <nas@example.org>", "Speicherpool beschädigt", "21"),
+              "203": ("Muster-NAS <nas@example.org>", "Bericht vom 2.12.2026: Laufwerksauslastung", "22"),
+              "204": ("Andere <andere@example.org>", "Bericht vom 3.12.2026: Laufwerksauslastung", "23")}
+
+    def uid(self, befehl, *args):
+        if befehl == "SEARCH" and args[0] == "X-GM-RAW":
+            self.befehle.append((befehl, *args))
+            return "OK", [b"201 202 203 204"]
+        if befehl == "FETCH" and "HEADER.FIELDS" in args[1]:
+            self.befehle.append((befehl, *args))
+            aus = []
+            for n, u in enumerate(args[0].split(","), 1):
+                von, betreff, msgid = self.koepfe[u]
+                kopf = f"From: {von}\r\nSubject: {betreff}\r\nDate: Mon, 01 Dec 2026 05:00:00 +0100\r\n\r\n".encode()
+                aus += [(f"{n} (X-GM-MSGID {msgid} UID {u} BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {{{len(kopf)}}}"
+                         .encode(), kopf), b")"]
+            return "OK", aus
+        return super().uid(befehl, *args)
+
+
+def test_aehnliche_suchen_imap(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailSuche)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    muster = ML.betreff_muster("Bericht vom 11.12.2026: Laufwerksauslastung")
+    r = postfach.aehnliche_suchen(zugang, von="nas@example.org", muster=muster, art="betreff", ausser={"22"},
+                                  max_n=50, max_suche=600, tz=ha_attrappe.ZEITZONE)
+    assert [x["uid"] for x in r["mails"]] == ["201"] and not r["mehr"]  # 203 steht schon in der Liste, 204 fremd
+    assert r["mails"][0]["betreff"].startswith("Bericht vom 1.12.") and r["mails"][0]["gm_msgid"] == "20"
+    assert ("SEARCH", "X-GM-RAW", '"from:nas@example.org"') in FakeGmailSuche.letzte.befehle
+    r = postfach.aehnliche_suchen(zugang, von="nas@example.org", muster="", art="absender", ausser=set(),
+                                  max_n=2, max_suche=600, tz=ha_attrappe.ZEITZONE)
+    assert len(r["mails"]) == 2 and r["mehr"]
+    # unsaubere Absender werden gar nicht erst gesucht
+    assert postfach.aehnliche_suchen(zugang, von="x OR from:*", muster="", art="absender", ausser=set(), max_n=5,
+                                     max_suche=5, tz=ha_attrappe.ZEITZONE) == {"mails": [], "mehr": False}
+
+
+def test_labels_setzen_imap(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmail)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    r = postfach.labels_setzen(zugang, eintraege=[{"id": "a", "uid": "101", "gm_msgid": "17"},
+                                                  {"id": "b", "uid": "102", "gm_msgid": "20"},
+                                                  {"id": "c", "uid": "103", "gm_msgid": "99"}],
+                               label="NAS/Berichte", archivieren=True, anlegen=True)
+    assert r["neu"] and r["mails"] == {"a": {"ok": True}, "b": {"ok": True}, "c": {"ok": False, "fehlt": True}}
+    befehle = FakeGmail.letzte.befehle
+    assert ("STORE", "101,120", "+X-GM-LABELS", '("NAS/Berichte")') in befehle  # beide auf einmal
+    assert ("STORE", "101,120", "-X-GM-LABELS", "(\\Inbox)") in befehle
+
+
+def test_nas_bericht_finden_und_kurz():
+    berichte = [{"id": "Bericht Synology Nas Auslastung", "profile_name": "Bericht Synology Nas Auslastung",
+                 "enable_schedule": True, "hour": "5", "minute": "0", "week_day": "1111111", "mail": ["a@example.org"]},
+                {"id": "Doppelte Dateien", "profile_name": "Doppelte Dateien", "enable_schedule": False, "mail": []}]
+    assert nas_modul.bericht_kurz(berichte[0]) == {"id": "Bericht Synology Nas Auslastung",
+                                                   "name": "Bericht Synology Nas Auslastung", "an": True,
+                                                   "zeitplan": "täglich um 05:00", "mail": ["a@example.org"]}
+    assert nas_modul.bericht_kurz(berichte[1])["zeitplan"] == "ausgeschaltet"
+    assert nas_modul.bericht_finden(berichte, "Bericht Synology Nas Auslastung") == berichte[0]["id"]
+    assert nas_modul.bericht_finden(berichte, "Synology NAS Auslastung (Laufwerk)") == berichte[0]["id"]
+    assert nas_modul.bericht_finden(berichte, "Fotos") == ""
+    assert nas_modul.bericht_finden(berichte[:1], "Fotos") == berichte[0]["id"]  # der einzige
+
+
+class FakeDsmSchalten(FakeDsm):
+    """Speicher-Analysator zum Schalten: set ändert das Profil, delete löscht es (Kennung nur als Text)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.profil = {"id": "Laufwerksauslastung", "profile_name": "Laufwerksauslastung", "enable_schedule": True,
+                       "hour": "5", "minute": "0", "week_day": "1111111", "mail": ["max@example.org"],
+                       "report_type": ["volume_usage"], "status": "success", "link": "/dar/x/report.html"}
+        self.da = True
+        self.schluckt = False  # meldet Erfolg, ändert aber nichts
+
+    async def senden(self, params: dict) -> dict:
+        import json as _json
+        if params.get("api") == "SYNO.Core.Report" and params["method"] in ("list", "set", "delete"):
+            self.aufrufe.append(dict(params))
+            if params["method"] == "list":
+                return {"success": True, "data": {"reports": [dict(self.profil)] if self.da else [], "total": 1}}
+            werte = {k: _json.loads(v) for k, v in params.items() if k not in ("api", "version", "method", "_sid")}
+            if params["method"] == "delete":
+                if not isinstance(werte.get("id"), str):
+                    return {"success": False, "error": {"code": 120}}
+                self.da = False
+                return {"success": True}
+            assert "status" not in werte and "link" not in werte  # was die NAS selbst führt, geht nicht zurück
+            if not self.schluckt:
+                self.profil.update(werte)
+            return {"success": True}
+        return await super().senden(params)
+
+
+@pytest.mark.asyncio
+async def test_nas_bericht_schalten(hass, paperless, webdav, monkeypatch):
+    await einrichten(hass, paperless, webdav)
+    nas_anmelden(hass)
+    dsm = FakeDsmSchalten()
+    monkeypatch.setattr(nas_modul.Nas, "_senden", lambda self, params: dsm.senden(params))
+    liste = await hass.services.async_call("pebs_assistent", "nas_berichte", {"name": "Laufwerksauslastung"},
+                                           blocking=True, return_response=True)
+    assert liste["ok"] and liste["liste"][0]["passt"] and liste["liste"][0]["zeitplan"] == "täglich um 05:00"
+    r = await dienst(hass, "nas_bericht", id="Laufwerksauslastung", aktion="mail_aus")
+    assert r["ok"] and "Keine Mails mehr" in r["text"] and dsm.profil["mail"] == [] and dsm.profil["enable_schedule"]
+    assert dsm.profil["report_type"] == ["volume_usage"] and not r["auch_geaendert"]
+    r = await dienst(hass, "nas_bericht", id="Laufwerksauslastung", aktion="aus")
+    assert r["ok"] and not dsm.profil["enable_schedule"] and r["liste"][0]["zeitplan"] == "ausgeschaltet"
+    dsm.schluckt = True  # die NAS meldet Erfolg, übernimmt es aber nicht: das fällt beim Nachlesen auf
+    r = await dienst(hass, "nas_bericht", id="Laufwerksauslastung", aktion="an")
+    assert not r["ok"] and "nicht übernommen" in r["fehler"]
+    r = await dienst(hass, "nas_bericht", id="Laufwerksauslastung", aktion="loeschen")
+    assert r["ok"] and "gelöscht" in r["text"] and not dsm.da and r["liste"] == []
+    delete = [a for a in dsm.aufrufe if a.get("method") == "delete"]
+    assert [a["id"] for a in delete] == ['["Laufwerksauslastung"]', '"Laufwerksauslastung"']  # erst als Liste
+    r = await dienst(hass, "nas_bericht", id="Laufwerksauslastung", aktion="loeschen")
+    assert not r["ok"] and "gibt es auf der NAS nicht" in r["fehler"]
+    assert not (await dienst(hass, "nas_bericht", id="x", aktion="sprengen"))["ok"]

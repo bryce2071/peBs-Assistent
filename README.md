@@ -92,6 +92,14 @@ German user interface.*
     mit kurzen Schritten und, wo es passt, einem Knopf: zur Oberfläche der NAS (Adresse aus der Synology-Integration),
     der FRITZ!Box oder zu den Automatisierungen von Home Assistant, bzw. zur Einstellungsseite des Absenders (nur
     https auf seiner Domain). Filter „Abstellbar“; ältere Mails prüft „Von Claude prüfen lassen“ nach.
+  - **Berichte der NAS abschalten**: Bei einem Bericht des Speicher-Analysators zeigt die Karte deine Berichte (der
+    passende zuerst, mit Zeitplan und Empfängern) – mit „E-Mail-Versand aus“, „Bericht aus“ bzw. „wieder an“ und
+    „Löschen“, jeweils nach einer Rückfrage. Das Profil geht unverändert bis auf diesen Punkt an die NAS zurück, danach
+    liest der Assistent nach, ob sie es übernommen hat (und meldet, falls sie mehr geändert hat).
+  - **Ähnliche Mails**: Gleicher Absender und gleicher Betreff (Zahlen und Datum egal) oder alles von diesem Absender –
+    aus der Liste und auf Wunsch ältere, die nur noch in Gmail liegen (höchstens 300 auf einmal). Erst die Liste mit
+    Datum, Betreff, Absender und Anzahl (einzelne abwählbar), dann für alle: ablegen (Label), erledigt, als Dokument
+    bzw. an das gewählte Ziel, im Postfach löschen, Spam – jeweils nach einer Rückfrage.
   - **Noch in Gmail?** Bei jedem Abruf (alle 10 Minuten, sofort mit „Mails holen“ oder ⟳ im Reiter E-Mails) sieht der
     Assistent nach, ob jede Mail der Liste noch in „Alle Nachrichten“ liegt (ein `UID FETCH` je 200 Mails). Fehlt eine,
     sucht er sie über ihre Nachrichtenkennung im Papierkorb und im Spam-Ordner (nur lesend). Dann heißt der Knopf
@@ -320,7 +328,8 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |
 | `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), als erledigt markieren (`erledigt`, `aufgaben_erledigen`) bzw. `wieder_oeffnen`, im Postfach löschen (`loeschen`) oder in den Spam-Ordner verschieben (`spam`; beide auch mit `ids`, die Mail kommt sofort aus der Liste), vom Newsletter abmelden (`abmelden`), von Claude prüfen lassen (`pruefen_lassen`, mit `alle` alle ungeprüften), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
-| `pebs_assistent.nas_berichte` | Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit Adresse und Konto der Synology-Integration (nur Administratoren, nur lesen) |
+| `pebs_assistent.nas_berichte` | Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit Adresse und Konto der Synology-Integration (`name`: der passende ist markiert; nur Administratoren) |
+| `pebs_assistent.nas_bericht` | einen Bericht der NAS schalten: `aktion` `mail_aus`, `aus`, `an` oder `loeschen` für `id` (nur Administratoren; danach wird nachgelesen) |
 | `pebs_assistent.postfach_lesen` | für andere peBs-Integrationen: bestimmte Mails lesen (`suche` als Gmail-Suche, `absender`, `ab`, `bekannte`, `uids`, `max`, `text_len`; nur Administratoren) |
 
 Mails geben `offene_dokumente` (in `mails`, mit `mail_anleitung`, `echtheit`, `abmelden` – nur Domains – und bei
@@ -341,9 +350,9 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
   Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
   sagen, wo eine Mail geblieben ist.
-- NAS: Für den Link zur Oberfläche und `nas_berichte` nimmt der Assistent Adresse und Konto der Synology-Integration
-  von Home Assistant; er liest nur (Anmeldung per POST, danach Abmeldung). Der Speicher-Analysator ist nur für
-  Administratoren – sonst sagt die Antwort das. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
+- NAS: Für den Link zur Oberfläche, `nas_berichte` und `nas_bericht` nimmt der Assistent Adresse und Konto der
+  Synology-Integration von Home Assistant (Anmeldung per POST, danach Abmeldung). Geändert wird nur auf Knopfdruck
+  nach einer Rückfrage. Der Speicher-Analysator ist nur für Administratoren – sonst sagt die Antwort das. Kopfzeilen, Abmelde-Wege und Auswertung liegen in
   `.storage/pebs_assistent.mails`, der Text je Mail in `<config>/pebs_assistent/mails/` – beides wird mit der Mail aus
   der Liste gelöscht. Claude bekommt den Text ohne IBANs und lange Nummern, Links nur als Domain (auch die
   Abmelde-Links – nie den Link selbst); Anhänge sieht Claude erst, wenn sie als Dokument übernommen sind.

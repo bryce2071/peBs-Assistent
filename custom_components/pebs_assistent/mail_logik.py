@@ -585,6 +585,17 @@ def _schluessel(wert: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "_", s).strip("_")[:40]
 
 
+def betreff_muster(betreff: Any) -> str:
+    """Betreff ohne das, was sich von Mail zu Mail ändert – für „ähnliche Mails“: klein, ohne „Re:“, „AW:“, „Fwd:“,
+    „WG:“ vorne, Zahlen (Datum, Uhrzeit, Nummern) als „#“, ohne Satzzeichen. „Bericht vom 11.12.2026 (3 neu)“ und
+    „Bericht vom 12.12.2026 (5 neu)“ ergeben dasselbe Muster."""
+    s = str(betreff or "").lower()
+    s = re.sub(r"^\s*((re|aw|fw|fwd|wg|antw)\s*(\[\d+\])?\s*:\s*)+", "", s)
+    s = re.sub(r"\d+", "#", s)
+    s = re.sub(r"[^\w#]+", " ", s)
+    return " ".join(s.split())
+
+
 def abstellen_pruefen(roh: Any, *, von: str = "", echtheit: dict[str, Any] | None = None
                       ) -> tuple[dict[str, Any], list[str]]:
     """Wie stellt er diese Art Post an der Quelle ab? art (ABSTELL_ARTEN), quelle, grund, schritte (höchstens 6),

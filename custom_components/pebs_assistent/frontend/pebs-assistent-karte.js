@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.26.0";
+const VERSION = "1.27.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -2013,6 +2013,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._mailEntfernen = null;
     this._mailFrage = null; // Rückfrage vor Erledigt (mit offenen Aufgaben), Löschen, Spam: {id, art} – id "*" = alle in der Liste
     this._labels = null; // Gmail-Labels, falls die Mail-Liste noch nicht geladen ist (Mail in „Zu tun“ aufgeklappt)
+    this._aehnlich = null; // „Ähnliche Mails“ einer Mail: {mail, art, postfach, laedt, daten, fehler, aus: Set, frage}
+    this._nas = {}; // Berichte der NAS je Mail: {laedt} | {liste} | {fehler}
+    this._nasFrage = null; // Rückfrage vor dem Schalten eines NAS-Berichts: {mail, id, aktion}
   }
 
   static getStubConfig() { return {}; }
@@ -3616,6 +3619,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     html += this._mailZuordnenHtml(m);
     html += this._mailAblageHtml(m);
+    html += this._mailAehnlicheHtml(m);
     const text = this._mailText.get(m.id);
     html += `<h4><ha-icon icon="mdi:text-long"></ha-icon> Mail</h4>`;
     if (text != null) html += `<div class="mailtext">${esc(text || "(kein Text)")}</div>`;
@@ -3751,7 +3755,108 @@ class PebsAssistentKarte extends HTMLElement {
     if (ab.link) knoepfe.push(`<a class="knopf klein flach" href="${esc(ab.link)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><ha-icon icon="mdi:open-in-new"></ha-icon>Einstellungen bei ${esc(ab.link_domain || "dem Absender")} öffnen</a>`);
     if (knoepfe.length) html += `<div class="knoepfe">${knoepfe.join("")}</div>`;
     if (ab.art === "geraet" && ab.geraet === "nas" && !ab.geraet_link) html += `<div class="klein">Mit der Synology-Integration in Home Assistant steht hier ein Link zu deiner NAS.</div>`;
+    if (ab.geraet === "nas" && ab.app === "speicher_analysator" && ab.geraet_link && this._hass?.user?.is_admin) {
+      const n = this._nas[m.id];
+      html += n ? this._nasBerichteHtml(m, n) : `<div class="knoepfe"><button class="knopf klein flach" data-aktion="nas-berichte" data-mail="${id}"><ha-icon icon="mdi:file-chart-outline"></ha-icon>Bericht auf der NAS anzeigen und abschalten</button></div>`;
+    }
     return html + `</div>`;
+  }
+
+  /* Berichte des Speicher-Analysators auf der NAS (über die Synology-Integration): der zur Mail passende zuerst, je
+     Bericht E-Mail-Versand aus, Bericht aus bzw. wieder an, löschen – jeweils mit Rückfrage; danach liest der
+     Assistent nach, ob die NAS es übernommen hat. */
+  _nasBerichteHtml(m, n) {
+    const mid = esc(m.id);
+    if (n.laedt) return `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Frage die NAS …</div>`;
+    if (n.fehler) return `<div class="klein rot">${esc(n.fehler)}</div><div class="knoepfe"><button class="knopf klein flach" data-aktion="nas-berichte" data-mail="${mid}"><ha-icon icon="mdi:refresh"></ha-icon>Noch einmal fragen</button></div>`;
+    const liste = [...(n.liste || [])].sort((a, b) => (b.passt ? 1 : 0) - (a.passt ? 1 : 0));
+    if (!liste.length) return `<div class="klein">Auf der NAS gibt es keine Berichte des Speicher-Analysators (mehr).</div>`;
+    let html = `<div class="nas-berichte">`;
+    for (const b of liste) {
+      const daten = `data-id="${esc(b.id)}" data-mail="${mid}"`;
+      html += `<div class="nas-bericht ${b.passt ? "passt" : ""}"><div><b>${esc(b.name)}</b>${b.passt ? ` <span class="chip akzent">passt zu dieser Mail</span>` : ""}</div>`;
+      html += `<div class="klein">${b.an ? `läuft ${esc(b.zeitplan)}` : "ausgeschaltet"} · ${(b.mail || []).length ? `Mail an ${esc(b.mail.join(", "))}` : "verschickt keine Mail"}</div><div class="knoepfe">`;
+      if ((b.mail || []).length) html += `<button class="knopf klein" data-aktion="nas-frage" data-wert="mail_aus" ${daten}><ha-icon icon="mdi:email-off-outline"></ha-icon>E-Mail-Versand aus</button>`;
+      html += b.an ? `<button class="knopf klein flach" data-aktion="nas-frage" data-wert="aus" ${daten}><ha-icon icon="mdi:pause-circle-outline"></ha-icon>Bericht aus</button>`
+        : `<button class="knopf klein flach" data-aktion="nas-frage" data-wert="an" ${daten}><ha-icon icon="mdi:play-circle-outline"></ha-icon>Wieder einschalten</button>`;
+      html += `<button class="knopf klein flach rot" data-aktion="nas-frage" data-wert="loeschen" ${daten}><ha-icon icon="mdi:delete-outline"></ha-icon>Löschen</button></div>`;
+      const f = this._nasFrage;
+      if (f && f.mail === m.id && f.id === b.id) {
+        const [frage, satz] = {
+          mail_aus: [`E-Mail-Versand für „${esc(b.name)}“ ausschalten?`, `Der Bericht läuft weiter (${esc(b.zeitplan)}) und liegt wie bisher auf der NAS – es kommt nur keine Mail mehr.`],
+          aus: [`Bericht „${esc(b.name)}“ ausschalten?`, "Er wird nicht mehr erstellt und nicht mehr verschickt. Wieder einschalten geht hier oder im Speicher-Analysator."],
+          an: [`Bericht „${esc(b.name)}“ wieder einschalten?`, "Er läuft dann wieder nach seinem Zeitplan."],
+          loeschen: [`Bericht „${esc(b.name)}“ auf der NAS löschen?`, "Das lässt sich nicht rückgängig machen; die bisher erstellten Berichte bleiben im Zielordner der NAS. Brauchst du ihn vielleicht noch: lieber nur ausschalten."],
+        }[f.aktion] || ["", ""];
+        html += `<div class="frage"><b>${frage}</b><div class="klein">${satz}</div><div class="knoepfe"><button class="knopf klein ${f.aktion === "loeschen" ? "rot-voll" : ""}" data-aktion="nas-ja" data-mail="${mid}">${f.aktion === "loeschen" ? "Löschen" : "Ja"}</button><button class="knopf klein flach" data-aktion="nas-nein" data-mail="${mid}">Abbrechen</button></div></div>`;
+      }
+      html += `</div>`;
+    }
+    return html + `</div>`;
+  }
+
+  /* Ähnliche Mails (gleicher Absender und gleicher Betreff – Zahlen und Datum egal – bzw. alle des Absenders): erst
+     die Liste mit Datum, Betreff, Absender und Anzahl – aus der Liste und auf Wunsch die älteren, die nur noch in Gmail
+     liegen –, einzelne abwählbar; dann die Aktion für alle angehakten, mit Rückfrage. */
+  _mailAehnlicheHtml(m) {
+    const id = esc(m.id);
+    const s = this._aehnlich?.mail === m.id ? this._aehnlich : null;
+    const pf = this._pf();
+    let html = `<h4><ha-icon icon="mdi:email-multiple-outline"></ha-icon> Ähnliche Mails</h4>`;
+    if (!s) return html + `<div class="klein">Dasselbe für alle Mails dieser Art – ablegen, erledigt, löschen, Spam, als Dokument: Erst siehst du die Liste mit Betreff, Absender, Datum und Anzahl${pf.gmail ? " (auch ältere, die nur noch in Gmail liegen)" : ""}, dann führst du aus.</div><div class="knoepfe"><button class="knopf klein flach" data-aktion="aehnlich-suchen" data-mail="${id}"><ha-icon icon="mdi:magnify"></ha-icon>Ähnliche Mails suchen</button></div>`;
+    html += `<div class="pchips">${[["betreff", "Gleicher Absender und Betreff"], ["absender", "Alles von diesem Absender"]].map(([w, n]) => `<button class="pchip ${s.art === w ? "an" : ""}" data-aktion="aehnlich-art" data-wert="${w}" data-mail="${id}">${n}</button>`).join("")}</div>`;
+    if (pf.gmail) html += `<label class="schalter"><input type="checkbox" name="aehnlich-postfach" data-mail="${id}" ${s.postfach ? "checked" : ""}><span>auch ältere aus Gmail (nicht mehr in der Liste)</span></label>`;
+    if (s.laedt) return html + `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird gesucht …</div>`;
+    if (s.fehler) return html + `<div class="klein rot">${esc(s.fehler)}</div>`;
+    const d = s.daten || {};
+    const liste = d.liste || [];
+    const gmail = s.postfach ? d.postfach || [] : [];
+    const an = (k) => !s.aus.has(k);
+    const nL = liste.filter((x) => an(x.id)).length;
+    const nG = gmail.filter((x) => an(`p${x.gm_msgid}`)).length;
+    html += `<div class="aehnlich-zahl"><b>${nL + nG} ${nL + nG === 1 ? "Mail" : "Mails"}</b> ausgewählt – ${nL} in der Liste${s.postfach && pf.gmail ? `, ${nG} nur noch in Gmail` : ""}${d.postfach_mehr ? ` (es gibt weitere – höchstens ${d.max} auf einmal)` : ""}</div>`;
+    if (s.art === "betreff") html += `<div class="klein">Absender ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}, Betreff wie „${esc(m.betreff || "")}“ – Zahlen und Datum dürfen sich unterscheiden.</div>`;
+    if (d.postfach_fehler) html += `<div class="klein orange-text">${esc(d.postfach_fehler)}</div>`;
+    const zeile = (k, x, nurGmail) => `<label class="aehnlich-zeile"><input type="checkbox" data-aehnlich="${esc(k)}" ${an(k) ? "checked" : ""}><span class="ae-datum">${esc(datum(x.datum))}</span><span class="ae-text"><span class="ae-betreff">${esc(x.betreff || "(ohne Betreff)")}</span><span class="ae-von">${esc(x.von || "")}${x.diese ? " · diese Mail" : ""}${nurGmail ? " · nur in Gmail" : ""}${x.erledigt ? " · erledigt" : ""}${x.nicht_in_gmail ? " · nicht mehr in Gmail" : ""}</span></span></label>`;
+    html += `<div class="aehnlich-liste">${liste.map((x) => zeile(x.id, x, false)).join("")}${gmail.map((x) => zeile(`p${x.gm_msgid}`, x, true)).join("")}</div>`;
+    const w = this._mailWahlVon(m);
+    const label = (w.label || "").trim();
+    const ziel = this._mailZiele().find((z) => z.wert === w.ziel);
+    const knopf = (aktion, icon, text, klasse = "") => {
+      const nurListe = aktion === "erledigt" || aktion === "uebernehmen";
+      const aus = (nurListe ? !nL : !(nL + nG)) || (aktion === "ablegen" && !label);
+      return `<button class="knopf klein ${klasse}" data-aktion="aehnlich-frage" data-wert="${aktion}" data-mail="${id}" ${aus ? "disabled" : ""}><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
+    };
+    html += `<div class="knoepfe">${pf.gmail ? knopf("ablegen", "mdi:tag-arrow-right-outline", label ? `Alle unter „${esc(label)}“ ablegen` : "Alle ablegen – Label oben eintragen") : ""}${knopf("erledigt", "mdi:check", "Alle erledigt", "flach")}${knopf("uebernehmen", "mdi:file-move-outline", ziel && ziel.wert !== "dokument" ? `Alle an ${esc(ziel.name)}` : "Alle als Dokument", "flach")}${knopf("loeschen", "mdi:trash-can-outline", "Alle im Postfach löschen", "flach rot")}${knopf("spam", "mdi:alert-octagon-outline", "Alle in den Spam", "flach rot")}</div>`;
+    if (s.frage) {
+      const nurListe = s.frage === "erledigt" || s.frage === "uebernehmen";
+      const n = nurListe ? nL : nL + nG;
+      const was = {
+        ablegen: `unter „${esc(label)}“ ablegen${w.archivieren ? " und aus dem Posteingang nehmen" : ""}`,
+        erledigt: "als erledigt markieren – offene Aufgaben werden mit abgehakt",
+        uebernehmen: `${ziel && ziel.wert !== "dokument" ? `an ${esc(ziel.name)} geben` : "als Dokument übernehmen"} – je Mail, was Claude vorschlägt, sonst die Dokument-Anhänge, sonst der Mailtext als PDF`,
+        loeschen: "im Postfach löschen – in den Papierkorb, Gmail hebt sie dort 30 Tage auf",
+        spam: "in den Spam-Ordner verschieben",
+      }[s.frage];
+      const rot = s.frage === "loeschen" || s.frage === "spam";
+      html += `<div class="frage"><b>${n} ${n === 1 ? "Mail" : "Mails"} ${was}?</b>${nurListe && nG ? `<div class="klein">Nur die ${nL} in der Liste – die ${nG} nur in Gmail bleiben, wie sie sind.</div>` : ""}<div class="knoepfe"><button class="knopf klein ${rot ? "rot-voll" : ""}" data-aktion="aehnlich-ja" data-mail="${id}">Ja, bei ${n} ${n === 1 ? "Mail" : "Mails"}</button><button class="knopf klein flach" data-aktion="aehnlich-nein" data-mail="${id}">Abbrechen</button></div></div>`;
+    }
+    return html;
+  }
+
+  async _aehnlichLaden(mailId, art, postfach) {
+    this._aehnlich = { mail: mailId, art, postfach, laedt: true, daten: null, fehler: "", aus: new Set(), frage: null };
+    this._render();
+    let daten = null;
+    let fehler = "";
+    try {
+      daten = await this._hass.callWS({ type: `${DOMAIN}/aehnliche`, mail: mailId, art, postfach });
+    } catch (err) {
+      fehler = `Nicht gesucht: ${err?.message || err}`;
+    }
+    if (this._aehnlich?.mail !== mailId || this._aehnlich.art !== art || this._aehnlich.postfach !== postfach) return;
+    Object.assign(this._aehnlich, { laedt: false, daten, fehler });
+    this._render();
   }
 
   _mailZuordnenHtml(m) {
@@ -3966,13 +4071,14 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Im Postfach löschen</b> legt die Mail in den Papierkorb deines Postfachs (Gmail hebt sie dort 30 Tage auf), <b>Spam</b> verschiebt sie in den Spam-Ordner (Gmail lernt daraus) – beides nach einer kurzen Rückfrage, und die Mail ist sofort aus dieser Liste weg. „Aus der Liste nehmen“ (unten) entfernt sie dagegen nur hier.`,
       `<b>Claude wertet jede Mail aus</b>: Zusammenfassung, Kategorie, ob du etwas tun <b>musst</b> oder <b>solltest</b> – mit Frist. Diese Aufgaben stehen zusätzlich unter „Zu tun“ (mit ✉) und in der To-do-Liste. Werbung und Newsletter bekommen nur eine kurze Einordnung. Wann Claude auswertet, stellst du unter Einstellungen ein (sofort, stündlich, alle 3 Stunden oder nur bei den geplanten Läufen; nachts nicht).`,
       `<b>Spam-Prüfung</b>: Claude prüft jede Mail auf <b class="rot">Spam</b> und <b class="rot">Phishing</b> – mit Hilfe dessen, was dein Mailserver beim Empfang über den Absender festgestellt hat (DKIM, SPF, DMARC; steht klein unten an der Mail). Bei Verdacht steht ein roter Hinweis mit Grund an der Mail und der Knopf „In den Spam-Ordner verschieben“; der Filter „Spam-Verdacht“ zeigt alle und verschiebt auf Wunsch alle auf einmal.`,
-      `<b>Diese Mails abstellen</b>: Claude ermittelt bei jeder Mail, warum sie kommt und wie du sie an der Quelle abstellst. Bei Newslettern reicht „Abmelden“. Kommt sie von einem Konto, einer App oder Website, steht dort, wo du die Benachrichtigung ausschaltest – mit Link zur Einstellungsseite, wenn Claude sie sicher kennt und sie zum Absender gehört. Kommt sie von einem deiner Geräte (z. B. ein Bericht der NAS: Speicher-Analysator › Berichtsprofile – dort E-Mail-Versand ausschalten, den Bericht ausschalten oder löschen), steht der Weg dorthin mit einem Knopf zur NAS (über die Synology-Integration). Persönliche Mails und Pflichtpost wie Rechnungen bekommen nur eine Zeile. Der Filter „Abstellbar“ zeigt alle Mails, die du so loswerden kannst.`,
+      `<b>Diese Mails abstellen</b>: Claude ermittelt bei jeder Mail, warum sie kommt und wie du sie an der Quelle abstellst. Bei Newslettern reicht „Abmelden“. Kommt sie von einem Konto, einer App oder Website, steht dort, wo du die Benachrichtigung ausschaltest – mit Link zur Einstellungsseite, wenn Claude sie sicher kennt und sie zum Absender gehört. Kommt sie von einem deiner Geräte (z. B. ein Bericht der NAS), steht der Weg dorthin mit einem Knopf zur NAS (über die Synology-Integration). Bei Berichten des Speicher-Analysators zeigt „Bericht auf der NAS anzeigen und abschalten“ deine Berichte (der passende zuerst) – mit <b>E-Mail-Versand aus</b> (der Bericht läuft weiter), <b>Bericht aus</b> bzw. wieder an und <b>Löschen</b>, jeweils nach einer Rückfrage; danach liest der Assistent nach, ob die NAS es übernommen hat. Dafür braucht die Synology-Integration ein Administrator-Konto. Persönliche Mails und Pflichtpost wie Rechnungen bekommen nur eine Zeile. Der Filter „Abstellbar“ zeigt alle Mails, die du so loswerden kannst.`,
       `<b>Von Claude prüfen lassen</b> (oben, mit Anzahl): Mails, die noch nicht ganz geprüft sind – neue, die auf die Auswertung warten, und ältere, denen die Spam-Prüfung oder „Diese Mails abstellen“ noch fehlt. Ein Tipp startet die Prüfung sofort (auch nachts); Claude nimmt je Lauf bis zu 40 Mails, weitere Läufe folgen von selbst. Schon ausgewertete Mails werden dabei nur geprüft – Zusammenfassung und Aufgaben bleiben.`,
       `<b>Vom Newsletter abmelden</b>: Hat eine Mail einen Abmelde-Link (Newsletter, Abo, Werbung), steht oben eine Abmelde-Box. Anklickbar wird sie erst, wenn alles passt: Der Absender ist vom Mailserver bestätigt, Claude sieht keinen Spam und kein Phishing, und der Link ist sauber – verschlüsselt (https), ein Name statt einer IP-Adresse, kein Kurzlink, und er gehört zum Absender oder zu einem bekannten Newsletter-Dienst (z. B. Mailchimp, Brevo, CleverReach). Was geprüft wurde, steht mit ✓ darunter. Bietet der Absender die <b>Ein-Klick-Abmeldung</b> an (wie der Gmail-Knopf „Abbestellen“), meldet Home Assistant dich mit „Jetzt abmelden“ direkt ab – es öffnet sich keine Webseite. Sonst öffnet „Abmeldeseite öffnen“ die Seite des Absenders bzw. „Abmelde-Mail schreiben“ dein Mailprogramm. Bei Spam gibt es bewusst keinen Abmelde-Knopf: Ein Klick bestätigt dort nur, dass deine Adresse gelesen wird. Kommt nach einer Abmeldung trotzdem noch Post von diesem Absender, steht „trotz Abmeldung“ an der Mail. Der Filter „Abmelden möglich“ zeigt alle Mails mit Abmelde-Weg.`,
       `<b>Zuordnen und als Dokument übernehmen</b>: Wähle das Ziel – z. B. peBs Versicherungen &amp; Verträge, Krankenkasse, Strom &amp; Wasser, Fahrtenbuch oder „Nur als Dokument ablegen“ – und was übernommen wird: Anhänge (PDF, Fotos, Office) und/oder der Mailtext als PDF. Das geht wie ein Upload nach Drive und Paperless, wird als Dokument ausgewertet und an die Integration weitergegeben; das Dokument zeigt dann „Aus der E-Mail …“. Was Claude vorschlägt, ist vorausgewählt und markiert.`,
       `<b>Aufgaben gehen mit dem Dokument mit</b>: Ist ein übernommener Anhang ausgewertet, stehen die Aufgaben der Mail beim Dokument (Claude kennt sie dabei) – an der Mail steht dann „Aufgaben beim Dokument“. So steht nichts doppelt unter „Zu tun“, und eine Rechnung wird am Dokument mit peBs Kontoauszüge abgeglichen und dort abgehakt.`,
       `<b>peBs Dexcom Sensorbestand</b> bekommt seine Mails (Dexcom, Dexcom-Support, DHL zu Dexcom-Sendungen) automatisch – sie brauchen Claude nicht; an der Mail steht, was Dexcom erkannt hat. Andere Mails kannst du ihm über „Zuordnen“ geben.`,
       `<b>In Gmail ablegen</b>: Claude schlägt ein Label vor (vorhandene bevorzugt). Zum <b>Suchen</b> einfach ins Feld tippen – darunter erscheinen die passenden vorhandenen Labels zum Antippen (Teile reichen, Reihenfolge egal, z. B. „vers kfz“); steht ein Label fest, siehst du seine Unterlabels. Grün heißt vorhanden, orange neu. „Ablegen“ setzt es – fehlt es, wird es angelegt –, auf Wunsch nimmt es die Mail aus dem Posteingang.`,
+      `<b>Ähnliche Mails</b> (unten in jeder Mail): „Ähnliche Mails suchen“ zeigt alle Mails vom selben Absender mit gleichem Betreff – Zahlen und Datum dürfen sich unterscheiden – oder auf Wunsch alles von diesem Absender. Dazu kommen ältere, die nur noch in Gmail liegen (höchstens 300 auf einmal). Du siehst Datum, Betreff, Absender und die Anzahl und kannst einzelne abwählen. Erst dann: <b>alle ablegen</b> (unter dem Label, das oben bei „In Gmail ablegen“ steht – samt „aus dem Posteingang nehmen“), <b>alle erledigt</b>, <b>alle als Dokument</b> (mit dem Ziel aus „Zuordnen“), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Erledigt und als Dokument gibt es nur für Mails in der Liste.`,
       `<b>Rückfrage an Claude</b> und <b>Kopieren, Teilen, Als Aufgabe</b> funktionieren wie bei Dokumenten – etwa „Ist das schon bezahlt?“.`,
       `„Ganzen Text anzeigen“ zeigt den gespeicherten Text (Links nur als Adresse der Seite, damit nichts versehentlich angetippt wird); „In Gmail öffnen“ zeigt die Original-Mail. „Neu auswerten“ lässt Claude noch einmal ran – auf Wunsch auch sofort und nachts.`,
       `<b>Noch in Gmail?</b> Bei jedem Abruf sieht der Assistent nach, ob jede Mail der Liste noch in Gmail liegt – alle 10 Minuten von selbst und sofort mit „Mails holen“ oder ⟳ oben (im Reiter E-Mails). Liegt sie im <b>Papierkorb</b>, im <b>Spam-Ordner</b> oder ist sie <b>endgültig gelöscht</b>, heißt der Knopf unten „In Gmail nicht zu öffnen, da …“ mit dem Grund; oben in der Mail steht derselbe Grund, bei Papierkorb und Spam mit einem Link zu diesem Ordner in Gmail, und in der Liste ein Hinweis wie „im Gmail-Papierkorb“. Solche Mails wertet Claude nicht mehr aus. Holst du eine in Gmail zurück, ist „In Gmail öffnen“ beim nächsten Abruf wieder da. Wann zuletzt nachgesehen wurde, steht klein unten an der Mail.`,
@@ -4076,6 +4182,17 @@ class PebsAssistentKarte extends HTMLElement {
       el.addEventListener("focus", () => { this._labelsLaden(); neu(); });
     });
     this._labelChipsVerdrahten(r);
+    r.querySelectorAll("input[data-aehnlich]").forEach((el) => el.addEventListener("change", () => {
+      const s = this._aehnlich;
+      if (!s) return;
+      if (el.checked) s.aus.delete(el.dataset.aehnlich); else s.aus.add(el.dataset.aehnlich);
+      s.frage = null;
+      this._render();
+    }));
+    r.querySelectorAll("input[name=aehnlich-postfach]").forEach((el) => el.addEventListener("change", () => {
+      const s = this._aehnlich;
+      if (s) this._aehnlichLaden(s.mail, s.art, el.checked);
+    }));
     if (r.querySelector("input[data-label-feld]") && !this._labelListe().length) this._labelsLaden();
     // Abmeldeseite bzw. Abmelde-Mail: der Link öffnet sich wie gewohnt, die Karte merkt sich nur, dass er geöffnet wurde
     r.querySelectorAll("a[data-abmelden-link]").forEach((el) => el.addEventListener("click", () => {
@@ -4385,6 +4502,78 @@ class PebsAssistentKarte extends HTMLElement {
         await this._laden();
         return true;
       }, aktion === "loeschen" ? { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" } : { laeuft: "Wird verschoben …", ok: "✓ Verschoben", fehler: "✗ Nicht verschoben" });
+      return;
+    }
+    if (a === "aehnlich-suchen" || a === "aehnlich-art") {
+      const s = this._aehnlich?.mail === mailId ? this._aehnlich : null;
+      await this._aehnlichLaden(mailId, a === "aehnlich-art" ? el.dataset.wert : "betreff", s ? s.postfach : !!this._pf().gmail);
+      return;
+    }
+    if (a === "aehnlich-frage" || a === "aehnlich-nein") {
+      if (this._aehnlich) { this._aehnlich.frage = a === "aehnlich-frage" ? el.dataset.wert : null; this._render(); }
+      return;
+    }
+    if (a === "aehnlich-ja") {
+      const s = this._aehnlich;
+      const m = this._mailFinden(mailId);
+      if (!s || !m || !s.frage) return;
+      const d = s.daten || {};
+      const ids = (d.liste || []).filter((x) => !s.aus.has(x.id)).map((x) => x.id);
+      const postfach = s.postfach ? (d.postfach || []).filter((x) => !s.aus.has(`p${x.gm_msgid}`)).map((x) => ({ uid: x.uid, gm_msgid: x.gm_msgid, betreff: x.betreff })) : [];
+      const w = this._mailWahlVon(m);
+      const aktion = s.frage;
+      const daten = { aktion, ids };
+      if (["ablegen", "loeschen", "spam"].includes(aktion)) daten.postfach = postfach;
+      if (aktion === "ablegen") Object.assign(daten, { label: (w.label || "").trim(), archivieren: !!w.archivieren });
+      if (aktion === "erledigt") daten.aufgaben_erledigen = true;
+      if (aktion === "uebernehmen") daten.ziel = w.ziel || "dokument";
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("mail", daten);
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        const n = r.anzahl ?? ids.length;
+        const mails = `${n} ${n === 1 ? "Mail" : "Mails"}`;
+        const gmail = r.nur_gmail ? ` (davon ${r.nur_gmail} nur in Gmail)` : "";
+        const text = {
+          ablegen: `${mails} unter „${r.label}“ abgelegt${gmail}${r.archiviert ? ", aus dem Posteingang genommen" : ""}.`,
+          erledigt: `${mails} als erledigt markiert.`,
+          uebernehmen: `${mails} übernommen – sie werden jetzt als Dokument ausgewertet.`,
+          loeschen: `${mails} in den Papierkorb gelegt${gmail}.`,
+          spam: `${mails} in den Spam-Ordner verschoben${gmail}.`,
+        }[aktion];
+        this._meldung(`${text}${r.fehlte ? ` ${r.fehlte} waren im Postfach nicht mehr da.` : ""}${r.fehler ? ` Nicht geklappt: ${r.fehler}` : ""}`, !!r.fehler);
+        this._aehnlich = null;
+        if ((aktion === "loeschen" || aktion === "spam") && ids.includes(this._mailAuf)) this._mailAuf = null;
+        await this._laden();
+        return true;
+      }, { laeuft: "Wird ausgeführt …", ok: "✓ Ausgeführt", fehler: "✗ Nicht ausgeführt" });
+      return;
+    }
+    if (a === "nas-berichte") {
+      const m = this._mailFinden(mailId);
+      this._nas[mailId] = { laedt: true };
+      this._render();
+      const r = await this._dienst("nas_berichte", { name: m?.abstellen?.name || "" });
+      this._nas[mailId] = r?.ok ? { liste: r.liste || [] } : { fehler: r?.fehler || this._letzterFehler || "Die NAS ist gerade nicht erreichbar." };
+      this._render();
+      return;
+    }
+    if (a === "nas-frage" || a === "nas-nein") {
+      this._nasFrage = a === "nas-frage" ? { mail: mailId, id: el.dataset.id, aktion: el.dataset.wert } : null;
+      this._render();
+      return;
+    }
+    if (a === "nas-ja") {
+      const f = this._nasFrage;
+      if (!f) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("nas_bericht", { id: f.id, aktion: f.aktion });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        this._nasFrage = null;
+        this._nas[f.mail] = { liste: (r.liste || []).map((b) => ({ ...b, passt: b.id === f.id })) };
+        this._meldung(r.text, !!(r.auch_geaendert || []).length);
+        this._render();
+        return true;
+      }, { laeuft: "NAS wird geändert …", ok: "✓ Geändert", fehler: "✗ Nicht geändert" });
       return;
     }
     if (a === "mail-abmelden") {
@@ -5369,6 +5558,12 @@ class PebsAssistentKarte extends HTMLElement {
       .m-schnell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 2px 0 8px; }
       .knopf.gruen-knopf { background: var(--gruen); border-color: var(--gruen); color: var(--auf-gruen, #fff); }
       .mail.erledigt:not(.auf) { opacity: .72; } .mail.erledigt:not(.auf) .d-titel { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink2) 60%, transparent); }
+      .aehnlich-liste { max-height: 260px; overflow: auto; border: 1px solid var(--rand); border-radius: 8px; margin: 6px 0; }
+      .aehnlich-zeile { display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; border-bottom: 1px solid var(--rand); font-size: 12px; cursor: pointer; } .aehnlich-zeile:last-child { border-bottom: 0; }
+      .ae-datum { color: var(--ink2); white-space: nowrap; flex: none; min-width: 72px; } .ae-text { display: flex; flex-direction: column; min-width: 0; }
+      .ae-betreff { overflow-wrap: anywhere; } .ae-von { color: var(--ink2); font-size: 11px; overflow-wrap: anywhere; }
+      .aehnlich-zahl { font-size: 13px; margin: 6px 0 2px; }
+      .nas-berichte { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; } .nas-bericht { border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; } .nas-bericht.passt { border-color: var(--akzent); }
       .abstellen-box { border: 1px solid color-mix(in srgb, var(--akzent) 55%, transparent); border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
       .ab-schritte { margin: 4px 0 2px; padding-left: 20px; } .ab-schritte li { margin: 2px 0; }
       .abstellen-zeile { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; } .abstellen-zeile ha-icon { --mdc-icon-size: 15px; flex: none; color: var(--ink2); }

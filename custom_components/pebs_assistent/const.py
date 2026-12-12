@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.26.0"
+VERSION = "1.27.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -20,6 +20,7 @@ WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus ande
 WS_FRAGEN = f"{DOMAIN}/fragen"  # andere peBs-Karten: ihre Fragen an Claude mit den Antworten
 WS_MAILS = f"{DOMAIN}/mails"  # Reiter E-Mails: Liste mit Filter, Suche und Seiten
 WS_MAIL_TEXT = f"{DOMAIN}/mail_text"  # ganzer Text einer Mail
+WS_AEHNLICHE = f"{DOMAIN}/aehnliche"  # ähnliche Mails (gleicher Absender, gleicher Betreff) – Liste vor der Aktion
 WS_ANWEISUNG = f"{DOMAIN}/anweisung"  # Einstellungen: kurzer Text für die Claude-Aufgaben, Arbeitsanweisung
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
@@ -173,6 +174,8 @@ MAIL_ABMELDUNGEN_MAX = 500  # gemerkte Abmeldungen (Liste bzw. Absender), die ä
 MAIL_NACH_ABMELDUNG_TAGE = 7  # kommt danach noch Post von einer abgemeldeten Liste, steht das an der Mail
 # Liegt jede Mail noch in Gmail (zu öffnen)? Geprüft bei jedem Abruf; wo eine fehlende ist (Papierkorb, Spam, gelöscht),
 # sieht der Abruf alle 6 Stunden und bei jedem Abruf von Hand genauer nach – höchstens so oft je Abruf
+MAIL_AEHNLICHE_MAX = 300  # „ähnliche Mails“: so viele je Aktion (Liste und nur in Gmail zusammen)
+MAIL_AEHNLICHE_SUCHE = 600  # so viele Mails des Absenders sieht die Suche in Gmail höchstens an (neueste zuerst)
 MAIL_GMAIL_NACHSEHEN_S = 6 * 3600
 MAIL_GMAIL_MAX_SUCHEN = 150
 MAIL_RUHE = ("22:00", "06:30")  # nachts keine Sofort-Starts für Mails (der Lauf um 06:33 übernimmt)
@@ -249,7 +252,8 @@ DIENST_MAILS_ABRUFEN = "mails_abrufen"  # Postfach jetzt ansehen (Karte, peBs De
 DIENST_MAIL = "mail"  # Karte: Mail zuordnen, als Dokument übernehmen, in Gmail ablegen, gesehen, ausblenden …
 DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte Mails lesen (z. B. Dexcom neu)
 DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators der NAS lesen (Synology-Integration)
-NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE)  # immer nur für Administratoren
+DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
+NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE)

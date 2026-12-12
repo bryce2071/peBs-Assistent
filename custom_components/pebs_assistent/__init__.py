@@ -62,6 +62,7 @@ from .const import (
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
     DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
@@ -91,6 +92,7 @@ from .const import (
     WS_ABO,
     WS_DATEN,
     WS_FRAGEN,
+    WS_AEHNLICHE,
     WS_MAIL_TEXT,
     WS_ANWEISUNG,
     WS_MAILS,
@@ -108,7 +110,7 @@ DIENSTE = (
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
     DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG,
-    DIENST_NAS_BERICHTE,
+    DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
@@ -152,6 +154,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_fragen)
     websocket_api.async_register_command(hass, ws_mails)
     websocket_api.async_register_command(hass, ws_mail_text)
+    websocket_api.async_register_command(hass, ws_aehnliche)
     websocket_api.async_register_command(hass, ws_anweisung)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
@@ -238,6 +241,27 @@ def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
     connection.send_result(msg["id"], kern.mail.liste(str(msg.get("filter") or "alle"), str(msg.get("suche") or ""),
                                                       int(msg.get("anzahl") or 50), int(msg.get("ab") or 0),
                                                       str(msg.get("mail") or "")))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_AEHNLICHE, vol.Required("mail"): str,
+                                  vol.Optional("art"): str, vol.Optional("postfach"): bool})
+@websocket_api.async_response
+async def ws_aehnliche(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ähnliche Mails einer Mail (gleicher Absender, gleicher Betreff bzw. alle des Absenders) – aus der Liste und den
+    älteren, die nur noch in Gmail stehen: die Liste, die die Karte vor einer Aktion für alle zeigt."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
+        return
+    m = kern.mail.mail(msg["mail"])
+    if m is None:
+        connection.send_error(msg["id"], "unbekannt", "Diese Mail ist nicht mehr in der Liste.")
+        return
+    connection.send_result(msg["id"], await kern.mail.aehnliche(m, art=msg.get("art") or "betreff",
+                                                                postfach_auch=msg.get("postfach", True)))
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_MAIL_TEXT, vol.Required("mail"): str})
