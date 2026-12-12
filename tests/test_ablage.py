@@ -164,3 +164,95 @@ async def test_neu_auswerten_nur_ohne_vorschlag(hass, paperless, webdav):
     # ein abgeschlossenes Dokument einzeln neu auswerten holt es zurück in die Liste
     assert (await dienst(hass, "neu_auswerten", id=zu["id"]))["ok"]
     assert zu["status"] == "wartet" and zu["abgeschlossen"] == ""
+
+
+# ---------------------------------------------------------------- zwei Ablagen (Bereiche aus peBs Ordnerstruktur)
+
+def _ordnerstruktur(hass, bereiche=None):
+    """peBs Ordnerstruktur nachbilden: Dienst „ablageorte“ mit der eigenen Ablage und einem gemeinsamen Ordner."""
+    aufrufe = []
+
+    async def ablageorte(call):
+        aufrufe.append(call.data)
+        return {"bereiche": bereiche if bereiche is not None else [
+            {"ziel": "drive", "name": "Meine Dateien", "wurzel": "/home/Drive", "gemeinsam": False, "struktur": True},
+            {"ziel": "gemeinsam", "name": "Familie", "wurzel": "/Familie", "gemeinsam": True, "struktur": True}]}
+
+    hass.services.async_register("pebs_ordnerstruktur", "ablageorte", ablageorte)
+    return aufrufe
+
+
+@pytest.mark.asyncio
+async def test_zweite_ablage_aus_ordnerstruktur(hass, paperless, webdav):
+    _ordnerstruktur(hass)
+    for o in ("/Familie", "/Familie/02 Versicherungen", "/Familie/05 Haus", "/Familie/_Duplikate",
+              "/home/Drive/_Duplikate"):
+        webdav.ordner.add(o)
+    kern = await einrichten(hass, paperless, webdav, {"einsortieren": "vorschlag", "umbenennen": False})
+
+    # Rahmen für Claude: eigene Ablage relativ, der gemeinsame Ordner mit vollständigen Pfaden, Regeln dabei
+    rahmen = await kern._ablage_rahmen()  # noqa: SLF001
+    assert "Versicherungen" in rahmen["ordner"] and "_Duplikate" not in rahmen["ordner"]
+    assert rahmen["name"] == "Meine Dateien" and "gemeinsam" in rahmen["anleitung"]
+    weitere = rahmen["weitere"]
+    assert [b["name"] for b in weitere] == ["Familie"] and weitere[0]["gemeinsam"]
+    assert "/Familie/02 Versicherungen" in weitere[0]["ordner"] and "/Familie/_Duplikate" not in weitere[0]["ordner"]
+    liste = await dienst(hass, "ordner")
+    assert liste["ok"] and liste["weitere"][0]["wurzel"] == "/Familie" and liste["name"] == "Meine Dateien"
+
+    # Auswertung mit Ordner im gemeinsamen Bereich; ein unbekannter Bereich wird abgelehnt
+    falsch = {**AUSWERTUNG, "ablage": {"ordner": "/Woanders/Haus", "neu": False, "grund": "x"}}
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    await fertig(kern)
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=falsch)
+    assert not antwort["ok"] and "ablage.weitere" in antwort["fehler"]
+    gut = {**AUSWERTUNG, "ablage": {"ordner": "/Familie/05 Haus/Strom", "neu": True, "grund": "Haushalt"}}
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=gut)
+    assert antwort["ok"], antwort
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["ablage"]["vorschlag"] == "/Familie/05 Haus/Strom"
+
+    # Einsortieren: in den gemeinsamen Ordner, der neue Unterordner steht mit vollständigem Pfad da
+    antwort = await dienst(hass, "ablegen", id=d["id"])
+    assert antwort["ok"], antwort
+    assert d["drive_pfad"] == "/Familie/05 Haus/Strom/Rechnung.pdf"
+    assert antwort["neue_ordner"] == ["/Familie/05 Haus/Strom"] and d["ablage"]["angelegt"] == ["/Familie/05 Haus/Strom"]
+
+    # in die eigene Ablage umziehen: der eben angelegte, jetzt leere Ordner im gemeinsamen Bereich verschwindet
+    antwort = await dienst(hass, "ablegen", id=d["id"], ordner="Versicherungen")
+    assert antwort["ok"] and d["drive_pfad"] == "/home/Drive/Versicherungen/Rechnung.pdf"
+    assert antwort["geloeschte_ordner"] == ["/Familie/05 Haus/Strom"] and "/Familie/05 Haus" in webdav.ordner
+
+    # von Hand: Pfad mit „/“ außerhalb der Bereiche geht nicht, auch nicht die Wurzel selbst
+    for ordner in ("/Woanders/Haus", "/Familie"):
+        antwort = await dienst(hass, "ablegen", id=d["id"], ordner=ordner)
+        assert not antwort["ok"] and "Ordnerstruktur" in antwort["fehler"], ordner
+
+    # zurück in den Import-Ordner
+    antwort = await dienst(hass, "ablegen", id=d["id"], ordner="/Familie/02 Versicherungen")
+    assert antwort["ok"] and d["drive_pfad"] == "/Familie/02 Versicherungen/Rechnung.pdf"
+    antwort = await dienst(hass, "ablegen", id=d["id"], zurueck=True)
+    assert antwort["ok"] and d["drive_pfad"] == f"{IMPORT}/Rechnung.pdf"
+    assert "/Familie/02 Versicherungen" in webdav.ordner  # gab es schon vorher – bleibt
+
+
+@pytest.mark.asyncio
+async def test_ohne_ordnerstruktur_nur_eigene_ablage(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav, {"einsortieren": "vorschlag"})
+    rahmen = await kern._ablage_rahmen()  # noqa: SLF001
+    assert rahmen["weitere"] == [] and "name" not in rahmen and rahmen["anleitung"]
+    assert await kern.ablage_bereiche() == []
+
+
+@pytest.mark.asyncio
+async def test_bereiche_ueberschneiden_sich_nicht(hass, paperless, webdav):
+    aufrufe = _ordnerstruktur(hass, [
+        {"name": "Meine Dateien", "wurzel": "/home/Drive"}, {"name": "Unter", "wurzel": "/home/Drive/Unter"},
+        {"name": "Oben", "wurzel": "/home"}, {"name": "Familie", "wurzel": "/Familie/"}, {"name": "", "wurzel": ""}])
+    kern = await einrichten(hass, paperless, webdav, {"einsortieren": "vorschlag"})
+    bereiche = await kern.ablage_bereiche()
+    assert [b["wurzel"] for b in bereiche] == ["/Familie"]
+    await kern.ablage_bereiche()
+    assert len(aufrufe) == 1  # gemerkt
+    await kern.ablage_bereiche(neu=True)
+    assert len(aufrufe) == 2

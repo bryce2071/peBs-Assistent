@@ -574,3 +574,30 @@ def test_anweisung_einsetzen_und_lauf():
     assert not logik.anweisung_im_lauf("2026-12-07T17:00:00+00:00", jetzt)  # zu lange her
     assert not logik.anweisung_im_lauf("2026-12-07T20:30:00+00:00", jetzt)  # nach der Meldung
     assert not logik.anweisung_im_lauf(None, jetzt) and not logik.anweisung_im_lauf("quatsch", jetzt)
+
+
+def test_ablage_ordner_in_weiteren_bereichen():
+    from custom_components.pebs_assistent.logik import ablage_ordner_sauber
+
+    weitere = ["/Familie", "/Team/Haushalt/"]
+    assert ablage_ordner_sauber("Versicherungen/Auto", weitere) == "Versicherungen/Auto"
+    assert ablage_ordner_sauber("/Familie/02 Versicherungen", weitere) == "/Familie/02 Versicherungen"
+    assert ablage_ordner_sauber("/Team/Haushalt/Strom", weitere) == "/Team/Haushalt/Strom"
+    assert ablage_ordner_sauber("/Familie", weitere) is None  # nicht direkt in die Wurzel
+    assert ablage_ordner_sauber("/Woanders/Haus", weitere) is None
+    assert ablage_ordner_sauber("/Familie/../home", weitere) is None
+    assert ablage_ordner_sauber("/Familie/@eaDir", weitere) is None
+    assert ablage_ordner_sauber("/Familie/Haus", []) is None  # ohne weitere Bereiche keine vollständigen Pfade
+    assert ablage_ordner_sauber("\\Familie\\Haus", weitere) == "/Familie/Haus"
+
+
+def test_auswertung_mit_ordner_im_gemeinsamen_bereich():
+    from custom_components.pebs_assistent.logik import auswertung_pruefen
+
+    roh = {"art": "Rechnung", "titel": "Test", "zusammenfassung": "x", "handlung": {"stufe": "nein", "text": "-"},
+           "paperless": {"titel": "Test"}, "ablage": {"ordner": "/Familie/Haus", "neu": False, "grund": "Haushalt"}}
+    aus, fehler, _ = auswertung_pruefen(roh, heute=date(2026, 12, 12), endung_datei=".pdf", einsortieren="vorschlag",
+                                        weitere_wurzeln=["/Familie"])
+    assert not fehler and aus["ablage"]["ordner"] == "/Familie/Haus"
+    _, fehler, _ = auswertung_pruefen(roh, heute=date(2026, 12, 12), endung_datei=".pdf", einsortieren="vorschlag")
+    assert fehler and "ablage.weitere" in fehler[0]

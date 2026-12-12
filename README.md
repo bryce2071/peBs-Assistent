@@ -207,6 +207,11 @@ German user interface.*
   abgeglichen wurde und bis wann die Kontoauszüge reichen. „In den Kontoauszügen ansehen“ springt zur Buchung.
 - **Einsortieren in Synology Drive**: „aus“ (Standard – alles bleibt im Import-Ordner, die übrigen Ordner werden nicht
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
+- **Zwei Ablagen**: Nennt peBs Ordnerstruktur einen weiteren Drive-Bereich (Dienst `pebs_ordnerstruktur.ablageorte`,
+  z. B. einen gemeinsamen Ordner der Familie), sieht Claude dessen Ordner mit (`ablage.weitere`, vollständige Pfade mit
+  „/“ vorne) und wählt je Dokument: Haushalt und Familie dorthin, Persönliches in die eigene Ablage. Die Regeln kommen
+  mit den Daten (`ablage.anleitung`) – nach einem Update muss nichts neu eingefügt werden. Ordner mit „_“ vorne
+  (Duplikate, Unsortiertes) stehen nicht in den Listen.
 - **Ablage & Abschluss** in jedem Dokument: eine Leiste zeigt den Ablauf (hochgeladen → Paperless → ausgewertet →
   Aufgaben → einsortiert → abgeschlossen). Ordner mit vorhandenen Ordnern zum Antippen (fehlt einer, wird er angelegt),
   Dateiname je Dokument (auch wenn „Umbenennen“ aus ist) und die Knöpfe **Einsortieren & abschließen**, **Nur
@@ -310,9 +315,9 @@ titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `ti
 | `pebs_assistent.lauf` | Rückmeldung der Aufgabe nach jedem Lauf |
 | `pebs_assistent.aufgabe` | Aufgabe abhaken, Frist/Text ändern, ausblenden |
 | `pebs_assistent.neu_auswerten` | Dokument(e) erneut auswerten lassen (`alle_im_import`, `nur_ohne_vorschlag`) |
-| `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
+| `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner (oder, mit „/“ vorne, in einem weiteren Bereich aus peBs Ordnerstruktur) verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
 | `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück |
-| `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
+| `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen und Import-Ordner beobachten ändern |

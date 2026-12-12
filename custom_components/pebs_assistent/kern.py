@@ -45,6 +45,7 @@ from homeassistant.util import dt as dt_util
 
 from . import dateien, logik
 from .const import (
+    ABLAGEORTE_S,
     ABGLEICH_ALLE_S,
     ABGLEICH_MAX_TAGE,
     ABGLEICH_PAUSE_S,
@@ -132,6 +133,7 @@ from .const import (
     MAX_STAPEL_TEILE,
     ORDNER,
     ORDNER_TIEFE,
+    ORDNERSTRUKTUR,
     PAPERLESS_LESEN_S,
     PAPERLESS_NACHFRAGEN_S,
     PAPERLESS_SCHLANGE_S,
@@ -286,6 +288,8 @@ class Dokumentenimport:
         self._tag_sperre = asyncio.Lock()  # Tags nacheinander – sonst legen zwei Dokumente denselben Tag doppelt an
         self._schluessel: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
+        self._bereiche: tuple[float, list[dict[str, Any]]] | None = None  # weitere Ablage-Bereiche (Ordnerstruktur)
+        self._eigene_name = ""  # Name der eigenen Ablage laut peBs Ordnerstruktur (z. B. „Meine Dateien“)
         self._stopp = False
         self.warte_pause = 3.0  # erste Pause beim Nachfragen in Paperless (Tests: 0)
         self.post = Posteingang(self)  # Import-Ordner beobachten, an andere peBs-Integrationen weitergeben
@@ -388,6 +392,49 @@ class Dokumentenimport:
         if ist_unter(self.import_ordner, self.ablage_wurzel):
             return self.import_ordner[len(self.ablage_wurzel.rstrip("/")):].strip("/")
         return ""
+
+    async def ablage_bereiche(self, neu: bool = False) -> list[dict[str, Any]]:
+        """Weitere Ablage-Bereiche aus peBs Ordnerstruktur, z. B. ein gemeinsamer Ordner – ohne die eigene Ablage:
+        [{name, wurzel, gemeinsam, struktur}]. Leer, wenn peBs Ordnerstruktur fehlt oder keinen zweiten Bereich hat."""
+        merk = self._bereiche
+        if merk and not neu and time.monotonic() - merk[0] < ABLAGEORTE_S:
+            return merk[1]
+        aus: list[dict[str, Any]] = []
+        if self.hass.services.has_service(ORDNERSTRUKTUR, "ablageorte"):
+            try:
+                antwort = await self.hass.services.async_call(ORDNERSTRUKTUR, "ablageorte", {}, blocking=True,
+                                                              return_response=True)
+            except Exception as err:  # noqa: BLE001 – ohne weitere Bereiche geht es mit der eigenen Ablage weiter
+                _LOGGER.debug("peBs Assistent: Ablageorte von peBs Ordnerstruktur nicht lesbar: %s", err)
+                antwort = None
+            eigene = self.ablage_wurzel.rstrip("/")
+            for b in (antwort or {}).get("bereiche") or []:
+                w = logik.wurzel_sauber(b.get("wurzel"))
+                if not w or w == "/":
+                    continue
+                if w.rstrip("/") == eigene:
+                    self._eigene_name = txt(b.get("name"), 80)
+                    continue
+                if ist_unter(eigene, w) or ist_unter(w, eigene):
+                    continue  # überschneidet sich mit der eigenen Ablage
+                aus.append({"name": txt(b.get("name"), 80) or w.rsplit("/", 1)[-1], "wurzel": w,
+                            "gemeinsam": bool(b.get("gemeinsam")), "struktur": bool(b.get("struktur"))})
+        self._bereiche = (time.monotonic(), aus)
+        return aus
+
+    def _ablage_abs(self, ordner: str) -> str:
+        """Zielordner als Pfad auf dem WebDAV-Server: „/…“ (weiterer Bereich) bleibt, sonst unter der Ablage-Wurzel."""
+        return ordner if str(ordner).startswith("/") else abs_pfad(self.ablage_wurzel, ordner)
+
+    def _ablage_rel(self, pfad: str) -> str:
+        """Gegenstück: unter der Ablage-Wurzel relativ, in einem weiteren Bereich der vollständige Pfad."""
+        if ist_unter(pfad, self.ablage_wurzel):
+            return pfad[len(self.ablage_wurzel.rstrip("/")):].strip("/")
+        return pfad
+
+    def _ordner_cache_leeren(self) -> None:
+        for schluessel in [k for k in self._cache if k == "ordner" or k.startswith("ordner:")]:
+            self._cache.pop(schluessel, None)
 
     @property
     def einsortieren(self) -> str:
@@ -1170,27 +1217,47 @@ class Dokumentenimport:
         return erg
 
     async def _ablage_rahmen(self) -> dict[str, Any]:
-        """Ordner unter der Ablage-Wurzel (ohne Import-Ordner) – nur, wenn Einsortieren eingeschaltet ist."""
+        """Ordner unter der Ablage-Wurzel (ohne Import-Ordner) und – aus peBs Ordnerstruktur – die weiterer Bereiche,
+        z. B. eines gemeinsamen Ordners (vollständige Pfade). Nur, wenn Einsortieren eingeschaltet ist. Ordner mit „_“
+        vorne (Duplikate, Unsortiertes) stehen nicht darin. Die Regeln dazu stehen in „anleitung“."""
         rahmen: dict[str, Any] = {"wurzel": self.ablage_wurzel, "import_ordner": self.import_rel,
-                                  "umbenennen": bool(self.opt.get(CONF_UMBENENNEN)), "ordner": [], "gekuerzt": False}
+                                  "umbenennen": bool(self.opt.get(CONF_UMBENENNEN)), "ordner": [], "gekuerzt": False,
+                                  "weitere": [], "anleitung": logik.ABLAGE_ANLEITUNG}
         wd = self._webdav()
         if wd is None:
             rahmen["fehler"] = "WebDAV ist nicht eingerichtet – Einsortieren nicht möglich."
             return rahmen
-        eintrag = self._cache.get("ordner")
-        if eintrag and time.monotonic() - eintrag[0] < CACHE_S:
-            ordner, gekuerzt = eintrag[1]
-        else:
-            try:
-                pfade, gekuerzt = await wd.ordner_baum(self.ablage_wurzel, ORDNER_TIEFE, MAX_ORDNER,
-                                                       [self.import_ordner])
-            except QuellenFehler as err:
-                rahmen["fehler"] = str(err)
-                return rahmen
-            ordner = logik.ordner_filtern(pfade, self.ablage_wurzel, [self.import_ordner])
-            self._cache["ordner"] = (time.monotonic(), (ordner, gekuerzt))
-        rahmen.update(ordner=ordner, gekuerzt=gekuerzt)
+        ergebnis = await self._ordnerliste(wd, "ordner", self.ablage_wurzel)
+        if isinstance(ergebnis, str):
+            rahmen["fehler"] = ergebnis
+            return rahmen
+        rahmen.update(ordner=ergebnis[0], gekuerzt=ergebnis[1])
+        weitere = []
+        for b in await self.ablage_bereiche():
+            liste = await self._ordnerliste(wd, f"ordner:{b['wurzel']}", b["wurzel"])
+            if isinstance(liste, str):
+                weitere.append({**b, "ordner": [], "gekuerzt": False, "fehler": liste})
+            else:
+                weitere.append({**b, "ordner": [abs_pfad(b["wurzel"], rel) for rel in liste[0]], "gekuerzt": liste[1]})
+        rahmen["weitere"] = weitere
+        if self._eigene_name:
+            rahmen["name"] = self._eigene_name
         return rahmen
+
+    async def _ordnerliste(self, wd: WebDav, schluessel: str, wurzel: str) -> tuple[list[str], bool] | str:
+        """Ordner unter ``wurzel`` (relativ, ohne Import-Ordner und Ordner mit „_“ vorne) – gemerkt für CACHE_S;
+        bei einem Fehler dessen Text."""
+        eintrag = self._cache.get(schluessel)
+        if eintrag and time.monotonic() - eintrag[0] < CACHE_S:
+            return eintrag[1]
+        try:
+            pfade, gekuerzt = await wd.ordner_baum(wurzel, ORDNER_TIEFE, MAX_ORDNER, [self.import_ordner])
+        except QuellenFehler as err:
+            return str(err)
+        ordner = [o for o in logik.ordner_filtern(pfade, wurzel, [self.import_ordner])
+                  if not any(t.startswith("_") for t in o.split("/"))]
+        self._cache[schluessel] = (time.monotonic(), (ordner, gekuerzt))
+        return ordner, gekuerzt
 
     async def _auswertung_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
         kennung = str(daten.get("id") or "").strip().lower()
@@ -1203,9 +1270,12 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "Das Dokument ist in Paperless noch nicht fertig verarbeitet."}
         heute = dt_util.now().date()
         datei = dok.get("drive_pfad") or dok["name"]
+        weitere = ([b["wurzel"] for b in await self.ablage_bereiche()] if self.einsortieren != EINSORTIEREN_AUS
+                   else [])
         aus, fehler, hinweise = logik.auswertung_pruefen(
             daten.get("auswertung"), heute=heute, endung_datei=endung(datei) or ".pdf",
-            einsortieren=self.einsortieren, import_rel=self.import_rel, ziele_erlaubt=ZIELE_AUSWERTUNG)
+            einsortieren=self.einsortieren, import_rel=self.import_rel, weitere_wurzeln=weitere,
+            ziele_erlaubt=ZIELE_AUSWERTUNG)
         if fehler:
             return {"ok": False, "fehler": " ".join(fehler), "hinweise": hinweise}
         aus["stand"] = _iso()
@@ -1308,10 +1378,14 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "WebDAV ist in Home Assistant nicht eingerichtet."}
         if not ((dok.get("schritte") or {}).get("drive") or {}).get("ok") or not dok.get("drive_pfad"):
             return {"ok": False, "fehler": "Die Datei liegt noch nicht in Synology Drive."}
-        rel = rel_pfad_sauber(ordner_rel)
+        weitere = [b["wurzel"] for b in await self.ablage_bereiche()]
+        rel = logik.ablage_ordner_sauber(ordner_rel, weitere)
         if not rel:
+            if str(ordner_rel or "").strip().startswith("/"):
+                return {"ok": False, "fehler": "Kein gültiger Zielordner – ein Pfad mit „/“ vorne muss in einem Bereich "
+                                               "liegen, den peBs Ordnerstruktur nennt (z. B. dem gemeinsamen Ordner)."}
             return {"ok": False, "fehler": "Kein gültiger Zielordner."}
-        ziel_ordner = abs_pfad(self.ablage_wurzel, rel)
+        ziel_ordner = self._ablage_abs(rel)
         if ist_unter(ziel_ordner, self.import_ordner):
             return {"ok": False, "fehler": "Der Zielordner darf nicht der Import-Ordner sein."}
         alt_pfad = dok["drive_pfad"]
@@ -1347,15 +1421,14 @@ class Dokumentenimport:
         if ist_unter(alt_pfad, self.import_ordner):
             ablage["von"] = alt_pfad  # für „Zurück in den Import-Ordner“
         dok["drive_pfad"] = ziel
-        wurzel = self.ablage_wurzel.rstrip("/")
-        neue_ordner = [p[len(wurzel):].strip("/") for p in neu]
+        neue_ordner = [self._ablage_rel(p) for p in neu]
         ablage.update(erledigt=_iso(), ziel=ziel, ordner=rel, fehler="", neue_ordner=neue_ordner,
                       angelegt=[*(ablage.get("angelegt") or []), *neue_ordner])
         ablage.pop("zurueck", None)
         if dok.get("auswertung"):
             dok["status"] = "abgelegt"
         geloescht = await self._leere_ordner_weg(dok, wd)
-        self._cache.pop("ordner", None)
+        self._ordner_cache_leeren()
         self._speichern()
         return {"ok": True, "ziel": ziel, "ordner": rel, "neue_ordner": neue_ordner, "geloeschte_ordner": geloescht}
 
@@ -1370,13 +1443,14 @@ class Dokumentenimport:
         if not angelegt or self.einsortieren == EINSORTIEREN_AUS:
             return []
         hier = (dok.get("drive_pfad") or "").rsplit("/", 1)[0]
+        wurzeln = [self.ablage_wurzel, *[b["wurzel"] for b in await self.ablage_bereiche()]]
         geloescht: list[str] = []
         try:
             async with self._sem:
                 for rel in sorted(set(angelegt), key=lambda x: x.count("/"), reverse=True):  # tiefste zuerst
-                    pfad = abs_pfad(self.ablage_wurzel, rel)
-                    if ist_unter(hier, pfad) or ist_unter(pfad, self.import_ordner) or not ist_unter(
-                            pfad, self.ablage_wurzel) or pfad.rstrip("/") == self.ablage_wurzel.rstrip("/"):
+                    pfad = self._ablage_abs(rel)
+                    if ist_unter(hier, pfad) or ist_unter(pfad, self.import_ordner) or not any(
+                            ist_unter(pfad, w) and pfad.rstrip("/") != w.rstrip("/") for w in wurzeln):
                         continue
                     inhalt = await wd.eintraege(pfad, "1")
                     if inhalt is None:  # gibt es schon nicht mehr
@@ -1432,7 +1506,7 @@ class Dokumentenimport:
             dok["status"] = "ausgewertet"
         dok["abgeschlossen"] = ""
         geloescht = await self._leere_ordner_weg(dok, wd)
-        self._cache.pop("ordner", None)
+        self._ordner_cache_leeren()
         self._speichern()
         return {"ok": True, "ziel": dok["drive_pfad"], "geloeschte_ordner": geloescht}
 
@@ -1701,7 +1775,10 @@ class Dokumentenimport:
         rahmen = await self._ablage_rahmen()
         if rahmen.get("fehler"):
             return {"ok": False, "fehler": rahmen["fehler"]}
-        return {"ok": True, "ordner": rahmen["ordner"], "gekuerzt": rahmen["gekuerzt"], "wurzel": rahmen["wurzel"]}
+        return {"ok": True, "ordner": rahmen["ordner"], "gekuerzt": rahmen["gekuerzt"], "wurzel": rahmen["wurzel"],
+                "name": rahmen.get("name") or "", "weitere": [{k: b.get(k) for k in ("name", "wurzel", "gemeinsam",
+                                                                                   "ordner", "gekuerzt", "fehler")}
+                                                            for b in rahmen.get("weitere") or []]}
 
     async def _wiederholen(self, daten: dict[str, Any]) -> dict[str, Any]:
         dok = self._dok(daten.get("id"))

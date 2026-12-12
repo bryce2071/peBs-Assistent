@@ -42,7 +42,7 @@ f) **eckdaten** – bis zu 8 Paare name/wert, die man zum Handeln braucht: Betra
 
 g) **paperless** – titel (wie b); korrespondent: einen vorhandenen nehmen, wenn er passt (auch bei etwas anderer Schreibweise), sonst einen neuen kurzen Namen; dokumenttyp: vorhandenen nehmen, sonst einen neuen allgemeinen Typ („Rechnung“, „Brief“ …); tags: nur vorhandene, die eindeutig passen, höchstens 4; datum wie c.
 
-h) **ablage** – nur wenn einsortieren nicht „aus“ ist: **ordner** = passender vorhandener Ordner aus ablage.ordner (genau so geschrieben). Passt keiner gut, einen neuen Unterordner unter dem am besten passenden vorhandenen Ordner vorschlagen (`"neu": true`, höchstens eine neue Ebene, benannt wie die Nachbarordner). Nie in den Import-Ordner, nie direkt in die Wurzel, wenn es einen passenden Oberordner gibt. **dateiname** (wenn ablage.umbenennen): „JJJJ-MM-TT Absender – Inhalt“ ohne Endung und ohne / \ : * ? " < > |; **grund**: ein kurzer Satz.
+h) **ablage** – nur wenn einsortieren nicht „aus“ ist: **ordner**, **neu**, **dateiname**, **grund** genau nach ablage.anleitung (Ordner aus ablage.ordner bzw. ablage.weitere, genau so geschrieben).
 
 i) **sicherheit** – „hoch“ (gut lesbar und eindeutig), „mittel“ oder „niedrig“ (Text schlecht erkannt, Seiten fehlen, unklar); bei „niedrig“ in **hinweis** sagen, was unklar ist.
 

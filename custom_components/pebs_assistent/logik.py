@@ -177,6 +177,40 @@ def rel_pfad_sauber(pfad: Any) -> str | None:
     return "/".join(aus)
 
 
+def ablage_ordner_sauber(pfad: Any, weitere: list[str] | tuple[str, ...] = ()) -> str | None:
+    """Zielordner der Ablage: relativ zur Ablage-Wurzel („Versicherungen/Auto“) oder – in einem weiteren Bereich wie
+    einem gemeinsamen Ordner – als vollständiger Pfad mit „/“ vorne („/Familie/02 Versicherungen“). None, wenn der Pfad
+    ungültig ist, in keinem der weiteren Bereiche liegt oder deren Wurzel selbst ist."""
+    s = str(pfad or "").strip().replace("\\", "/")
+    if not s.startswith("/"):
+        return rel_pfad_sauber(s)
+    rel = rel_pfad_sauber(s)
+    if not rel:
+        return None
+    voll = "/" + rel
+    for w in weitere or ():
+        w = abs_pfad(w)
+        if w != "/" and ist_unter(voll, w) and voll.rstrip("/") != w.rstrip("/"):
+            return voll
+    return None
+
+
+ABLAGE_ANLEITUNG = (
+    "ablage.ordner: vorhandene Ordner deiner Ablage (relativ zur Wurzel). ablage.weitere: weitere Bereiche, z. B. ein "
+    "gemeinsamer Ordner der Familie, mit ihren Ordnern als vollständige Pfade (mit „/“ vorne). **ordner** = der "
+    "passende vorhandene Ordner, genau so geschrieben wie in einer der Listen – aus ablage.weitere also mit „/“ vorne. "
+    "Welcher Bereich: Was den ganzen Haushalt betrifft – Haus und Wohnen, gemeinsame Versicherungen und Verträge, "
+    "Strom, Wasser, Gemeinde, Fahrzeuge, Kinder und Schule, gemeinsame Steuern und Finanzen –, gehört in einen "
+    "gemeinsamen Bereich (gemeinsam: true); Persönliches – eigene Arbeit und Gehalt, eigene Arztbriefe, persönliche "
+    "Ausweise, eigene Konten, Hobbys – in die eigene Ablage. Im Zweifel die eigene Ablage und im grund sagen, warum. "
+    "Passt kein Ordner gut, einen neuen Unterordner unter dem am besten passenden vorhandenen Ordner vorschlagen "
+    "(\"neu\": true, höchstens eine neue Ebene, benannt wie die Nachbarordner, im weiteren Bereich ebenfalls mit „/“ "
+    "vorne). Nie in den Import-Ordner, nie in Ordner mit „_“ vorne, nie direkt in eine Wurzel, wenn es einen passenden "
+    "Oberordner gibt. **dateiname** (wenn ablage.umbenennen): „JJJJ-MM-TT Absender – Inhalt“ ohne Endung und ohne / \\ "
+    ": * ? \" < > |. **grund**: ein kurzer Satz."
+)
+
+
 def abs_pfad(wurzel: str, rel: str = "") -> str:
     """Absoluter Pfad auf dem WebDAV-Server aus Wurzel („/home/Drive“) und relativem Pfad."""
     w = "/" + str(wurzel or "").strip().strip("/")
@@ -261,6 +295,7 @@ def stufe_max(stufen: list[str]) -> str:
 
 def auswertung_pruefen(
     roh: Any, *, heute: date, endung_datei: str, einsortieren: str, import_rel: str = "",
+    weitere_wurzeln: list[str] | tuple[str, ...] = (),
     ziele_erlaubt: tuple[str, ...] | list[str] = (),
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """Auswertung der Claude-Aufgabe prüfen und bereinigen.
@@ -355,9 +390,11 @@ def auswertung_pruefen(
     ablage: dict[str, Any] = {}
     ab_roh = roh.get("ablage") if isinstance(roh.get("ablage"), dict) else {}
     if einsortieren != "aus" and ab_roh:
-        ordner = rel_pfad_sauber(ab_roh.get("ordner"))
+        ordner = ablage_ordner_sauber(ab_roh.get("ordner"), weitere_wurzeln)
         if ab_roh.get("ordner") and ordner is None:
-            fehler.append("„ablage.ordner“ ist kein gültiger relativer Ordnerpfad.")
+            fehler.append("„ablage.ordner“ ist kein gültiger relativer Ordnerpfad"
+                          + (" und liegt in keinem Bereich aus ablage.weitere." if str(ab_roh.get("ordner")).strip()
+                             .startswith("/") else "."))
         elif ordner and import_rel and ist_unter(ordner, import_rel):
             fehler.append("„ablage.ordner“ darf nicht der Import-Ordner sein.")
         elif ordner:

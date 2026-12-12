@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.28.0"
+VERSION = "1.29.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -204,6 +204,8 @@ ZIEL_DOKUMENT = "dokument"  # nur als Dokument ablegen (Paperless, Drive) – oh
 TEXT_KOPF = 20000  # Zeichen vom Anfang des Dokuments
 TEXT_ENDE = 3000  # und vom Ende, wenn es länger ist
 MAX_JE_ABRUF = 3  # Dokumente je Abruf (die Antwort darf nicht zu groß werden)
+ORDNERSTRUKTUR = "pebs_ordnerstruktur"  # peBs Ordnerstruktur: Dienst „ablageorte“ (weitere Bereiche, z. B. gemeinsam)
+ABLAGEORTE_S = 300  # so lange gelten die Bereiche, die peBs Ordnerstruktur nennt
 MAX_ORDNER = 600  # Ordner, die die Auswertung für die Ablage sieht
 ORDNER_TIEFE = 4
 CACHE_S = 600

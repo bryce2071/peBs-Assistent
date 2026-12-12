@@ -45,6 +45,12 @@
   Aufgeklappt zeigen beide denselben Eintrag wie „Dokumente“ bzw. „E-Mails“ (`_dokHtml`/`_mailHtml` mit einbettung) –
   keine Kopie. Eine Rückfrage ist erledigt, sobald ihre Antwort (oder „nicht beantwortet“) gelesen ist (`auftrag` mit
   `gelesen`); dann steht sie zugeklappt unter „Beantwortete Rückfragen“ (30 Tage).
+- Zwei Ablagen ab 1.29.0: `ablage_bereiche()` holt die weiteren Drive-Bereiche aus `pebs_ordnerstruktur.ablageorte`
+  (gemerkt `ABLAGEORTE_S`; ohne die eigene Ablage und ohne Überschneidungen). Zielordner dort stehen als vollständiger
+  Pfad mit „/“ vorne (`logik.ablage_ordner_sauber`, nie die Wurzel selbst), sonst relativ zur Ablage-Wurzel wie bisher
+  (`_ablage_abs`/`_ablage_rel`; `ablage.angelegt`/`neue_ordner` gemischt). Claude bekommt im Rahmen `weitere` und die
+  Regeln in `ablage.anleitung` (`logik.ABLAGE_ANLEITUNG` – Änderungen dort brauchen kein neues Einfügen); Ordner mit
+  „_“ vorne fehlen in den Listen (`_ordnerliste`). Ändert peBs Ordnerstruktur Dienst oder Antwort, hier mitziehen.
 - Ablage & Abschluss: `dok["abgeschlossen"]` (Zeitpunkt oder leer) nimmt ein Dokument nur aus der Liste – Auswertung,
   Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). `ablage.von` ist der Pfad im Import-Ordner vor
   dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene

@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.28.0";
+const VERSION = "1.29.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3080,6 +3080,7 @@ class PebsAssistentKarte extends HTMLElement {
       kannAblegen && `<b>Dateiname</b>: Änderst du ihn, bekommt die Datei diesen Namen – auch wenn „Umbenennen“ in den Einstellungen aus ist. „Vorschlag übernehmen“ setzt einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ ein (aus Datum, Absender und Titel der Auswertung); die Endung bleibt.`,
       `<b>Einsortieren &amp; abschließen</b> verschiebt die Datei und nimmt das Dokument aus der Liste. <b>Nur einsortieren</b> lässt es in der Liste, <b>Nur abschließen</b> lässt die Datei, wo sie ist. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden – sonst bleiben sie unter „Zu tun“.`,
       `<b>Abgeschlossen</b> heißt nicht gelöscht: Auswertung, Aufgaben und Antworten bleiben. Der Filter „Abgeschlossen“ und die Suche finden das Dokument, „Wieder in die Liste“ holt es zurück. Kommt eine neue Antwort von Claude, steht es von selbst wieder in der Liste.`,
+      `<b>Zwei Ablagen (neu in 1.29):</b> Nennt peBs Ordnerstruktur einen weiteren Bereich (z. B. einen gemeinsamen Ordner der Familie), wählt Claude je Dokument: Haushalt und Familie – Haus, gemeinsame Versicherungen und Verträge, Kinder, Fahrzeuge, gemeinsame Steuern – kommen dorthin, Persönliches in deine Ablage. Ordner im weiteren Bereich stehen mit „/“ vorne (vollständiger Pfad, z. B. „/Familie/02 Versicherungen“), deine Ablage ohne „/“. Unter dem Ordnerfeld steht, in welchem Bereich ein Ordner liegt; tippe auf „… “ eines Bereichs, um dessen Ordner zu sehen. Passt Claudes Wahl nicht, ändere einfach den Ordner.`,
       `Schon einsortiert? <b>Anderer Ordner / Name</b> verschiebt oder benennt die Datei um. <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig (alter Name, wieder in der Liste); Ordner, die nur dafür angelegt wurden und jetzt leer sind, werden gelöscht. Gleich nach dem Einsortieren geht das auch mit „Rückgängig“ in der Meldung oben.`,
     ]);
     return `${html}</div>`;
@@ -3108,21 +3109,35 @@ class PebsAssistentKarte extends HTMLElement {
   _ordnerInfo(wert, dokId) {
     const o = this._ordner;
     if (!o?.liste) return o?.fehler ? `<div class="klein">${esc(o.fehler)}</div>` : "";
-    const rel = String(wert || "").trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "");
+    const roh = String(wert || "").trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+    const abs = roh.startsWith("/"); // „/…“ = Ordner in einem weiteren Bereich (z. B. dem gemeinsamen Ordner)
+    const rel = (abs ? "/" : "") + roh.replace(/^\/+|\/+$/g, "");
+    const bereiche = o.bereiche || [];
     let html = "";
-    if (rel) {
-      const da = o.liste.some((x) => norm(x) === norm(rel));
-      html += da ? `<div class="klein gruen">✓ Ordner ist vorhanden</div>` : `<div class="klein orange">Neuer Ordner – wird beim Einsortieren angelegt</div>`;
+    if (rel.replace(/^\//, "")) {
+      const bereich = abs ? bereiche.find((b) => norm(rel).startsWith(`${norm(b.wurzel)}/`)) : null;
+      const wurzelSelbst = abs ? bereiche.find((b) => norm(rel) === norm(b.wurzel)) : null;
+      if (wurzelSelbst) html += `<div class="klein">Bereich ${esc(wurzelSelbst.name)} – wähle einen Ordner darin:</div>`;
+      else if (abs && !bereich) html += `<div class="klein orange">Ein Ordner mit „/“ vorne muss in einem weiteren Bereich liegen${bereiche.length ? ` (${bereiche.map((b) => esc(b.wurzel)).join(", ")})` : " – es gibt keinen"}. Für deine Ablage ohne „/“ schreiben.</div>`;
+      else {
+        const da = o.liste.some((x) => norm(x) === norm(rel));
+        const wo = bereich ? ` · Bereich: ${esc(bereich.name)}` : bereiche.length ? ` · ${esc(o.name || "deine Ablage")}` : "";
+        html += da ? `<div class="klein gruen">✓ Ordner ist vorhanden${wo}</div>` : `<div class="klein orange">Neuer Ordner – wird beim Einsortieren angelegt${wo}</div>`;
+      }
     }
     const treffer = this._ordnerTreffer(rel, o.liste);
-    if (treffer.length) html += `<div class="ordner-treffer">${treffer.map((x) => `<button type="button" class="chip ordner-chip" data-wahl="${esc(x)}" data-dok="${esc(dokId)}">${esc(x)}</button>`).join("")}</div>`;
+    const name = (x) => { const b = bereiche.find((y) => norm(y.wurzel) === norm(x)); return b ? `${b.name} …` : x; };
+    if (treffer.length) html += `<div class="ordner-treffer">${treffer.map((x) => `<button type="button" class="chip ordner-chip" data-wahl="${esc(x)}" data-dok="${esc(dokId)}">${esc(name(x))}</button>`).join("")}</div>`;
     return html;
   }
 
   _ordnerTreffer(rel, liste) {
     const kinder = (eltern) => liste.filter((x) => { const i = x.lastIndexOf("/"); return norm(i < 0 ? "" : x.slice(0, i)) === eltern; });
     const n = norm(rel);
-    if (!n) return kinder("").slice(0, 12);
+    const wurzeln = (this._ordner?.bereiche || []).map((b) => b.wurzel); // weitere Bereiche zum Antippen
+    if (!n) return [...kinder("").slice(0, Math.max(4, 12 - wurzeln.length)), ...wurzeln];
+    const w = wurzeln.find((x) => norm(x) === n.replace(/\/$/, ""));
+    if (w) return kinder(norm(w)).slice(0, 12);
     if (liste.some((x) => norm(x) === n)) return kinder(n).slice(0, 10); // steht fest: Unterordner zum Weitergehen
     const woerter = n.split(/[\s/]+/).filter(Boolean);
     let aus = liste.filter((x) => woerter.every((w) => norm(x).includes(w)))
@@ -3165,7 +3180,7 @@ class PebsAssistentKarte extends HTMLElement {
     try {
       r = (await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "ordner", service_data: {}, return_response: true }))?.response;
     } catch (_err) { /* ohne Liste geht es auch – der Ordner wird dann einfach angelegt */ }
-    this._ordner = r?.ok ? { liste: r.ordner || [], gekuerzt: !!r.gekuerzt, zeit: Date.now() } : { liste: null, fehler: r?.fehler || "", zeit: Date.now() };
+    this._ordner = r?.ok ? { liste: [...(r.ordner || []), ...(r.weitere || []).flatMap((b) => b.ordner || [])], bereiche: r.weitere || [], name: r.name || "", gekuerzt: !!r.gekuerzt, zeit: Date.now() } : { liste: null, fehler: r?.fehler || "", zeit: Date.now() };
     this.shadowRoot.querySelectorAll("[data-ordner-info]").forEach((el) => this._ordnerInfoNeu(el.dataset.ordnerInfo));
     if (this._sammel) this._renderSchonend();
   }
