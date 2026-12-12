@@ -97,7 +97,8 @@ German user interface.*
     „Löschen“, jeweils nach einer Rückfrage. Das Profil geht unverändert bis auf diesen Punkt an die NAS zurück, danach
     liest der Assistent nach, ob sie es übernommen hat (und meldet, falls sie mehr geändert hat).
   - **Ähnliche Mails**: Gleicher Absender und gleicher Betreff (Zahlen und Datum egal) oder alles von diesem Absender –
-    aus der Liste und auf Wunsch ältere, die nur noch in Gmail liegen (höchstens 300 auf einmal). Erst die Liste mit
+    aus der Liste und auf Wunsch aus dem ganzen Gmail-Konto („Alle Nachrichten“: Posteingang, Archiv, alle Labels –
+    ohne Papierkorb und Spam; höchstens 300 auf einmal). Erst die Liste mit
     Datum, Betreff, Absender und Anzahl (einzelne abwählbar), dann für alle: ablegen (Label), erledigt, als Dokument
     bzw. an das gewählte Ziel, im Postfach löschen, Spam – jeweils nach einer Rückfrage.
   - **Noch in Gmail?** Bei jedem Abruf (alle 10 Minuten, sofort mit „Mails holen“ oder ⟳ im Reiter E-Mails) sieht der

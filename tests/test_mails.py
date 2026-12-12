@@ -1333,6 +1333,11 @@ def test_aehnliche_suchen_imap(monkeypatch):
     r = postfach.aehnliche_suchen(zugang, von="nas@example.org", muster="", art="absender", ausser=set(),
                                   max_n=2, max_suche=600, tz=ha_attrappe.ZEITZONE)
     assert len(r["mails"]) == 2 and r["mehr"]
+    # ohne „Alle Nachrichten“ fände sich nur der Posteingang: dann lieber gar nicht
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailOhneAlle)
+    with pytest.raises(postfach.PostfachFehler, match="ausgeblendet"):
+        postfach.aehnliche_suchen(zugang, von="nas@example.org", muster="", art="absender", ausser=set(), max_n=5,
+                                  max_suche=5, tz=ha_attrappe.ZEITZONE)
     # unsaubere Absender werden gar nicht erst gesucht
     assert postfach.aehnliche_suchen(zugang, von="x OR from:*", muster="", art="absender", ausser=set(), max_n=5,
                                      max_suche=5, tz=ha_attrappe.ZEITZONE) == {"mails": [], "mehr": False}

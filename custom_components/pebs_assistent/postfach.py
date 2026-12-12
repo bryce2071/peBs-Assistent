@@ -563,16 +563,21 @@ def _je_hundert(eintraege: list[dict[str, Any]], uids: dict[str, str | None], ma
 
 def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str, ausser: set[str], max_n: int,
                      max_suche: int, tz: Any) -> dict[str, Any]:
-    """Für „ähnliche Mails“: Mails desselben Absenders in Gmail („Alle Nachrichten“ – ohne Papierkorb und Spam), die
-    nicht in der Liste stehen (ausser: deren Nachrichtenkennungen); bei art „betreff“ nur mit demselben Betreff-Muster
-    (mail_logik.betreff_muster). Nur lesend, neueste zuerst, höchstens max_suche Mails angesehen und max_n geliefert.
-    Antwort {"mails": [{uid, gm_msgid, betreff, von, von_name, datum}], "mehr"}."""
+    """Für „ähnliche Mails“: Mails desselben Absenders im ganzen Gmail-Konto („Alle Nachrichten“: Posteingang, Archiv,
+    alle Labels – ohne Papierkorb und Spam), die nicht in der Liste stehen (ausser: deren Nachrichtenkennungen); bei
+    art „betreff“ nur mit demselben Betreff-Muster (mail_logik.betreff_muster). Nur lesend, neueste zuerst, höchstens
+    max_suche Mails angesehen und max_n geliefert. Ist „Alle Nachrichten“ per IMAP ausgeblendet, wird nicht gesucht
+    (sonst fände sich nur der Posteingang). Antwort {"mails": [{uid, gm_msgid, betreff, von, von_name, datum}],
+    "mehr"}."""
     adr = str(von or "").strip().lower()
     if not re.fullmatch(r"[\w.+%'-]+@[\w-]+(\.[\w-]+)+", adr):
         return {"mails": [], "mehr": False}
     with Sitzung(zugang) as s:
         if not s.gmail:
             raise PostfachFehler("Ältere Mails lassen sich nur bei Gmail durchsuchen.")
+        if s.sonderordner("\\All") != s.ordner:
+            raise PostfachFehler("„Alle Nachrichten“ ist per IMAP ausgeblendet – in Gmail unter Einstellungen › Labels "
+                                 "„In IMAP anzeigen“ einschalten, dann wird das ganze Konto durchsucht")
         uids = sorted(s.suchen(f"from:{adr}"), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
         aus: list[dict[str, Any]] = []
         mehr = len(uids) > max_suche
