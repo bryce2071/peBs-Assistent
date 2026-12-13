@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.31.0";
+const VERSION = "1.32.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3080,7 +3080,7 @@ class PebsAssistentKarte extends HTMLElement {
       kannAblegen && `<b>Dateiname</b>: Änderst du ihn, bekommt die Datei diesen Namen – auch wenn „Umbenennen“ in den Einstellungen aus ist. „Vorschlag übernehmen“ setzt einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ ein (aus Datum, Absender und Titel der Auswertung); die Endung bleibt.`,
       `<b>Einsortieren &amp; abschließen</b> verschiebt die Datei und nimmt das Dokument aus der Liste. <b>Nur einsortieren</b> lässt es in der Liste, <b>Nur abschließen</b> lässt die Datei, wo sie ist. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden – sonst bleiben sie unter „Zu tun“.`,
       `<b>Abgeschlossen</b> heißt nicht gelöscht: Auswertung, Aufgaben und Antworten bleiben. Der Filter „Abgeschlossen“ und die Suche finden das Dokument, „Wieder in die Liste“ holt es zurück. Kommt eine neue Antwort von Claude, steht es von selbst wieder in der Liste.`,
-      `<b>Zwei Ablagen (neu in 1.29):</b> Nennt peBs Ordnerstruktur einen weiteren Bereich (z. B. einen gemeinsamen Ordner der Familie), wählt Claude je Dokument: Haushalt und Familie – Haus, gemeinsame Versicherungen und Verträge, Kinder, Fahrzeuge, gemeinsame Steuern – kommen dorthin, Persönliches in deine Ablage. Ordner im weiteren Bereich stehen mit „/“ vorne (vollständiger Pfad, z. B. „/Familie/02 Versicherungen“), deine Ablage ohne „/“. Unter dem Ordnerfeld steht, in welchem Bereich ein Ordner liegt; tippe auf „… “ eines Bereichs, um dessen Ordner zu sehen. Passt Claudes Wahl nicht, ändere einfach den Ordner.`,
+      `<b>Zwei Ablagen (neu in 1.29):</b> Nennt peBs Ordnerstruktur einen weiteren Bereich (z. B. einen gemeinsamen Ordner der Familie), sieht Claude dessen Ordner mit und schlägt seit 1.32 alles für den gemeinsamen Bereich vor; deine Ablage nur, wenn nur sie einen passenden Ordner hat. Ordner im weiteren Bereich stehen mit „/“ vorne (vollständiger Pfad, z. B. „/Familie/02 Versicherungen“), deine Ablage ohne „/“. Unter dem Ordnerfeld steht, in welchem Bereich ein Ordner liegt; tippe auf „… “ eines Bereichs, um dessen Ordner zu sehen. Passt Claudes Wahl nicht, ändere einfach den Ordner.`,
       `Schon einsortiert? <b>Anderer Ordner / Name</b> verschiebt oder benennt die Datei um. <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig (alter Name, wieder in der Liste); Ordner, die nur dafür angelegt wurden und jetzt leer sind, werden gelöscht. Gleich nach dem Einsortieren geht das auch mit „Rückgängig“ in der Meldung oben.`,
     ]);
     return `${html}</div>`;
@@ -4065,7 +4065,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
-      `<b>Zwei Ablagen (neu in 1.31):</b> Haushaltsthemen – Finanzen und Konten, Versicherungen, Verträge, Steuern, Haus, Strom und Wasser, Fahrzeuge, Gesundheit, Familie, Behörden und Ausweise, Einkäufe – schlägt Claude für den gemeinsamen Bereich vor; in die eigene Ablage kommt nur, was dort einen passenden Ordner hat (Arbeit und Beruf, Fotos, Technik, Wissen, eigene Hobbys).`,
+      `<b>Alles in den gemeinsamen Bereich (neu in 1.32):</b> Gibt es einen gemeinsamen Bereich, schlägt Claude jedes Dokument dafür vor – Haushalt, Familie und Gesundheit ebenso wie Arbeit und Beruf, Fotos, Technik, Wissen und Hobbys. In die eigene Ablage kommt nur, was dort einen passenden Ordner hat und im gemeinsamen Bereich keinen. Liegt der Import-Ordner im gemeinsamen Bereich, können alle mit Zugriff Dateien hineinlegen.`,
       `<b>Pfade bleiben aktuell (neu in 1.31):</b> Verschiebt peBs Ordnerstruktur Dateien – Auflösen, Umbenennen/Verschieben, in den anderen Bereich, Rückgängig –, meldet sie die neuen Wege hierher, und die Dokumente zeigen auf den neuen Ort (Dienst „pfade_umziehen“). Verschoben wird dabei nichts.`,
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,

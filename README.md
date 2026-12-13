@@ -209,9 +209,9 @@ German user interface.*
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
 - **Zwei Ablagen**: Nennt peBs Ordnerstruktur einen weiteren Drive-Bereich (Dienst `pebs_ordnerstruktur.ablageorte`,
   z. B. einen gemeinsamen Ordner der Familie), sieht Claude dessen Ordner mit (`ablage.weitere`, vollständige Pfade mit
-  „/“ vorne) und wählt je Dokument: alle Haushaltsthemen (Finanzen und Konten, Versicherungen, Verträge, Steuern, Haus,
-  Strom und Wasser, Fahrzeuge, Gesundheit, Familie, Behörden und Ausweise, Einkäufe) dorthin; in die eigene Ablage nur,
-  was dort einen passenden Ordner hat (Arbeit und Beruf, Fotos, Technik, Wissen, eigene Hobbys). Die Regeln kommen mit
+  „/“ vorne). Ab 1.32.0 kommt alles in den gemeinsamen Bereich – Haushalt, Familie und Gesundheit ebenso wie Arbeit
+  und Beruf, Fotos, Technik, Wissen und Hobbys; in die eigene Ablage nur, was dort einen passenden Ordner hat und im
+  gemeinsamen Bereich keinen. Der Import-Ordner darf auch im gemeinsamen Bereich liegen. Die Regeln kommen mit
   den Daten (`ablage.anleitung`) – nach einem Update muss nichts neu eingefügt werden. Ordner mit „_“ vorne
   (Duplikate, Unsortiertes) stehen nicht in den Listen.
 - **Pfade bleiben aktuell** (ab 1.31.0): Verschiebt peBs Ordnerstruktur Dateien oder Ordner (Auflösen, Umbenennen/

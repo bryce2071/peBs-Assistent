@@ -51,6 +51,8 @@
   (`_ablage_abs`/`_ablage_rel`; `ablage.angelegt`/`neue_ordner` gemischt). Claude bekommt im Rahmen `weitere` und die
   Regeln in `ablage.anleitung` (`logik.ABLAGE_ANLEITUNG` – Änderungen dort brauchen kein neues Einfügen); Ordner mit
   „_“ vorne fehlen in den Listen (`_ordnerliste`). Ändert peBs Ordnerstruktur Dienst oder Antwort, hier mitziehen.
+  Ab 1.32.0 schickt `ABLAGE_ANLEITUNG` alles in den gemeinsamen Bereich (`gemeinsam: true`), die eigene Ablage nur, wenn
+  nur sie einen passenden Ordner hat; der Import-Ordner darf außerhalb der Ablage-Wurzel liegen (`import_rel` leer).
 - Pfade nachziehen ab 1.31.0: Dienst `pfade_umziehen` (`wege` [{von, nach}], vollständige Pfade, Datei oder Ordner;
   `logik.wege_sauber`/`pfad_umziehen`, genauester Weg zuerst) ändert nur `drive_pfad`, `ablage.ziel`/`ordner`/`von`.
   peBs Ordnerstruktur ruft ihn nach jedem Lauf auf – ändern sich Dienst oder Felder, dort (`koordinator`,

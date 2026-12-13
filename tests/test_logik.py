@@ -591,6 +591,19 @@ def test_ablage_ordner_in_weiteren_bereichen():
     assert ablage_ordner_sauber("\\Familie\\Haus", weitere) == "/Familie/Haus"
 
 
+def test_ablage_anleitung_alles_in_den_gemeinsamen_bereich():
+    """Ab 1.32.0: alles in den gemeinsamen Bereich, die eigene Ablage nur ohne passenden Ordner dort."""
+    from custom_components.pebs_assistent.logik import ABLAGE_ANLEITUNG
+
+    regel = ABLAGE_ANLEITUNG.split("Welcher Bereich:", 1)[1].split("Passt kein Ordner", 1)[0]
+    assert regel.strip().startswith("Alles gehört in den gemeinsamen Bereich (gemeinsam: true)")
+    gemeinsam, eigene = regel.split("In die eigene Ablage", 1)
+    for thema in ("Finanzen", "Gesundheit", "Arbeit und Beruf", "Fotos und Medien", "Technik", "Wissen", "Hobbys"):
+        assert thema in gemeinsam
+    assert "im gemeinsamen Bereich keinen" in eigene
+    assert "keinen gemeinsamen Bereich" in eigene
+
+
 def test_auswertung_mit_ordner_im_gemeinsamen_bereich():
     from custom_components.pebs_assistent.logik import auswertung_pruefen
 
