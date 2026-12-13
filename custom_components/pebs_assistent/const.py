@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.32.0"
+VERSION = "1.33.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -242,6 +242,8 @@ DIENST_AUFTRAG = "auftrag"  # Karte: Rückfrage an Claude anlegen, abbrechen, Vo
 DIENST_OFFENE_AUFTRAEGE = "offene_auftraege"  # Claude-Aufgabe: fällige Rückfragen mit Dokument
 DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort speichern
 DIENST_PAPERLESS_SUCHEN = "paperless_suchen"  # Claude-Aufgabe: in Paperless suchen (nur lesen)
+DIENST_PAPERLESS_LISTE = "paperless_liste"  # Aufräumen: Dokumente ohne Korrespondent, Typ oder Tags (lesen)
+DIENST_PAPERLESS_AENDERN = "paperless_aendern"  # Aufräumen: Korrespondent/Dokumenttyp setzen oder entfernen
 DIENST_KONTOAUSZUG_SUCHEN = "kontoauszug_suchen"  # Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen
 DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # alle Rechnungen mit peBs Kontoauszüge abgleichen
 DIENST_ZAHLUNG = "zahlung"  # Karte: Zahlung bestätigen (zuordnen), Vorschlag ablehnen, Zuordnung lösen
@@ -256,10 +258,11 @@ DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte
 DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators der NAS lesen (Synology-Integration)
 DIENST_PFADE = "pfade_umziehen"  # peBs Ordnerstruktur hat Dateien verschoben: gemerkte Pfade nachziehen
 DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
-NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT)  # nur Administratoren
+NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
+             DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
-               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE)
+               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;
@@ -286,3 +289,7 @@ MAX_KONTEXT = 4000  # Zeichen vom Text des Eintrags, den Claude dazu bekommt
 # Rückfragen anderer peBs-Integrationen (z. B. peBs Versicherungen & Verträge): dieselbe Claude-Aufgabe beantwortet sie
 FREMD_HALTEN_S = 2 * 3600  # so lange wartet eine Start-Bitte höchstens (danach übernimmt der geplante Lauf)
 PAPERLESS_SUCHE_MAX = 10  # Treffer je Suche
+PAPERLESS_LISTE_MAX = 100  # Dokumente je Seite beim Aufräumen (paperless_liste)
+PAPERLESS_TEXT_MAX = 2000  # Zeichen vom Textanfang je Dokument in paperless_liste
+PAPERLESS_AENDERN_MAX = 100  # Dokumente je Aufruf von paperless_aendern
+PAPERLESS_OHNE = ("korrespondent", "dokumenttyp", "tags")  # Filter „ohne …“ in paperless_liste

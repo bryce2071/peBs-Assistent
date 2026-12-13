@@ -195,6 +195,19 @@
         "abmelden": "Vom Newsletter abmelden",
         "pruefen_lassen": "Von Claude prüfen lassen"
       }
+    },
+    "paperless_ohne": {
+      "options": {
+        "korrespondent": "Ohne Korrespondent",
+        "dokumenttyp": "Ohne Dokumenttyp",
+        "tags": "Ohne Tags"
+      }
+    },
+    "paperless_entfernen": {
+      "options": {
+        "korrespondent": "Korrespondent entfernen",
+        "dokumenttyp": "Dokumenttyp entfernen"
+      }
     }
   },
   "entity": {
@@ -602,6 +615,66 @@
         "dokument": {
           "name": "Dokument lesen",
           "description": "Paperless-Kennung eines Treffers – liefert den ganzen Text."
+        }
+      }
+    },
+    "paperless_liste": {
+      "name": "Paperless aufräumen: Liste",
+      "description": "Dokumente in Paperless ohne Korrespondent, Dokumenttyp oder Tags seitenweise auflisten – mit Titel, Datum, Dateiname und dem Anfang des Textes (nur lesen, ohne IBAN und lange Nummern; nur Administratoren).",
+      "fields": {
+        "ohne": {
+          "name": "Ohne",
+          "description": "Was fehlt: Korrespondent, Dokumenttyp und/oder Tags."
+        },
+        "ids": {
+          "name": "Dokumente",
+          "description": "Oder nur diese Paperless-Kennungen."
+        },
+        "seite": {
+          "name": "Seite",
+          "description": "Ab 1, nach Kennung geordnet."
+        },
+        "anzahl": {
+          "name": "Je Seite",
+          "description": "Dokumente je Seite (1–100)."
+        },
+        "textlaenge": {
+          "name": "Textanfang",
+          "description": "Zeichen vom Anfang des Textes (0–2000, Standard 400)."
+        },
+        "namen": {
+          "name": "Namen mitliefern",
+          "description": "Alle Korrespondenten und Dokumenttypen mit Zahl der Dokumente."
+        }
+      }
+    },
+    "paperless_aendern": {
+      "name": "Paperless aufräumen: Zuordnung setzen",
+      "description": "Korrespondent und/oder Dokumenttyp bei Paperless-Dokumenten setzen oder entfernen. Anders belegte Felder bleiben, außer mit „Überschreiben“; die Antwort nennt den Wert vorher (nur Administratoren).",
+      "fields": {
+        "dokumente": {
+          "name": "Dokumente",
+          "description": "Paperless-Kennungen, z. B. 512, 513 (höchstens 100)."
+        },
+        "korrespondent": {
+          "name": "Korrespondent",
+          "description": "Name wie in Paperless."
+        },
+        "dokumenttyp": {
+          "name": "Dokumenttyp",
+          "description": "Name wie in Paperless."
+        },
+        "anlegen": {
+          "name": "Fehlende anlegen",
+          "description": "Neuen Korrespondenten bzw. Dokumenttyp anlegen (Zuordnung „Automatisch“)."
+        },
+        "ueberschreiben": {
+          "name": "Überschreiben",
+          "description": "Auch Dokumente ändern, bei denen schon etwas anderes eingetragen ist."
+        },
+        "entfernen": {
+          "name": "Entfernen",
+          "description": "Korrespondent bzw. Dokumenttyp leeren (zum Rückgängigmachen)."
         }
       }
     },

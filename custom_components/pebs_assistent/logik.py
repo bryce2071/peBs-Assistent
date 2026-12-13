@@ -911,6 +911,73 @@ def name_finden(namen: dict[str, int], gesucht: str) -> int | None:
     return None
 
 
+def aehnliche_namen(namen: Any, gesucht: str, anzahl: int = 8) -> list[str]:
+    """Vorhandene Namen, die dem gesuchten ähneln (enthalten ihn, sind darin enthalten oder sind ähnlich geschrieben) –
+    damit beim Aufräumen kein zweiter „AXA“ neben „AXA Versicherung AG“ entsteht."""
+    ziel = _norm(gesucht)
+    if not ziel:
+        return []
+    bewertet: list[tuple[float, str]] = []
+    for name in namen:
+        n = _norm(name)
+        if not n:
+            continue
+        if n == ziel:
+            wert = 2.0
+        elif (len(ziel) >= 3 and ziel in n) or (len(n) >= 3 and n in ziel):
+            wert = 1.5
+        elif set(ziel.split()) & {w for w in n.split() if len(w) >= 3}:
+            wert = 1.0 + SequenceMatcher(None, ziel, n).ratio() / 10
+        else:
+            wert = SequenceMatcher(None, ziel, n).ratio()
+            if wert < 0.75:
+                continue
+        bewertet.append((wert, str(name)))
+    bewertet.sort(key=lambda x: (-x[0], x[1].lower()))
+    return [name for _wert, name in bewertet[:anzahl]]
+
+
+def zahlen_sauber(wert: Any, maximal: int = 100) -> list[int] | None:
+    """Paperless-Kennungen aus Liste oder Text („12, 13 14“) – ohne doppelte, in der gegebenen Reihenfolge; None, wenn
+    gar nichts übergeben wurde."""
+    if wert is None or wert == "" or wert == []:
+        return None
+    teile = wert if isinstance(wert, (list, tuple)) else re.split(r"[\s,;]+", str(wert))
+    aus: list[int] = []
+    for t in teile:
+        try:
+            nr = int(str(t).strip().lstrip("#"))
+        except (TypeError, ValueError):
+            continue
+        if nr > 0 and nr not in aus:
+            aus.append(nr)
+    return aus[:maximal]
+
+
+def auswahl_sauber(wert: Any, erlaubt: tuple[str, ...]) -> list[str]:
+    """Werte einer Mehrfachauswahl (Liste oder „a, b“), nur erlaubte, ohne doppelte."""
+    if wert is None or wert == "":
+        return []
+    teile = wert if isinstance(wert, (list, tuple)) else re.split(r"[\s,;]+", str(wert))
+    aus: list[str] = []
+    for t in teile:
+        t = str(t or "").strip().lower()
+        if t in erlaubt and t not in aus:
+            aus.append(t)
+    return aus
+
+
+def textanfang(text: Any, laenge: int) -> str:
+    """Anfang eines Dokumenttexts in einer Zeile (Briefkopf mit Absender), an einer Wortgrenze gekürzt."""
+    s = _LEER.sub(" ", str(text or "")).strip()
+    if len(s) <= laenge:
+        return s
+    kurz = s[:laenge]
+    if " " in kurz[laenge // 2:]:
+        kurz = kurz[:kurz.rfind(" ")]
+    return kurz.rstrip() + " …"
+
+
 # ---------------------------------------------------------------- Sofort-Start (Routine-Schnittstelle von Claude)
 
 _ROUTINE_IN_ADRESSE = re.compile(r"(trig_[A-Za-z0-9]{8,64})")

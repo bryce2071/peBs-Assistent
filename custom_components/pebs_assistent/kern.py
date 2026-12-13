@@ -94,6 +94,8 @@ from .const import (
     DIENST_OFFENE,
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
+    DIENST_PAPERLESS_AENDERN,
+    DIENST_PAPERLESS_LISTE,
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
@@ -138,7 +140,11 @@ from .const import (
     PAPERLESS_LESEN_S,
     PAPERLESS_NACHFRAGEN_S,
     PAPERLESS_SCHLANGE_S,
+    PAPERLESS_AENDERN_MAX,
+    PAPERLESS_LISTE_MAX,
+    PAPERLESS_OHNE,
     PAPERLESS_SUCHE_MAX,
+    PAPERLESS_TEXT_MAX,
     PAPERLESS_WARTEN_S,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
@@ -1007,6 +1013,10 @@ class Dokumentenimport:
             return self._auftrag_speichern(daten)
         if name == DIENST_PAPERLESS_SUCHEN:
             return await self._paperless_suchen(daten)
+        if name == DIENST_PAPERLESS_LISTE:
+            return await self._paperless_liste(daten)
+        if name == DIENST_PAPERLESS_AENDERN:
+            return await self._paperless_aendern(daten)
         if name == DIENST_KONTOAUSZUG_SUCHEN:
             return await self._kontoauszug_suchen(daten)
         if name == DIENST_ZAHLUNGEN_ABGLEICHEN:
@@ -2278,6 +2288,167 @@ class Dokumentenimport:
             "tags": [rueck["tags"][t] for t in d.get("tags") or [] if t in rueck["tags"]],
             "seiten": d.get("page_count"),
         }
+
+    async def _paperless_liste(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Zum Aufräumen: Dokumente in Paperless ohne Korrespondent, Dokumenttyp oder Tags (oder bestimmte Kennungen)
+        seitenweise nach Kennung – mit Titel, Datum, Dateiname, Zuordnung und dem Anfang des Textes (ohne IBAN und
+        lange Nummern). Nur lesen; mit „namen“ auch alle Korrespondenten und Dokumenttypen samt Zahl der Dokumente."""
+        pl = self._paperless()
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        ohne = logik.auswahl_sauber(daten.get("ohne"), PAPERLESS_OHNE)
+        ids = logik.zahlen_sauber(daten.get("ids"), PAPERLESS_LISTE_MAX)
+        mit_namen = wahr(daten.get("namen"))
+        filter_: dict[str, Any] = {}
+        if "korrespondent" in ohne:
+            filter_["correspondent__isnull"] = "1"
+        if "dokumenttyp" in ohne:
+            filter_["document_type__isnull"] = "1"
+        if "tags" in ohne:
+            filter_["is_tagged"] = "0"
+        if ids:
+            filter_["id__in"] = ",".join(str(nr) for nr in ids)
+        if not filter_ and not mit_namen:
+            return {"ok": False, "fehler": "Bitte ohne (korrespondent, dokumenttyp, tags) oder ids angeben – oder namen: "
+                                           "true für die Liste der Korrespondenten und Dokumenttypen."}
+        try:
+            seite = max(1, int(daten.get("seite") or 1))
+        except (TypeError, ValueError):
+            seite = 1
+        try:
+            anzahl = max(1, min(PAPERLESS_LISTE_MAX, int(daten.get("anzahl") or 25)))
+        except (TypeError, ValueError):
+            anzahl = 25
+        try:
+            laenge = max(0, min(PAPERLESS_TEXT_MAX, int(daten["textlaenge"] if daten.get("textlaenge") is not None
+                                                        else 400)))
+        except (TypeError, ValueError):
+            laenge = 400
+        antwort: dict[str, Any] = {"ok": True}
+        try:
+            if mit_namen:
+                antwort["korrespondenten"] = await pl.uebersicht("correspondents")
+                antwort["dokumenttypen"] = await pl.uebersicht("document_types")
+            if not filter_:
+                return antwort
+            namen = {art: await self._namen(art, pl) for art in ("correspondents", "document_types", "tags")}
+            gesamt, gefunden = await pl.liste(filter=filter_, seite=seite, anzahl=anzahl)
+        except QuellenFehler as err:
+            return {"ok": False, "fehler": str(err)}
+        rueck = {art: {nr: n for n, nr in liste.items()} for art, liste in namen.items()}
+        dokumente = []
+        for d in gefunden:
+            eintrag = self._treffer(d, rueck)
+            eintrag.update(dateiname=txt(d.get("original_file_name"), 160),
+                           hinzugefuegt=str(d.get("added") or "")[:10], link=pl.link(int(d["id"])))
+            if laenge:
+                eintrag["anfang"] = maskieren(logik.textanfang(d.get("content"), laenge))
+            dokumente.append(eintrag)
+        antwort.update(gesamt=gesamt, seite=seite, seiten=max(1, -(-gesamt // anzahl)), anzahl=len(dokumente),
+                       dokumente=dokumente)
+        if not gesamt:
+            antwort["hinweis"] = "Keine Dokumente – hier ist schon aufgeräumt."
+        elif not dokumente:
+            antwort["hinweis"] = f"Seite {seite} gibt es nicht mehr – es sind {gesamt} Dokumente."
+        return antwort
+
+    async def _paperless_aendern(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Zum Aufräumen: Korrespondent und/oder Dokumenttyp bei einem oder mehreren Paperless-Dokumenten setzen oder
+        entfernen. Ein schon anders belegtes Feld bleibt, außer mit „ueberschreiben“; fehlende Namen legt nur „anlegen“
+        an (wie in der Oberfläche mit „Automatisch“). Die Antwort nennt je Dokument den Wert vorher – zum
+        Rückgängigmachen."""
+        pl = self._paperless()
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        roh = daten.get("dokumente")
+        ids = logik.zahlen_sauber(roh, PAPERLESS_AENDERN_MAX + 1)
+        if not ids:
+            return {"ok": False, "fehler": "dokumente: Paperless-Kennungen angeben (Liste oder „12, 13“)."}
+        if len(ids) > PAPERLESS_AENDERN_MAX:
+            return {"ok": False, "fehler": f"Höchstens {PAPERLESS_AENDERN_MAX} Dokumente je Aufruf."}
+        entfernen = logik.auswahl_sauber(daten.get("entfernen"), ("korrespondent", "dokumenttyp"))
+        felder = (("korrespondent", "correspondents", "correspondent"),
+                  ("dokumenttyp", "document_types", "document_type"))
+        ziele: dict[str, int | None] = {}
+        angelegt: list[str] = []
+        try:
+            for feld, art, pfeld in felder:
+                name = txt(daten.get(feld), 128)
+                if feld in entfernen:
+                    if name:
+                        return {"ok": False, "fehler": f"{feld}: entweder einen Namen setzen oder entfernen."}
+                    ziele[pfeld] = None
+                    continue
+                if not name:
+                    continue
+                nr = await self._name_id(pl, art, name, anlegen=False, auto=True)
+                if nr is None:
+                    if not wahr(daten.get("anlegen")):
+                        aehnlich = logik.aehnliche_namen(await self._namen(art, pl), name)
+                        return {"ok": False, "aehnlich": aehnlich,
+                                "fehler": f"{feld} „{name}“ gibt es in Paperless nicht – mit anlegen: true wird er neu "
+                                          "angelegt." + (f" Ähnlich: {', '.join(aehnlich)}." if aehnlich else "")}
+                    nr = await self._name_id(pl, art, name, anlegen=True, auto=True)
+                    angelegt.append(name)
+                ziele[pfeld] = nr
+            if not ziele:
+                return {"ok": False, "fehler": "korrespondent und/oder dokumenttyp angeben – oder entfernen."}
+            namen = {art: await self._namen(art, pl, neu=bool(angelegt)) for _f, art, _p in felder}
+        except QuellenFehler as err:
+            return {"ok": False, "fehler": str(err)}
+        rueck = {pfeld: {nr: n for n, nr in namen[art].items()} for _f, art, pfeld in felder}
+        feldname = {pfeld: feld for feld, _a, pfeld in felder}
+
+        def anzeige(pfeld: str, nr: Any) -> str:
+            return rueck[pfeld].get(nr, f"#{nr}") if nr is not None else ""
+
+        ueberschreiben = wahr(daten.get("ueberschreiben"))
+        geaendert: list[dict[str, Any]] = []
+        uebersprungen: list[dict[str, Any]] = []
+        fehler: list[dict[str, Any]] = []
+        for nr in ids:
+            try:
+                d = await pl.dokument(nr)
+            except QuellenFehler as err:
+                fehler.append({"paperless_id": nr, "fehler": str(err)})
+                continue
+            werte: dict[str, Any] = {}
+            gruende: list[str] = []
+            for pfeld, neu in ziele.items():
+                alt = d.get(pfeld)
+                if alt == neu:
+                    gruende.append(f"{feldname[pfeld]} ist schon „{anzeige(pfeld, alt)}“" if neu is not None
+                                   else f"{feldname[pfeld]} ist schon leer")
+                elif alt is not None and neu is not None and not ueberschreiben:
+                    gruende.append(f"{feldname[pfeld]} ist „{anzeige(pfeld, alt)}“ – mit ueberschreiben: true "
+                                   "ersetzen")
+                else:
+                    werte[pfeld] = neu
+            titel = txt(d.get("title"), 128)
+            if not werte:
+                uebersprungen.append({"paperless_id": nr, "titel": titel, "grund": "; ".join(gruende)})
+                continue
+            try:
+                await pl.aendern(nr, werte)
+            except QuellenFehler as err:
+                fehler.append({"paperless_id": nr, "titel": titel, "fehler": str(err)})
+                continue
+            eintrag: dict[str, Any] = {
+                "paperless_id": nr, "titel": titel,
+                "vorher": {feldname[pf]: anzeige(pf, d.get(pf)) for pf in werte},
+                "nachher": {feldname[pf]: anzeige(pf, wert) for pf, wert in werte.items()},
+            }
+            if gruende:
+                eintrag["hinweis"] = "; ".join(gruende)
+            geaendert.append(eintrag)
+        if geaendert:
+            _LOGGER.info("peBs Assistent: in Paperless %s Dokument(e) aufgeräumt (%s)", len(geaendert),
+                         ", ".join(f"{feldname[pf]} → {anzeige(pf, wert) or 'leer'}" for pf, wert in ziele.items()))
+        aus: dict[str, Any] = {"ok": bool(geaendert) or not fehler, "geaendert": geaendert,
+                               "anzahl": len(geaendert), "uebersprungen": uebersprungen, "fehler": fehler}
+        if angelegt:
+            aus["angelegt"] = angelegt
+        return aus
 
     async def _paperless_suchen(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen – nur lesen. Texte ohne IBAN und

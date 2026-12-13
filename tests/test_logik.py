@@ -614,3 +614,18 @@ def test_auswertung_mit_ordner_im_gemeinsamen_bereich():
     assert not fehler and aus["ablage"]["ordner"] == "/Familie/Haus"
     _, fehler, _ = auswertung_pruefen(roh, heute=date(2026, 12, 12), endung_datei=".pdf", einsortieren="vorschlag")
     assert fehler and "ablage.weitere" in fehler[0]
+
+
+def test_aufraeum_hilfen():
+    namen = {"Versicherung Muster AG": 1, "Volksbank Musterstadt eG": 2, "Stadtwerke Musterstadt": 3, "VB": 4}
+    assert logik.aehnliche_namen(namen, "Volksbank") == ["Volksbank Musterstadt eG"]
+    assert logik.aehnliche_namen(namen, "Stadtwerk Musterstadt")[0] == "Stadtwerke Musterstadt"
+    assert logik.aehnliche_namen(namen, "Muster")[:3] == ["Stadtwerke Musterstadt", "Versicherung Muster AG",
+                                                       "Volksbank Musterstadt eG"]
+    assert logik.aehnliche_namen(namen, "") == [] and logik.aehnliche_namen(namen, "Zahnarzt") == []
+    assert logik.zahlen_sauber("12, 13 #14 12 x") == [12, 13, 14] and logik.zahlen_sauber([5, "6", 5, -1]) == [5, 6]
+    assert logik.zahlen_sauber(None) is None and logik.zahlen_sauber("1 2 3", maximal=2) == [1, 2]
+    assert logik.auswahl_sauber("korrespondent, tags, quatsch", ("korrespondent", "tags")) == ["korrespondent", "tags"]
+    assert logik.auswahl_sauber(["TAGS", "tags"], ("tags",)) == ["tags"] and logik.auswahl_sauber(None, ("tags",)) == []
+    assert logik.textanfang("Stadtwerke   Musterstadt\n\nRechnung Nr 1 vom heute", 30) == "Stadtwerke Musterstadt …"
+    assert logik.textanfang(" kurz \n", 30) == "kurz" and logik.textanfang(None, 10) == ""

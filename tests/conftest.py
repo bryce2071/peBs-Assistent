@@ -153,6 +153,36 @@ class FakePaperless:
                         "tags": d.get("tags") or [], "content": d.get("content") or "", "page_count": 1})
         return aus[:anzahl]
 
+    async def uebersicht(self, art: str) -> list[dict[str, Any]]:
+        self._pruefe()
+        feld = {"correspondents": "correspondent", "document_types": "document_type"}.get(art)
+        return [{"name": n, "id": nr, "anzahl": sum(1 for d in self.dokumente.values() if feld and d.get(feld) == nr)}
+                for n, nr in sorted(self.namen_daten[art].items(), key=lambda x: x[0].lower())]
+
+    async def liste(self, *, filter: dict[str, Any], seite: int = 1, anzahl: int = 25  # noqa: A002
+                    ) -> tuple[int, list[dict[str, Any]]]:
+        self._pruefe()
+        self.listen_aufrufe = [*getattr(self, "listen_aufrufe", []), {"filter": dict(filter), "seite": seite,
+                                                                       "anzahl": anzahl}]
+        nur = {int(x) for x in str(filter.get("id__in") or "").split(",") if x}
+        aus = []
+        for nr, d in sorted(self.dokumente.items()):
+            if filter.get("correspondent__isnull") and d.get("correspondent") is not None:
+                continue
+            if filter.get("document_type__isnull") and d.get("document_type") is not None:
+                continue
+            if filter.get("is_tagged") == "0" and d.get("tags"):
+                continue
+            if nur and nr not in nur:
+                continue
+            aus.append({"id": nr, "title": d.get("title"), "created": d.get("created") or "2026-09-30",
+                        "added": d.get("added") or "2026-12-07T09:30:00+01:00",
+                        "original_file_name": d.get("original_file_name") or f"{d.get('title')}.pdf",
+                        "correspondent": d.get("correspondent"), "document_type": d.get("document_type"),
+                        "tags": d.get("tags") or [], "content": d.get("content") or "", "page_count": 1})
+        start = (seite - 1) * anzahl
+        return len(aus), aus[start:start + anzahl]
+
     async def dokument(self, dok_id: int) -> dict[str, Any]:
         self._pruefe()
         if dok_id not in self.dokumente:

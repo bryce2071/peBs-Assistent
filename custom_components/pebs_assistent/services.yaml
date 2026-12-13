@@ -332,6 +332,74 @@ paperless_suchen:
           min: 1
           max: 100000000
           mode: box
+paperless_liste:
+  fields:
+    ohne:
+      selector:
+        select:
+          multiple: true
+          translation_key: "paperless_ohne"
+          options:
+            - "korrespondent"
+            - "dokumenttyp"
+            - "tags"
+    ids:
+      example: "512, 513"
+      selector:
+        text:
+    seite:
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 1000
+          mode: box
+    anzahl:
+      example: 25
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    textlaenge:
+      example: 400
+      selector:
+        number:
+          min: 0
+          max: 2000
+          mode: box
+    namen:
+      selector:
+        boolean:
+paperless_aendern:
+  fields:
+    dokumente:
+      required: true
+      example: "512, 513"
+      selector:
+        text:
+    korrespondent:
+      example: "Stadtwerke Musterstadt"
+      selector:
+        text:
+    dokumenttyp:
+      example: "Rechnung"
+      selector:
+        text:
+    anlegen:
+      selector:
+        boolean:
+    ueberschreiben:
+      selector:
+        boolean:
+    entfernen:
+      selector:
+        select:
+          multiple: true
+          translation_key: "paperless_entfernen"
+          options:
+            - "korrespondent"
+            - "dokumenttyp"
 kontoauszug_suchen:
   fields:
     suche:

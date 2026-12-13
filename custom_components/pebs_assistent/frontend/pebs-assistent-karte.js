@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.32.0";
+const VERSION = "1.33.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -4065,6 +4065,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
+      `<b>Paperless aufräumen (neu in 1.33):</b> Gibst du Claude einen Befund wie „Ohne Korrespondent“ – etwa aus peBs Paperless-Ordnung über „Teilen“ –, liest Claude die betroffenen Dokumente über den Assistenten (Titel, Dateiname, Anfang des Textes) und trägt Korrespondent bzw. Dokumenttyp ein: vorhandene Namen zuerst, neue mit „Automatisch“, damit Paperless künftige Dokumente selbst erkennt. Schon Eingetragenes bleibt, wo du nichts anderes sagst; unsichere Dokumente lässt Claude offen und nennt sie dir. Jede Änderung lässt sich zurücknehmen – sie steht auch im Verlauf des Dokuments in Paperless. Nur für Administratoren; die geplante Aufgabe nutzt das nicht.`,
       `<b>Alles in den gemeinsamen Bereich (neu in 1.32):</b> Gibt es einen gemeinsamen Bereich, schlägt Claude jedes Dokument dafür vor – Haushalt, Familie und Gesundheit ebenso wie Arbeit und Beruf, Fotos, Technik, Wissen und Hobbys. In die eigene Ablage kommt nur, was dort einen passenden Ordner hat und im gemeinsamen Bereich keinen. Liegt der Import-Ordner im gemeinsamen Bereich, können alle mit Zugriff Dateien hineinlegen.`,
       `<b>Pfade bleiben aktuell (neu in 1.31):</b> Verschiebt peBs Ordnerstruktur Dateien – Auflösen, Umbenennen/Verschieben, in den anderen Bereich, Rückgängig –, meldet sie die neuen Wege hierher, und die Dokumente zeigen auf den neuen Ort (Dienst „pfade_umziehen“). Verschoben wird dabei nichts.`,
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,

@@ -621,6 +621,98 @@ async def test_paperless_suchen(hass, paperless, webdav):
     assert not (await dienst(hass, "paperless_suchen"))["ok"]
 
 
+def _aufraeum_dokumente(paperless) -> None:
+    paperless.namen_daten["correspondents"].update({"Versicherung Muster AG": 4, "Volksbank Musterstadt eG": 5})
+    paperless.namen_daten["document_types"]["Brief"] = 9
+    paperless.dokumente.update({
+        601: {"id": 601, "title": "Scan 2026-11-02 10-15", "correspondent": None, "document_type": None, "tags": [],
+              "content": "Versicherung Muster AG\nMusterweg 1\nIhr Vertrag  4711\nKonto DE89 3704 0044 0532 0130 00\n"
+                         + "Text " * 400},
+        602: {"id": 602, "title": "Girokarte", "correspondent": None, "document_type": 9, "tags": [7],
+              "content": "Volksbank Musterstadt eG – Ihre neue Girokarte"},
+        603: {"id": 603, "title": "Stromrechnung", "correspondent": 3, "document_type": 5, "tags": [7],
+              "content": "Stadtwerke Musterstadt Rechnung"},
+        604: {"id": 604, "title": "Notiz ohne alles", "correspondent": None, "document_type": None, "tags": [],
+              "content": ""},
+    })
+
+
+@pytest.mark.asyncio
+async def test_paperless_liste(hass, paperless, webdav):
+    await einrichten(hass, paperless, webdav)
+    _aufraeum_dokumente(paperless)
+    erg = await dienst(hass, "paperless_liste", ohne=["korrespondent"], anzahl=2, textlaenge=60)
+    assert erg["ok"] and erg["gesamt"] == 3 and erg["seiten"] == 2 and erg["anzahl"] == 2, erg
+    erster = erg["dokumente"][0]
+    assert erster["paperless_id"] == 601 and erster["korrespondent"] == "" and erster["dateiname"].endswith(".pdf")
+    assert erster["anfang"].startswith("Versicherung Muster AG Musterweg 1") and len(erster["anfang"]) <= 62
+    assert erster["link"].endswith("/documents/601/details") and erster["hinzugefuegt"] == "2026-12-07"
+    assert paperless.listen_aufrufe[-1]["filter"] == {"correspondent__isnull": "1"}
+    zweite = await dienst(hass, "paperless_liste", ohne="korrespondent", seite=2, anzahl=2)
+    assert [d["paperless_id"] for d in zweite["dokumente"]] == [604] and zweite["dokumente"][0]["anfang"] == ""
+    lang = await dienst(hass, "paperless_liste", ids="601", textlaenge=2000)
+    assert "[IBAN]" in lang["dokumente"][0]["anfang"] and "DE89" not in str(lang)  # IBAN nie im Klartext
+    beide = await dienst(hass, "paperless_liste", ohne=["korrespondent", "dokumenttyp", "tags"])
+    assert [d["paperless_id"] for d in beide["dokumente"]] == [601, 604]
+    leer = await dienst(hass, "paperless_liste", ohne="korrespondent", seite=9)
+    assert leer["ok"] and leer["dokumente"] == [] and "3 Dokumente" in leer["hinweis"]
+    namen = await dienst(hass, "paperless_liste", namen=True)
+    stadtwerke = next(k for k in namen["korrespondenten"] if k["name"] == "Stadtwerke Musterstadt")
+    assert stadtwerke["anzahl"] == 1 and "dokumente" not in namen
+    assert not (await dienst(hass, "paperless_liste"))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_paperless_aendern(hass, paperless, webdav):
+    await einrichten(hass, paperless, webdav)
+    _aufraeum_dokumente(paperless)
+    erg = await dienst(hass, "paperless_aendern", dokumente="601, 603", korrespondent="versicherung muster ag")
+    assert erg["ok"] and erg["anzahl"] == 1, erg
+    assert erg["geaendert"][0] == {"paperless_id": 601, "titel": "Scan 2026-11-02 10-15",
+                                   "vorher": {"korrespondent": ""}, "nachher": {"korrespondent": "Versicherung Muster AG"}}
+    assert paperless.dokumente[601]["correspondent"] == 4 and paperless.dokumente[603]["correspondent"] == 3
+    assert "Stadtwerke Musterstadt" in erg["uebersprungen"][0]["grund"]  # anders belegt: bleibt ohne ueberschreiben
+    # unbekannter Name: nicht anlegen, ähnliche vorschlagen
+    falsch = await dienst(hass, "paperless_aendern", dokumente=[602], korrespondent="Volksbank")
+    assert not falsch["ok"] and falsch["aehnlich"] == ["Volksbank Musterstadt eG"] and not paperless.angelegt
+    neu = await dienst(hass, "paperless_aendern", dokumente=[602, 604], korrespondent="Sparkasse Muster",
+                       anlegen=True, dokumenttyp="Brief")
+    assert neu["angelegt"] == ["Sparkasse Muster"] and paperless.angelegt == [("correspondents", "Sparkasse Muster", True)]
+    assert neu["geaendert"][0]["nachher"] == {"korrespondent": "Sparkasse Muster"}  # Typ war schon „Brief“
+    assert "schon „Brief“" in neu["geaendert"][0]["hinweis"]
+    assert neu["geaendert"][1]["nachher"] == {"korrespondent": "Sparkasse Muster", "dokumenttyp": "Brief"}
+    # überschreiben und rückgängig machen
+    ueber = await dienst(hass, "paperless_aendern", dokumente=[602], korrespondent="Volksbank Musterstadt eG",
+                         ueberschreiben=True)
+    assert ueber["geaendert"][0]["vorher"] == {"korrespondent": "Sparkasse Muster"}
+    zurueck = await dienst(hass, "paperless_aendern", dokumente=[601], entfernen=["korrespondent"])
+    assert zurueck["geaendert"][0]["nachher"] == {"korrespondent": ""} and paperless.dokumente[601]["correspondent"] is None
+    nochmal = await dienst(hass, "paperless_aendern", dokumente=[601], entfernen="korrespondent")
+    assert nochmal["anzahl"] == 0 and "schon leer" in nochmal["uebersprungen"][0]["grund"]
+    # fehlende Dokumente und Unsinn
+    fehlt = await dienst(hass, "paperless_aendern", dokumente=[999, 604], korrespondent="Versicherung Muster AG",
+                         ueberschreiben=True)
+    assert fehlt["ok"] and fehlt["fehler"][0]["paperless_id"] == 999 and fehlt["anzahl"] == 1
+    assert not (await dienst(hass, "paperless_aendern", dokumente=[601]))["ok"]
+    assert not (await dienst(hass, "paperless_aendern", dokumente="x", korrespondent="Brief"))["ok"]
+    assert not (await dienst(hass, "paperless_aendern", dokumente=list(range(1, 102)), korrespondent="X"))["ok"]
+    zwei = await dienst(hass, "paperless_aendern", dokumente=[601], korrespondent="X", entfernen=["korrespondent"])
+    assert not zwei["ok"] and "entweder" in zwei["fehler"]
+
+
+@pytest.mark.asyncio
+async def test_paperless_aufraeumen_nur_fuer_administratoren(hass, paperless, webdav):
+    await einrichten(hass, paperless, webdav, {"nur_admins": False})  # auch wenn die Karte für alle freigegeben ist
+    _aufraeum_dokumente(paperless)
+    for name, daten in (("paperless_liste", {"ohne": "korrespondent"}),
+                        ("paperless_aendern", {"dokumente": [601], "korrespondent": "Versicherung Muster AG"})):
+        with pytest.raises(ha_attrappe.Unauthorized):
+            await dienst(hass, name, user_id="kind", **daten)
+    assert paperless.dokumente[601]["correspondent"] is None
+    erg = await dienst(hass, "paperless_aendern", user_id="admin", dokumente=[601], korrespondent="Versicherung Muster AG")
+    assert erg["anzahl"] == 1
+
+
 # ---------------------------------------------------------------- Zahlungsabgleich mit peBs Kontoauszüge
 
 

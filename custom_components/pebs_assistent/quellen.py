@@ -94,6 +94,8 @@ ARTEN = ("correspondents", "document_types", "tags")
 MATCH_KEINE = 0
 MATCH_AUTO = 6
 SUCH_FELDER = "id,title,created,created_date,correspondent,document_type,tags,content,page_count"
+LISTE_FELDER = ("id,title,created,created_date,added,original_file_name,correspondent,document_type,tags,"
+                "content,page_count")
 
 
 class Paperless:
@@ -161,6 +163,44 @@ class Paperless:
                 break
             params = dict(parse_qsl(urlsplit(str(weiter)).query))  # eigene Adresse behalten
         return aus
+
+    async def uebersicht(self, art: str) -> list[dict[str, Any]]:
+        """Alle Namen einer Art mit Kennung und Zahl der Dokumente (zum Aufräumen: welcher von zwei ähnlichen Namen
+        ist der gebräuchliche?)."""
+        aus: list[dict[str, Any]] = []
+        params: dict[str, Any] | None = {"page_size": 500, "ordering": "name"}
+        pfad = f"/api/{art}/"
+        for _ in range(40):
+            _status, daten = await self._anfrage("GET", pfad, params=params)
+            if not isinstance(daten, dict):
+                break
+            for x in daten.get("results") or []:
+                if x.get("name") and x.get("id") is not None:
+                    aus.append({"name": str(x["name"]), "id": int(x["id"]),
+                                "anzahl": int(x.get("document_count") or 0)})
+            weiter = daten.get("next")
+            if not weiter:
+                break
+            params = dict(parse_qsl(urlsplit(str(weiter)).query))
+        return aus
+
+    async def liste(self, *, filter: dict[str, Any], seite: int = 1, anzahl: int = 25  # noqa: A002
+                    ) -> tuple[int, list[dict[str, Any]]]:
+        """Dokumente zu einem Filter seitenweise, nach Kennung geordnet (die Seiten bleiben beim Aufräumen stabil):
+        Gesamtzahl und die Dokumente dieser Seite – nur lesen. Eine Seite hinter dem Ende ist leer."""
+        params: dict[str, Any] = {"page": max(1, int(seite)), "page_size": max(1, min(100, int(anzahl))),
+                                  "fields": LISTE_FELDER, "ordering": "id", **filter}
+        status, daten = await self._anfrage("GET", "/api/documents/", params=params, zeit=ZEITLIMIT_S * 2,
+                                            erlaubt=(400, 404))
+        if status == 404:  # „Invalid page“ – Gesamtzahl trotzdem nennen
+            params.update(page=1, page_size=1, fields="id")
+            status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
+            if status < 400 and isinstance(daten, dict):
+                return int(daten.get("count") or 0), []
+        if status == 400 or not isinstance(daten, dict):
+            raise QuellenFehler(f"Paperless lehnt die Liste ab: {str(daten)[:200]}")
+        treffer = [x for x in daten.get("results") or [] if isinstance(x, dict) and x.get("id") is not None]
+        return int(daten.get("count") or 0), treffer
 
     async def anlegen(self, art: str, name: str, *, auto: bool) -> int:
         """Korrespondent, Dokumenttyp oder Tag anlegen. Tags der Integration lernen nicht automatisch (sonst

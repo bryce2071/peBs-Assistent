@@ -12,6 +12,9 @@ Bedarf mit ``kontoauszug_suchen`` (peBs Kontoauszüge) oder ``paperless_suchen``
 (``zahlung`` bestätigt, verwirft oder löst eine Zuordnung). Andere
 peBs-Integrationen (z. B. peBs Versicherungen & Verträge) lassen ihre Rückfragen von derselben Aufgabe beantworten:
 ``claude_status`` (Sofort-Start möglich, Plan, Lauf unterwegs) und ``claude_starten`` (Aufgabe für sie starten).
+Zum Aufräumen in Paperless (etwa ein Befund aus peBs Paperless-Ordnung, an Claude weitergegeben):
+``paperless_liste`` (Dokumente ohne Korrespondent, Dokumenttyp oder Tags, nur lesen) und ``paperless_aendern``
+(Korrespondent bzw. Dokumenttyp setzen oder entfernen) – nur für Administratoren, nicht Teil der geplanten Aufgabe.
 
 E-Mail-Postfach: alle eingehenden Mails (Zugang einer IMAP-Integration, nur lesend) – Liste im Reiter „E-Mails“
 (Websocket ``mails``, ``mail_text``), Auswertung durch dieselbe Claude-Aufgabe, Zuordnen und Ablegen über den Dienst
@@ -61,6 +64,8 @@ from .const import (
     DIENST_OFFENE,
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
+    DIENST_PAPERLESS_AENDERN,
+    DIENST_PAPERLESS_LISTE,
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
@@ -111,7 +116,7 @@ DIENSTE = (
     DIENST_AUFTRAG_SPEICHERN, DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_ZAHLUNGEN_ABGLEICHEN,
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
     DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG,
-    DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT, DIENST_PFADE,
+    DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT, DIENST_PFADE, DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)

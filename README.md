@@ -229,6 +229,13 @@ German user interface.*
 - **Alle einsortieren**: Dokumente mit Ordner-Vorschlag im Import-Ordner in einem Rutsch einsortieren – vorher prüfen und
   abwählen, auf Wunsch gleich abschließen, wenn nichts mehr zu tun ist. „Vorschläge holen“ lässt Claude die Dokumente
   ohne Vorschlag noch einmal ansehen.
+- **Paperless aufräumen** (ab 1.33.0): Gibt man Claude einen Befund wie „Ohne Korrespondent“ (etwa aus peBs
+  Paperless-Ordnung), listet Claude die betroffenen Dokumente mit `pebs_assistent.paperless_liste` (Titel, Datum,
+  Dateiname, Anfang des Textes ohne IBAN und lange Nummern) und trägt mit `pebs_assistent.paperless_aendern`
+  Korrespondent bzw. Dokumenttyp ein – vorhandene Namen zuerst, neue nur mit `anlegen` (Zuordnung „Automatisch“,
+  damit Paperless künftige Dokumente selbst erkennt). Schon anders Eingetragenes bleibt, außer mit
+  `ueberschreiben`; die Antwort nennt je Dokument den Wert vorher, `entfernen` macht es rückgängig. Beide Dienste
+  sind nur für Administratoren und nicht Teil der geplanten Aufgabe.
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
 - **Ruhiges Aufklappen**: Was man aufklappt (ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
@@ -336,6 +343,8 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.vergleich` | Vergleich vorher → nachher eines Dokuments von Hand setzen (`id`, `vergleich`: Liste mit `name`, `alt`, `neu`, `einheit`, `ab`, `quelle`, `hinweis`, `einnahme`) oder mit leerer Liste entfernen |
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
+| `pebs_assistent.paperless_liste` | zum Aufräumen: Dokumente `ohne` Korrespondent, Dokumenttyp und/oder Tags (oder `ids`) seitenweise nach Kennung (`seite`, `anzahl` bis 100) mit Titel, Datum, Dateiname, Zuordnung und `anfang` des Textes (`textlaenge` 0–2000, ohne IBAN und lange Nummern); `namen: true` liefert alle Korrespondenten und Dokumenttypen mit Zahl der Dokumente (nur lesen, nur Administratoren) |
+| `pebs_assistent.paperless_aendern` | zum Aufräumen: `korrespondent` und/oder `dokumenttyp` (Namen wie in Paperless) bei bis zu 100 `dokumente`n setzen – unbekannte Namen nur mit `anlegen` (sonst Antwort mit ähnlichen Namen), anders Eingetragenes nur mit `ueberschreiben`, `entfernen` leert; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen`, `fehler` (nur Administratoren) |
 | `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
 | `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
@@ -362,6 +371,9 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 - Konto-, Steuer-, Versicherten- und Ausweisnummern werden aus den Eckdaten herausgefiltert, IBANs in Texten
   unkenntlich gemacht – auch in Suchergebnissen aus Paperless und peBs Kontoauszüge, die die Claude-Aufgabe für
   Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
+- Paperless aufräumen: `paperless_liste` liest nur (Textanfang ohne IBAN und lange Nummern), `paperless_aendern`
+  ändert nur Korrespondent und Dokumenttyp – beide nur für Administratoren, auch wenn die Karte für alle
+  freigegeben ist. Was geändert wurde, steht in der Antwort und im Verlauf des Dokuments in Paperless.
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
   Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
   sagen, wo eine Mail geblieben ist.

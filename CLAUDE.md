@@ -126,6 +126,12 @@
   Antworten, im Dexcom-Repo (`kern.py`, Quelle „assistent“) mitziehen. Dexcom bekommt den Text in der Textart
   „einfach“ (`MAIL_ZIELE[…]["textart"]`, `postfach_lesen` mit `textart`): `mail_logik.text_einfach` ist eine Kopie von
   Dexcoms `mail._text_aus` und muss gleich bleiben, sonst erkennt Dexcom Mails anders als beim eigenen Abruf.
+- Paperless aufräumen ab 1.33.0: `paperless_liste` (`ohne` korrespondent|dokumenttyp|tags oder `ids`, Seiten nach
+  Kennung über `Paperless.liste`, Textanfang `logik.textanfang` + `maskieren`, `namen` über `Paperless.uebersicht`)
+  und `paperless_aendern` (Namen über `_name_id`, neu nur mit `anlegen` und „Automatisch“; ohne `ueberschreiben`
+  bleibt anders Eingetragenes; Antwort mit `vorher`/`nachher`; `entfernen` leert). Beide in `NUR_ADMIN`, für
+  Claude im Chat (z. B. ein an Claude geteilter Befund aus peBs Paperless-Ordnung von peBs Strom & Wasser) –
+  bewusst nicht in `aufgabe.md` und nicht in der Arbeitsanweisung der geplanten Aufgabe.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

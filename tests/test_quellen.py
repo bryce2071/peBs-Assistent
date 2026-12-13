@@ -97,6 +97,30 @@ async def test_paperless_namen_mit_seiten_und_anlegen():
 
 
 @pytest.mark.asyncio
+async def test_paperless_liste_und_uebersicht():
+    pl = paperless([
+        Antwort(200, '{"count": 3, "next": "http://pl:8000/api/documents/?page=2", "results": '
+                     '[{"id": 5, "title": "A"}, {"id": 7, "title": "B"}, {"title": "ohne Kennung"}]}'),
+        Antwort(404, '{"detail": "Invalid page."}'),
+        Antwort(200, '{"count": 3, "results": [{"id": 5}]}'),
+        Antwort(200, '{"count": 2, "next": null, "results": [{"id": 3, "name": "Stadtwerke Musterstadt", '
+                     '"document_count": 12}, {"id": 4, "name": "Ohne Zahl"}]}'),
+        Antwort(400, '{"correspondent__isnull": ["Unsinn"]}'),
+    ])
+    gesamt, docs = await pl.liste(filter={"correspondent__isnull": "1"}, seite=1, anzahl=500)
+    assert gesamt == 3 and [d["id"] for d in docs] == [5, 7]
+    params = pl.session.aufrufe[0][2]["params"]
+    assert params["page_size"] == 100 and params["ordering"] == "id" and params["correspondent__isnull"] == "1"
+    assert "original_file_name" in params["fields"] and "content" in params["fields"]
+    assert await pl.liste(filter={"correspondent__isnull": "1"}, seite=9) == (3, [])  # Seite hinter dem Ende
+    assert pl.session.aufrufe[2][2]["params"]["page"] == 1
+    assert await pl.uebersicht("correspondents") == [{"name": "Stadtwerke Musterstadt", "id": 3, "anzahl": 12},
+                                                      {"name": "Ohne Zahl", "id": 4, "anzahl": 0}]
+    with pytest.raises(Exception, match="lehnt die Liste ab"):
+        await pl.liste(filter={"correspondent__isnull": "x"})
+
+
+@pytest.mark.asyncio
 async def test_paperless_senden_und_verarbeitung():
     pl = paperless([Antwort(200, '"0c9e8f5a-1234"'), Antwort(200, '[{"task_id": "0c9e8f5a-1234", "status": '
                                                                   '"SUCCESS", "related_document": "77"}]'),

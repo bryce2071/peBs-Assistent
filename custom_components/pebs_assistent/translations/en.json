@@ -195,6 +195,19 @@
         "abmelden": "Unsubscribe",
         "pruefen_lassen": "Have Claude check"
       }
+    },
+    "paperless_ohne": {
+      "options": {
+        "korrespondent": "Without correspondent",
+        "dokumenttyp": "Without document type",
+        "tags": "Without tags"
+      }
+    },
+    "paperless_entfernen": {
+      "options": {
+        "korrespondent": "Remove correspondent",
+        "dokumenttyp": "Remove document type"
+      }
     }
   },
   "entity": {
@@ -602,6 +615,66 @@
         "dokument": {
           "name": "Read document",
           "description": "Paperless ID of a hit – returns the full text."
+        }
+      }
+    },
+    "paperless_liste": {
+      "name": "Tidy up Paperless: list",
+      "description": "List Paperless documents without correspondent, document type or tags page by page – with title, date, file name and the start of the text (read only, without IBANs and long numbers; administrators only).",
+      "fields": {
+        "ohne": {
+          "name": "Without",
+          "description": "What is missing: correspondent, document type and/or tags."
+        },
+        "ids": {
+          "name": "Documents",
+          "description": "Or only these Paperless IDs."
+        },
+        "seite": {
+          "name": "Page",
+          "description": "From 1, ordered by ID."
+        },
+        "anzahl": {
+          "name": "Per page",
+          "description": "Documents per page (1–100)."
+        },
+        "textlaenge": {
+          "name": "Text start",
+          "description": "Characters from the start of the text (0–2000, default 400)."
+        },
+        "namen": {
+          "name": "Include names",
+          "description": "All correspondents and document types with their document count."
+        }
+      }
+    },
+    "paperless_aendern": {
+      "name": "Tidy up Paperless: set assignment",
+      "description": "Set or remove correspondent and/or document type of Paperless documents. Fields that already hold something else stay unless “Overwrite” is on; the response names the previous value (administrators only).",
+      "fields": {
+        "dokumente": {
+          "name": "Documents",
+          "description": "Paperless IDs, e.g. 512, 513 (at most 100)."
+        },
+        "korrespondent": {
+          "name": "Correspondent",
+          "description": "Name as in Paperless."
+        },
+        "dokumenttyp": {
+          "name": "Document type",
+          "description": "Name as in Paperless."
+        },
+        "anlegen": {
+          "name": "Create missing",
+          "description": "Create a new correspondent or document type (matching “Auto”)."
+        },
+        "ueberschreiben": {
+          "name": "Overwrite",
+          "description": "Also change documents that already have something else assigned."
+        },
+        "entfernen": {
+          "name": "Remove",
+          "description": "Clear correspondent or document type (to undo)."
         }
       }
     },
