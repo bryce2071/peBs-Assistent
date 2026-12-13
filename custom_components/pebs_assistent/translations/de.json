@@ -874,6 +874,16 @@
           "description": "mail_aus, aus, an oder loeschen."
         }
       }
+    },
+    "pfade_umziehen": {
+      "name": "Pfade nachziehen",
+      "description": "peBs Ordnerstruktur hat Dateien oder Ordner verschoben: die gemerkten Pfade der Dokumente werden angepasst (es wird nichts verschoben). Ruft peBs Ordnerstruktur nach jedem Lauf selbst auf.",
+      "fields": {
+        "wege": {
+          "name": "Wege",
+          "description": "Liste mit von und nach, jeweils der vollständige Pfad auf dem WebDAV-Server (Datei oder Ordner)."
+        }
+      }
     }
   }
 }

@@ -874,6 +874,16 @@
           "description": "mail_aus, aus, an or loeschen."
         }
       }
+    },
+    "pfade_umziehen": {
+      "name": "Update paths",
+      "description": "peBs Ordnerstruktur moved files or folders: the stored paths of the documents are updated (nothing is moved). peBs Ordnerstruktur calls this itself after each run.",
+      "fields": {
+        "wege": {
+          "name": "Moves",
+          "description": "List of from (von) and to (nach), each the full path on the WebDAV server (file or folder)."
+        }
+      }
     }
   }
 }

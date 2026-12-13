@@ -606,3 +606,10 @@ nas_bericht:
             - "aus"
             - "an"
             - "loeschen"
+pfade_umziehen:
+  fields:
+    wege:
+      required: true
+      example: '[{"von": "/home/Drive/Alt/Rechnung.pdf", "nach": "/Familie/Neu/Rechnung.pdf"}]'
+      selector:
+        object:

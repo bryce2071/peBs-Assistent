@@ -209,9 +209,14 @@ German user interface.*
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
 - **Zwei Ablagen**: Nennt peBs Ordnerstruktur einen weiteren Drive-Bereich (Dienst `pebs_ordnerstruktur.ablageorte`,
   z. B. einen gemeinsamen Ordner der Familie), sieht Claude dessen Ordner mit (`ablage.weitere`, vollständige Pfade mit
-  „/“ vorne) und wählt je Dokument: Haushalt und Familie dorthin, Persönliches in die eigene Ablage. Die Regeln kommen
-  mit den Daten (`ablage.anleitung`) – nach einem Update muss nichts neu eingefügt werden. Ordner mit „_“ vorne
+  „/“ vorne) und wählt je Dokument: alle Haushaltsthemen (Finanzen und Konten, Versicherungen, Verträge, Steuern, Haus,
+  Strom und Wasser, Fahrzeuge, Gesundheit, Familie, Behörden und Ausweise, Einkäufe) dorthin; in die eigene Ablage nur,
+  was dort einen passenden Ordner hat (Arbeit und Beruf, Fotos, Technik, Wissen, eigene Hobbys). Die Regeln kommen mit
+  den Daten (`ablage.anleitung`) – nach einem Update muss nichts neu eingefügt werden. Ordner mit „_“ vorne
   (Duplikate, Unsortiertes) stehen nicht in den Listen.
+- **Pfade bleiben aktuell** (ab 1.31.0): Verschiebt peBs Ordnerstruktur Dateien oder Ordner (Auflösen, Umbenennen/
+  Verschieben, in den anderen Bereich, Rückgängig), ruft sie danach `pebs_assistent.pfade_umziehen` auf; die Dokumente
+  zeigen dann auf den neuen Ort. Verschoben wird dabei nichts.
 - **Ablage & Abschluss** in jedem Dokument: eine Leiste zeigt den Ablauf (hochgeladen → Paperless → ausgewertet →
   Aufgaben → einsortiert → abgeschlossen). Ordner mit vorhandenen Ordnern zum Antippen (fehlt einer, wird er angelegt),
   Dateiname je Dokument (auch wenn „Umbenennen“ aus ist) und die Knöpfe **Einsortieren & abschließen**, **Nur
@@ -338,6 +343,7 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |
 | `pebs_assistent.mail` | eine Mail zuordnen (`ziel`), als Dokument übernehmen (`anhaenge`, `mail_pdf`), in Gmail ablegen (`label`, `archivieren`), als erledigt markieren (`erledigt`, `aufgaben_erledigen`) bzw. `wieder_oeffnen`, im Postfach löschen (`loeschen`) oder in den Spam-Ordner verschieben (`spam`; beide auch mit `ids`, die Mail kommt sofort aus der Liste), vom Newsletter abmelden (`abmelden`), von Claude prüfen lassen (`pruefen_lassen`, mit `alle` alle ungeprüften), gesehen/ungesehen (`alle`), ausblenden, einblenden, behalten, entfernen, neu auswerten |
 | `pebs_assistent.nas_berichte` | Berichtsprofile des Speicher-Analysators der Synology-NAS lesen – mit Adresse und Konto der Synology-Integration (`name`: der passende ist markiert; nur Administratoren) |
+| `pebs_assistent.pfade_umziehen` | gemerkte Pfade der Dokumente nachziehen, nachdem peBs Ordnerstruktur Dateien verschoben hat: `wege` = Liste mit `von` und `nach` (vollständige Pfade, Datei oder Ordner; es wird nichts verschoben) |
 | `pebs_assistent.nas_bericht` | einen Bericht der NAS schalten: `aktion` `mail_aus`, `aus`, `an` oder `loeschen` für `id` (nur Administratoren; danach wird nachgelesen) |
 | `pebs_assistent.postfach_lesen` | für andere peBs-Integrationen: bestimmte Mails lesen (`suche` als Gmail-Suche, `absender`, `ab`, `bekannte`, `uids`, `max`, `text_len`; nur Administratoren) |
 

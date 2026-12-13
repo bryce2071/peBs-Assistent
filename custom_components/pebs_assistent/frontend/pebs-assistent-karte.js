@@ -34,7 +34,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.30.0";
+const VERSION = "1.31.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -4065,6 +4065,8 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
+      `<b>Zwei Ablagen (neu in 1.31):</b> Haushaltsthemen – Finanzen und Konten, Versicherungen, Verträge, Steuern, Haus, Strom und Wasser, Fahrzeuge, Gesundheit, Familie, Behörden und Ausweise, Einkäufe – schlägt Claude für den gemeinsamen Bereich vor; in die eigene Ablage kommt nur, was dort einen passenden Ordner hat (Arbeit und Beruf, Fotos, Technik, Wissen, eigene Hobbys).`,
+      `<b>Pfade bleiben aktuell (neu in 1.31):</b> Verschiebt peBs Ordnerstruktur Dateien – Auflösen, Umbenennen/Verschieben, in den anderen Bereich, Rückgängig –, meldet sie die neuen Wege hierher, und die Dokumente zeigen auf den neuen Ort (Dienst „pfade_umziehen“). Verschoben wird dabei nichts.`,
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
       `<b>Weitergeben:</b> Unter der Auswertung jedes Dokuments und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail – in der Android-App von Home Assistant erscheint „Teilen mit …“, dort „Nur einmal“ wählen) und <b>Als Aufgabe</b> (Formular „Neue Aufgabe“ von peBs Familienaufgaben, vorausgefüllt über dieser Seite, Tag #Dokumente). Einzelheiten unter „So funktioniert's“ im Reiter Dokumente.`,

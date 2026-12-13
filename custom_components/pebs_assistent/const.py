@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.30.0"
+VERSION = "1.31.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -254,6 +254,7 @@ DIENST_MAILS_ABRUFEN = "mails_abrufen"  # Postfach jetzt ansehen (Karte, peBs De
 DIENST_MAIL = "mail"  # Karte: Mail zuordnen, als Dokument übernehmen, in Gmail ablegen, gesehen, ausblenden …
 DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte Mails lesen (z. B. Dexcom neu)
 DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators der NAS lesen (Synology-Integration)
+DIENST_PFADE = "pfade_umziehen"  # peBs Ordnerstruktur hat Dateien verschoben: gemerkte Pfade nachziehen
 DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,

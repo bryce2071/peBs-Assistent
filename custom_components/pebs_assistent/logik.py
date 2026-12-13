@@ -199,10 +199,13 @@ ABLAGE_ANLEITUNG = (
     "ablage.ordner: vorhandene Ordner deiner Ablage (relativ zur Wurzel). ablage.weitere: weitere Bereiche, z. B. ein "
     "gemeinsamer Ordner der Familie, mit ihren Ordnern als vollständige Pfade (mit „/“ vorne). **ordner** = der "
     "passende vorhandene Ordner, genau so geschrieben wie in einer der Listen – aus ablage.weitere also mit „/“ vorne. "
-    "Welcher Bereich: Was den ganzen Haushalt betrifft – Haus und Wohnen, gemeinsame Versicherungen und Verträge, "
-    "Strom, Wasser, Gemeinde, Fahrzeuge, Kinder und Schule, gemeinsame Steuern und Finanzen –, gehört in einen "
-    "gemeinsamen Bereich (gemeinsam: true); Persönliches – eigene Arbeit und Gehalt, eigene Arztbriefe, persönliche "
-    "Ausweise, eigene Konten, Hobbys – in die eigene Ablage. Im Zweifel die eigene Ablage und im grund sagen, warum. "
+    "Welcher Bereich: Alle Haushaltsthemen gehören in einen gemeinsamen Bereich (gemeinsam: true) – Finanzen und "
+    "Konten, Versicherungen, Verträge und Abos, Steuern, Haus und Wohnen, Strom und Wasser, Fahrzeuge, Gesundheit "
+    "(auch Arztbriefe, Rezepte, Krankenkasse), Familie, Kinder und Schule, Behörden, Ausweise und Urkunden, Einkäufe, "
+    "Rechnungen und Anleitungen. In die eigene Ablage kommt nur, was dort einen passenden Ordner hat: eigene Arbeit "
+    "und Beruf (Gehalt, Arbeitsvertrag, Bewerbungen), Fotos und Medien, Technik und Computer, Wissen und Vorlagen, "
+    "eigene Hobbys. Im Zweifel bei einem Haushaltsthema der gemeinsame Bereich, sonst die eigene Ablage – im grund "
+    "sagen, warum. "
     "Passt kein Ordner gut, einen neuen Unterordner unter dem am besten passenden vorhandenen Ordner vorschlagen "
     "(\"neu\": true, höchstens eine neue Ebene, benannt wie die Nachbarordner, im weiteren Bereich ebenfalls mit „/“ "
     "vorne). Nie in den Import-Ordner, nie in Ordner mit „_“ vorne, nie direkt in eine Wurzel, wenn es einen passenden "
@@ -228,6 +231,32 @@ def wurzel_sauber(pfad: Any) -> str | None:
     if any(t in (".", "..") for t in teile):
         return None
     return "/" + "/".join(teile)
+
+
+def wege_sauber(roh: Any) -> list[tuple[str, str]]:
+    """Umzüge von peBs Ordnerstruktur: [(von, nach)] als vollständige Pfade – längste Quelle zuerst, damit eine Datei
+    vor ihrem Ordner zählt."""
+    aus: list[tuple[str, str]] = []
+    for w in roh if isinstance(roh, list) else []:
+        if not isinstance(w, dict):
+            continue
+        von, nach = wurzel_sauber(w.get("von")), wurzel_sauber(w.get("nach"))
+        if von and nach and "/" not in (von, nach) and von != nach:
+            aus.append((von, nach))
+    return sorted(aus, key=lambda x: len(x[0]), reverse=True)
+
+
+def pfad_umziehen(pfad: Any, wege: list[tuple[str, str]]) -> str | None:
+    """Neuer Pfad, wenn die Datei selbst oder ein Ordner darüber umgezogen ist; sonst None."""
+    p = str(pfad or "")
+    if not p:
+        return None
+    for von, nach in wege:
+        if p == von:
+            return nach
+        if p.startswith(von + "/"):
+            return nach + p[len(von):]
+    return None
 
 
 def ist_unter(pfad: str, ordner: str) -> bool:

@@ -256,3 +256,33 @@ async def test_bereiche_ueberschneiden_sich_nicht(hass, paperless, webdav):
     assert len(aufrufe) == 1  # gemerkt
     await kern.ablage_bereiche(neu=True)
     assert len(aufrufe) == 2
+
+
+@pytest.mark.asyncio
+async def test_pfade_umziehen_nach_ordnerstruktur(hass, paperless, webdav):
+    """peBs Ordnerstruktur meldet verschobene Dateien und Ordner: die Pfade der Dokumente ziehen mit, nichts wandert."""
+    kern = await einrichten(hass, paperless, webdav, {"einsortieren": "vorschlag", "umbenennen": False})
+    d = await ausgewertet(hass, kern)
+    assert (await dienst(hass, "ablegen", id=d["id"]))["ok"]
+    assert d["drive_pfad"] == "/home/Drive/Haus/Strom/Rechnung.pdf"
+    e = await ausgewertet(hass, kern, name="Brief.pdf")
+    vorher = dict(webdav.dateien)
+
+    # ganzer Ordner in den anderen Bereich; ein fremder Weg und Unsinn ändern nichts
+    antwort = await dienst(hass, "pfade_umziehen", wege=[
+        {"von": "/home/Drive/Haus", "nach": "/Familie/05 Haus"},
+        {"von": "/home/Drive/Anderes/x.pdf", "nach": "/Familie/x.pdf"},
+        {"von": "/", "nach": "/Familie"}, {"von": "../a", "nach": "/b"}, "kaputt"])
+    assert antwort["ok"] and antwort["geaendert"] == 1 and antwort["dokumente"] == [d["id"]], antwort
+    assert d["drive_pfad"] == "/Familie/05 Haus/Strom/Rechnung.pdf"
+    assert d["ablage"]["ziel"] == d["drive_pfad"] and d["ablage"]["ordner"] == "/Familie/05 Haus/Strom"
+    assert e["drive_pfad"] == f"{IMPORT}/Brief.pdf"  # liegt woanders – bleibt
+    assert webdav.dateien == vorher  # es wird nichts verschoben
+
+    # einzelne Datei; der genaue Weg zählt vor dem Ordner darüber
+    antwort = await dienst(hass, "pfade_umziehen", wege=[
+        {"von": "/Familie/05 Haus", "nach": "/Familie/Haus alt"},
+        {"von": "/Familie/05 Haus/Strom/Rechnung.pdf", "nach": "/home/Drive/Haus/Strom/Rechnung (2).pdf"}])
+    assert antwort["geaendert"] == 1 and d["drive_pfad"] == "/home/Drive/Haus/Strom/Rechnung (2).pdf"
+    assert d["ablage"]["ordner"] == "Haus/Strom"
+    assert (await dienst(hass, "pfade_umziehen", wege=[]))["geaendert"] == 0

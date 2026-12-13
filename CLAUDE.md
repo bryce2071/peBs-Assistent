@@ -51,6 +51,10 @@
   (`_ablage_abs`/`_ablage_rel`; `ablage.angelegt`/`neue_ordner` gemischt). Claude bekommt im Rahmen `weitere` und die
   Regeln in `ablage.anleitung` (`logik.ABLAGE_ANLEITUNG` – Änderungen dort brauchen kein neues Einfügen); Ordner mit
   „_“ vorne fehlen in den Listen (`_ordnerliste`). Ändert peBs Ordnerstruktur Dienst oder Antwort, hier mitziehen.
+- Pfade nachziehen ab 1.31.0: Dienst `pfade_umziehen` (`wege` [{von, nach}], vollständige Pfade, Datei oder Ordner;
+  `logik.wege_sauber`/`pfad_umziehen`, genauester Weg zuerst) ändert nur `drive_pfad`, `ablage.ziel`/`ordner`/`von`.
+  peBs Ordnerstruktur ruft ihn nach jedem Lauf auf – ändern sich Dienst oder Felder, dort (`koordinator`,
+  `_assistent_melden`) mitziehen.
 - Ablage & Abschluss: `dok["abgeschlossen"]` (Zeitpunkt oder leer) nimmt ein Dokument nur aus der Liste – Auswertung,
   Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). `ablage.von` ist der Pfad im Import-Ordner vor
   dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene

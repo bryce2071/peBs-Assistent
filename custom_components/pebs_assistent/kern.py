@@ -95,6 +95,7 @@ from .const import (
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_ORDNER,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_PFADE,
     DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
     DIENST_POSTFACH_LESEN,
@@ -966,6 +967,8 @@ class Dokumentenimport:
                 return await self.nas.bericht_schalten(txt(daten.get("id"), 200), str(daten.get("aktion") or ""))
             except NasFehler as err:
                 return {"ok": False, "fehler": str(err)}
+        if name == DIENST_PFADE:
+            return self._pfade_umziehen(daten)
         if name == DIENST_LAUF:
             return self._lauf(daten)
         if name == DIENST_AUFGABE:
@@ -1431,6 +1434,32 @@ class Dokumentenimport:
         self._ordner_cache_leeren()
         self._speichern()
         return {"ok": True, "ziel": ziel, "ordner": rel, "neue_ordner": neue_ordner, "geloeschte_ordner": geloescht}
+
+    def _pfade_umziehen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """peBs Ordnerstruktur hat Dateien oder Ordner verschoben: die gemerkten Pfade der Dokumente nachziehen.
+
+        ``wege``: [{von, nach}] mit vollständigen Pfaden auf dem WebDAV-Server (Datei oder Ordner). Es wird nichts
+        verschoben, nur der Pfad im Dokument geändert – wie nach „Einsortieren“."""
+        wege = logik.wege_sauber(daten.get("wege"))
+        geaendert: list[str] = []
+        for dok in self.daten["dokumente"].values():
+            alt = dok.get("drive_pfad")
+            neu = logik.pfad_umziehen(alt, wege)
+            if not neu or neu == alt:
+                continue
+            dok["drive_pfad"] = neu
+            ablage = dok.get("ablage")
+            if isinstance(ablage, dict):
+                if ablage.get("ziel") == alt:
+                    ablage["ziel"] = neu
+                    ablage["ordner"] = self._ablage_rel(neu.rsplit("/", 1)[0])
+                if ablage.get("von"):
+                    ablage["von"] = logik.pfad_umziehen(ablage["von"], wege) or ablage["von"]
+            geaendert.append(dok["id"])
+        if geaendert:
+            self._ordner_cache_leeren()
+            self._speichern()
+        return {"ok": True, "wege": len(wege), "geaendert": len(geaendert), "dokumente": geaendert}
 
     async def _leere_ordner_weg(self, dok: dict[str, Any], wd: WebDav) -> list[str]:
         """Ordner, die beim Einsortieren dieses Dokuments angelegt wurden und jetzt leer sind, wieder löschen.
