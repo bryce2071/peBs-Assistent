@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.33.0"
+VERSION = "1.34.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -244,6 +244,7 @@ DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort speich
 DIENST_PAPERLESS_SUCHEN = "paperless_suchen"  # Claude-Aufgabe: in Paperless suchen (nur lesen)
 DIENST_PAPERLESS_LISTE = "paperless_liste"  # Aufräumen: Dokumente ohne Korrespondent, Typ oder Tags (lesen)
 DIENST_PAPERLESS_AENDERN = "paperless_aendern"  # Aufräumen: Korrespondent/Dokumenttyp setzen oder entfernen
+DIENST_PAPERLESS_TITEL = "paperless_titel"  # Aufräumen: je Dokument einen eigenen (sprechenden) Titel setzen
 DIENST_KONTOAUSZUG_SUCHEN = "kontoauszug_suchen"  # Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen
 DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # alle Rechnungen mit peBs Kontoauszüge abgleichen
 DIENST_ZAHLUNG = "zahlung"  # Karte: Zahlung bestätigen (zuordnen), Vorschlag ablehnen, Zuordnung lösen
@@ -259,7 +260,7 @@ DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators
 DIENST_PFADE = "pfade_umziehen"  # peBs Ordnerstruktur hat Dateien verschoben: gemerkte Pfade nachziehen
 DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
-             DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN)  # nur Administratoren
+             DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE)

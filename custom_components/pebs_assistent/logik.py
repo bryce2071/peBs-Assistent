@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 import io
+import json
 import math
 import os
 import re
@@ -952,6 +953,39 @@ def zahlen_sauber(wert: Any, maximal: int = 100) -> list[int] | None:
         if nr > 0 and nr not in aus:
             aus.append(nr)
     return aus[:maximal]
+
+
+def titel_paare(wert: Any) -> tuple[list[tuple[int, str]], list[dict[str, Any]]]:
+    """Neue Titel für paperless_titel: {Kennung: Titel} oder [{dokument|paperless_id, titel}] (auch als JSON-Text).
+    Liefert (Kennung, Titel) ohne doppelte Kennungen – die letzte Angabe zählt – und Fehler je Eintrag."""
+    if isinstance(wert, str) and wert.strip()[:1] in ("{", "["):
+        try:
+            wert = json.loads(wert)
+        except ValueError:
+            return [], [{"fehler": "titel: kein gültiges JSON."}]
+    if isinstance(wert, dict):
+        eintraege = [{"dokument": k, "titel": v} for k, v in wert.items()]
+    elif isinstance(wert, list):
+        eintraege = [x if isinstance(x, dict) else {"titel": x} for x in wert]
+    else:
+        return [], []
+    paare: dict[int, str] = {}
+    fehler: list[dict[str, Any]] = []
+    for x in eintraege:
+        roh = x.get("dokument", x.get("paperless_id"))
+        try:
+            nr = int(str(roh).strip().lstrip("#"))
+        except (TypeError, ValueError):
+            nr = 0
+        titel = txt(x.get("titel"), 128)
+        if nr <= 0:
+            fehler.append({"paperless_id": roh, "fehler": "Keine gültige Paperless-Kennung."})
+        elif not titel:
+            fehler.append({"paperless_id": nr, "fehler": "Leerer Titel."})
+        else:
+            paare.pop(nr, None)
+            paare[nr] = titel
+    return list(paare.items()), fehler
 
 
 def auswahl_sauber(wert: Any, erlaubt: tuple[str, ...]) -> list[str]:

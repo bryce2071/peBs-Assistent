@@ -236,6 +236,9 @@ German user interface.*
   damit Paperless künftige Dokumente selbst erkennt). Schon anders Eingetragenes bleibt, außer mit
   `ueberschreiben`; die Antwort nennt je Dokument den Wert vorher, `entfernen` macht es rückgängig. Beide Dienste
   sind nur für Administratoren und nicht Teil der geplanten Aufgabe.
+  Ab 1.34.0 setzt `pebs_assistent.paperless_titel` je Dokument einen eigenen, sprechenden Titel (Absender, Art,
+  Zeitraum) – für den Befund „Titel sieht aus wie ein Dateiname“; die Liste dazu liefert peBs Strom & Wasser mit
+  `daten` und `bereich: ordnung` (`dokumente` je Befund), den Text liest Claude mit `paperless_liste` und `ids`.
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
 - **Ruhiges Aufklappen**: Was man aufklappt (ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
@@ -345,6 +348,7 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
 | `pebs_assistent.paperless_liste` | zum Aufräumen: Dokumente `ohne` Korrespondent, Dokumenttyp und/oder Tags (oder `ids`) seitenweise nach Kennung (`seite`, `anzahl` bis 100) mit Titel, Datum, Dateiname, Zuordnung und `anfang` des Textes (`textlaenge` 0–2000, ohne IBAN und lange Nummern); `namen: true` liefert alle Korrespondenten und Dokumenttypen mit Zahl der Dokumente (nur lesen, nur Administratoren) |
 | `pebs_assistent.paperless_aendern` | zum Aufräumen: `korrespondent` und/oder `dokumenttyp` (Namen wie in Paperless) bei bis zu 100 `dokumente`n setzen – unbekannte Namen nur mit `anlegen` (sonst Antwort mit ähnlichen Namen), anders Eingetragenes nur mit `ueberschreiben`, `entfernen` leert; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen`, `fehler` (nur Administratoren) |
+| `pebs_assistent.paperless_titel` | zum Aufräumen: je Dokument einen eigenen Titel setzen – `titel` als Objekt Kennung → Titel (oder Liste mit `dokument` und `titel`, höchstens 100); „Tankbeleg …“ wird „Tankquittung …“; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen` (Titel schon so), `fehler` (nur Administratoren) |
 | `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
 | `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
@@ -372,8 +376,8 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   unkenntlich gemacht – auch in Suchergebnissen aus Paperless und peBs Kontoauszüge, die die Claude-Aufgabe für
   Rückfragen liest. Aufgabentexte stehen nicht im Verlauf der Datenbank.
 - Paperless aufräumen: `paperless_liste` liest nur (Textanfang ohne IBAN und lange Nummern), `paperless_aendern`
-  ändert nur Korrespondent und Dokumenttyp – beide nur für Administratoren, auch wenn die Karte für alle
-  freigegeben ist. Was geändert wurde, steht in der Antwort und im Verlauf des Dokuments in Paperless.
+  ändert nur Korrespondent und Dokumenttyp, `paperless_titel` nur Titel – alle nur für Administratoren, auch wenn
+  die Karte für alle freigegeben ist. Was geändert wurde, steht in der Antwort und im Verlauf des Dokuments in Paperless.
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
   Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
   sagen, wo eine Mail geblieben ist.

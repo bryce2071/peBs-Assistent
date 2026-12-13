@@ -957,6 +957,16 @@
           "description": "Liste mit von und nach, jeweils der vollständige Pfad auf dem WebDAV-Server (Datei oder Ordner)."
         }
       }
+    },
+    "paperless_titel": {
+      "name": "Titel in Paperless setzen",
+      "description": "Aufräumen (nur Administratoren): je Dokument einen eigenen, sprechenden Titel setzen – z. B. für „Titel sieht aus wie ein Dateiname“ aus peBs Paperless-Ordnung. Die Antwort nennt den Titel vorher.",
+      "fields": {
+        "titel": {
+          "name": "Titel",
+          "description": "Objekt aus Kennung und neuem Titel, z. B. \"512\": \"Stromrechnung Dezember 2026\" – oder eine Liste mit dokument und titel (höchstens 100)."
+        }
+      }
     }
   }
 }

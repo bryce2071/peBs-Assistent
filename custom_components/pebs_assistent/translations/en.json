@@ -957,6 +957,16 @@
           "description": "List of from (von) and to (nach), each the full path on the WebDAV server (file or folder)."
         }
       }
+    },
+    "paperless_titel": {
+      "name": "Set titles in Paperless",
+      "description": "Tidying up (administrators only): set a meaningful title per document – e.g. for “Title looks like a file name” from peBs Paperless-Ordnung. The answer lists the title before.",
+      "fields": {
+        "titel": {
+          "name": "Titles",
+          "description": "Object of ID and new title, e.g. \"512\": \"Electricity bill December 2026\" – or a list with dokument and titel (at most 100)."
+        }
+      }
     }
   }
 }

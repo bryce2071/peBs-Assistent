@@ -132,6 +132,10 @@
   bleibt anders Eingetragenes; Antwort mit `vorher`/`nachher`; `entfernen` leert). Beide in `NUR_ADMIN`, für
   Claude im Chat (z. B. ein an Claude geteilter Befund aus peBs Paperless-Ordnung von peBs Strom & Wasser) –
   bewusst nicht in `aufgabe.md` und nicht in der Arbeitsanweisung der geplanten Aufgabe.
+  Ab 1.34.0 dazu `paperless_titel` (`kern._paperless_titel`, Eingabe über `logik.titel_paare`: Objekt Kennung →
+  Titel, Liste mit dokument/paperless_id und titel oder JSON-Text; Titel über `logik.paperless_titel`) – ebenfalls in
+  `NUR_ADMIN` und nicht in `aufgabe.md`. Für „Titel sieht aus wie ein Dateiname“: Kennungen aus
+  `pebs_strom_wasser.daten` mit `bereich: ordnung` (je Befund `dokumente`, ab Strom & Wasser 1.12.0).
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

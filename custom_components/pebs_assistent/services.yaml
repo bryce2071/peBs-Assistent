@@ -400,6 +400,13 @@ paperless_aendern:
           options:
             - "korrespondent"
             - "dokumenttyp"
+paperless_titel:
+  fields:
+    titel:
+      required: true
+      example: '{"512": "Stromrechnung Dezember 2026", "513": "Kfz-Versicherung Beitragsrechnung 2027"}'
+      selector:
+        object:
 kontoauszug_suchen:
   fields:
     suche:

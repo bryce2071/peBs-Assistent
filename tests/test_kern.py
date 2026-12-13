@@ -713,6 +713,49 @@ async def test_paperless_aufraeumen_nur_fuer_administratoren(hass, paperless, we
     assert erg["anzahl"] == 1
 
 
+@pytest.mark.asyncio
+async def test_paperless_titel(hass, paperless, webdav):
+    await einrichten(hass, paperless, webdav, {"nur_admins": False})
+    paperless.dokumente[701] = {"id": 701, "title": "PXL_20260101_101010", "content": "Rechnung"}
+    paperless.dokumente[702] = {"id": 702, "title": "Screenshot_20260322_124718", "content": "Tankstelle"}
+    paperless.dokumente[703] = {"id": 703, "title": "Stromrechnung Januar 2026", "content": "Strom"}
+    # nur für Administratoren, auch wenn die Karte für alle freigegeben ist
+    with pytest.raises(ha_attrappe.Unauthorized):
+        await dienst(hass, "paperless_titel", user_id="kind", titel={"701": "Rechnung"})
+    assert paperless.dokumente[701]["title"] == "PXL_20260101_101010"
+    erg = await dienst(hass, "paperless_titel", user_id="admin", titel={
+        "701": "Rechnung Stadtwerke Musterstadt Januar 2026",
+        "#702": "Tankbeleg Musterstadt 22.03.2026",  # wie bei der Auswertung: „Tankquittung …“ (Fahrtenbuch)
+        "703": "Stromrechnung Januar 2026",  # schon so
+        "704": "Gibt es nicht",
+        "abc": "Keine Kennung",
+        "705": "  ",
+    })
+    assert erg["anzahl"] == 2 and erg["ok"], erg
+    assert paperless.dokumente[701]["title"] == "Rechnung Stadtwerke Musterstadt Januar 2026"
+    assert paperless.dokumente[702]["title"] == "Tankquittung Musterstadt 22.03.2026"
+    vorher = {e["paperless_id"]: e["vorher"] for e in erg["geaendert"]}
+    assert vorher == {701: "PXL_20260101_101010", 702: "Screenshot_20260322_124718"}
+    assert erg["geaendert"][0]["link"].endswith("/documents/701/details")
+    assert erg["uebersprungen"] == [{"paperless_id": 703, "titel": "Stromrechnung Januar 2026",
+                                     "grund": "hat schon diesen Titel"}]
+    assert {str(f["paperless_id"]) for f in erg["fehler"]} == {"704", "abc", "705"}
+    assert all(d["title"] for d in paperless.dokumente.values())
+    # Liste und JSON-Text gehen auch; die letzte Angabe je Dokument zählt; rückgängig mit den Werten von vorher
+    zurueck = await dienst(hass, "paperless_titel", user_id="admin",
+                           titel=[{"dokument": 701, "titel": "x"}, {"paperless_id": 701, "titel": vorher[701]}])
+    assert zurueck["anzahl"] == 1 and paperless.dokumente[701]["title"] == "PXL_20260101_101010"
+    text = await dienst(hass, "paperless_titel", user_id="admin", titel='{"703": "Stromrechnung 01/2026"}')
+    assert text["anzahl"] == 1 and paperless.dokumente[703]["title"] == "Stromrechnung 01/2026"
+    assert not (await dienst(hass, "paperless_titel", user_id="admin"))["ok"]
+    assert not (await dienst(hass, "paperless_titel", user_id="admin", titel="{kaputt"))["ok"]
+    viele = await dienst(hass, "paperless_titel", user_id="admin", titel={str(i): "x" for i in range(1, 102)})
+    assert not viele["ok"] and "100" in viele["fehler"]
+    paperless.nicht_erreichbar = True
+    weg = await dienst(hass, "paperless_titel", user_id="admin", titel={"701": "Neu"})
+    assert not weg["ok"] and weg["fehler"][0]["paperless_id"] == 701
+
+
 # ---------------------------------------------------------------- Zahlungsabgleich mit peBs Kontoauszüge
 
 

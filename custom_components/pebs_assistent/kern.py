@@ -97,6 +97,7 @@ from .const import (
     DIENST_PAPERLESS_AENDERN,
     DIENST_PAPERLESS_LISTE,
     DIENST_PAPERLESS_SUCHEN,
+    DIENST_PAPERLESS_TITEL,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
@@ -1017,6 +1018,8 @@ class Dokumentenimport:
             return await self._paperless_liste(daten)
         if name == DIENST_PAPERLESS_AENDERN:
             return await self._paperless_aendern(daten)
+        if name == DIENST_PAPERLESS_TITEL:
+            return await self._paperless_titel(daten)
         if name == DIENST_KONTOAUSZUG_SUCHEN:
             return await self._kontoauszug_suchen(daten)
         if name == DIENST_ZAHLUNGEN_ABGLEICHEN:
@@ -2449,6 +2452,40 @@ class Dokumentenimport:
         if angelegt:
             aus["angelegt"] = angelegt
         return aus
+
+    async def _paperless_titel(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Zum Aufräumen: je Dokument einen eigenen Titel setzen – etwa für „Titel sieht aus wie ein Dateiname“ aus
+        peBs Paperless-Ordnung. ``titel`` ist {Kennung: Titel} oder eine Liste von {dokument, titel}; „Tankbeleg …“
+        wird wie bei der Auswertung zu „Tankquittung …“. Die Antwort nennt je Dokument den Titel vorher – zum
+        Rückgängigmachen."""
+        pl = self._paperless()
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        paare, fehler = logik.titel_paare(daten.get("titel"))
+        if not paare and not fehler:
+            return {"ok": False, "fehler": "titel: {\"<Kennung>\": \"Neuer Titel\"} oder eine Liste von {dokument, "
+                                           "titel} angeben."}
+        if len(paare) > PAPERLESS_AENDERN_MAX:
+            return {"ok": False, "fehler": f"Höchstens {PAPERLESS_AENDERN_MAX} Dokumente je Aufruf."}
+        geaendert: list[dict[str, Any]] = []
+        uebersprungen: list[dict[str, Any]] = []
+        for nr, titel in paare:
+            neu = logik.paperless_titel(titel)
+            try:
+                alt = str((await pl.dokument(nr)).get("title") or "")
+                if alt == neu:
+                    uebersprungen.append({"paperless_id": nr, "titel": alt, "grund": "hat schon diesen Titel"})
+                    continue
+                await pl.aendern(nr, {"title": neu})
+            except QuellenFehler as err:
+                fehler.append({"paperless_id": nr, "fehler": str(err)})
+                continue
+            geaendert.append({"paperless_id": nr, "vorher": alt, "nachher": neu, "link": pl.link(nr)})
+        if geaendert:
+            _LOGGER.info("peBs Assistent: in Paperless %s Titel geändert (%s)", len(geaendert),
+                         ", ".join(str(e["paperless_id"]) for e in geaendert)[:300])
+        return {"ok": bool(geaendert) or not fehler, "anzahl": len(geaendert), "geaendert": geaendert,
+                "uebersprungen": uebersprungen, "fehler": fehler}
 
     async def _paperless_suchen(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen – nur lesen. Texte ohne IBAN und
