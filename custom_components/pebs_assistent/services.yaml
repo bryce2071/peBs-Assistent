@@ -162,6 +162,9 @@ einstellungen:
     beobachten:
       selector:
         boolean:
+    paperless_eingang:
+      selector:
+        boolean:
     postfach:
       example: "imap:01ABCDEF"
       selector:
@@ -688,3 +691,13 @@ pfade_umziehen:
       example: '[{"von": "/home/Drive/Alt/Rechnung.pdf", "nach": "/Familie/Neu/Rechnung.pdf"}]'
       selector:
         object:
+paperless_uebernehmen:
+  fields:
+    paperless_id:
+      required: true
+      example: 512
+      selector:
+        number:
+          min: 1
+          max: 100000000
+          mode: box

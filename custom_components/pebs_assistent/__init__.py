@@ -20,6 +20,10 @@ E-Mail-Postfach: alle eingehenden Mails (Zugang einer IMAP-Integration, nur lese
 (Websocket ``mails``, ``mail_text``), Auswertung durch dieselbe Claude-Aufgabe, Zuordnen und Ablegen über den Dienst
 ``mail``, Abruf über ``mails_abrufen``. peBs Dexcom Sensorbestand bekommt seine Mails direkt und liest über
 ``postfach_lesen``.
+
+Paperless-Eingang: Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den Import-Tag), übernimmt er alle
+2 Minuten in seine Liste und lässt sie auswerten – in Paperless ändert er daran nichts. Übersprungene holt die Karte
+mit ``paperless_uebernehmen``.
 """
 
 from __future__ import annotations
@@ -68,6 +72,7 @@ from .const import (
     DIENST_PAPERLESS_LISTE,
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PAPERLESS_TITEL,
+    DIENST_PAPERLESS_UEBERNEHMEN,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
@@ -118,7 +123,7 @@ DIENSTE = (
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
     DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG,
     DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT, DIENST_PFADE, DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN,
-    DIENST_PAPERLESS_TITEL,
+    DIENST_PAPERLESS_TITEL, DIENST_PAPERLESS_UEBERNEHMEN,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)

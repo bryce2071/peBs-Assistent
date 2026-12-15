@@ -22,6 +22,15 @@
 - Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`, Echtheit des Absenders und Abmelde-Wege lesen und bewerten), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen` und `verschieben`, beides nur auf Knopfdruck in der Karte).
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten und nach einem Wechsel umziehen, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Import-Ordner: Ordner mit „_“ vorne bleiben liegen (`logik.ignorieren(name, ordner=True)`) – peBs Ordnerstruktur legt Unsortierbares nach `00 Eingang/_Unsortiert/<Ordner>`, weil „00 Eingang“ der Import-Ordner ist; ändert sich eins davon, im anderen Repo mitziehen. Wechselt der Import-Ordner, zieht `posteingang._umzug_pruefen` den Inhalt um (Stand in `daten["import"]`: `bisher`, `umzug` mit allen Wegen alt → neu).
+- Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
+  `PAPERLESS_EINGANG_S` fragt er Paperless nach Dokumenten ohne den Import-Tag (`Paperless.neue_dokumente`, Filter
+  `added__gt` und `tags__id__none`, Rückfall auf `added__date__gte`), seit `beginn` (erster Start: minus
+  `PAPERLESS_EINGANG_ERSTE_TAGE`; Wiedereinschalten: jetzt) im Fenster der letzten `PAPERLESS_EINGANG_FENSTER_TAGE`.
+  Übernehmen = Original laden und `kern._anlegen` mit `quelle` „paperless“, `paperless_id` und `aus_paperless`;
+  `_schritt_paperless` setzt dann nur `duplikat` (in Paperless wird nichts geändert, keine Tags) und wertet aus. Stand
+  in `daten["paperless_eingang"]` (`beginn`, `gesehen` Kennung → added, `versuche`, `uebernommen`, `uebersprungen`
+  mit `art` tageslimit|doppelt|fehler). Mehr als `PAPERLESS_EINGANG_MAX_TAG` je 24 Stunden nicht von selbst; die Karte
+  holt sie mit `paperless_uebernehmen`. Option `paperless_eingang` (Karte, Dienst `einstellungen`).
 - Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
   Verträge“ und „peBs Hausanalyse Live“ starten so die Aufgabe für ihre Rückfragen; vor dem Start fragt der Assistent

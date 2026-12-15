@@ -1,7 +1,8 @@
 /* peBs Assistent – Karte
  * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-assistent-karte
  * Hochladen (Dateien oder Fotos, mehrere Seiten = ein PDF), Aufgaben (zu tun), Dokumente mit Auswertung und
- * Weitergabe an andere peBs-Integrationen, Einstellungen (Einsortieren, Import-Ordner beobachten, Sofort-Auswertung).
+ * Weitergabe an andere peBs-Integrationen, Einstellungen (Einsortieren, Import-Ordner beobachten, direkt in Paperless
+ * angekommene Dokumente übernehmen, Sofort-Auswertung).
  * Je Dokument „Ablage & Abschluss“: Ablauf-Leiste, Ordner (mit vorhandenen Ordnern zum Antippen) und Dateiname,
  * Einsortieren & abschließen, Nur einsortieren, Nur abschließen, Anderer Ordner, Zurück in den Import-Ordner; abgeschlossene
  * Dokumente stehen unter dem Filter „Abgeschlossen“. Oben in der Liste: „Alle einsortieren“ (Dienste ablegen, abschliessen,
@@ -34,7 +35,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.34.0";
+const VERSION = "1.35.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -2654,7 +2655,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.duplikat ? `<span class="chip">${d.quelle === "paperless" ? "direkt in Paperless" : "war schon in Paperless"}</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -2885,7 +2886,7 @@ class PebsAssistentKarte extends HTMLElement {
       html += this._rueckfrageHtml(d, neue);
     }
     html += this._ablageHtml(d);
-    html += `<div class="meta" data-anker="meta:${esc(d.id)}">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? " (war schon vorher dort – dort nichts geändert)" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
+    html += `<div class="meta" data-anker="meta:${esc(d.id)}">${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}${d.von ? ` von ${esc(d.von)}` : ""}${d.seiten ? ` · ${d.seiten} ${d.seiten === 1 ? "Seite" : "Seiten"}` : ""}${d.paperless_id ? ` · Paperless #${d.paperless_id}` : ""}${d.duplikat ? (d.quelle === "paperless" ? " (kam direkt in Paperless an – dort nichts geändert)" : " (war schon vorher dort – dort nichts geändert)") : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}</div>`;
     html += `<div class="knoepfe">
       ${d.art_fest !== "finanzguru" ? `<button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>` : ""}
       ${d.paperless_url ? `<a class="knopf klein flach" href="${esc(d.paperless_url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Paperless</a>` : ""}
@@ -3343,6 +3344,27 @@ class PebsAssistentKarte extends HTMLElement {
     return html;
   }
 
+  /* Dokumente, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless …). */
+  _paperlessEingangHtml() {
+    const e = this._d.einstellungen || {};
+    const p = this._d.paperless_eingang || {};
+    let html = `<h4 data-anker="e:paperless-eingang"><ha-icon icon="mdi:file-document-arrow-right-outline"></ha-icon> Dokumente, die direkt in Paperless ankommen</h4>
+      <label class="schalter"><input type="checkbox" name="paperless_eingang" ${p.an ? "checked" : ""} ${e.paperless ? "" : "disabled"}><span>Auch übernehmen und auswerten lassen, was ohne den Assistenten in Paperless landet (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless)</span></label>
+      <div class="klein">Alle ${p.takt_min || 2} Minuten sieht der Assistent nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt. Er nimmt es in die Liste, legt eine Kopie in den Import-Ordner und lässt Claude auswerten – <b>in Paperless ändert er daran nichts</b> (Titel, Tags und Posteingang bleiben, wie Paperless sie gesetzt hat). Höchstens ${p.max_tag || 20} am Tag von selbst; mehr (z. B. beim Nachimportieren eines Archivs) holst du mit „Doch übernehmen“.</div>`;
+    if (!e.paperless) return html + `<div class="klein">Dafür muss die Integration Paperless-ngx eingerichtet sein.</div>`;
+    if (!p.an) return html;
+    if (p.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(p.fehler)}</div></div>`;
+    const teile = [p.geprueft ? `zuletzt nachgesehen ${esc(zeit(p.geprueft))}` : "noch nicht nachgesehen"];
+    if (p.beginn) teile.push(`übernimmt, was seit ${esc(zeit(p.beginn))} ankam`);
+    if (p.heute) teile.push(`in den letzten 24 Stunden ${p.heute} übernommen`);
+    html += `<div class="klein">${teile.join(" · ")}</div>`;
+    if ((p.uebernommen || []).length) html += `<div class="klein">Zuletzt übernommen: ${p.uebernommen.map((x) => `<button class="link" data-aktion="zeige" data-dok="${esc(x.dok)}">${esc(x.titel)}</button> (Paperless #${esc(String(x.id))}, ${esc(zeit(x.zeit))})`).join(" · ")}</div>`;
+    if ((p.uebersprungen || []).length) {
+      html += `<div class="klein">Nicht übernommen:</div><ul class="klein-liste">${p.uebersprungen.map((x) => `<li>${esc(x.titel)} (Paperless #${esc(String(x.id))}) – ${esc(x.grund)}${x.nachholbar ? ` <button class="knopf klein flach" data-aktion="pl-uebernehmen" data-nr="${esc(String(x.id))}"><ha-icon icon="mdi:download-outline"></ha-icon>Doch übernehmen</button>` : ""}</li>`).join("")}</ul>`;
+    }
+    return html;
+  }
+
   /* Import-Ordner gewechselt: Stand des Umzugs (läuft noch) bzw. Ergebnis der letzten 30 Tage. */
   _umzugHtml(b) {
     const u = b?.umzug;
@@ -3388,6 +3410,8 @@ class PebsAssistentKarte extends HTMLElement {
       <div class="klein">Import-Ordner: ${esc(e.import_ordner)} · Ablage unter: ${esc(e.ablage_wurzel)}</div>
 
       ${this._beobachtenHtml()}
+
+      ${this._paperlessEingangHtml()}
 
       ${this._zieleHtml()}
 
@@ -4065,6 +4089,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
+      `<b>Direkt in Paperless (neu in 1.35):</b> Kommt ein Dokument ohne den Assistenten in Paperless an – etwa aus einer Scan-App, die direkt nach Paperless hochlädt, über die Mail-Regel von Paperless oder in Paperless selbst hochgeladen –, übernimmt der Assistent es innerhalb von 2 Minuten in die Liste: Kopie in den Import-Ordner in Drive, Auswertung durch Claude (mit Token gleich), Aufgaben unter „Zu tun“, Weitergabe und Einsortieren wie bei jedem anderen Dokument. In Paperless ändert er daran nichts. Erkannt wird es daran, dass ihm der Tag „${esc(e.import_tag || "HA-Import")}“ fehlt. Abschalten und den Stand siehst du unter Einstellungen › „Dokumente, die direkt in Paperless ankommen“.`,
       `<b>Paperless aufräumen (neu in 1.33):</b> Gibst du Claude einen Befund wie „Ohne Korrespondent“ – etwa aus peBs Paperless-Ordnung über „Teilen“ –, liest Claude die betroffenen Dokumente über den Assistenten (Titel, Dateiname, Anfang des Textes) und trägt Korrespondent bzw. Dokumenttyp ein: vorhandene Namen zuerst, neue mit „Automatisch“, damit Paperless künftige Dokumente selbst erkennt. Schon Eingetragenes bleibt, wo du nichts anderes sagst; unsichere Dokumente lässt Claude offen und nennt sie dir. Jede Änderung lässt sich zurücknehmen – sie steht auch im Verlauf des Dokuments in Paperless. Nur für Administratoren; die geplante Aufgabe nutzt das nicht.`,
       `<b>Sprechende Titel (neu in 1.34):</b> Beim Befund „Titel sieht aus wie ein Dateiname“ (z. B. „Screenshot_…“, „PXL_…“, „2026-06-09 20-31“) liest Claude jedes Dokument und gibt ihm einen Titel aus Absender, Art und Zeitraum – etwa „Stadtwerke Jahresabrechnung Strom 2025“ –, je Dokument einen eigenen (Dienst „paperless_titel“). Claude nennt dir die alten Titel; zurückändern geht jederzeit. Neue Dokumente brauchen das nicht: Ihren Titel setzt Claude schon bei der Auswertung. Auch das nur für Administratoren und nicht in der geplanten Aufgabe.`,
       `<b>Alles in den gemeinsamen Bereich (neu in 1.32):</b> Gibt es einen gemeinsamen Bereich, schlägt Claude jedes Dokument dafür vor – Haushalt, Familie und Gesundheit ebenso wie Arbeit und Beruf, Fotos, Technik, Wissen und Hobbys. In die eigene Ablage kommt nur, was dort einen passenden Ordner hat und im gemeinsamen Bereich keinen. Liegt der Import-Ordner im gemeinsamen Bereich, können alle mit Zugriff Dateien hineinlegen.`,
@@ -4122,6 +4147,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
+      `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; in Paperless ändert er nichts. Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra; „Von Claude prüfen lassen“ im Reiter E-Mails startet auf Wunsch sofort. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch. Im Postfach ändert der Assistent nur etwas auf deinen Knopfdruck: Label setzen, in den Papierkorb, in den Spam-Ordner.`,
@@ -4132,7 +4158,7 @@ class PebsAssistentKarte extends HTMLElement {
       `„Paperless und Drive prüfen“ testet beide Verbindungen, ohne Ordner aufzulisten. Zugänge, Ordner, Tags und wer die Karte sehen darf: Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.`,
     ]);
     return this._hilfe("dokumente", "So funktioniert's", [
-      `Alle hochgeladenen und importierten Dokumente, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen. Abgeschlossene stehen unter dem Filter <b>Abgeschlossen</b> – die Suche findet sie auch dann.`,
+      `Alle hochgeladenen und importierten Dokumente – auch solche, die direkt in Paperless ankamen („von Paperless“) –, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen. Abgeschlossene stehen unter dem Filter <b>Abgeschlossen</b> – die Suche findet sie auch dann.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
@@ -4186,6 +4212,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (umb) umb.addEventListener("change", async () => { await this._dienst("einstellungen", { umbenennen: umb.checked }, false); this._ladenBald(); });
     const beob = r.querySelector("input[name=beobachten]");
     if (beob) beob.addEventListener("change", async () => { await this._dienst("einstellungen", { beobachten: beob.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    const plEin = r.querySelector("input[name=paperless_eingang]");
+    if (plEin) plEin.addEventListener("change", async () => { await this._dienst("einstellungen", { paperless_eingang: plEin.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
       const r2 = await this._dienst("aufgabe", { id: el.dataset.dok, aufgabe: el.dataset.aufgabe, status: el.value });
       if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
@@ -4919,6 +4947,16 @@ class PebsAssistentKarte extends HTMLElement {
       if (r && !r.ok) this._meldung(r.fehler || "Nicht gespeichert.", true);
       else if (a === "uebernehmen") this._meldung("Übernommen.");
       this._ladenBald();
+      return;
+    }
+    if (a === "pl-uebernehmen") {
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("paperless_uebernehmen", { paperless_id: Number(el.dataset.nr) });
+        this._ladenBald();
+        if (r?.ok) { this._meldung(r.hinweis || "Übernommen – Claude wertet es aus."); return true; }
+        if (r) { this._meldung(r.fehler || "Nicht übernommen.", true); return r.fehler || false; }
+        return this._letzterFehler || false;
+      }, { laeuft: "Wird übernommen …", ok: "✓ Übernommen", fehler: "✗ Nicht übernommen" });
       return;
     }
     if (a === "abgleichen") {

@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 from typing import Any
+from urllib.parse import unquote
 import zipfile
 
 STUFEN = ("muss", "sollte", "nein")
@@ -156,6 +157,20 @@ def dateiname_sauber(name: Any, endung_vorgabe: str = "", laenge: int = 140) -> 
         stamm = "Dokument"
     stamm = stamm[: max(1, laenge - len(end_neu))].rstrip(" .-_")
     return stamm + end_neu
+
+
+def paperless_dateiname(original: Any, titel: Any, mime: Any) -> str:
+    """Dateiname für ein Dokument, das direkt in Paperless ankam: der Originalname (auch wenn ihn ein Programm mit
+    %20 usw. geschickt hat), sonst der Titel mit der Endung zum Dateityp (unbekannter Typ: ohne passende Endung)."""
+    name = unquote(str(original or "").strip())
+    if name and endung(name) in ERLAUBTE_ENDUNGEN:
+        return dateiname_sauber(name)
+    typ = str(mime or "").split(";")[0].strip().lower()
+    end = next((e for e, m in MIME.items() if m == typ), "")
+    stamm = os.path.splitext(name)[0] if name else str(titel or "").strip()
+    if not end:  # unbekannter Typ: Name behalten – ohne erlaubte Endung wird das Dokument übersprungen
+        return dateiname_sauber(name or stamm or "Dokument")
+    return dateiname_sauber(stamm or "Dokument", end)
 
 
 def ordner_name_sauber(name: Any) -> str:

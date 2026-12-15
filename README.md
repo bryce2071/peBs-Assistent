@@ -1,7 +1,8 @@
 # peBs Persönlicher Assistent für Home Assistant
 
 Briefe, Rechnungen und Bescheide einfach in Home Assistant hochladen – auch als Handyfoto mit mehreren Seiten – oder
-direkt in den Import-Ordner in Synology Drive legen. Die Datei landet in **Synology Drive** (Import-Ordner) und in
+direkt in den Import-Ordner in Synology Drive legen; was ohne den Assistenten in Paperless landet (Scan-App, Mail-Regel
+von Paperless), übernimmt er ebenfalls. Die Datei landet in **Synology Drive** (Import-Ordner) und in
 **Paperless-ngx** (Texterkennung). Eine geplante **Claude-Aufgabe** wertet sie aus: Was ist es, was steht drin – und
 vor allem: **musst oder solltest du etwas tun, bis wann?** Die Aufgaben stehen in der Karte und in einer To-do-Liste,
 Titel, Absender, Typ, Datum, Tags und eine Notiz kommen nach Paperless. Auf Wunsch wird die Datei in Synology Drive
@@ -37,6 +38,16 @@ German user interface.*
   Einschalten schon im Ordner liegt, bleibt liegen; eigene Kopien des Assistenten werden nie noch einmal importiert.
   Ordner mit `_` vorne (`_Originale`, `_Unsortiert` von peBs Ordnerstruktur …) bleiben immer liegen. Hochladen in der
   Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
+- **Direkt in Paperless** (ab 1.35.0): Dokumente, die ohne den Assistenten in Paperless ankommen – Scan-App mit
+  Upload nach Paperless, Mail-Regel von Paperless, Hochladen in Paperless selbst –, übernimmt er **alle 2 Minuten** in
+  seine Liste. Erkannt werden sie daran, dass ihnen der Import-Tag („HA-Import“) fehlt, den alles bekommt, was der
+  Assistent selbst hochlädt. Er lädt das Original, legt eine Kopie in den Import-Ordner in Drive und lässt das
+  Dokument auswerten (Aufgaben, Weitergabe, Einsortieren wie bei jedem Upload); **in Paperless ändert er daran nichts**
+  – wie bei einem Duplikat. Übersprungen wird, was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher
+  Inhalt), unbekannte Dateitypen und Dateien über 50 MB. Beim allerersten Start nimmt er die letzten 3 Tage mit, nach
+  dem Wiedereinschalten nur, was danach kommt; gesucht wird jeweils in den letzten 7 Tagen. Höchstens 20 am Tag von
+  selbst (Schutz beim Nachimportieren eines Archivs) – mehr steht in der Karte unter „Nicht übernommen“ mit „Doch
+  übernehmen“. Abschaltbar in der Karte unter Einstellungen.
 - **Import-Ordner wechseln** (Einstellungen der Integration): Der Inhalt des bisherigen Ordners zieht in den neuen um –
   nichts wird überschrieben (gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie `_Originale` werden
   zusammengeführt), die Dokumente behalten ihre Datei, und der bisherige Ordner wird gelöscht, wenn danach nichts mehr
@@ -336,7 +347,8 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
-| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen und Import-Ordner beobachten ändern |
+| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`) und das E-Mail-Postfach ändern |
+| `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`); in Paperless wird nichts geändert |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
 | `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |

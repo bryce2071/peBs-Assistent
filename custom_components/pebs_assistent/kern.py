@@ -16,6 +16,10 @@ Posteingang (posteingang.py): Dateien, die direkt in den Import-Ordner gelegt we
 denselben Weg; ein Finanzguru-Export geht statt nach Paperless an peBs Kontoauszüge; nach der Texterkennung und der
 Auswertung werden Fahrtenbuch, Krankenkasse, Versicherungen und Strom & Wasser angestoßen.
 
+Paperless-Eingang (paperless_eingang.py): Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den
+Import-Tag), werden alle 2 Minuten übernommen – Original laden, anlegen wie einen Upload (quelle „paperless“,
+paperless_id gesetzt); in Paperless wird daran nichts geändert (wie bei einem Duplikat).
+
 E-Mail-Postfach (mails.py): alle eingehenden Mails kommen in eine eigene Liste; dieselbe Claude-Aufgabe wertet sie aus
 (offene_dokumente liefert sie in „mails“, auswertung_speichern nimmt Kennungen m…). Aufgaben und Rückfragen zu Mails
 laufen wie bei Dokumenten (``_eintrag`` findet beide; ``_dok`` nur Dokumente).
@@ -70,6 +74,7 @@ from .const import (
     CONF_MAIL_CLAUDE,
     CONF_MAIL_UEBERNEHMEN,
     CONF_PAPERLESS,
+    CONF_PAPERLESS_EINGANG,
     CONF_POSTFACH,
     CONF_PLAN,
     CONF_UMBENENNEN,
@@ -98,6 +103,7 @@ from .const import (
     DIENST_PAPERLESS_LISTE,
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PAPERLESS_TITEL,
+    DIENST_PAPERLESS_UEBERNEHMEN,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
@@ -142,11 +148,13 @@ from .const import (
     PAPERLESS_NACHFRAGEN_S,
     PAPERLESS_SCHLANGE_S,
     PAPERLESS_AENDERN_MAX,
+    PAPERLESS_EINGANG_S,
     PAPERLESS_LISTE_MAX,
     PAPERLESS_OHNE,
     PAPERLESS_SUCHE_MAX,
     PAPERLESS_TEXT_MAX,
     PAPERLESS_WARTEN_S,
+    QUELLE_PAPERLESS,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
     SCHLUESSEL_S,
@@ -190,6 +198,7 @@ from . import mail_logik as ML
 from .mails import Mailkorb
 from .nas import Nas, NasFehler
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
+from .paperless_eingang import PaperlessEingang
 from .posteingang import Posteingang
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
 
@@ -283,7 +292,8 @@ class Dokumentenimport:
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         # import: {bisher (zuletzt benutzter Import-Ordner), umzug (letzter Umzug nach einem Wechsel)}
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
-                                      "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {}}
+                                      "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
+                                      "paperless_eingang": {}}
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
@@ -301,6 +311,7 @@ class Dokumentenimport:
         self._stopp = False
         self.warte_pause = 3.0  # erste Pause beim Nachfragen in Paperless (Tests: 0)
         self.post = Posteingang(self)  # Import-Ordner beobachten, an andere peBs-Integrationen weitergeben
+        self.pl_eingang = PaperlessEingang(self)  # Dokumente übernehmen, die direkt in Paperless ankommen
         self.nas = Nas(hass)  # Synology-NAS über die Synology-Integration (Link zur Oberfläche, Berichte lesen)
         self.mail = Mailkorb(self)  # E-Mail-Postfach: Liste, Abruf, Auswertung, Zuordnen, Ablegen
 
@@ -337,6 +348,10 @@ class Dokumentenimport:
         self._abmelden.append(async_track_time_interval(self.hass, self.post.pruefen,
                                                         timedelta(seconds=BEOBACHTEN_S)))
         self._abmelden.append(async_call_later(self.hass, 90, self.post.orte_laden))
+        # Paperless alle 2 Minuten nach Dokumenten fragen, die ohne den Assistenten dort ankamen (erstmals nach 1 Minute)
+        self._abmelden.append(async_track_time_interval(self.hass, self.pl_eingang.pruefen,
+                                                        timedelta(seconds=PAPERLESS_EINGANG_S)))
+        self._abmelden.append(async_call_later(self.hass, 60, self.pl_eingang.pruefen))
         self.mail.starten()  # Postfach: alle 10 Minuten und bei jeder neuen Mail laut IMAP-Integration
 
     async def async_stop(self) -> None:
@@ -554,9 +569,11 @@ class Dokumentenimport:
 
     async def _anlegen(self, inhalt: bytes, name: str, titel: str, von: str, seiten_hochgeladen: int = 1, *,
                        quelle: str = "karte", drive_pfad: str = "", ziel: str = "",
-                       herkunft: dict[str, str] | None = None) -> dict[str, Any]:
+                       herkunft: dict[str, str] | None = None, paperless_id: int | None = None,
+                       zusatz: dict[str, Any] | None = None) -> dict[str, Any]:
         """Dokument anlegen und verarbeiten. quelle: karte | dienst | drive (Datei liegt schon im Import-Ordner,
-        drive_pfad) | drive-ordner (aus einem Unterordner des Import-Ordners)."""
+        drive_pfad) | drive-ordner (aus einem Unterordner des Import-Ordners) | paperless (kam direkt in Paperless an,
+        paperless_id – dort wird nichts geändert); zusatz: weitere Felder am Dokument (z. B. aus_paperless)."""
         dok_id = logik.neue_id()
         lokal = self._eingang(dok_id, name)
         await self.hass.async_add_executor_job(dateien.schreiben, lokal, inhalt)
@@ -571,6 +588,10 @@ class Dokumentenimport:
             dok["ziel_hinweis"] = ziel
         if herkunft:
             dok["herkunft"] = herkunft
+        if paperless_id is not None:
+            dok["paperless_id"] = int(paperless_id)
+        if zusatz:
+            dok.update({k: v for k, v in zusatz.items() if k not in dok})
         if logik.finanzguru_erkennen(name, inhalt):  # geht an peBs Kontoauszüge – nicht an Paperless und Claude
             dok.update(art_fest="finanzguru", titel_eingabe=titel or logik.finanzguru_titel(name))
         if drive_pfad:
@@ -667,6 +688,13 @@ class Dokumentenimport:
         pl = self._paperless()
         if pl is None:
             dok.update(status="fehler", fehler="Paperless-ngx ist in Home Assistant nicht eingerichtet.")
+            return
+        if dok.get("quelle") == QUELLE_PAPERLESS and dok.get("paperless_id"):
+            # kam direkt in Paperless an: nichts hochladen, dort nichts ändern – nur auswerten
+            dok["duplikat"] = True
+            s.update(ok=True, duplikat=True, fertig=_iso(), fehler="", gefunden_ueber="paperless",
+                     sha256=dok.get("sha256") or "")
+            await self._paperless_fertig(dok, pl)
             return
         if not s.get("kennung"):
             dok["status"] = "paperless"
@@ -988,6 +1016,8 @@ class Dokumentenimport:
             return self._abschliessen(daten)
         if name == DIENST_ORDNER:
             return await self._ordner()
+        if name == DIENST_PAPERLESS_UEBERNEHMEN:
+            return await self.pl_eingang.von_hand(daten)
         if name == DIENST_WIEDERHOLEN:
             return await self._wiederholen(daten)
         if name == DIENST_ENTFERNEN:
@@ -1918,6 +1948,11 @@ class Dokumentenimport:
             neu[CONF_BEOBACHTEN] = wahr(daten["beobachten"])
             if neu[CONF_BEOBACHTEN] and not self.post.an:
                 self.post.neu_beginnen()  # was jetzt schon (länger) im Ordner liegt, bleibt liegen
+        if "paperless_eingang" in daten:
+            neu[CONF_PAPERLESS_EINGANG] = wahr(daten["paperless_eingang"])
+            if neu[CONF_PAPERLESS_EINGANG] and not self.pl_eingang.an:
+                self.pl_eingang.neu_beginnen()  # was schon in Paperless liegt, bleibt dort
+                self._speichern()
         if "postfach" in daten:
             wert = str(daten.get("postfach") or "").strip()
             if wert and wert not in {p["wert"] for p in self.mail.postfaecher()}:
@@ -3306,6 +3341,7 @@ class Dokumentenimport:
             "postfach": self.mail.status(),
             "mails": self.mail.fuer_zu_tun(),
             "beobachten": self.post.status(),
+            "paperless_eingang": self.pl_eingang.status(),
             "ziele": self.post.ziele_status(),
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],

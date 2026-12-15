@@ -426,7 +426,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners und das E-Mail-Postfach ändern.",
+      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners, das Übernehmen direkt in Paperless angekommener Dokumente und das E-Mail-Postfach ändern.",
       "fields": {
         "einsortieren": {
           "name": "Einsortieren",
@@ -439,6 +439,10 @@
         "beobachten": {
           "name": "Import-Ordner beobachten",
           "description": "Dateien, die direkt in den Import-Ordner in Synology Drive gelegt werden, nach 5 Minuten Ruhe importieren."
+        },
+        "paperless_eingang": {
+          "name": "Direkt in Paperless angekommene übernehmen",
+          "description": "Dokumente, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless), übernehmen und auswerten lassen – in Paperless wird daran nichts geändert."
         },
         "postfach": {
           "name": "E-Mail-Postfach",
@@ -965,6 +969,16 @@
         "titel": {
           "name": "Titel",
           "description": "Objekt aus Kennung und neuem Titel, z. B. \"512\": \"Stromrechnung Dezember 2026\" – oder eine Liste mit dokument und titel (höchstens 100)."
+        }
+      }
+    },
+    "paperless_uebernehmen": {
+      "name": "Paperless-Dokument übernehmen",
+      "description": "Ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch in die Liste übernehmen und auswerten lassen. In Paperless wird daran nichts geändert.",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless-Kennung",
+          "description": "Nummer des Dokuments in Paperless."
         }
       }
     }

@@ -8,7 +8,7 @@ in Paperless; gelöscht wird nur auf ausdrücklichen Wunsch (Dienst „entfernen
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -96,6 +96,7 @@ MATCH_AUTO = 6
 SUCH_FELDER = "id,title,created,created_date,correspondent,document_type,tags,content,page_count"
 LISTE_FELDER = ("id,title,created,created_date,added,original_file_name,correspondent,document_type,tags,"
                 "content,page_count")
+NEU_FELDER = "id,title,added,original_file_name,mime_type,tags"  # Paperless-Eingang: neue Dokumente
 
 
 class Paperless:
@@ -271,6 +272,41 @@ class Paperless:
                 if hinzu >= seit:
                     return int(x["id"])
         return None
+
+    async def neue_dokumente(self, seit: datetime, *, ohne_tag: int | None = None, maximal: int = 300
+                             ) -> list[dict[str, Any]]:
+        """Dokumente, die nach dem Zeitpunkt hinzugekommen sind, älteste zuerst – ohne die mit dem Tag (nur lesen).
+        Kennt Paperless den genauen Zeitfilter nicht, wird nach Tag gefiltert und der Zeitpunkt hier geprüft."""
+        grenze = seit.astimezone(timezone.utc)
+        params: dict[str, Any] = {"added__gt": grenze.strftime("%Y-%m-%dT%H:%M:%SZ"), "ordering": "added",
+                                  "page_size": 100, "fields": NEU_FELDER}
+        if ohne_tag is not None:
+            params["tags__id__none"] = str(int(ohne_tag))
+        status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
+        if status == 400:
+            params.pop("added__gt")
+            params["added__date__gte"] = grenze.date().isoformat()
+            status, daten = await self._anfrage("GET", "/api/documents/", params=params, erlaubt=(400,))
+        aus: list[dict[str, Any]] = []
+        for _ in range(maximal // 100 + 1):
+            if status == 400 or not isinstance(daten, dict):
+                raise QuellenFehler(f"Paperless lehnt die Abfrage neuer Dokumente ab: {str(daten)[:200]}")
+            for x in daten.get("results") or []:
+                if not isinstance(x, dict) or x.get("id") is None:
+                    continue
+                try:
+                    hinzu = datetime.fromisoformat(str(x.get("added") or "").replace("Z", "+00:00"))
+                except ValueError:
+                    hinzu = None
+                if hinzu is not None and (hinzu if hinzu.tzinfo else hinzu.replace(tzinfo=timezone.utc)) <= grenze:
+                    continue
+                aus.append(x)
+            weiter = daten.get("next")
+            if not weiter or len(aus) >= maximal:
+                break
+            status, daten = await self._anfrage("GET", "/api/documents/",
+                                                params=dict(parse_qsl(urlsplit(str(weiter)).query)), erlaubt=(400,))
+        return aus[:maximal]
 
     async def suchen(self, *, text: str = "", filter: dict[str, Any] | None = None, anzahl: int = 5  # noqa: A002
                      ) -> list[dict[str, Any]]:

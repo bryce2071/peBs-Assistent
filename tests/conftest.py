@@ -55,6 +55,9 @@ class FakePaperless:
         self.nicht_erreichbar = False
         self.uhr_schritt_min = 0  # so viele Minuten vergehen bei jeder Nachfrage zur Verarbeitung
         self.suchen_aufrufe: list[dict[str, Any]] = []
+        self.neu_aufrufe: list[dict[str, Any]] = []
+        self.laden_fehler: set[int] = set()  # Originale, deren Laden fehlschlägt
+        self.geladen: list[int] = []
 
     def link(self, dok_id: int | None) -> str:
         return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
@@ -208,7 +211,38 @@ class FakePaperless:
         self.dokumente[dok_id]["tags"] = tags
 
     async def laden(self, dok_id: int, *, original: bool = False, vorschau: bool = False) -> tuple[bytes, str, str]:
-        return b"%PDF-1.4 test", "application/pdf", "x.pdf"
+        self._pruefe()
+        if dok_id in self.laden_fehler:
+            raise self.quellen.QuellenFehler(f"Paperless: Datei {dok_id} nicht abrufbar (500).")
+        self.geladen.append(dok_id)
+        d = self.dokumente.get(dok_id) or {}
+        return d.get("datei", b"%PDF-1.4 test"), d.get("mime_type", "application/pdf"), "x.pdf"
+
+    def direkt(self, nr: int, titel: str, *, datei: bytes | None = None, stunden_alt: float = 1,
+               original: str | None = None, mime: str = "application/pdf", tags: list[int] | None = None) -> None:
+        """Test: Dokument kommt ohne den Assistenten in Paperless an (Scan-App, Mail-Regel …)."""
+        hinzu = ha_attrappe.UHR.now() - timedelta(hours=stunden_alt)
+        self.dokumente[nr] = {"id": nr, "title": titel, "content": self.text, "tags": list(tags or []),
+                              "added": hinzu.isoformat(), "original_file_name": original if original is not None
+                              else f"{titel}.pdf", "mime_type": mime,
+                              "datei": datei if datei is not None else f"%PDF-1.4 {titel}".encode(), "page_count": 1}
+
+    async def neue_dokumente(self, seit: Any, *, ohne_tag: int | None = None, maximal: int = 300
+                             ) -> list[dict[str, Any]]:
+        from datetime import datetime  # noqa: PLC0415
+
+        self._pruefe()
+        self.neu_aufrufe.append({"seit": seit, "ohne_tag": ohne_tag})
+        aus = []
+        for nr, d in sorted(self.dokumente.items(), key=lambda kv: str(kv[1].get("added") or "")):
+            if not d.get("added") or datetime.fromisoformat(d["added"]) <= seit:
+                continue
+            if ohne_tag is not None and ohne_tag in (d.get("tags") or []):
+                continue
+            aus.append({"id": nr, "title": d.get("title"), "added": d["added"],
+                        "original_file_name": d.get("original_file_name"), "mime_type": d.get("mime_type"),
+                        "tags": list(d.get("tags") or [])})
+        return aus[:maximal]
 
     async def loeschen(self, dok_id: int) -> None:
         self.geloescht.append(dok_id)

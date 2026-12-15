@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.34.0"
+VERSION = "1.35.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -53,6 +53,8 @@ CONF_POSTFACH = "postfach"  # E-Mail-Postfach: "imap:<entry_id>" (Zugang einer I
 CONF_MAIL_CLAUDE = "mail_claude"  # neue Mails auswerten: sofort | 1 | 3 (höchstens alle n Stunden) | lauf
 CONF_MAIL_UEBERNEHMEN = "mail_uebernehmen"  # Anhänge, die Claude vorschlägt: vorschlag (per Knopf) | automatisch
 CONF_MAIL_AUFBEWAHREN = "mail_aufbewahren"  # Tage, die Mails in der Liste bleiben (ohne offene Aufgaben)
+# Dokumente übernehmen, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless …)
+CONF_PAPERLESS_EINGANG = "paperless_eingang"
 
 EINSORTIEREN_AUS = "aus"
 EINSORTIEREN_VORSCHLAG = "vorschlag"
@@ -78,6 +80,7 @@ STANDARD = {
     CONF_MAIL_CLAUDE: "3",
     CONF_MAIL_UEBERNEHMEN: "vorschlag",
     CONF_MAIL_AUFBEWAHREN: 45,
+    CONF_PAPERLESS_EINGANG: True,
 }
 MAIL_CLAUDE_ARTEN = ("sofort", "1", "3", "lauf")
 MAIL_UEBERNEHMEN_ARTEN = ("vorschlag", "automatisch")
@@ -95,6 +98,16 @@ MAX_UMZUG = 500  # Wechsel des Import-Ordners: höchstens so viele Einträge zie
 MAX_UMZUG_VERSUCHE = 30  # so oft (jede Minute) wird der Umzug versucht, wenn Synology Drive nicht erreichbar ist
 MAX_UMZUG_WEGE = 500  # so viele verschobene Einträge (alt → neu) bleiben zum Nachsehen gespeichert
 DRIVE_VON = "Synology Drive"  # „hochgeladen von …“ bei Dateien aus dem Import-Ordner
+
+# Paperless-Eingang: Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den Import-Tag)
+PAPERLESS_EINGANG_S = 120  # so oft wird Paperless nach neuen Dokumenten gefragt
+PAPERLESS_EINGANG_ERSTE_TAGE = 3  # beim allerersten Start: Dokumente der letzten Tage übernehmen
+PAPERLESS_EINGANG_FENSTER_TAGE = 7  # so weit zurück wird bei jedem Blick gesucht (Gesehenes wird übersprungen)
+PAPERLESS_EINGANG_MAX_TAG = 20  # mehr übernimmt der Assistent nicht von selbst an einem Tag (z. B. Archiv-Import)
+PAPERLESS_EINGANG_JE_BLICK = 5  # Dokumente je Blick (der Rest beim nächsten)
+PAPERLESS_EINGANG_VERSUCHE = 3  # so oft wird ein Dokument versucht (Laden fehlgeschlagen), dann übersprungen
+PAPERLESS_VON = "Paperless"  # „hochgeladen von …“ bei Dokumenten, die direkt in Paperless ankamen
+QUELLE_PAPERLESS = "paperless"
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
 WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen
@@ -259,6 +272,7 @@ DIENST_POSTFACH_LESEN = "postfach_lesen"  # andere peBs-Integrationen: bestimmte
 DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators der NAS lesen (Synology-Integration)
 DIENST_PFADE = "pfade_umziehen"  # peBs Ordnerstruktur hat Dateien verschoben: gemerkte Pfade nachziehen
 DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
+DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes Paperless-Dokument doch übernehmen
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,

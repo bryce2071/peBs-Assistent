@@ -426,7 +426,7 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "Change filing, renaming, watching the import folder and the e-mail mailbox.",
+      "description": "Change filing, renaming, watching the import folder, taking over documents added directly to Paperless and the e-mail mailbox.",
       "fields": {
         "einsortieren": {
           "name": "File into Drive",
@@ -439,6 +439,10 @@
         "beobachten": {
           "name": "Watch import folder",
           "description": "Import files placed directly in the Synology Drive import folder after 5 quiet minutes."
+        },
+        "paperless_eingang": {
+          "name": "Take over documents added directly to Paperless",
+          "description": "Take over and analyse documents that arrive in Paperless without the assistant (scanner app, Paperless mail rule) – nothing is changed in Paperless."
         },
         "postfach": {
           "name": "Mailbox",
@@ -965,6 +969,16 @@
         "titel": {
           "name": "Titles",
           "description": "Object of ID and new title, e.g. \"512\": \"Electricity bill December 2026\" – or a list with dokument and titel (at most 100)."
+        }
+      }
+    },
+    "paperless_uebernehmen": {
+      "name": "Take over Paperless document",
+      "description": "Take over a document that arrived directly in Paperless and was skipped (e.g. daily limit) and have it analysed. Nothing is changed in Paperless.",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless id",
+          "description": "Number of the document in Paperless."
         }
       }
     }
