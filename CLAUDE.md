@@ -19,7 +19,7 @@
 
 ## Aufbau
 
-- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`, Echtheit des Absenders und Abmelde-Wege lesen und bewerten), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen` und `verschieben`, beides nur auf Knopfdruck in der Karte).
+- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `rezept_logik.py` (E-Rezepte: prüfen, Ablauf, zusammenführen, Teilen lesen, Zugangscode entfernen, `REZEPT_ANLEITUNG`), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`, Echtheit des Absenders und Abmelde-Wege lesen und bewerten), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen` und `verschieben`, beides nur auf Knopfdruck in der Karte).
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten und nach einem Wechsel umziehen, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Import-Ordner: Ordner mit „_“ vorne bleiben liegen (`logik.ignorieren(name, ordner=True)`) – peBs Ordnerstruktur legt Unsortierbares nach `00 Eingang/_Unsortiert/<Ordner>`, weil „00 Eingang“ der Import-Ordner ist; ändert sich eins davon, im anderen Repo mitziehen. Wechselt der Import-Ordner, zieht `posteingang._umzug_pruefen` den Inhalt um (Stand in `daten["import"]`: `bisher`, `umzug` mit allen Wegen alt → neu).
 - Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
@@ -170,3 +170,16 @@
   `auswertung.vergleich_von` (auswertung | rueckfrage | hand). Prüfen und Anzeigetexte in `logik.vergleich_pruefen`
   und `logik.vergleich_anzeige` (Karte, Notiz in Paperless, To-do-Liste, Weitergeben nehmen die fertigen Texte); setzen
   über `auswertung_speichern`, `auftrag_speichern` (Feld `vergleich`) und den Dienst `vergleich`.
+- E-Rezepte ab 1.38.0 (`rezept_logik.py` als `RL`, Kern: `_rezepte_aus_auswertung`, `_rezept_aufgaben_abgleichen`,
+  `_rezepte_nach_aufgabe`, `_rezept_dienst`, `_geteilt`, `rezepte_anzeige`): Liste in `daten["rezepte"]` (Kennung r…,
+  Felder `RL.FELDER` plus status offen|eingeloest, eingeloest, quelle auswertung|geteilt|hand, dokument, hand,
+  bis_berechnet), zuletzt Geteiltes in `daten["rezepte_stand"]["geteilt"]`. Quellen: Feld `rezepte` der Auswertung
+  (Regeln in `RL.REZEPT_ANLEITUNG`, kommen als `rezept_anleitung` mit `offene_dokumente` – Schritt 2o verweist nur
+  darauf, Änderungen brauchen kein neues Einfügen; Claude bekommt dafür keinen neuen Dienst), das Ereignis
+  `mobile_app.share` der Home-Assistant-App (nur, wenn `rezepte_teilen` an ist; `RL.teilen_lesen` gibt für Fremdes
+  None zurück und entfernt Zugangscodes vor allem anderen – nie einen speichern) und der Dienst `rezept` der Karte.
+  Gleiches Rezept über `RL.rezept_gleich` (Rezept-ID, sonst Medikament und Ausstellung). Ablauf: aus dem Dokument
+  oder `RL.ablauf_berechnen` (Kasse 28 Tage, privat 3 Monate). Aufgaben „Rezept einlösen“ (`RL.rezept_aufgabe`) und
+  die Rezepte ihres Dokuments haken sich gegenseitig ab (Marken `mit_rezept` an der Aufgabe, `mit_aufgabe` am
+  Rezept; `_rezept_sync` verhindert die Schleife); ohne Frist bekommt die Aufgabe das früheste „einlösbar bis“.
+  Sensor `sensor.pebs_assistent_rezepte` (Liste unrecorded), Reiter „Rezepte“ in der Karte.

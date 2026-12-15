@@ -929,6 +929,16 @@ def notiz_text(auswertung: dict[str, Any], aufgaben: list[dict[str, Any]], stand
             zeilen.append(f"• {frist}{a['text']} ({a.get('stufe') or 'sollte'})")
     if auswertung.get("eckdaten"):
         zeilen += ["", "Eckdaten:"] + [f"• {e['name']}: {e['wert']}" for e in auswertung["eckdaten"]]
+    if rezepte := [r for r in auswertung.get("rezepte") or [] if isinstance(r, dict)]:  # E-Rezepte (Rezeptliste)
+        zeilen += ["", "Rezepte:"]
+        for r in rezepte:
+            name = r.get("medikament") or (f"E-Rezept {r['rezept_id']}" if r.get("rezept_id") else "Rezept")
+            teile = [name + (f" ({r['menge']})" if r.get("menge") else "")]
+            if r.get("einloesbar_bis"):
+                teile.append(f"einlösbar bis {datum_de(r['einloesbar_bis'])}")
+            if r.get("status") == "eingeloest":
+                teile.append("eingelöst")
+            zeilen.append("• " + " – ".join(teile))
     if auswertung.get("hinweis"):
         zeilen += ["", f"Hinweis: {auswertung['hinweis']}"]
     return "\n".join(zeilen).strip()[:4000]

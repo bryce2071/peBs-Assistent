@@ -24,6 +24,12 @@ Tags und Notiz in Paperless ein (kein Duplikat); unter 1.35.0 schon ausgewertete
 E-Mail-Postfach (mails.py): alle eingehenden Mails kommen in eine eigene Liste; dieselbe Claude-Aufgabe wertet sie aus
 (offene_dokumente liefert sie in „mails“, auswertung_speichern nimmt Kennungen m…). Aufgaben und Rückfragen zu Mails
 laufen wie bei Dokumenten (``_eintrag`` findet beide; ``_dok`` nur Dokumente).
+
+E-Rezepte (rezept_logik.py, ab 1.38.0): Rezeptliste in ``daten["rezepte"]`` (Kennungen r…) – aus der Auswertung eines
+Dokuments (Feld „rezepte“, Regeln in ``rezept_anleitung`` von offene_dokumente), aus dem Teilen-Menü der
+Home-Assistant-App (Ereignis mobile_app.share; Zugangscodes werden vorher entfernt) und von Hand (Dienst rezept).
+Aufgaben „Rezept einlösen“ und Rezepte desselben Dokuments haken sich gegenseitig ab (Marken mit_rezept,
+mit_aufgabe).
 """
 
 from __future__ import annotations
@@ -78,6 +84,7 @@ from .const import (
     CONF_PAPERLESS_EINGANG,
     CONF_POSTFACH,
     CONF_PLAN,
+    CONF_REZEPTE_TEILEN,
     CONF_UMBENENNEN,
     CONF_WEBDAV,
     DIENST_ABLEGEN,
@@ -110,6 +117,7 @@ from .const import (
     DIENST_NAS_BERICHTE,
     DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
+    DIENST_REZEPT,
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SOFORT_TEST,
@@ -156,6 +164,9 @@ from .const import (
     PAPERLESS_TEXT_MAX,
     PAPERLESS_WARTEN_S,
     QUELLE_PAPERLESS,
+    REZEPT_AUFBEWAHREN_TAGE,
+    REZEPT_GETEILT_MAX,
+    REZEPT_MAX,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
     SCHLUESSEL_S,
@@ -169,6 +180,7 @@ from .const import (
     STANDARD,
     STAPEL_WARTEN_S,
     TAKT_S,
+    TEILEN_EREIGNIS,
     TEXT_ENDE,
     TEXT_KOPF,
     VERSION,
@@ -196,6 +208,7 @@ from .logik import (
     wahr,
 )
 from . import mail_logik as ML
+from . import rezept_logik as RL
 from .mails import Mailkorb
 from .nas import Nas, NasFehler
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
@@ -292,9 +305,11 @@ class Dokumentenimport:
         self.opt: dict[str, Any] = {**STANDARD, **dict(entry.options or {})}
         self._store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         # import: {bisher (zuletzt benutzter Import-Ordner), umzug (letzter Umzug nach einem Wechsel)}
+        # rezepte: Rezeptliste (Kennung r… → Rezept), rezepte_stand: {geteilt: zuletzt Geteiltes zum Nachsehen}
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
-                                      "paperless_eingang": {}}
+                                      "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}}
+        self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
@@ -366,6 +381,9 @@ class Dokumentenimport:
                                                         timedelta(seconds=PAPERLESS_EINGANG_S)))
         self._abmelden.append(async_call_later(self.hass, 60, self.pl_eingang.pruefen))
         self.mail.starten()  # Postfach: alle 10 Minuten und bei jeder neuen Mail laut IMAP-Integration
+        # E-Rezepte aus dem Teilen-Menü der Home-Assistant-App (andere Freigaben bleiben unberührt)
+        if self.opt.get(CONF_REZEPTE_TEILEN):
+            self._abmelden.append(self.hass.bus.async_listen(TEILEN_EREIGNIS, self._geteilt))
 
     async def async_stop(self) -> None:
         self._stopp = True
@@ -972,6 +990,8 @@ class Dokumentenimport:
             if hoch and hoch < grenze and not offene_aufgaben(dok) and dok.get("status") in ("ausgewertet",
                                                                                              "abgelegt"):
                 self.daten["dokumente"].pop(dok["id"], None)
+        # Rezeptliste: eingelöste und abgelaufene Rezepte nach REZEPT_AUFBEWAHREN_TAGE aus der Liste
+        RL.aufraeumen(self.daten["rezepte"], jetzt.date(), REZEPT_AUFBEWAHREN_TAGE, REZEPT_MAX)
         # verwaiste Eingangsordner
         bekannt = {d["id"] for d in self.daten["dokumente"].values()} | {f"stapel-{k}" for k in self.daten["stapel"]}
         for name in await self.hass.async_add_executor_job(dateien.unterordner, self._eingang()):
@@ -1101,6 +1121,8 @@ class Dokumentenimport:
             return self._vergleich_setzen(daten)
         if name == DIENST_ANWEISUNG:
             return await self._anweisung_abholen(daten)
+        if name == DIENST_REZEPT:
+            return self._rezept_dienst(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1130,6 +1152,7 @@ class Dokumentenimport:
             "haushalt": self._haushalt(),
             "ziele": self.post.ziele_fuer_auswertung(),
             "vergleich_anleitung": logik.VERGLEICH_ANLEITUNG,  # Schritt 2n und Rückfragen (Schritt 4)
+            "rezept_anleitung": RL.REZEPT_ANLEITUNG,  # Schritt 2o: E-Rezepte in die Rezeptliste
             "dokumente": [],
             "fehler": [],
         }
@@ -1362,6 +1385,11 @@ class Dokumentenimport:
             ziele_erlaubt=ZIELE_AUSWERTUNG)
         if fehler:
             return {"ok": False, "fehler": " ".join(fehler), "hinweise": hinweise}
+        # E-Rezepte (Screenshot der E-Rezept-App, Rezeptausdruck …): kommen in die Rezeptliste
+        roh = daten.get("auswertung") if isinstance(daten.get("auswertung"), dict) else {}
+        rezepte, r_hinweise = RL.rezepte_pruefen(roh.get("rezepte"), heute)
+        hinweise += r_hinweise
+        aus["rezepte"] = rezepte
         aus["stand"] = _iso()
         bisher = dok.get("auswertung") or {}
         if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
@@ -1376,8 +1404,11 @@ class Dokumentenimport:
             ablage.update(vorschlag=aus["ablage"]["ordner"], neu=aus["ablage"]["neu"],
                           dateiname=aus["ablage"]["dateiname"], grund=aus["ablage"]["grund"], fehler="")
         dok["status"] = "abgelegt" if ablage.get("erledigt") else "ausgewertet"
+        rezept_erg = self._rezepte_aus_auswertung(dok, rezepte)
         self._speichern()
         ergebnis: dict[str, Any] = {"ok": True, "id": dok["id"], "hinweise": hinweise}
+        if rezepte or rezept_erg["entfernt"]:
+            ergebnis["rezepte"] = rezept_erg
         if (dok.get("aus_mail") or {}).get("id"):  # Aufgaben der Mail stehen jetzt beim Dokument
             ergebnis["mail_aufgaben_uebergeben"] = self.mail.aufgaben_uebergeben(dok["aus_mail"]["id"], dok)
         ergebnis["paperless"] = await self._paperless_eintragen(dok)
@@ -1688,6 +1719,8 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "Unbekannte Aufgabe."}
         if "status" in daten or "erledigt" in daten:
             aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
+            if not self._rezept_sync:  # ebenso ein wieder offenes Rezept
+                aufgabe.pop("mit_rezept", None)
         if "status" in daten:  # offen, zu_pruefen, zu_klaeren, wartet, erledigt
             status = logik.status_sauber(daten.get("status"))
             if status is None:
@@ -1711,10 +1744,143 @@ class Dokumentenimport:
         if "bis" in daten:
             aufgabe["bis"] = datum_sauber(daten.get("bis"), dt_util.now().date()) or None
             aufgabe["bis_geaendert"] = True
+        if ("status" in daten or "erledigt" in daten) and not self._rezept_sync and not dok.get("mail"):
+            self._rezepte_nach_aufgabe(dok, aufgabe)  # „Rezept einlösen“ abgehakt: Rezepte als eingelöst markieren
         self._speichern(dok)
         if not dok.get("mail"):
             self._tags_abgleichen_planen(dok["id"])
         return {"ok": True, "handlung": handlung_gesamt(dok), "status": logik.aufgabe_status(aufgabe)}
+
+    # ------------------------------------------------------------ E-Rezepte (Rezeptliste)
+
+    def _rezepte_aus_auswertung(self, dok: dict[str, Any], rezepte: list[dict[str, Any]]) -> dict[str, Any]:
+        """Rezepte einer Auswertung in die Rezeptliste übernehmen (gleiche ergänzen, nicht mehr genannte desselben
+        Dokuments entfernen) und die Aufgaben „Rezept einlösen“ danach richten."""
+        erg = RL.rezepte_uebernehmen(self.daten["rezepte"], rezepte, quelle="auswertung", jetzt=_iso(),
+                                     dokument=dok["id"])
+        self._rezept_aufgaben_abgleichen(dok["id"])
+        return {k: erg[k] for k in ("neu", "ergaenzt", "eingeloest", "entfernt")}
+
+    def _rezept_aufgaben_abgleichen(self, dok_id: str) -> None:
+        """Aufgaben „Rezept einlösen“ eines Dokuments nach seinen Rezepten richten: Ohne Frist bekommen sie die
+        früheste „einlösbar bis“; sind alle ihre Rezepte eingelöst, werden sie abgehakt (Marke mit_rezept) – ist wieder
+        eins offen, öffnen sich die so abgehakten wieder."""
+        dok = self._dok(dok_id)
+        rezepte = [r for r in self.daten["rezepte"].values() if r.get("dokument") == dok_id]
+        if dok is None or not rezepte:
+            return
+        self._rezept_sync = True
+        try:
+            for a in dok.get("aufgaben") or []:
+                if a.get("geloescht") or not RL.rezept_aufgabe(a.get("text")):
+                    continue
+                offen = [r for r in RL.aufgabe_betrifft(a.get("text"), rezepte) if r.get("status") != "eingeloest"]
+                fristen = sorted(r["einloesbar_bis"] for r in offen if r.get("einloesbar_bis"))
+                if fristen and not a.get("bis") and not a.get("bis_geaendert"):
+                    a["bis"] = fristen[0]
+                if not offen and not a.get("erledigt"):
+                    self.aufgabe_aendern({"id": dok_id, "aufgabe": a["id"], "status": "erledigt",
+                                          "notiz": RL.NOTIZ_AUTOMATISCH})
+                    a["mit_rezept"] = True
+                elif offen and a.get("erledigt") and a.get("mit_rezept"):
+                    self.aufgabe_aendern({"id": dok_id, "aufgabe": a["id"], "status": "offen"})
+                    a.pop("mit_rezept", None)
+                    if a.get("notiz") == RL.NOTIZ_AUTOMATISCH:
+                        a["notiz"] = ""
+        finally:
+            self._rezept_sync = False
+
+    def _rezepte_nach_aufgabe(self, dok: dict[str, Any], aufgabe: dict[str, Any]) -> None:
+        """Aufgabe „Rezept einlösen“ von Hand abgehakt (Karte, To-do-Liste): ihre offenen Rezepte gelten als eingelöst
+        (Marke mit_aufgabe); wieder geöffnet, sind die so markierten wieder offen."""
+        if not RL.rezept_aufgabe(aufgabe.get("text")):
+            return
+        rezepte = [r for r in self.daten["rezepte"].values() if r.get("dokument") == dok["id"]]
+        jetzt = _iso()
+        for r in RL.aufgabe_betrifft(aufgabe.get("text"), rezepte):
+            if aufgabe.get("erledigt") and r.get("status") != "eingeloest":
+                RL.rezept_status(r, True, jetzt=jetzt)
+                r["mit_aufgabe"] = True
+            elif not aufgabe.get("erledigt") and r.get("mit_aufgabe"):
+                RL.rezept_status(r, False, jetzt=jetzt)
+
+    def _rezept_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte: Rezept eintragen (anlegen), ändern (Felder wie in der Auswertung; leeres einloesbar_bis = aus
+        Ausstellung und Art berechnen), als eingelöst markieren (eingeloest, optional am), wieder öffnen (offen) oder
+        entfernen. Aufgaben „Rezept einlösen“ des Dokuments ziehen mit."""
+        aktion = str(daten.get("aktion") or "").strip().lower()
+        heute = dt_util.now().date()
+        jetzt = _iso()
+        bestand = self.daten["rezepte"]
+        if aktion == "anlegen":
+            neu, hinweise = RL.rezept_pruefen({k: v for k, v in daten.items() if k in RL.FELDER}, heute)
+            if neu is None or not neu["medikament"]:
+                return {"ok": False, "fehler": "Bitte das Medikament eintragen."}
+            eintrag = RL.neues_rezept(neu, quelle="hand", jetzt=jetzt)
+            bestand[eintrag["id"]] = eintrag
+            RL.aufraeumen(bestand, heute, REZEPT_AUFBEWAHREN_TAGE, REZEPT_MAX)
+            self._speichern()
+            return {"ok": True, "id": eintrag["id"], "hinweise": hinweise}
+        r = bestand.get(str(daten.get("id") or "").strip())
+        if r is None:
+            return {"ok": False, "fehler": "Dieses Rezept steht nicht mehr in der Liste."}
+        hinweise = []
+        if aktion == "aendern":
+            ok, fehler, hinweise = RL.rezept_aendern(r, {f: daten[f] for f in RL.FELDER if f in daten}, heute=heute,
+                                                     jetzt=jetzt)
+            if not ok:
+                return {"ok": False, "fehler": fehler}
+        elif aktion in ("eingeloest", "offen"):
+            RL.rezept_status(r, aktion == "eingeloest", jetzt=jetzt, am=daten.get("am"), heute=heute)
+            r.pop("mit_aufgabe", None)
+        elif aktion == "entfernen":
+            bestand.pop(r["id"], None)
+        else:
+            return {"ok": False, "fehler": f"Unbekannte Aktion „{txt(aktion, 30)}“ (anlegen, aendern, eingeloest, "
+                                           "offen, entfernen)."}
+        if r.get("dokument"):
+            self._rezept_aufgaben_abgleichen(r["dokument"])
+        self._speichern()
+        return {"ok": True, "id": r["id"], "hinweise": hinweise}
+
+    @callback
+    def _geteilt(self, ereignis: Any) -> None:
+        """Home-Assistant-App: „Teilen“ → Home Assistant. Hat es mit einem E-Rezept zu tun, kommt es in die Rezeptliste;
+        zum Nachsehen bleibt, was ankam – ohne Zugangscode. Alles andere bleibt unberührt."""
+        erg = RL.teilen_lesen(getattr(ereignis, "data", None), dt_util.now().date())
+        if erg is None:
+            return
+        jetzt = _iso()
+        uebernahme = RL.rezepte_uebernehmen(self.daten["rezepte"], erg["rezepte"], quelle="geteilt", jetzt=jetzt)
+        stand = self.daten["rezepte_stand"]
+        eintrag = {"zeit": jetzt, "app": erg["app"], "text": erg["text"], "rezepte": uebernahme["ids"],
+                   "neu": uebernahme["neu"], "ergaenzt": uebernahme["ergaenzt"]}
+        stand["geteilt"] = [eintrag, *(stand.get("geteilt") or [])][:REZEPT_GETEILT_MAX]
+        _LOGGER.debug("peBs Assistent: E-Rezept geteilt – %s neu, %s ergänzt", uebernahme["neu"],
+                      uebernahme["ergaenzt"])
+        self._speichern()
+
+    def rezepte_anzeige(self) -> list[dict[str, Any]]:
+        """Rezeptliste für Karte und Sensor: sortiert, mit Tagen bis zum Ablauf, Stand und Text, dazu Titel des
+        Dokuments und ob eine offene Aufgabe „Rezept einlösen“ es schon unter „Zu tun“ zeigt (aufgabe_offen)."""
+        heute = dt_util.now().date()
+        alle = list(self.daten["rezepte"].values())
+        aus = []
+        for r in RL.sortiert(alle):
+            e = RL.rezept_anzeige(r, heute)
+            dok = self._dok(r.get("dokument"))
+            e["aufgabe_offen"] = False
+            if dok is None:
+                e["dokument"] = ""
+            else:
+                e["dok_titel"] = (dok.get("auswertung") or {}).get("titel") or dok.get("titel_eingabe") or dok["name"]
+                geschwister = [x for x in alle if x.get("dokument") == dok["id"]]
+                e["aufgabe_offen"] = any(
+                    RL.rezept_aufgabe(a.get("text")) and not a.get("erledigt") and not a.get("geloescht")
+                    and any(x["id"] == r["id"] for x in RL.aufgabe_betrifft(a.get("text"), geschwister))
+                    for a in dok.get("aufgaben") or [])
+            aus.append(e)
+        return aus
 
     @callback
     def _tags_abgleichen_planen(self, dok_id: str) -> None:
@@ -1853,6 +2019,8 @@ class Dokumentenimport:
             jetzt = _iso()
             for a in offene_aufgaben(dok):
                 a.update(erledigt=jetzt, status="erledigt")
+                a.pop("mit_rezept", None)
+                self._rezepte_nach_aufgabe(dok, a)  # „Rezept einlösen“ mit abgehakt: Rezepte als eingelöst markieren
                 erledigt += 1
             if erledigt:
                 self._tags_abgleichen_planen(dok["id"])  # Tag „Zu erledigen“ in Paperless entfernen
@@ -1971,6 +2139,12 @@ class Dokumentenimport:
             await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
         if dok.get("zahlung"):
             await self._belege_loesen(dok["id"])  # die Rechnung hängt dann auch nicht mehr an der Buchung
+        # Rezepte aus seiner Auswertung gehen mit; geteilte und von Hand geänderte bleiben – ohne Dokument
+        for r in [r for r in self.daten["rezepte"].values() if r.get("dokument") == dok["id"]]:
+            if r.get("hand") or r.get("quelle") != "auswertung":
+                r["dokument"] = ""
+            else:
+                self.daten["rezepte"].pop(r["id"], None)
         self.daten["dokumente"].pop(dok["id"], None)
         self._speichern()
         return {"ok": True, "hinweise": hinweise}
@@ -1991,6 +2165,8 @@ class Dokumentenimport:
             if neu[CONF_PAPERLESS_EINGANG] and not self.pl_eingang.an:
                 self.pl_eingang.neu_beginnen()  # was schon in Paperless liegt, bleibt dort
                 self._speichern()
+        if "rezepte_teilen" in daten:
+            neu[CONF_REZEPTE_TEILEN] = wahr(daten["rezepte_teilen"])
         if "postfach" in daten:
             wert = str(daten.get("postfach") or "").strip()
             if wert and wert not in {p["wert"] for p in self.mail.postfaecher()}:
@@ -3289,7 +3465,20 @@ class Dokumentenimport:
             "abgeschlossen": sum(1 for d in doks if d.get("abgeschlossen")),
             "zahlung_vorschlaege": sum(1 for d in doks if d.get("zahlung_vorschlaege") and not d.get("zahlung")
                                        and not d.get("abgeschlossen")),
+            **self._rezepte_zaehler(),
             **self.mail.zaehler(),
+        }
+
+    def _rezepte_zaehler(self) -> dict[str, Any]:
+        """Offene Rezepte, davon bald (höchstens 7 Tage) und abgelaufene, und der nächste Ablauf."""
+        heute = dt_util.now().date()
+        offen = [RL.rezept_anzeige(r, heute) for r in self.daten["rezepte"].values() if r.get("status") != "eingeloest"]
+        fristen = sorted(r["einloesbar_bis"] for r in offen if r.get("einloesbar_bis") and r["stand"] != "abgelaufen")
+        return {
+            "rezepte_offen": len(offen),
+            "rezepte_bald": sum(1 for r in offen if r["stand"] == "bald"),
+            "rezepte_abgelaufen": sum(1 for r in offen if r["stand"] == "abgelaufen"),
+            "rezepte_naechster_ablauf": fristen[0] if fristen else None,
         }
 
     def _paperless_reihe(self) -> dict[str, int]:
@@ -3377,7 +3566,11 @@ class Dokumentenimport:
                 "bezahlt_tag": self.opt.get(CONF_BEZAHLT_TAG) or "",
                 "hochladen_url": HOCHLADEN_URL,
                 "mail_aufbewahren_tage": list(MAIL_AUFBEWAHREN_TAGE),
+                "rezepte_teilen": bool(self.opt.get(CONF_REZEPTE_TEILEN)),
+                "haushalt": self._haushalt(),
             },
+            "rezepte": self.rezepte_anzeige(),
+            "rezepte_geteilt": list(self.daten["rezepte_stand"].get("geteilt") or []),
             "postfach": self.mail.status(),
             "mails": self.mail.fuer_zu_tun(),
             "beobachten": self.post.status(),

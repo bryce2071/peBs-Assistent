@@ -12,7 +12,9 @@ Fahrtenbuch, Unterlagen der Krankenkasse, Versicherungen und Strom & Wasser an d
 **eingehenden E-Mails** landen hier: Claude beurteilt sie, prüft sie auf Spam und Phishing, schlägt ein Gmail-Label
 und die Anhänge vor, die als Dokument abgelegt werden sollten, und Mails für peBs Dexcom Sensorbestand gehen direkt
 dorthin. Mails lassen sich als erledigt markieren, im Postfach löschen, in den Spam-Ordner verschieben – und von
-Newslettern meldest du dich mit einem Tipp ab, sobald Absender und Link geprüft sind.
+Newslettern meldest du dich mit einem Tipp ab, sobald Absender und Link geprüft sind. **E-Rezepte** landen in einer
+Rezeptliste mit dem Tag, bis zu dem sie gelten – aus Screenshots und Rezeptausdrucken, aus dem Teilen-Menü der
+Home-Assistant-App oder von Hand.
 
 *English: Upload letters, invoices and notices in Home Assistant (also multi-page phone photos) or drop them into the
 Synology Drive import folder. The file is stored in Synology Drive (import folder) and Paperless-ngx (OCR). A scheduled Claude task analyses it: what it is, a short
@@ -22,6 +24,8 @@ matching Synology Drive folder. Single inbox for the other peBs integrations (Fi
 insurance, insurance and utility documents) – including all incoming e-mails (IMAP), judged by Claude (spam and
 phishing check, suggested Gmail label, attachments to file as documents); mark mails as done, delete them or move them
 to spam, and unsubscribe from newsletters (RFC 8058 one-click via Home Assistant) once sender and link are verified.
+German e-prescriptions (E-Rezept) end up in a prescription list with their expiry date – from screenshots and
+printouts, from the share menu of the Home Assistant app (access code removed) or entered by hand.
 German user interface.*
 
 ## Funktionen
@@ -173,6 +177,24 @@ German user interface.*
   `offene_dokumente` und `offene_auftraege` (`logik.VERGLEICH_ANLEITUNG`). Eine
   Rückfrage kann den Vergleich nachtragen oder berichtigen (Feld `vergleich` in `auftrag_speichern`); von Hand mit
   dem Dienst `vergleich`. Eine neue Auswertung ohne Vergleich behält einen aus einer Rückfrage oder von Hand.
+- **E-Rezepte** (ab 1.38.0, Reiter „Rezepte“): eine Rezeptliste mit „einlösbar bis“ – aus drei Quellen:
+  - **Auswertung**: Screenshot der E-Rezept-App oder einer Kassen-App, Foto/PDF des Rezeptausdrucks oder ein
+    Privatrezept hochladen (oder in den Import-Ordner legen). Claude liefert je Arzneimittel Medikament, Menge,
+    Dosierung, Praxis, für wen, Ausstellung, Art, Rezept-ID und Stand (Feld `rezepte` in `auswertung_speichern`; die
+    Regeln kommen als `rezept_anleitung` mit `offene_dokumente`, `rezept_logik.REZEPT_ANLEITUNG`) und legt die Aufgabe
+    „Rezept einlösen: …“ an. In der Notiz in Paperless steht, welche Rezepte erkannt wurden.
+  - **Teilen**: In der E-Rezept-App „Teilen“ → Home Assistant (Home-Assistant-App für Android oder iPhone,
+    Ereignis `mobile_app.share`). Übernommen wird nur, was aus einer E-Rezept-App kommt oder eine Rezept-ID bzw. einen
+    Rezept-Link trägt; andere Freigaben bleiben unberührt. Den Zugangscode entfernt der Assistent vorher. Was ankam,
+    steht unter „Zuletzt geteilt“. Abschaltbar unter Einstellungen › E-Rezepte (Option `rezepte_teilen`).
+  - **Von Hand** in der Karte (Dienst `rezept`).
+  Dasselbe Rezept aus zwei Quellen wird über die Rezept-ID (sonst Medikament und Ausstellung) zusammengeführt.
+  **Einlösbar bis**: steht es im Dokument, gilt das; sonst Kassenrezept 28 Tage nach der Ausstellung, Privatrezept
+  3 Monate („berechnet“). Ein abgelaufenes Kassenrezept zeigt, bis wann es meist noch als Privatrezept geht. Orange
+  = höchstens 7 Tage, rot = abgelaufen (auch in der Kopfzeile). **Eingelöst** im Reiter hakt die Aufgabe „Rezept
+  einlösen“ des Dokuments mit ab – und umgekehrt; „Wieder offen“ nimmt beides zurück. Rezepte ohne eigene Aufgabe
+  (geteilt, von Hand) stehen unter „Zu tun“ › „Rezepte einlösen“. Eingelöste und abgelaufene fallen nach 120 Tagen
+  aus der Liste.
 - **Paperless**: Titel, Korrespondent und Dokumenttyp (vorhandene bevorzugt, sonst neu), passende vorhandene Tags,
   Ausstellungsdatum und eine Notiz mit Zusammenfassung, vorher → nachher und Aufgaben. Solange etwas zu tun ist,
   trägt das Dokument den Tag „Zu erledigen“; ist die Zahlung einer Rechnung gefunden, den Tag „Bezahlt“ (beide Namen
@@ -261,8 +283,9 @@ German user interface.*
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
   und trägt einen kräftigen Rahmen, solange es offen ist. Zuklappen lässt es stehen. Aktualisiert sich die Karte im
   Hintergrund (neue Daten, Meldung oben), bleibt stehen, was man gerade liest; der Fokus bleibt auf dem angetippten Knopf.
-- Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen) und
-  `sensor.pebs_assistent_in_arbeit`.
+- Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen),
+  `sensor.pebs_assistent_in_arbeit` und `sensor.pebs_assistent_rezepte` (offene Rezepte; Attribute `bald`,
+  `abgelaufen`, `naechster_ablauf` und die Liste – Medikamente nicht im Verlauf).
 
 ## So spielt alles zusammen
 
@@ -353,7 +376,8 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
-| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`) und das E-Mail-Postfach ändern |
+| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`) und das E-Mail-Postfach ändern |
+| `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
@@ -408,6 +432,11 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 - Abmelden: Die Ein-Klick-Abmeldung schickt Home Assistant nur auf deinen Tipp an den Server des Absenders (POST
   „List-Unsubscribe=One-Click“ ohne Cookies und Weiterleitungen; Adressen im eigenen Netz werden abgelehnt).
   Abmeldeseiten öffnest du selbst im Browser – ohne Referrer.
+- E-Rezepte: Der Zugangscode (64 Zeichen – wer ihn mit der Rezept-ID hat, kann das Rezept einlösen) wird aus allem
+  Geteilten entfernt, bevor der Assistent etwas speichert, und Claude schreibt ihn nicht ab. Home Assistant selbst
+  hebt das Ereignis `mobile_app.share` wie jedes Ereignis einige Tage in seiner Datenbank auf – wer das nicht möchte,
+  schließt es im Recorder aus (`recorder: exclude: event_types: - mobile_app.share`). Die Medikamente stehen nicht
+  im Verlauf des Sensors `sensor.pebs_assistent_rezepte`; die Diagnose enthält nur Zahlen.
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
 

@@ -52,4 +52,13 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
         "umzug": {k: ((kern.daten.get("import") or {}).get("umzug") or {}).get(k)  # ohne Datei- und Ordnernamen
                   for k in ("status", "zeit", "versuche", "verschoben", "dokumente", "geloescht", "fehler")},
         "ziele": [{"ziel": z["ziel"], "da": z["da"], "ort": bool(z.get("ort"))} for z in kern.post.ziele_status()],
+        # Rezeptliste ohne Medikamente und Namen: nur Zahlen je Quelle und Stand
+        "rezepte": {
+            "anzahl": len(kern.daten.get("rezepte") or {}),
+            "je_quelle": {q: sum(1 for r in (kern.daten.get("rezepte") or {}).values() if r.get("quelle") == q)
+                          for q in ("auswertung", "geteilt", "hand")},
+            "eingeloest": sum(1 for r in (kern.daten.get("rezepte") or {}).values() if r.get("status") == "eingeloest"),
+            "geteilt": [{"zeit": g.get("zeit"), "app": g.get("app"), "neu": g.get("neu"), "ergaenzt": g.get("ergaenzt")}
+                        for g in (kern.daten.get("rezepte_stand") or {}).get("geteilt") or []],
+        },
     }

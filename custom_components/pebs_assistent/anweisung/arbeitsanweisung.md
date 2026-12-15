@@ -56,6 +56,8 @@ m) **ziel** – Liste mit höchstens zwei Schlüsseln aus ziele, wenn das Dokume
 
 n) **vergleich** – ändert sich ein Betrag (Beitrag, Preis, Abschlag, Rente …): genau nach vergleich_anleitung aus offene_dokumente. Fehlt der alte Betrag im Dokument, suchst du ihn dabei gleich selbst – in früheren Schreiben zum selben Vertrag in Paperless (paperless_suchen), sonst in den Kontoauszügen (kontoauszug_suchen). Sonst weglassen.
 
+o) **rezepte** – nur bei einem Rezept (E-Rezept aus der App, Rezeptausdruck, Privatrezept): genau nach rezept_anleitung aus offene_dokumente.
+
 ## 3. Speichern
 
 `pebs_assistent.auswertung_speichern {"id": "<id>", "auswertung": {…}}` mit auswertung z. B.:

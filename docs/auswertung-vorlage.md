@@ -5,8 +5,10 @@ einer MCP-Verbindung zu Home Assistant (z. B. ha-mcp). Sie läuft zweimal am Tag
 Hochladen (Token: Aufgabe anklicken → Menü ⋯ → Bearbeiten → Auslöser + → API → Generate token; eine im Chat angelegte
 Aufgabe hat keinen API-Auslöser – dann eine zweite Aufgabe mit demselben Text und Auslöser API anlegen).
 
-Dieselbe Aufgabe wertet auch die **E-Mails** des Postfachs aus (Schritt 3a – die Regeln dafür liefert
-`offene_dokumente` im Feld `mail_anleitung` mit, `mail_logik.MAIL_ANLEITUNG`) und beantwortet die Rückfragen aus
+Bei **Rezepten** (Screenshot der E-Rezept-App, Rezeptausdruck) füllt sie zusätzlich die Rezeptliste (Schritt 2o – die
+Regeln kommen mit `offene_dokumente` im Feld `rezept_anleitung`, `rezept_logik.REZEPT_ANLEITUNG`; dafür braucht sie
+keinen weiteren Dienst). Dieselbe Aufgabe wertet auch die **E-Mails** des Postfachs aus (Schritt 3a – die Regeln
+dafür liefert `offene_dokumente` im Feld `mail_anleitung` mit, `mail_logik.MAIL_ANLEITUNG`) und beantwortet die Rückfragen aus
 **peBs Versicherungen & Verträge** (Schritt 5) und **peBs Hausanalyse Live** (Schritt 6). Diese Integrationen starten
 die Aufgabe über `pebs_assistent.claude_starten` – mit dem Token, der Sammelpause und der Stundengrenze des
 Assistenten – und fragen mit `pebs_assistent.claude_status` nach, ob ein Lauf unterwegs ist und wann der nächste

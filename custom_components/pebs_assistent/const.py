@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.37.0"
+VERSION = "1.38.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -55,6 +55,8 @@ CONF_MAIL_UEBERNEHMEN = "mail_uebernehmen"  # Anhänge, die Claude vorschlägt: 
 CONF_MAIL_AUFBEWAHREN = "mail_aufbewahren"  # Tage, die Mails in der Liste bleiben (ohne offene Aufgaben)
 # Dokumente übernehmen, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless …)
 CONF_PAPERLESS_EINGANG = "paperless_eingang"
+# E-Rezepte, die in der Home-Assistant-App über „Teilen“ an Home Assistant gehen, in die Rezeptliste übernehmen
+CONF_REZEPTE_TEILEN = "rezepte_teilen"
 
 EINSORTIEREN_AUS = "aus"
 EINSORTIEREN_VORSCHLAG = "vorschlag"
@@ -81,6 +83,7 @@ STANDARD = {
     CONF_MAIL_UEBERNEHMEN: "vorschlag",
     CONF_MAIL_AUFBEWAHREN: 45,
     CONF_PAPERLESS_EINGANG: True,
+    CONF_REZEPTE_TEILEN: True,
 }
 MAIL_CLAUDE_ARTEN = ("sofort", "1", "3", "lauf")
 MAIL_UEBERNEHMEN_ARTEN = ("vorschlag", "automatisch")
@@ -108,6 +111,13 @@ PAPERLESS_EINGANG_JE_BLICK = 5  # Dokumente je Blick (der Rest beim nächsten)
 PAPERLESS_EINGANG_VERSUCHE = 3  # so oft wird ein Dokument versucht (Laden fehlgeschlagen), dann übersprungen
 PAPERLESS_VON = "Paperless"  # „hochgeladen von …“ bei Dokumenten, die direkt in Paperless ankamen
 QUELLE_PAPERLESS = "paperless"
+
+# E-Rezepte: Rezeptliste aus der Auswertung (Screenshot, Rezeptausdruck), aus dem Teilen-Menü der Home-Assistant-App
+# und von Hand (Regeln und Ablaufdatum in rezept_logik.py)
+TEILEN_EREIGNIS = "mobile_app.share"  # Home-Assistant-App: „Teilen“ → Home Assistant (Text bzw. Link, keine Dateien)
+REZEPT_AUFBEWAHREN_TAGE = 120  # eingelöste und abgelaufene Rezepte bleiben so lange in der Liste
+REZEPT_MAX = 300  # höchstens so viele Rezepte in der Liste
+REZEPT_GETEILT_MAX = 10  # so viele zuletzt geteilte Inhalte bleiben zum Nachsehen (ohne Zugangscode)
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
 WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen
@@ -273,6 +283,7 @@ DIENST_NAS_BERICHTE = "nas_berichte"  # Berichtsprofile des Speicher-Analysators
 DIENST_PFADE = "pfade_umziehen"  # peBs Ordnerstruktur hat Dateien verschoben: gemerkte Pfade nachziehen
 DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
 DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes Paperless-Dokument doch übernehmen
+DIENST_REZEPT = "rezept"  # Karte: Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen, entfernen
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,

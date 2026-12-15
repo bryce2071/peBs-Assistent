@@ -24,6 +24,10 @@ E-Mail-Postfach: alle eingehenden Mails (Zugang einer IMAP-Integration, nur lese
 Paperless-Eingang: Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den Import-Tag), übernimmt er alle
 2 Minuten in seine Liste und lässt sie auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein.
 Übersprungene holt die Karte mit ``paperless_uebernehmen``.
+
+E-Rezepte: Rezeptliste mit Ablaufdatum – aus der Auswertung (Feld ``rezepte``, Screenshot der E-Rezept-App oder
+Rezeptausdruck), aus dem Teilen-Menü der Home-Assistant-App (Ereignis ``mobile_app.share``, ohne Zugangscode) und von
+Hand über ``rezept``; „Rezept einlösen“-Aufgaben und Rezepte haken sich gegenseitig ab.
 """
 
 from __future__ import annotations
@@ -78,6 +82,7 @@ from .const import (
     DIENST_NAS_BERICHTE,
     DIENST_POSTFACH_LESEN,
     DIENST_PRUEFEN,
+    DIENST_REZEPT,
     DIENST_SCHLUESSEL_SETZEN,
     DIENST_SCHLUESSEL_VORBEREITEN,
     DIENST_SOFORT_TEST,
@@ -123,7 +128,7 @@ DIENSTE = (
     DIENST_CLAUDE_STARTEN, DIENST_CLAUDE_STATUS, DIENST_FRAGE, DIENST_VERGLEICH, DIENST_ABSCHLIESSEN,
     DIENST_ORDNER, DIENST_ZAHLUNG, DIENST_MAILS_ABRUFEN, DIENST_MAIL, DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG,
     DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT, DIENST_PFADE, DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN,
-    DIENST_PAPERLESS_TITEL, DIENST_PAPERLESS_UEBERNEHMEN,
+    DIENST_PAPERLESS_TITEL, DIENST_PAPERLESS_UEBERNEHMEN, DIENST_REZEPT,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)

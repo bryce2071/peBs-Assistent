@@ -1,4 +1,5 @@
-"""Sensoren: offene Aufgaben (zu tun) und Dokumente in Arbeit – für Dashboard-Kacheln und eigene Automationen."""
+"""Sensoren: offene Aufgaben (zu tun), Dokumente in Arbeit und offene Rezepte – für Dashboard-Kacheln und eigene
+Automationen."""
 
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ def geraet(entry_id: str) -> DeviceInfo:
 
 async def async_setup_entry(hass: HomeAssistant, entry: Any, async_add_entities: AddEntitiesCallback) -> None:
     kern = entry.runtime_data
-    async_add_entities([ZuTunSensor(kern, entry.entry_id), InArbeitSensor(kern, entry.entry_id)])
+    async_add_entities([ZuTunSensor(kern, entry.entry_id), InArbeitSensor(kern, entry.entry_id),
+                        RezepteSensor(kern, entry.entry_id)])
 
 
 class _Basis(SensorEntity):
@@ -104,4 +106,31 @@ class InArbeitSensor(_Basis):
             "naechste_frist": frist, "einsortieren": self._kern.einsortieren, "version": VERSION,
             "rueckfragen": z["rueckfragen"], "antworten_neu": z["antworten_neu"],
             "naechster_lauf": self._kern.naechster_lauf_iso() or None,
+        }
+
+
+class RezepteSensor(_Basis):
+    """Offene Rezepte der Rezeptliste (E-Rezepte aus Auswertung, Teilen und von Hand) mit dem nächsten Ablauf."""
+
+    _attr_icon = "mdi:pill"
+    _attr_native_unit_of_measurement = "Rezepte"
+    # Medikamente nicht in die Datenbank (Verlauf) schreiben
+    _unrecorded_attributes = frozenset({"rezepte"})
+
+    def __init__(self, kern: Any, entry_id: str) -> None:
+        super().__init__(kern, entry_id, "rezepte")
+
+    @property
+    def native_value(self) -> int:
+        return int(self._kern.zaehler()["rezepte_offen"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        z = self._kern.zaehler()
+        offen = [r for r in self._kern.rezepte_anzeige() if r.get("status") != "eingeloest"]
+        return {
+            "bald": z["rezepte_bald"], "abgelaufen": z["rezepte_abgelaufen"],
+            "naechster_ablauf": z["rezepte_naechster_ablauf"],
+            "rezepte": [{"medikament": r["titel"], "einloesbar_bis": r.get("einloesbar_bis") or None,
+                         "tage": r.get("tage"), "stand": r["stand"], "fuer": r.get("fuer") or ""} for r in offen[:15]],
         }

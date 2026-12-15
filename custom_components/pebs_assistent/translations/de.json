@@ -208,6 +208,22 @@
         "korrespondent": "Korrespondent entfernen",
         "dokumenttyp": "Dokumenttyp entfernen"
       }
+    },
+    "rezept_aktion": {
+      "options": {
+        "anlegen": "Eintragen",
+        "aendern": "Ändern",
+        "eingeloest": "Als eingelöst markieren",
+        "offen": "Wieder öffnen",
+        "entfernen": "Entfernen"
+      }
+    },
+    "rezept_art": {
+      "options": {
+        "kasse": "Kassenrezept (28 Tage)",
+        "privat": "Privatrezept (3 Monate)",
+        "sonstige": "Sonstiges Rezept"
+      }
     }
   },
   "entity": {
@@ -217,6 +233,9 @@
       },
       "in_arbeit": {
         "name": "Dokumente in Arbeit"
+      },
+      "rezepte": {
+        "name": "Rezepte offen"
       }
     },
     "todo": {
@@ -250,7 +269,7 @@
         },
         "auswertung": {
           "name": "Auswertung",
-          "description": "Objekt laut Vorlage im Repo (docs/)."
+          "description": "Objekt laut Vorlage im Repo (docs/); bei Rezepten mit „rezepte“ (Rezeptliste)."
         }
       }
     },
@@ -426,7 +445,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners, das Übernehmen direkt in Paperless angekommener Dokumente und das E-Mail-Postfach ändern.",
+      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners, das Übernehmen direkt in Paperless angekommener Dokumente, E-Rezepte aus dem Teilen-Menü und das E-Mail-Postfach ändern.",
       "fields": {
         "einsortieren": {
           "name": "Einsortieren",
@@ -443,6 +462,10 @@
         "paperless_eingang": {
           "name": "Direkt in Paperless angekommene übernehmen",
           "description": "Dokumente, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless), übernehmen und auswerten lassen – die Auswertung kommt wie bei eigenen Uploads nach Paperless."
+        },
+        "rezepte_teilen": {
+          "name": "E-Rezepte aus dem Teilen-Menü übernehmen",
+          "description": "In der Home-Assistant-App an Home Assistant geteilte E-Rezepte in die Rezeptliste übernehmen (ohne Zugangscode)."
         },
         "postfach": {
           "name": "E-Mail-Postfach",
@@ -979,6 +1002,64 @@
         "paperless_id": {
           "name": "Paperless-Kennung",
           "description": "Nummer des Dokuments in Paperless."
+        }
+      }
+    },
+    "rezept": {
+      "name": "Rezept",
+      "description": "Rezeptliste: ein Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen oder entfernen. Aufgaben „Rezept einlösen“ des zugehörigen Dokuments werden mit abgehakt bzw. wieder geöffnet.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "anlegen, aendern, eingeloest, offen oder entfernen."
+        },
+        "id": {
+          "name": "Rezept",
+          "description": "Kennung r… (nicht beim Anlegen)."
+        },
+        "medikament": {
+          "name": "Medikament",
+          "description": "Name mit Stärke und Form."
+        },
+        "menge": {
+          "name": "Menge",
+          "description": "Packungsgröße, z. B. N2 oder 50 Stück."
+        },
+        "dosierung": {
+          "name": "Dosierung",
+          "description": "Wie auf dem Rezept angegeben."
+        },
+        "praxis": {
+          "name": "Praxis",
+          "description": "Arzt oder Praxis, die das Rezept ausgestellt hat."
+        },
+        "fuer": {
+          "name": "Für",
+          "description": "Person aus dem Haushalt."
+        },
+        "art": {
+          "name": "Art",
+          "description": "kasse (28 Tage), privat (3 Monate) oder sonstige."
+        },
+        "ausgestellt": {
+          "name": "Ausgestellt am",
+          "description": "Daraus wird „einlösbar bis“ berechnet, wenn es fehlt."
+        },
+        "einloesbar_bis": {
+          "name": "Einlösbar bis",
+          "description": "Leer: aus Ausstellung und Art berechnen."
+        },
+        "rezept_id": {
+          "name": "Rezept-ID",
+          "description": "Kennung des E-Rezepts, z. B. 160.000.000.000.000.01 – nie den Zugangscode."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        },
+        "am": {
+          "name": "Eingelöst am",
+          "description": "Bei eingeloest: Tag der Abgabe (sonst heute)."
         }
       }
     }

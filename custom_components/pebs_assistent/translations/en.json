@@ -208,6 +208,22 @@
         "korrespondent": "Remove correspondent",
         "dokumenttyp": "Remove document type"
       }
+    },
+    "rezept_aktion": {
+      "options": {
+        "anlegen": "Add",
+        "aendern": "Edit",
+        "eingeloest": "Mark as redeemed",
+        "offen": "Reopen",
+        "entfernen": "Remove"
+      }
+    },
+    "rezept_art": {
+      "options": {
+        "kasse": "Statutory prescription (28 days)",
+        "privat": "Private prescription (3 months)",
+        "sonstige": "Other prescription"
+      }
     }
   },
   "entity": {
@@ -217,6 +233,9 @@
       },
       "in_arbeit": {
         "name": "Documents in progress"
+      },
+      "rezepte": {
+        "name": "Open prescriptions"
       }
     },
     "todo": {
@@ -250,7 +269,7 @@
         },
         "auswertung": {
           "name": "Analysis",
-          "description": "Object as described in docs/."
+          "description": "Object as described in the repo (docs/); for prescriptions with \"rezepte\" (prescription list)."
         }
       }
     },
@@ -426,7 +445,7 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "Change filing, renaming, watching the import folder, taking over documents added directly to Paperless and the e-mail mailbox.",
+      "description": "Change filing, renaming, watching the import folder, taking over documents added directly to Paperless, e-prescriptions from the share menu and the e-mail mailbox.",
       "fields": {
         "einsortieren": {
           "name": "File into Drive",
@@ -443,6 +462,10 @@
         "paperless_eingang": {
           "name": "Take over documents added directly to Paperless",
           "description": "Take over and analyse documents that arrive in Paperless without the assistant (scanner app, Paperless mail rule) – the analysis is written to Paperless as for own uploads."
+        },
+        "rezepte_teilen": {
+          "name": "Take over e-prescriptions from the share menu",
+          "description": "Add e-prescriptions shared to Home Assistant from the Home Assistant app to the prescription list (without access code)."
         },
         "postfach": {
           "name": "Mailbox",
@@ -979,6 +1002,64 @@
         "paperless_id": {
           "name": "Paperless id",
           "description": "Number of the document in Paperless."
+        }
+      }
+    },
+    "rezept": {
+      "name": "Prescription",
+      "description": "Prescription list: add, edit, mark as redeemed, reopen or remove a prescription. \"Redeem prescription\" tasks of the related document are completed or reopened along with it.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "anlegen, aendern, eingeloest, offen or entfernen."
+        },
+        "id": {
+          "name": "Prescription",
+          "description": "ID r… (not when adding)."
+        },
+        "medikament": {
+          "name": "Medication",
+          "description": "Name with strength and form."
+        },
+        "menge": {
+          "name": "Quantity",
+          "description": "Pack size, e.g. N2 or 50 pieces."
+        },
+        "dosierung": {
+          "name": "Dosage",
+          "description": "As stated on the prescription."
+        },
+        "praxis": {
+          "name": "Practice",
+          "description": "Doctor or practice that issued the prescription."
+        },
+        "fuer": {
+          "name": "For",
+          "description": "Person of the household."
+        },
+        "art": {
+          "name": "Type",
+          "description": "kasse (28 days), privat (3 months) or sonstige."
+        },
+        "ausgestellt": {
+          "name": "Issued on",
+          "description": "Used to calculate \"redeemable until\" when it is missing."
+        },
+        "einloesbar_bis": {
+          "name": "Redeemable until",
+          "description": "Empty: calculate from issue date and type."
+        },
+        "rezept_id": {
+          "name": "Prescription ID",
+          "description": "ID of the e-prescription, e.g. 160.000.000.000.000.01 – never the access code."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Own note."
+        },
+        "am": {
+          "name": "Redeemed on",
+          "description": "For eingeloest: day of dispensing (otherwise today)."
         }
       }
     }

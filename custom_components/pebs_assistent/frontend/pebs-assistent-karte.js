@@ -22,9 +22,14 @@
  * Liste „Von Claude prüfen lassen“ für Mails ohne Spam-Prüfung.
  * Liste über den Websocket-Befehl pebs_assistent/mails, Text über pebs_assistent/mail_text, Aktionen über den Dienst mail.
  * Daten über den Websocket-Befehl pebs_assistent/daten, Änderungen über die Dienste der Integration.
+ * Rezepte (Reiter „Rezepte“, ab 1.38.0): Rezeptliste mit „einlösbar bis“ – aus der Auswertung (Screenshot der
+ * E-Rezept-App, Rezeptausdruck), aus dem Teilen-Menü der Home-Assistant-App (ohne Zugangscode) und von Hand. Eintragen,
+ * Ändern, Eingelöst / Wieder offen, Entfernen über den Dienst rezept; „Zuletzt geteilt“ zeigt, was die App schickt.
+ * Rezepte ohne eigene Aufgabe stehen unter „Zu tun“ › „Rezepte einlösen“; die Aufgabe „Rezept einlösen“ eines Dokuments
+ * und seine Rezepte haken sich gegenseitig ab (in der Integration).
  * Ruhiges Aufklappen: Was aufgeklappt wird, bleibt erst stehen, gleitet dann an den oberen Rand und trägt einen
  * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher).
- * Optionen: tab (zu_tun | mails | dokumente | einstellungen), titel.
+ * Optionen: tab (zu_tun | mails | dokumente | rezepte | einstellungen), titel.
  *
  * Zentrale Stelle für andere peBs-Karten:
  * - window.pebsAssistent.oeffnen(hass, {ansicht: "hochladen" | "entscheiden" | "dokument", ziel, gruppe, dokument, titel,
@@ -35,15 +40,19 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.37.0";
+const VERSION = "1.38.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
   ["mails", "E-Mails", "mdi:email-outline"],
   ["dokumente", "Dokumente", "mdi:file-document-multiple-outline"],
+  ["rezepte", "Rezepte", "mdi:pill"],
   ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
+// Rezepte: Art (wie im Dienst rezept) und Symbol je Stand
+const REZEPT_ART = [["kasse", "Kassenrezept"], ["privat", "Privatrezept"], ["sonstige", "Sonstiges"]];
+const REZEPT_ICON = { offen: "mdi:pill", bald: "mdi:pill", unbekannt: "mdi:pill", abgelaufen: "mdi:pill-off", eingeloest: "mdi:check-circle-outline" };
 const FILTER = [
   ["alle", "Alle"], ["antworten", "Neue Antworten"], ["zu_tun", "Mit Aufgaben"], ["rechnungen", "Rechnungen"], ["arbeit", "In Arbeit"], ["fehler", "Probleme"], ["import", "Im Import-Ordner"], ["abgeschlossen", "Abgeschlossen"],
 ];
@@ -2017,6 +2026,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._aehnlich = null; // „Ähnliche Mails“ einer Mail: {mail, art, postfach, laedt, daten, fehler, aus: Set, frage}
     this._nas = {}; // Berichte der NAS je Mail: {laedt} | {liste} | {fehler}
     this._nasFrage = null; // Rückfrage vor dem Schalten eines NAS-Berichts: {mail, id, aktion}
+    this._rezeptForm = null; // Rezept eintragen bzw. ändern: {id ("neu" oder r…), werte}
+    this._rezeptEntfernen = null; // Rezept, bei dem „Entfernen“ noch bestätigt werden muss
+    this._rezepteFertigAuf = false; // „Eingelöst“ im Reiter Rezepte aufgeklappt
   }
 
   static getStubConfig() { return {}; }
@@ -2411,6 +2423,8 @@ class PebsAssistentKarte extends HTMLElement {
       if (z.rueckfragen) teile.push(`<button class="link kopf-link" data-aktion="rueckfragen-zeigen" title="Anzeigen">${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen</button>`);
       if (z.zahlung_vorschlaege) teile.push(`<button class="link kopf-link" data-aktion="rechnungen" data-wert="bestaetigen" title="Anzeigen">${z.zahlung_vorschlaege} ${z.zahlung_vorschlaege === 1 ? "Zahlung" : "Zahlungen"} zu bestätigen</button>`);
       if (z.mails_neu) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="mails" title="Anzeigen">${z.mails_neu} ${z.mails_neu === 1 ? "neue Mail" : "neue Mails"}</button>`);
+      if (z.rezepte_bald) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="rezepte" title="Anzeigen">${z.rezepte_bald} ${z.rezepte_bald === 1 ? "Rezept läuft" : "Rezepte laufen"} bald ab</button>`);
+      if (z.rezepte_abgelaufen) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="rezepte" title="Anzeigen"><span class="rot">${z.rezepte_abgelaufen} ${z.rezepte_abgelaufen === 1 ? "Rezept" : "Rezepte"} abgelaufen</span></button>`);
       if (this._d.einstellungen?.naechster_lauf) teile.push(`nächster Lauf ${zeit(this._d.einstellungen.naechster_lauf)}`);
       const uebertragung = (z.in_arbeit || 0) - (z.bei_paperless || 0);
       if (uebertragung > 0) teile.push(`${uebertragung} in Übertragung`);
@@ -2433,10 +2447,10 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
           // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>
-        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
+        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
@@ -2532,7 +2546,10 @@ class PebsAssistentKarte extends HTMLElement {
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="rechnungen" data-wert="bestaetigen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
     if (rf.oben.length) html += `<h4 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfragen an Claude</h4>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
-    if (!offen.length) html += rf.oben.length ? `<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
+    const rezepte = this._rezepteZuTun();
+    if (rezepte.length) html += `<h4 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon> Rezepte einlösen</h4>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
+    if (!offen.length) html += rf.oben.length || rezepte.length ? `<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
     else {
       const gruppen = [["Überfällig", (a) => tageBis(a.bis) !== null && tageBis(a.bis) < 0], ["Nächste 7 Tage", (a) => tageBis(a.bis) !== null && tageBis(a.bis) <= 7], ["Später", (a) => a.bis], ["Ohne Frist", () => true]];
       const vergeben = new Set();
@@ -3413,6 +3430,8 @@ class PebsAssistentKarte extends HTMLElement {
 
       ${this._paperlessEingangHtml()}
 
+      ${this._rezepteEinstellungHtml()}
+
       ${this._zieleHtml()}
 
       ${this._postfachHtml()}
@@ -3453,6 +3472,139 @@ class PebsAssistentKarte extends HTMLElement {
         <li>${p.paperless?.ok ? "✓" : "✗"} Paperless ${p.paperless?.ok ? `erreichbar (${esc(p.paperless.url || "")})` : esc(p.paperless?.fehler || "")}</li>
         <li>${p.webdav?.ok ? "✓" : "✗"} Synology Drive ${p.webdav?.ok ? `erreichbar${p.webdav.import_ordner ? "" : " – Import-Ordner wird beim ersten Hochladen angelegt"}` : esc(p.webdav?.fehler || "")}</li></ul>` : ""}
       <div class="klein">Weitere Einstellungen (Paperless- und WebDAV-Zugang, Ordner, Tags, wer die Karte sehen darf): Einstellungen → Geräte &amp; Dienste → peBs Assistent → Konfigurieren.</div>`;
+  }
+
+  // ------------------------------------------------------------------ Rezepte
+
+  _rezepte() { return this._d?.rezepte || []; }
+
+  /* Offene Rezepte, zu denen keine offene Aufgabe „Rezept einlösen“ unter „Zu tun“ steht (geteilt, von Hand …). */
+  _rezepteZuTun() { return this._rezepte().filter((r) => r.status !== "eingeloest" && !r.aufgabe_offen); }
+
+  /* Ablauf als Chip: orange in höchstens 7 Tagen, rot abgelaufen, grün eingelöst; „(berechnet)“, wenn der Assistent
+     ihn aus Ausstellung und Art gerechnet hat. */
+  _rezeptFristChip(r) {
+    const klasse = r.stand === "abgelaufen" ? "frist ueber" : r.stand === "bald" ? "frist bald" : r.stand === "eingeloest" ? "gut" : "";
+    const icon = r.stand === "eingeloest" ? "mdi:check" : r.stand === "unbekannt" ? "mdi:calendar-question" : "mdi:calendar-clock";
+    return `<span class="chip ${klasse}"><ha-icon icon="${icon}"></ha-icon>${esc(r.text)}${r.bis_berechnet && r.stand !== "eingeloest" ? " (berechnet)" : ""}</span>`;
+  }
+
+  _rezeptHerkunft(r) {
+    if (r.dokument) return `<button class="link" data-aktion="zeige" data-dok="${esc(r.dokument)}" title="Dokument öffnen"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(r.dok_titel || "Dokument")}</button>`;
+    return r.quelle === "geteilt" ? `<span class="chip"><ha-icon icon="mdi:share-variant-outline"></ha-icon>geteilt</span>` : `<span class="chip"><ha-icon icon="mdi:pencil-outline"></ha-icon>von Hand</span>`;
+  }
+
+  /* Reiter „Rezepte“: offene Rezepte nach Ablauf, darunter zugeklappt die eingelösten; oben „Rezept eintragen“, unten
+     „Zuletzt geteilt“ (was die Home-Assistant-App beim Teilen geschickt hat – ohne Zugangscode). */
+  _rezepteHtml() {
+    const alle = this._rezepte();
+    const offen = alle.filter((r) => r.status !== "eingeloest");
+    const fertig = alle.filter((r) => r.status === "eingeloest");
+    const e = this._d.einstellungen || {};
+    let html = `<div class="knoepfe"><button class="knopf klein" data-aktion="rezept-neu"><ha-icon icon="mdi:plus"></ha-icon>Rezept eintragen</button></div>`;
+    if (this._rezeptForm?.id === "neu") html += this._rezeptFormHtml(null);
+    html += offen.length ? `<div class="r-liste">${offen.map((r) => this._rezeptHtml(r)).join("")}</div>`
+      : `<div class="leer klein"><ha-icon icon="mdi:pill"></ha-icon><div>Keine offenen Rezepte.</div></div>`;
+    if (fertig.length) {
+      html += `<button class="aufklapp" data-aktion="rezepte-fertig-auf" data-anker="aufklapp:rezepte"><ha-icon icon="${this._rezepteFertigAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Eingelöst (${fertig.length})</button>`;
+      if (this._rezepteFertigAuf) html += `<div class="r-liste">${fertig.map((r) => this._rezeptHtml(r)).join("")}</div>`;
+    }
+    if (!e.rezepte_teilen) html += `<div class="hinweis"><ha-icon icon="mdi:share-off-outline"></ha-icon><div>E-Rezepte aus dem Teilen-Menü der Home-Assistant-App werden nicht übernommen – einschalten unter <button class="link" data-aktion="tab" data-wert="einstellungen">Einstellungen › E-Rezepte</button>.</div></div>`;
+    return html + this._geteiltHtml();
+  }
+
+  _rezeptHtml(r) {
+    const fertig = r.status === "eingeloest";
+    const bearbeiten = this._rezeptForm?.id === r.id;
+    const chips = [this._rezeptFristChip(r)];
+    if (r.privat_bis) chips.push(`<span class="chip sollte lang">meist noch bis ${esc(datum(r.privat_bis))} als Privatrezept (selbst bezahlen)</span>`);
+    if (r.fuer) chips.push(`<span class="chip"><ha-icon icon="mdi:account-outline"></ha-icon>${esc(r.fuer)}</span>`);
+    if (r.art && r.art !== "kasse") chips.push(`<span class="chip">${esc(r.art_text || r.art)}</span>`);
+    if (r.ausgestellt) chips.push(`<span class="chip">ausgestellt ${esc(datum(r.ausgestellt))}</span>`);
+    if (r.praxis) chips.push(`<span class="chip"><ha-icon icon="mdi:stethoscope"></ha-icon>${esc(r.praxis)}</span>`);
+    chips.push(this._rezeptHerkunft(r));
+    if (r.aufgabe_offen && !fertig) chips.push(`<span class="chip">als Aufgabe unter „Zu tun“</span>`);
+    const knoepfe = this._rezeptEntfernen === r.id
+      ? `<span class="klein">Aus der Rezeptliste nehmen?</span><button class="knopf klein rot-voll" data-aktion="rezept-entfernen-ja" data-rezept="${esc(r.id)}">Ja, entfernen</button><button class="knopf klein flach" data-aktion="rezept-entfernen-nein">Nein</button>`
+      : `${fertig ? `<button class="knopf klein flach" data-aktion="rezept-offen" data-rezept="${esc(r.id)}"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`
+        : `<button class="knopf klein" data-aktion="rezept-eingeloest" data-rezept="${esc(r.id)}"><ha-icon icon="mdi:check"></ha-icon>Eingelöst</button>`}
+        <button class="knopf klein flach" data-aktion="rezept-bearbeiten" data-rezept="${esc(r.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon>${r.medikament ? "Ändern" : "Ergänzen"}</button>
+        <button class="knopf klein flach rot" data-aktion="rezept-entfernen" data-rezept="${esc(r.id)}">Entfernen</button>`;
+    return `<div class="rezept ${esc(r.stand)} ${bearbeiten ? "auf" : ""}" data-anker="rezept:${esc(r.id)}" data-id="${esc(r.id)}">
+      <ha-icon icon="${REZEPT_ICON[r.stand] || "mdi:pill"}"></ha-icon>
+      <div class="r-text">
+        <div class="r-titel">${esc(r.titel)}${r.menge ? ` <small>${esc(r.menge)}</small>` : ""}</div>
+        ${r.dosierung ? `<div class="r-notiz">Dosierung: ${esc(r.dosierung)}</div>` : ""}
+        ${r.notiz ? `<div class="r-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon>${esc(r.notiz)}</div>` : ""}
+        ${r.rezept_id && r.medikament ? `<div class="r-notiz">Rezept-ID ${esc(r.rezept_id)}</div>` : ""}
+        <div class="chips">${chips.join("")}</div>
+        ${bearbeiten ? this._rezeptFormHtml(r) : `<div class="knoepfe">${knoepfe}</div>`}
+      </div>
+    </div>`;
+  }
+
+  /* „Zu tun“ › Rezepte einlösen: Kreis = eingelöst, Link in die Rezeptliste. */
+  _rezeptZuTunHtml(r) {
+    return `<div class="aufgabe" data-anker="rezept-zt:${esc(r.id)}">
+      <button class="haken" data-aktion="rezept-eingeloest" data-rezept="${esc(r.id)}" title="eingelöst"><ha-icon icon="mdi:checkbox-blank-circle-outline"></ha-icon></button>
+      <div class="a-text">
+        <div>Rezept einlösen: ${esc(r.titel)}${r.menge ? ` <small>${esc(r.menge)}</small>` : ""}</div>
+        <div class="chips">${this._rezeptFristChip(r)}${r.privat_bis ? `<span class="chip sollte lang">meist noch bis ${esc(datum(r.privat_bis))} als Privatrezept</span>` : ""}${r.fuer ? `<span class="chip"><ha-icon icon="mdi:account-outline"></ha-icon>${esc(r.fuer)}</span>` : ""}${this._rezeptHerkunft(r)}
+          <button class="link" data-aktion="rezept-zeigen" data-rezept="${esc(r.id)}"><ha-icon icon="mdi:pill"></ha-icon>In der Rezeptliste</button></div>
+      </div>
+    </div>`;
+  }
+
+  /* Rezept eintragen (r = null) oder ändern. „Einlösbar bis“ leer = aus Ausstellung und Art berechnen. */
+  _rezeptFormHtml(r) {
+    const w = this._rezeptForm?.werte || {};
+    const id = r ? r.id : "neu";
+    const start = { medikament: r?.medikament || "", menge: r?.menge || "", dosierung: r?.dosierung || "", praxis: r?.praxis || "",
+      fuer: r?.fuer || "", art: r?.art || "kasse", ausgestellt: r?.ausgestellt || "", einloesbar_bis: r && !r.bis_berechnet ? r.einloesbar_bis || "" : "", notiz: r?.notiz || "" };
+    const wert = (k) => esc(w[k] ?? start[k]);
+    const haushalt = this._d?.einstellungen?.haushalt || [];
+    const art = w.art ?? start.art;
+    const berechnet = r?.bis_berechnet && r.einloesbar_bis ? ` Berechnet: ${esc(datum(r.einloesbar_bis))}.` : "";
+    return `<div class="rezept-form" data-anker="rezept-form:${esc(id)}">
+      <label class="ab-feld">Medikament<input class="feld" data-rezept-feld="medikament" value="${wert("medikament")}" placeholder="z. B. Ibuprofen 600 mg Filmtabletten" autocomplete="off"></label>
+      <div class="rf-zeile">
+        <label class="ab-feld">Menge<input class="feld" data-rezept-feld="menge" value="${wert("menge")}" placeholder="z. B. N2, 50 Stück" autocomplete="off"></label>
+        <label class="ab-feld">Für<input class="feld" data-rezept-feld="fuer" value="${wert("fuer")}" list="rezept-haushalt-${esc(id)}" autocomplete="off"></label>
+      </div>
+      <datalist id="rezept-haushalt-${esc(id)}">${haushalt.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+      <div class="rf-zeile">
+        <label class="ab-feld">Dosierung<input class="feld" data-rezept-feld="dosierung" value="${wert("dosierung")}" placeholder="z. B. 1-0-1" autocomplete="off"></label>
+        <label class="ab-feld">Praxis<input class="feld" data-rezept-feld="praxis" value="${wert("praxis")}" autocomplete="off"></label>
+      </div>
+      <div class="rf-zeile">
+        <label class="ab-feld">Art<select class="feld" data-rezept-feld="art">${REZEPT_ART.map(([k, n]) => `<option value="${k}" ${k === art ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="ab-feld">Ausgestellt am<input class="feld" type="date" data-rezept-feld="ausgestellt" value="${wert("ausgestellt")}"></label>
+        <label class="ab-feld">Einlösbar bis<input class="feld" type="date" data-rezept-feld="einloesbar_bis" value="${wert("einloesbar_bis")}"></label>
+      </div>
+      <div class="klein rf-hinweis">„Einlösbar bis“ leer lassen, dann rechnet der Assistent: Kassenrezept 28 Tage nach der Ausstellung, Privatrezept 3 Monate.${berechnet}</div>
+      <label class="ab-feld">Notiz<textarea class="feld" data-rezept-feld="notiz" rows="2">${wert("notiz")}</textarea></label>
+      <div class="knoepfe"><button class="knopf klein" data-aktion="rezept-speichern" data-rezept="${esc(id)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button><button class="knopf klein flach" data-aktion="rezept-abbrechen">Abbrechen</button></div>
+    </div>`;
+  }
+
+  /* Was die Home-Assistant-App zuletzt an Home Assistant geteilt hat (nur, was mit E-Rezepten zu tun hat) –
+     zum Nachsehen, ob der Name des Medikaments mitkommt. Zugangscodes sind schon entfernt. */
+  _geteiltHtml() {
+    const g = this._d?.rezepte_geteilt || [];
+    if (!g.length) return "";
+    const offen = this._hilfeOffen?.has("rezepte-geteilt");
+    return `<details class="anw" data-hilfe="rezepte-geteilt" data-anker="rezepte:geteilt"${offen ? " open" : ""}><summary>Zuletzt geteilt (${g.length}) – was die App schickt</summary>
+      ${g.map((x) => {
+        const was = [x.neu ? `${x.neu} ${x.neu === 1 ? "Rezept" : "Rezepte"} neu` : "", x.ergaenzt ? `${x.ergaenzt} ergänzt` : ""].filter(Boolean).join(", ") || "kein Rezept erkannt";
+        return `<div class="geteilt"><div class="klein">${esc(zeit(x.zeit))}${x.app ? ` · ${esc(x.app)}` : ""} · ${esc(was)}</div><div class="anw-text">${esc(x.text || "(kein Text – die App hat nur ein Bild oder eine Datei geteilt)")}</div></div>`;
+      }).join("")}</details>`;
+  }
+
+  _rezepteEinstellungHtml() {
+    const e = this._d.einstellungen || {};
+    return `<h4 data-anker="e:rezepte"><ha-icon icon="mdi:pill"></ha-icon> E-Rezepte</h4>
+      <label class="schalter"><input type="checkbox" name="rezepte_teilen" ${e.rezepte_teilen ? "checked" : ""}><span>E-Rezepte übernehmen, die ich in der Home-Assistant-App über „Teilen“ an Home Assistant schicke</span></label>
+      <div class="klein">Übernommen wird nur, was aus der E-Rezept-App kommt oder eine Rezept-ID bzw. einen Rezept-Link trägt – alles andere, was du an Home Assistant teilst, bleibt unberührt. Den Zugangscode entfernt der Assistent vorher; gespeichert wird er nicht. Die Rezeptliste steht im Reiter „Rezepte“; Screenshots und Rezeptausdrucke erkennt Claude bei der Auswertung ohnehin.</div>`;
   }
 
   // ------------------------------------------------------------------ E-Mails
@@ -4089,6 +4241,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
+      `<b>E-Rezepte (neu in 1.38):</b> Der Reiter „Rezepte“ ist deine Rezeptliste mit dem Tag, bis zu dem jedes Rezept gilt. Screenshots der E-Rezept-App und Rezeptausdrucke erkennt Claude bei der Auswertung; aus der E-Rezept-App kannst du Rezepte auch über „Teilen“ → Home Assistant schicken (ohne Zugangscode) oder sie von Hand eintragen. Fehlt das Ablaufdatum, rechnet der Assistent (Kassenrezept 28 Tage, Privatrezept 3 Monate). Eingelöst im Reiter oder die Aufgabe „Rezept einlösen“ abgehakt – das andere zieht mit. Einzelheiten im Reiter Rezepte unter „So funktioniert's“.`,
       `<b>Beitragsdifferenz gleich mit (neu in 1.37):</b> Ändert ein Schreiben einen Beitrag, Preis oder Abschlag und nennt den alten Betrag nicht, sucht Claude ihn schon bei der Auswertung selbst – zuerst in früheren Schreiben zum selben Vertrag in Paperless, sonst in den Kontoauszügen (bei Beiträgen über den Arbeitgeber auch in der letzten Gehaltsabrechnung). Vorher → nachher steht dann gleich oben im Dokument, ohne Rückfrage. Findet Claude nichts Sicheres, steht unter „Hinweis“, wo gesucht wurde.`,
       `<b>Direkt in Paperless (neu in 1.35):</b> Kommt ein Dokument ohne den Assistenten in Paperless an – etwa aus einer Scan-App, die direkt nach Paperless hochlädt, über die Mail-Regel von Paperless oder in Paperless selbst hochgeladen –, übernimmt der Assistent es innerhalb von 2 Minuten in die Liste: Kopie in den Import-Ordner in Drive, Auswertung durch Claude (mit Token gleich), Aufgaben unter „Zu tun“, Weitergabe und Einsortieren wie bei jedem anderen Dokument. Erkannt wird es daran, dass ihm der Tag „${esc(e.import_tag || "HA-Import")}“ fehlt. <b>Seit 1.36</b> trägt er die Auswertung auch bei diesen Dokumenten in Paperless ein – Titel, Absender, Dokumenttyp, Datum, Tags (dann auch „${esc(e.import_tag || "HA-Import")}“) und eine Notiz –, genau wie bei allem, was über ihn kommt; „Auch in Paperless löschen“ beim Entfernen gilt dann ebenfalls. Abschalten und den Stand siehst du unter Einstellungen › „Dokumente, die direkt in Paperless ankommen“.`,
       `<b>Paperless aufräumen (neu in 1.33):</b> Gibst du Claude einen Befund wie „Ohne Korrespondent“ – etwa aus peBs Paperless-Ordnung über „Teilen“ –, liest Claude die betroffenen Dokumente über den Assistenten (Titel, Dateiname, Anfang des Textes) und trägt Korrespondent bzw. Dokumenttyp ein: vorhandene Namen zuerst, neue mit „Automatisch“, damit Paperless künftige Dokumente selbst erkennt. Schon Eingetragenes bleibt, wo du nichts anderes sagst; unsichere Dokumente lässt Claude offen und nennt sie dir. Jede Änderung lässt sich zurücknehmen – sie steht auch im Verlauf des Dokuments in Paperless. Nur für Administratoren; die geplante Aufgabe nutzt das nicht.`,
@@ -4120,6 +4273,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
+      `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden.`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
       `<b>Beantwortete Rückfragen</b> der letzten 30 Tage stehen darunter, ebenfalls zum Aufklappen: Eine Rückfrage wandert dorthin, sobald du ihre Antwort aufgeklappt und wieder zugeklappt hast – abgebrochene und nicht beantwortete ebenso. Fragst du zum selben Eintrag noch einmal, steht er wieder oben.`,
@@ -4145,11 +4299,23 @@ class PebsAssistentKarte extends HTMLElement {
       `Filter: ungesehen, mit Aufgaben, wichtig, wartet auf Claude, Abmelden möglich, zugeordnet, Werbung &amp; Newsletter, Spam-Verdacht, erledigt, ausgeblendet. „Ausblenden“ nimmt eine Mail aus „Alle“, „Aus der Liste nehmen“ ganz heraus – im Postfach bleibt sie bei beiden unverändert.`,
       `Die Liste hält Mails ${esc(String(this._pf().aufbewahren || 45))} Tage (Werbung 14 Tage) – mit offenen Aufgaben oder Rückfragen länger. Ihr Text liegt in Home Assistant und geht zur Auswertung an Claude; IBANs und lange Nummern werden dabei unkenntlich gemacht.`,
     ]);
+    if (tab === "rezepte") return this._hilfe("rezepte", "So funktioniert's", [
+      `Hier stehen deine <b>Rezepte</b> mit dem Tag, bis zu dem du sie einlösen kannst – offene zuerst, nach Ablauf geordnet. <b class="orange">Orange</b> heißt: in höchstens 7 Tagen, <b class="rot">rot</b>: abgelaufen. Eingelöste stehen zugeklappt darunter und fallen nach 120 Tagen aus der Liste.`,
+      `<b>So kommen Rezepte hierher</b> – drei Wege: <b>1.</b> Screenshot der E-Rezept-App oder Foto bzw. PDF des Rezeptausdrucks hochladen oder in den Import-Ordner „${esc(ordnerName(e.import_ordner))}“ legen. Claude erkennt das Rezept bei der Auswertung (Medikament, Menge, Praxis, Ausstellung, für wen), legt die Aufgabe „Rezept einlösen“ an und trägt es hier ein. <b>2.</b> In der E-Rezept-App (oder einer anderen App) „Teilen“ → Home Assistant – das können die Home-Assistant-Apps für Android und iPhone; was dabei ankommt, steht unten unter „Zuletzt geteilt“. <b>3.</b> „Rezept eintragen“ oben.`,
+      `<b>Einlösbar bis</b>: Steht es auf dem Rezept oder im Screenshot („einlösbar bis …“), gilt das. Sonst rechnet der Assistent: Kassenrezept 28 Tage nach der Ausstellung, Privatrezept 3 Monate – dann steht „(berechnet)“ dabei. Ein abgelaufenes Kassenrezept geht meist noch bis 3 Monate nach der Ausstellung als Privatrezept (du zahlst selbst); das steht dann am Rezept. Bei Entlass-, BtM- und T-Rezepten rechnet der Assistent nicht – trag das Datum dort von Hand ein.`,
+      `<b>Eingelöst</b> hakt das Rezept ab – die Aufgabe „Rezept einlösen“ seines Dokuments gleich mit (Notiz „Automatisch: in der Rezeptliste als eingelöst markiert“). Umgekehrt genauso: Hakst du die Aufgabe unter „Zu tun“ oder in der To-do-Liste ab, gelten ihre Rezepte als eingelöst. „Wieder offen“ bzw. die Aufgabe wieder öffnen nimmt beides zurück. Zeigt ein Screenshot ein Rezept als eingelöst, übernimmt die Auswertung das auch.`,
+      `Rezepte ohne eigene Aufgabe – geteilte und von Hand eingetragene – stehen unter „Zu tun“ › „Rezepte einlösen“; der Kreis davor markiert sie als eingelöst. Läuft eins bald ab oder ist es abgelaufen, steht das auch oben in der Kopfzeile.`,
+      `<b>Ändern</b> (bzw. <b>Ergänzen</b>, wenn ein geteiltes Rezept noch keinen Namen hat): Medikament, Menge, Dosierung, Praxis, für wen, Art, Ausstellung und Ablauf. Was du änderst, bleibt – eine spätere Auswertung ergänzt nur noch Leeres. „Einlösbar bis“ leer lassen heißt: berechnen. <b>Entfernen</b> nimmt das Rezept nach einer Rückfrage aus der Liste; das Dokument bleibt. Entfernst du ein Dokument, gehen seine Rezepte mit – geteilte und geänderte bleiben.`,
+      `<b>Teilen aus der E-Rezept-App</b>: Die Home-Assistant-App schickt nur Text und Links, keine Bilder. Ob dabei der Name des Medikaments mitkommt, siehst du unter „Zuletzt geteilt“. Fehlt er, steht das Rezept mit seiner Rezept-ID da – „Ergänzen“ trägt Namen und Datum nach. Kommt später der Screenshot dazu, führt der Assistent beides über die Rezept-ID (oder Medikament und Ausstellung) zu einem Rezept zusammen. Abschalten: Einstellungen › E-Rezepte.`,
+      `<b>Zugangscode</b>: Mit Rezept-ID und Zugangscode (64 Zeichen) lässt sich ein E-Rezept einlösen. Den Zugangscode entfernt der Assistent aus allem Geteilten, bevor er etwas speichert, und Claude schreibt ihn bei der Auswertung nicht ab. Home Assistant selbst hebt geteilte Inhalte wie jedes Ereignis einige Tage in seiner Datenbank auf – wer das nicht möchte, trägt in configuration.yaml unter <code>recorder: exclude: event_types:</code> den Eintrag <code>mobile_app.share</code> ein.`,
+      `Der Sensor <b>„Rezepte offen“</b> (sensor.pebs_assistent_rezepte) zählt die offenen Rezepte und nennt den nächsten Ablauf – für eine Kachel oder eine eigene Erinnerung. Die Medikamente stehen nicht im Verlauf der Datenbank. In Paperless steht in der Notiz des Dokuments, welche Rezepte darin erkannt wurden.`,
+    ]);
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
       `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein (Titel, Absender, Typ, Datum, Tags, Notiz). Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
+      `<b>E-Rezepte</b>: Ist der Schalter an, kommt in die Rezeptliste (Reiter „Rezepte“), was du in der Home-Assistant-App aus der E-Rezept-App an Home Assistant teilst – oder was eine Rezept-ID bzw. einen Rezept-Link trägt. Alles andere, was du teilst (etwa Links für eigene Automationen), bleibt unberührt; der Zugangscode wird vorher entfernt.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra; „Von Claude prüfen lassen“ im Reiter E-Mails startet auf Wunsch sofort. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch. Im Postfach ändert der Assistent nur etwas auf deinen Knopfdruck: Label setzen, in den Papierkorb, in den Spam-Ordner.`,
       `<b>Anweisung für Claude</b>: In den Claude-Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln (welche Dienste erlaubt sind, keine Mails, nichts bezahlen, keine persönlichen Daten ins Web). Die eigentliche Arbeitsanweisung holt Claude bei jedem Lauf mit dem Dienst „anweisung“ – sie kommt mit jedem Update der Integration, du musst nichts mehr einfügen. Verlangt sie etwas gegen die festen Regeln, tut Claude es nicht und meldet es. Hier steht sie zum Nachlesen, dazu, ob der letzte Lauf sie geholt hat. Gib den Aufgaben nur die Verbindung ha-mcp – ohne Gmail, Kalender und andere Verbindungen kann auch ein präpariertes Dokument Claude zu nichts anderem bringen.`,
@@ -4215,6 +4381,12 @@ class PebsAssistentKarte extends HTMLElement {
     if (beob) beob.addEventListener("change", async () => { await this._dienst("einstellungen", { beobachten: beob.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const plEin = r.querySelector("input[name=paperless_eingang]");
     if (plEin) plEin.addEventListener("change", async () => { await this._dienst("einstellungen", { paperless_eingang: plEin.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    const rzTeilen = r.querySelector("input[name=rezepte_teilen]");
+    if (rzTeilen) rzTeilen.addEventListener("change", async () => { await this._dienst("einstellungen", { rezepte_teilen: rzTeilen.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    // Rezept eintragen bzw. ändern: Eingaben mitschreiben (übersteht das Neuzeichnen)
+    r.querySelectorAll("[data-rezept-feld]").forEach((el) => el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", () => {
+      if (this._rezeptForm) this._rezeptForm.werte[el.dataset.rezeptFeld] = el.value;
+    }));
     r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
       const r2 = await this._dienst("aufgabe", { id: el.dataset.dok, aufgabe: el.dataset.aufgabe, status: el.value });
       if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
@@ -4509,6 +4681,78 @@ class PebsAssistentKarte extends HTMLElement {
         if (holen && !r?.ok) return r?.fehler || this._letzterFehler || "Postfach nicht erreichbar";
         return this._fehler || true;
       });
+    }
+    // ---------------------------------------------------------------- Rezepte
+    const rezeptId = el.dataset.rezept || (a === "rezept-offen" ? dok : undefined); // „Rückgängig“ in der Meldung: data-dok
+    if (a === "rezept-neu" || a === "rezept-bearbeiten") {
+      const id = a === "rezept-neu" ? "neu" : rezeptId;
+      this._rezeptForm = this._rezeptForm?.id === id ? null : { id, werte: {} };
+      this._rezeptEntfernen = null;
+      if (this._rezeptForm) this._zielSetzen(id === "neu" ? '[data-anker="rezept-form:neu"]' : `[data-anker="rezept:${CSS.escape(id)}"]`);
+      this._render();
+      if (this._rezeptForm && id === "neu") this.shadowRoot.querySelector('[data-rezept-feld="medikament"]')?.focus();
+      return;
+    }
+    if (a === "rezept-abbrechen") { this._rezeptForm = null; this._render(); return; }
+    if (a === "rezept-speichern") {
+      const f = this._rezeptForm;
+      if (!f) return;
+      // was in den Feldern steht (auch ohne Tippen, z. B. ein gewähltes Datum)
+      this.shadowRoot.querySelectorAll("[data-rezept-feld]").forEach((x) => { f.werte[x.dataset.rezeptFeld] = x.value; });
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("rezept", f.id === "neu" ? { aktion: "anlegen", ...f.werte } : { aktion: "aendern", id: f.id, ...f.werte });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        if (this._rezeptForm === f) this._rezeptForm = null;
+        if (r.hinweise?.length) this._meldung(r.hinweise.join(" "));
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if (a === "rezept-eingeloest" || a === "rezept-offen") {
+      const eingeloest = a === "rezept-eingeloest";
+      const tun = async () => {
+        const r = await this._dienst("rezept", { aktion: eingeloest ? "eingeloest" : "offen", id: rezeptId });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        this._meldung(eingeloest ? "Als eingelöst markiert." : "Wieder offen.", false, eingeloest ? { name: "rezept-offen", dok: rezeptId, text: "Rückgängig" } : null);
+        await this._laden();
+        return true;
+      };
+      // Der Kreis unter „Zu tun“ trägt nur ein Symbol – dort genügt die Meldung oben
+      if (el.classList.contains("haken")) {
+        const f = await tun();
+        if (f !== true) this._meldung(f || "Nicht gespeichert.", true);
+      } else await this._sp.speichern(el, tun, eingeloest ? { ok: "✓ Eingelöst" } : { ok: "✓ Wieder offen" });
+      return;
+    }
+    if (a === "rezept-entfernen" || a === "rezept-entfernen-nein") {
+      this._rezeptEntfernen = a === "rezept-entfernen" ? rezeptId : null;
+      this._rezeptForm = null;
+      this._render();
+      return;
+    }
+    if (a === "rezept-entfernen-ja") {
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("rezept", { aktion: "entfernen", id: rezeptId });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        this._rezeptEntfernen = null;
+        this._meldung("Aus der Rezeptliste genommen.");
+        await this._laden();
+        return true;
+      }, { laeuft: "Wird entfernt …", ok: "✓ Entfernt", fehler: "✗ Nicht entfernt" });
+      return;
+    }
+    if (a === "rezepte-fertig-auf") {
+      this._rezepteFertigAuf = !this._rezepteFertigAuf;
+      if (this._rezepteFertigAuf) this._zielSetzen('[data-anker="aufklapp:rezepte"]');
+      this._render();
+      return;
+    }
+    if (a === "rezept-zeigen") {
+      this._tab = "rezepte";
+      this._zielSetzen(`[data-anker="rezept:${CSS.escape(rezeptId || "")}"]`, "start", 3000);
+      this._render();
+      return;
     }
     // ---------------------------------------------------------------- E-Mails
     const mailId = el.dataset.mail;
@@ -5666,6 +5910,27 @@ class PebsAssistentKarte extends HTMLElement {
       .chip.ordner-chip ha-icon { --mdc-icon-size: 13px; margin-right: 2px; }
       .unter-titel { font-size: 12px; color: var(--ink2); margin: 10px 0 4px; font-weight: 600; }
       .feld.kurz { width: auto; min-width: 140px; margin: 0; }
+      /* Rezepte */
+      .orange { color: var(--orange); }
+      .r-liste { display: flex; flex-direction: column; }
+      .rezept { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--rand); }
+      .rezept > ha-icon { --mdc-icon-size: 22px; color: var(--akzent); flex: none; margin-top: 1px; }
+      .rezept.bald > ha-icon { color: var(--orange); } .rezept.abgelaufen > ha-icon { color: var(--rot); }
+      .rezept.eingeloest > ha-icon, .rezept.unbekannt > ha-icon { color: var(--ink2); } .rezept.eingeloest > ha-icon { color: var(--gruen); }
+      .rezept.eingeloest .r-titel { color: var(--ink2); font-weight: 500; }
+      .r-text { flex: 1; min-width: 0; font-size: 14px; }
+      .r-titel { font-weight: 600; overflow-wrap: anywhere; } .r-titel small { font-weight: 400; }
+      .r-notiz { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--ink2); margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
+      .r-notiz ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .rezept .knoepfe { margin: 6px 0 0; }
+      .chip.lang { white-space: normal; }
+      .rezept-form { border: 1px solid var(--rand); border-radius: 12px; padding: 6px 10px 2px; margin: 6px 0; background: var(--wash); }
+      .rezept-form .feld { margin: 2px 0 6px; color: var(--ink); }
+      .rezept-form textarea.feld { resize: vertical; }
+      .rf-zeile { display: flex; gap: 8px; flex-wrap: wrap; } .rf-zeile > .ab-feld { flex: 1 1 140px; min-width: 0; }
+      .rf-hinweis { margin: -2px 0 8px; }
+      .geteilt { margin: 6px 0; } .geteilt + .geteilt { border-top: 1px solid var(--rand); padding-top: 6px; }
+      .pebs-hilfe-text code { font-size: 12px; background: var(--wash); border-radius: 4px; padding: 0 3px; }
     `;
   }
 }
