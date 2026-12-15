@@ -224,6 +224,25 @@
         "privat": "Privatrezept (3 Monate)",
         "sonstige": "Sonstiges Rezept"
       }
+    },
+    "paperless_aktion": {
+      "options": {
+        "neu": "Neuer Auftrag",
+        "rueckgaengig": "Rückgängig",
+        "uebernehmen": "Vorschlag übernehmen",
+        "verwerfen": "Vorschlag verwerfen"
+      }
+    },
+    "paperless_was": {
+      "options": {
+        "tags": "Tags vergeben",
+        "korrespondent": "Korrespondenten zuordnen",
+        "dokumenttyp": "Dokumenttypen zuordnen",
+        "titel": "Sprechende Titel",
+        "datum": "Datum prüfen",
+        "posteingang": "Posteingang abarbeiten",
+        "doppel": "Mögliche Doppel prüfen"
+      }
     }
   },
   "entity": {
@@ -1060,6 +1079,60 @@
         "am": {
           "name": "Eingelöst am",
           "description": "Bei eingeloest: Tag der Abgabe (sonst heute)."
+        }
+      }
+    },
+    "paperless_auftrag": {
+      "name": "Paperless aufräumen lassen",
+      "description": "Für peBs Paperless-Ordnung (nur Administratoren): Claude entscheidet für die Dokumente eines Befunds (Tags, Korrespondent, Dokumenttyp, Titel, Datum, Posteingang, mögliche Doppel), die Integration trägt es geprüft in Paperless ein – Tags nur dazu, nichts überschreiben. Neue Tags und Typen sowie das Löschen von Doppeln erst mit „uebernehmen“. Auch: rueckgaengig, verwerfen.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "neu (Auftrag anlegen), rueckgaengig, uebernehmen (Vorschlag umsetzen) oder verwerfen."
+        },
+        "was": {
+          "name": "Was",
+          "description": "tags, korrespondent, dokumenttyp, titel, datum, posteingang oder doppel."
+        },
+        "dokumente": {
+          "name": "Dokumente",
+          "description": "Paperless-Kennungen (höchstens 200)."
+        },
+        "gruppen": {
+          "name": "Gruppen",
+          "description": "Bei doppel: Gruppen möglicher Doppel, je mindestens zwei Kennungen."
+        },
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Name der Integration, aus der der Auftrag kommt."
+        },
+        "schluessel": {
+          "name": "Schlüssel",
+          "description": "Fester Schlüssel des Befunds (das Ergebnis erscheint dort)."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Kurzer Titel des Befunds."
+        },
+        "kontext": {
+          "name": "Befund",
+          "description": "Text des Befunds."
+        },
+        "pfad": {
+          "name": "Seite",
+          "description": "Seite der Karte für den Link zurück."
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "sofort (Standard) oder lauf (mit dem nächsten geplanten Lauf)."
+        },
+        "auftrag": {
+          "name": "Auftrag",
+          "description": "Kennung q… (für rueckgaengig, uebernehmen, verwerfen)."
+        },
+        "vorschlag": {
+          "name": "Vorschlag",
+          "description": "Nummer des Vorschlags (ab 0) oder alle."
         }
       }
     }

@@ -148,6 +148,20 @@
   Titel, Liste mit dokument/paperless_id und titel oder JSON-Text; Titel über `logik.paperless_titel`) – ebenfalls in
   `NUR_ADMIN` und nicht in `aufgabe.md`. Für „Titel sieht aus wie ein Dateiname“: Kennungen aus
   `pebs_strom_wasser.daten` mit `bereich: ordnung` (je Befund `dokumente`, ab Strom & Wasser 1.12.0).
+- Paperless aufräumen lassen ab 1.39.0: Regeln ohne HA in `paperless_regeln.py` (Texte für Claude `anleitung`,
+  Teilaufträge, `plan_pruefen`, `aenderung_berechnen`, `rueckgaengig_berechnen`, `doppel_werte`), Ablauf in
+  `aufraeumen.py` (Klasse `Aufraeumen` am Kern als `aufraeumen`): Dienst `paperless_auftrag` (neu, rueckgaengig,
+  uebernehmen, verwerfen; `NUR_ADMIN`) legt den Auftrag als Frage an (`frage_werte`, `frage_holen`, `auftrag_neu` –
+  dieselben Wege wie `frage`), je Teil eine Rückfrage mit `paperless` (was, dokumente, gruppen, teil, teile).
+  `_offene_auftraege` hängt `paperless_auftrag` an (`Aufraeumen.kontext`; nichts mehr offen → ohne Claude „Schon
+  erledigt“), `_auftrag_speichern_pruefen` prüft das Feld `paperless` (Fehler zurück an Claude, beim zweiten Versuch
+  wird übernommen, was passt) und trägt im Hintergrund ein (`ausfuehren`; Ergebnis in `paperless_ergebnis` mit
+  `merken` je Dokument für Rückgängig). Claude braucht dafür keinen neuen Dienst – nur `offene_auftraege` und
+  `auftrag_speichern`; die Regeln kommen mit den Daten (`anleitung`), in der Arbeitsanweisung steht nur ein Satz in
+  Schritt 4. Ereignis `pebs_assistent_paperless_geaendert` nach jeder Änderung (peBs Strom & Wasser liest dann neu);
+  die Karte in Strom & Wasser liest Aufträge und Ergebnisse über `pebs_assistent/fragen` (Schlüssel `pl-<Befund>`).
+  Ändern sich Dienst, Felder oder Ergebnis, im Repo peBs-strom-wasser-kostentracking (Karte Paperless-Ordnung,
+  `koordinator.py`) mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

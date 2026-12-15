@@ -379,6 +379,58 @@ class Paperless:
     async def loeschen(self, dok_id: int) -> None:
         await self._anfrage("DELETE", f"/api/documents/{int(dok_id)}/", erlaubt=(404,))
 
+    # ---- Paperless aufräumen lassen (ab 1.39.0)
+
+    async def posteingang_tags(self) -> set[int]:
+        """Kennungen der Posteingangs-Tags (die setzt Claude beim Aufräumen nie)."""
+        aus: set[int] = set()
+        params: dict[str, Any] | None = {"page_size": 500, "ordering": "name"}
+        for _ in range(40):
+            _status, daten = await self._anfrage("GET", "/api/tags/", params=params)
+            if not isinstance(daten, dict):
+                break
+            aus |= {int(x["id"]) for x in daten.get("results") or [] if x.get("is_inbox_tag") and x.get("id")}
+            weiter = daten.get("next")
+            if not weiter:
+                break
+            params = dict(parse_qsl(urlsplit(str(weiter)).query))
+        return aus
+
+    async def mit_korrespondenten(self, kennungen: list[int]) -> list[dict[str, Any]]:
+        """Alle Dokumente dieser Korrespondenten – nur Kennung, Korrespondent, Typ und Tags (für die Vorbilder)."""
+        if not kennungen:
+            return []
+        aus: list[dict[str, Any]] = []
+        params: dict[str, Any] = {"correspondent__id__in": ",".join(str(k) for k in kennungen), "page_size": 500,
+                                  "fields": "id,correspondent,document_type,tags"}
+        for _ in range(10):
+            _status, daten = await self._anfrage("GET", "/api/documents/", params=params, zeit=ZEITLIMIT_S * 2)
+            if not isinstance(daten, dict):
+                break
+            aus += [x for x in daten.get("results") or [] if isinstance(x, dict) and x.get("correspondent") in
+                    kennungen]  # Paperless übergeht unlesbare Filter – nur passende zählen
+            weiter = daten.get("next")
+            if not weiter:
+                break
+            params = dict(parse_qsl(urlsplit(str(weiter)).query))
+        return aus
+
+    async def pruefsumme(self, dok_id: int) -> str:
+        """Prüfsumme der Originaldatei (gleiche Datei = sicher doppelt); leer, wenn Paperless sie nicht nennt."""
+        status, daten = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/metadata/", erlaubt=(403, 404))
+        return str((daten or {}).get("original_checksum") or "") if status < 400 and isinstance(daten, dict) else ""
+
+    async def notizen_lesen(self, dok_id: int) -> list[str]:
+        """Texte der Notizen eines Dokuments (beim Löschen eines Doppels gehen sie ans behaltene Dokument)."""
+        status, daten = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/notes/", erlaubt=(403, 404))
+        liste = daten if isinstance(daten, list) else (daten or {}).get("results") if isinstance(daten, dict) else []
+        return [str(x.get("note") or "") for x in liste or [] if isinstance(x, dict) and x.get("note")]
+
+    async def papierkorb_zurueck(self, kennungen: list[int]) -> None:
+        """Gelöschte Dokumente aus dem Papierkorb von Paperless zurückholen (Paperless ab 2.10)."""
+        await self._anfrage("POST", "/api/trash/", json_daten={"documents": [int(k) for k in kennungen],
+                                                               "action": "restore"})
+
 
 # ---------------------------------------------------------------- Synology Drive über WebDAV
 

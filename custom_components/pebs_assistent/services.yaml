@@ -765,3 +765,69 @@ rezept:
     am:
       selector:
         date:
+paperless_auftrag:
+  fields:
+    aktion:
+      selector:
+        select:
+          options:
+            - "neu"
+            - "rueckgaengig"
+            - "uebernehmen"
+            - "verwerfen"
+          translation_key: paperless_aktion
+    was:
+      example: "tags"
+      selector:
+        select:
+          options:
+            - "tags"
+            - "korrespondent"
+            - "dokumenttyp"
+            - "titel"
+            - "datum"
+            - "posteingang"
+            - "doppel"
+          translation_key: paperless_was
+    dokumente:
+      example: "[448, 399, 366]"
+      selector:
+        object:
+    gruppen:
+      example: "[[436, 462], [434, 459]]"
+      selector:
+        object:
+    herkunft:
+      example: "peBs Strom & Wasser"
+      selector:
+        text:
+    schluessel:
+      example: "pl-ordnung_ohne_tag"
+      selector:
+        text:
+    titel:
+      example: "Paperless aufräumen: Ohne Tag"
+      selector:
+        text:
+    kontext:
+      selector:
+        text:
+          multiline: true
+    pfad:
+      selector:
+        text:
+    wann:
+      selector:
+        select:
+          options:
+            - "sofort"
+            - "lauf"
+          translation_key: auftrag_wann
+    auftrag:
+      example: "q1a2b3c4d5"
+      selector:
+        text:
+    vorschlag:
+      example: "0"
+      selector:
+        text:

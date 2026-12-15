@@ -278,6 +278,22 @@ German user interface.*
   Ab 1.34.0 setzt `pebs_assistent.paperless_titel` je Dokument einen eigenen, sprechenden Titel (Absender, Art,
   Zeitraum) – für den Befund „Titel sieht aus wie ein Dateiname“; die Liste dazu liefert peBs Strom & Wasser mit
   `daten` und `bereich: ordnung` (`dokumente` je Befund), den Text liest Claude mit `paperless_liste` und `ids`.
+- **Paperless aufräumen lassen** (ab 1.39.0): In der Karte Paperless-Ordnung (peBs Strom & Wasser) hat jeder passende
+  Befund einen Knopf – Tags vergeben, Korrespondenten bzw. Dokumenttypen zuordnen, sprechende Titel, Datum prüfen,
+  Posteingang abarbeiten, mögliche Doppel prüfen. Er ruft `pebs_assistent.paperless_auftrag` auf; der Auftrag wird wie
+  eine Frage aus einer anderen Karte gespeichert (je 20 Dokumente ein Teil) und von der Claude-Aufgabe erledigt:
+  `offene_auftraege` liefert dazu `paperless_auftrag` (Dokumente frisch aus Paperless mit Textanfang, Vorbilder anderer
+  Dokumente desselben Korrespondenten, Regeln in `anleitung`), Claude speichert die Entscheidung mit
+  `auftrag_speichern` im Feld `paperless`. Eingetragen wird vom Assistenten selbst – geprüft: nur Dokumente des
+  Auftrags, vorhandene Namen (neue Korrespondenten nur, wenn Claude sie unter `neu.korrespondenten` nennt, mit
+  „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs-, Import-, Zu-erledigen- und Bezahlt-Tag nie.
+  Fehler gehen an Claude zurück; beim zweiten Versuch wird übernommen, was passt. Neue Tags und Typen sowie das
+  Löschen von Doppeln sind nur Vorschläge (`paperless_auftrag` mit `uebernehmen` bzw. `verwerfen`): Doppel kommen in
+  den Papierkorb von Paperless, vorher gehen Tags, Notizen, fehlender Korrespondent, Typ, Speicherpfad und eigene
+  Felder ans behaltene Dokument; mit Archivnummer oder vom Assistenten geführte Dokumente werden nie gelöscht.
+  `rueckgaengig` nimmt zurück, was seitdem niemand von Hand geändert hat, und holt gelöschte Doppel aus dem Papierkorb.
+  Nach jeder Änderung meldet das Ereignis `pebs_assistent_paperless_geaendert` (herkunft, schluessel, auftrag, was,
+  anzahl) – peBs Strom & Wasser liest dann die Paperless-Übersicht neu.
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
 - **Ruhiges Aufklappen**: Was man aufklappt (ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
@@ -390,6 +406,7 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.paperless_suchen` | für die Claude-Aufgabe: in Paperless suchen oder ein Dokument lesen (nur lesen) |
 | `pebs_assistent.paperless_liste` | zum Aufräumen: Dokumente `ohne` Korrespondent, Dokumenttyp und/oder Tags (oder `ids`) seitenweise nach Kennung (`seite`, `anzahl` bis 100) mit Titel, Datum, Dateiname, Zuordnung und `anfang` des Textes (`textlaenge` 0–2000, ohne IBAN und lange Nummern); `namen: true` liefert alle Korrespondenten und Dokumenttypen mit Zahl der Dokumente (nur lesen, nur Administratoren) |
 | `pebs_assistent.paperless_aendern` | zum Aufräumen: `korrespondent` und/oder `dokumenttyp` (Namen wie in Paperless) bei bis zu 100 `dokumente`n setzen – unbekannte Namen nur mit `anlegen` (sonst Antwort mit ähnlichen Namen), anders Eingetragenes nur mit `ueberschreiben`, `entfernen` leert; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen`, `fehler` (nur Administratoren) |
+| `pebs_assistent.paperless_auftrag` | Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung): `aktion` `neu` mit `was` (tags, korrespondent, dokumenttyp, titel, datum, posteingang, doppel), `dokumente` bzw. `gruppen` (Doppel), `herkunft`, `schluessel`, `titel`, `kontext`, `pfad`, `wann` (sofort, lauf) – oder `rueckgaengig`, `uebernehmen`/`verwerfen` (`auftrag`, `vorschlag` Nummer oder alle) (nur Administratoren) |
 | `pebs_assistent.paperless_titel` | zum Aufräumen: je Dokument einen eigenen Titel setzen – `titel` als Objekt Kennung → Titel (oder Liste mit `dokument` und `titel`, höchstens 100); „Tankbeleg …“ wird „Tankquittung …“; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen` (Titel schon so), `fehler` (nur Administratoren) |
 | `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
 | `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
@@ -420,6 +437,9 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 - Paperless aufräumen: `paperless_liste` liest nur (Textanfang ohne IBAN und lange Nummern), `paperless_aendern`
   ändert nur Korrespondent und Dokumenttyp, `paperless_titel` nur Titel – alle nur für Administratoren, auch wenn
   die Karte für alle freigegeben ist. Was geändert wurde, steht in der Antwort und im Verlauf des Dokuments in Paperless.
+- Paperless aufräumen lassen (ab 1.39.0): Claude ändert in Paperless nichts selbst, sondern nennt Entscheidungen; der
+  Assistent trägt nur ein, was zum Auftrag passt (Regeln oben), und merkt sich vorher/nachher für „Rückgängig“.
+  Löschen nur nach Zustimmung in der Karte, in den Papierkorb von Paperless.
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
   Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
   sagen, wo eine Mail geblieben ist.

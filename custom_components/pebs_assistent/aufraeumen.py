@@ -1,0 +1,411 @@
+"""Paperless aufräumen lassen (ab 1.39.0) – der Home-Assistant-Teil (Regeln in ``paperless_regeln.py``).
+
+Ablauf: Ein Knopf in „peBs Paperless-Ordnung“ (peBs Strom & Wasser) ruft ``paperless_auftrag`` (aktion neu) auf. Der
+Auftrag wird wie eine Frage aus einer anderen peBs-Karte gespeichert (``daten["fragen"]``, je Befund ein Eintrag mit
+herkunft und schluessel) – mit Teilaufträgen zu je 20 Dokumenten, jeder mit ``paperless`` (was, dokumente, gruppen,
+teil, teile). ``offene_auftraege`` gibt Claude dazu ``paperless_auftrag`` (Dokumente aus Paperless, Vorbilder, Regeln);
+``auftrag_speichern`` mit dem Feld ``paperless`` prüft die Entscheidung (Fehler gehen an Claude zurück) und trägt sie
+danach im Hintergrund ein (``ausfuehren``). Ergebnis, Vorschläge und „Rückgängig“ stehen am Auftrag
+(``paperless_plan``, ``paperless_ergebnis``) und kommen über den Websocket ``pebs_assistent/fragen`` in die Karte.
+Nach jeder Änderung in Paperless meldet das Ereignis ``pebs_assistent_paperless_geaendert`` (herkunft, schluessel,
+auftrag, was, anzahl) – peBs Strom & Wasser liest dann seine Paperless-Übersicht neu.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+from homeassistant.core import callback
+from homeassistant.util import dt as dt_util
+
+from . import logik
+from . import paperless_regeln as R
+from .const import (
+    AUFTRAG_UHRZEITEN,
+    CONF_BEZAHLT_TAG,
+    CONF_ERLEDIGEN_TAG,
+    CONF_IMPORT_TAG,
+    EREIGNIS_PAPERLESS,
+    MAX_AUFTRAEGE_JE_DOKUMENT,
+)
+from .logik import txt
+from .quellen import Paperless, QuellenFehler
+
+_LOGGER = logging.getLogger(__name__)
+OFFEN = ("geplant", "faellig", "laeuft")
+
+
+def _iso() -> str:
+    return dt_util.now().isoformat(timespec="seconds")
+
+
+class Aufraeumen:
+    """Aufträge „Paperless aufräumen lassen“: anlegen, für Claude aufbereiten, prüfen, eintragen, zurücknehmen."""
+
+    def __init__(self, kern: Any) -> None:
+        self.kern = kern
+        self.hass = kern.hass
+        self._sperre = asyncio.Lock()  # immer nur ein Auftrag zur Zeit schreibt in Paperless
+
+    # ------------------------------------------------------------ Dienst paperless_auftrag
+
+    async def dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        aktion = txt(daten.get("aktion") or "neu", 20).lower()
+        if aktion == "neu":
+            return self._neu(daten)
+        a, f = self.kern._auftrag_finden(daten.get("auftrag"))  # noqa: SLF001
+        if a is None or f is None or not a.get("paperless"):
+            return {"ok": False, "fehler": "Unbekannter Paperless-Auftrag – die Kennung q… aus der Karte nehmen."}
+        if aktion == "rueckgaengig":
+            return await self._rueckgaengig(f, a)
+        if aktion == "uebernehmen":
+            return await self._uebernehmen(f, a, daten.get("vorschlag"))
+        if aktion == "verwerfen":
+            return self._verwerfen(f, a, daten.get("vorschlag"))
+        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ – neu, rueckgaengig, uebernehmen oder verwerfen."}
+
+    @callback
+    def _neu(self, daten: dict[str, Any]) -> dict[str, Any]:
+        was = txt(daten.get("was"), 20).lower()
+        if was not in R.AUFGABEN:
+            return {"ok": False, "fehler": f"was: eines von {', '.join(R.AUFGABEN)}."}
+        gruppen = R.gruppen_sauber(daten.get("gruppen")) if was == "doppel" else []
+        dokumente = [n for g in gruppen for n in g] if was == "doppel" else R.ids_sauber(daten.get("dokumente"))
+        if not dokumente:
+            return {"ok": False, "fehler": "Keine Dokumente – bei Doppeln gruppen mit je mindestens zwei Kennungen."}
+        werte, fehler = self.kern.frage_werte(daten)
+        if fehler:
+            return {"ok": False, "fehler": fehler}
+        jetzt = dt_util.now()
+        wann, zeitpunkt, fehler = logik.auftrag_faellig(daten.get("wann") or "sofort", daten.get("stunden"), jetzt,
+                                                       AUFTRAG_UHRZEITEN)
+        if fehler:
+            return {"ok": False, "fehler": fehler}
+        f = self.kern.frage_holen(werte)
+        if any(x.get("paperless") and x.get("status") in OFFEN for x in f["auftraege"]):
+            return {"ok": False, "fehler": "Claude ist mit diesem Befund schon beauftragt – erst das Ergebnis abwarten "
+                                           "oder den offenen Auftrag abbrechen."}
+        neu = []
+        for teil in R.teile_bilden(was, dokumente, gruppen):
+            a = self.kern.auftrag_neu(R.auftrag_text(teil), wann, zeitpunkt)
+            a["paperless"] = teil
+            f["auftraege"].append(a)
+            neu.append(a)
+        del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
+        self.kern._fragen_kuerzen()  # noqa: SLF001
+        self.kern._speichern()  # noqa: SLF001
+        if wann == "sofort":
+            self.kern._sofort_planen()  # noqa: SLF001
+        return {"ok": True, "frage": f["id"], "auftraege": [a["id"] for a in neu], "teile": len(neu),
+                "hinweis": self.kern._auftrag_hinweis(neu[0], "hier unter dem Befund")}  # noqa: SLF001
+
+    # ------------------------------------------------------------ Für die Claude-Aufgabe
+
+    async def _rueck(self, pl: Paperless) -> dict[str, dict[int, str]]:
+        return {art: {nr: n for n, nr in (await self.kern._namen(art, pl)).items()}  # noqa: SLF001
+                for art in ("correspondents", "document_types", "tags")}
+
+    async def _sonder(self, pl: Paperless, tags: dict[str, int]) -> set[int]:
+        """Tags, die Claude nie setzt: Posteingang sowie Import-, Zu-erledigen- und Bezahlt-Tag des Assistenten."""
+        sonder = set(await pl.posteingang_tags())
+        for conf in (CONF_IMPORT_TAG, CONF_ERLEDIGEN_TAG, CONF_BEZAHLT_TAG):
+            if name := self.kern.opt.get(conf):
+                nr = logik.name_finden(tags, name)
+                if nr is not None:
+                    sonder.add(nr)
+        return sonder
+
+    def _verwaltet(self) -> set[int]:
+        """Paperless-Kennungen der Dokumente, die der Assistent führt (die behalten Vorrang, werden nie gelöscht)."""
+        aus = set()
+        for d in self.kern.daten["dokumente"].values():
+            try:
+                aus.add(int(d.get("paperless_id")))
+            except (TypeError, ValueError):
+                continue
+        return aus
+
+    async def kontext(self, a: dict[str, Any], pl: Paperless) -> dict[str, Any] | None:
+        """paperless_auftrag für offene_auftraege – frisch aus Paperless. None = nichts mehr zu tun."""
+        p = a["paperless"]
+        was = p["was"]
+        rueck = await self._rueck(pl)
+        verwaltet = self._verwaltet()
+        aus: dict[str, Any] = {"was": was, "titel": R.AUFGABEN[was]["titel"], "anleitung": R.anleitung(was),
+                               "teil": f"{p.get('teil', 1)} von {p.get('teile', 1)}"}
+        if was == "doppel":
+            doks: dict[int, dict[str, Any]] = {}
+            for nr in p["dokumente"]:
+                try:
+                    doks[nr] = await pl.dokument(nr)
+                except QuellenFehler:
+                    continue  # schon gelöscht
+            gruppen = []
+            for g in p.get("gruppen") or []:
+                da = [doks[n] for n in g if n in doks]
+                if len(da) < 2:
+                    continue
+                summen = {int(d["id"]): await pl.pruefsumme(int(d["id"])) for d in da}
+                gruppen.append({"dokumente": [R.dokument_kontext(d, rueck, R.DOPPEL_TEXT, int(d["id"]) in verwaltet)
+                                              for d in da], **R.gruppe_vergleich(da, summen)})
+            if not gruppen:
+                return None
+            aus.update(gruppen=gruppen, fehlen=[n for n in p["dokumente"] if n not in doks])
+            return aus
+        posteingang = await pl.posteingang_tags()
+        _gesamt, liste = await pl.liste(filter={"id__in": ",".join(str(n) for n in p["dokumente"])}, anzahl=100)
+        gefunden = {int(d["id"]): d for d in liste if int(d["id"]) in p["dokumente"]}  # unlesbare Filter: alle
+        offen = [gefunden[n] for n in p["dokumente"] if n in gefunden and R.offen(was, gefunden[n], posteingang)]
+        if not offen:
+            return None
+        sonder = await self._sonder(pl, {n: nr for nr, n in rueck["tags"].items()})
+        aus.update(
+            dokumente=[R.dokument_kontext(d, rueck, R.TEXT_LAENGE, int(d["id"]) in verwaltet) for d in offen],
+            sonder_tags=sorted(rueck["tags"][t] for t in sonder if t in rueck["tags"]),
+            fehlen=[n for n in p["dokumente"] if n not in gefunden],
+            schon_erledigt=[n for n in p["dokumente"] if n in gefunden and gefunden[n] not in offen])
+        if was in ("tags", "dokumenttyp", "posteingang"):
+            korr = sorted({int(d["correspondent"]) for d in offen if d.get("correspondent")})
+            if korr:
+                aus["vorbilder"] = R.vorbilder(await pl.mit_korrespondenten(korr), rueck, set(p["dokumente"]))
+        return aus
+
+    async def plan_pruefen(self, a: dict[str, Any], roh: Any) -> tuple[dict[str, Any] | None, list[str]]:
+        """Entscheidung von Claude zu einem Auftrag prüfen (mit den aktuellen Namen aus Paperless)."""
+        pl = self.kern._paperless()  # noqa: SLF001
+        if pl is None:
+            return None, ["Paperless-ngx ist in Home Assistant nicht eingerichtet."]
+        try:
+            namen = {"tags": await self.kern._namen("tags", pl, neu=True),  # noqa: SLF001
+                     "korrespondenten": await self.kern._namen("correspondents", pl, neu=True),  # noqa: SLF001
+                     "dokumenttypen": await self.kern._namen("document_types", pl, neu=True)}  # noqa: SLF001
+            sonder = await self._sonder(pl, namen["tags"])
+        except QuellenFehler as err:
+            return None, [f"Paperless: {err}"]
+        p = a["paperless"]
+        if R._als_objekt(roh) is None and roh not in (None, "", {}, []):  # noqa: SLF001
+            return None, ["paperless: ein Objekt mit dokumente, neu, so_lassen bzw. doppel angeben."]
+        return R.plan_pruefen(roh, p["was"], p["dokumente"], p.get("gruppen") or [], namen, sonder,
+                              dt_util.now().date())
+
+    # ------------------------------------------------------------ Eintragen
+
+    def _melden(self, f: dict[str, Any], a: dict[str, Any], anzahl: int) -> None:
+        self.hass.bus.async_fire(EREIGNIS_PAPERLESS, {
+            "herkunft": f.get("herkunft") or "", "schluessel": f.get("schluessel") or "", "auftrag": a["id"],
+            "was": (a.get("paperless") or {}).get("was") or "", "anzahl": anzahl})
+
+    async def _name_neu(self, pl: Paperless, art: str, name: str, erg: dict[str, Any], *, auto: bool) -> int | None:
+        """Vorhandenen Namen finden oder anlegen (angelegte stehen im Ergebnis)."""
+        nr = await self.kern._name_id(pl, art, name, anlegen=False, auto=auto)  # noqa: SLF001
+        if nr is None:
+            nr = await self.kern._name_id(pl, art, name, anlegen=True, auto=auto)  # noqa: SLF001
+            if nr is not None:
+                erg.setdefault("angelegt", []).append(name)
+        return nr
+
+    async def _eintragen(self, pl: Paperless, nr: int, aenderung: dict[str, Any], erg: dict[str, Any],
+                         herkunft: str = "") -> None:
+        try:
+            d = await pl.dokument(nr)
+            b = R.aenderung_berechnen(d, aenderung)
+            if b["werte"]:
+                await pl.aendern(nr, b["werte"])
+            if b["datum"]:
+                await pl.datum_setzen(nr, b["datum"])
+        except QuellenFehler as err:
+            erg["fehler"].append({"paperless_id": nr, "text": str(err)[:200]})
+            return
+        titel = txt(b["werte"].get("title") or d.get("title"), 128)
+        if b["werte"] or b["datum"]:
+            erg["geaendert"].append({"paperless_id": nr, "titel": titel, "merken": b["merken"],
+                                     "text": R.aenderung_text(b["merken"]), "link": pl.link(nr),
+                                     **({"herkunft": herkunft} if herkunft else {})})
+        else:
+            erg["uebersprungen"].append({"paperless_id": nr, "titel": titel,
+                                         "grund": "; ".join(b["gruende"]) or "nichts zu ändern"})
+
+    async def ausfuehren(self, auftrag_id: str) -> None:
+        """Geprüfte Entscheidung von Claude in Paperless eintragen (im Hintergrund nach auftrag_speichern)."""
+        async with self._sperre:
+            a, f = self.kern._auftrag_finden(auftrag_id)  # noqa: SLF001
+            if a is None or f is None or not a.get("paperless_plan"):
+                return
+            erg: dict[str, Any] = {"geaendert": [], "uebersprungen": [], "fehler": [], "angelegt": [], "zeit": ""}
+            pl = self.kern._paperless()  # noqa: SLF001
+            if pl is None:
+                erg["fehler"].append({"text": "Paperless-ngx ist in Home Assistant nicht eingerichtet."})
+            else:
+                for schluessel, aenderung in (a["paperless_plan"].get("dokumente") or {}).items():
+                    aenderung = dict(aenderung)
+                    if name := aenderung.get("korrespondent_neu"):
+                        try:
+                            k = await self._name_neu(pl, "correspondents", name, erg, auto=True)
+                        except QuellenFehler as err:
+                            erg["fehler"].append({"paperless_id": int(schluessel), "text": f"„{name}“: {err}"[:200]})
+                            continue
+                        aenderung.update(korrespondent=k, korrespondent_name=name)
+                    await self._eintragen(pl, int(schluessel), aenderung, erg)
+            erg["zeit"] = _iso()
+            a.update(paperless_ergebnis=erg, paperless_stand="fertig")
+            self.kern._speichern()  # noqa: SLF001
+        if erg["geaendert"]:
+            _LOGGER.info("peBs Assistent: Paperless aufgeräumt (%s): %s Dokument(e) geändert",
+                         a["paperless"].get("was"), len(erg["geaendert"]))
+            self._melden(f, a, len(erg["geaendert"]))
+
+    # ------------------------------------------------------------ Rückgängig, Vorschläge
+
+    async def _rueckgaengig(self, f: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
+        erg = a.get("paperless_ergebnis") or {}
+        offen = [e for e in erg.get("geaendert") or [] if not e.get("zurueck")]
+        weg = [n for v in (a.get("paperless_plan") or {}).get("vorschlaege") or []
+               for n in v.get("geloescht") or [] if not v.get("wieder_da")]
+        if not offen and not weg:
+            return {"ok": False, "fehler": "Nichts mehr zurückzunehmen."}
+        pl = self.kern._paperless()  # noqa: SLF001
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        zurueck, bleibt, fehler = 0, [], []
+        async with self._sperre:
+            if weg:
+                try:
+                    await pl.papierkorb_zurueck(weg)
+                    for v in a["paperless_plan"]["vorschlaege"]:
+                        if v.get("geloescht"):
+                            v["wieder_da"] = _iso()
+                    zurueck += len(weg)
+                except QuellenFehler as err:
+                    fehler.append(f"Papierkorb: {err}"[:200])
+            for e in offen:
+                try:
+                    d = await pl.dokument(e["paperless_id"])
+                    b = R.rueckgaengig_berechnen(d, e.get("merken") or {})
+                    if b["werte"]:
+                        await pl.aendern(e["paperless_id"], b["werte"])
+                    if b["datum"]:
+                        await pl.datum_setzen(e["paperless_id"], b["datum"])
+                except QuellenFehler as err:
+                    fehler.append(f"#{e['paperless_id']}: {err}"[:200])
+                    continue
+                e["zurueck"] = _iso()
+                if b["werte"] or b["datum"]:
+                    zurueck += 1
+                if b["gruende"]:
+                    bleibt.append({"paperless_id": e["paperless_id"], "grund": "; ".join(b["gruende"])})
+            erg["rueckgaengig"] = {"zeit": _iso(), "anzahl": zurueck, "bleibt": bleibt, "fehler": fehler}
+            a["paperless_ergebnis"] = erg
+            self.kern._speichern()  # noqa: SLF001
+        if zurueck:
+            self._melden(f, a, zurueck)
+        text = f"{zurueck} Dokument{'' if zurueck == 1 else 'e'} zurückgesetzt."
+        if bleibt:
+            text += f" {len(bleibt)} inzwischen anders geändert – so gelassen."
+        if erg.get("angelegt"):
+            text += " Neu angelegte Namen bleiben in Paperless."
+        return {"ok": zurueck > 0 or not fehler, "anzahl": zurueck, "text": text, "fehler": fehler}
+
+    @callback
+    def _verwerfen(self, f: dict[str, Any], a: dict[str, Any], vorschlag: Any) -> dict[str, Any]:
+        vs = (a.get("paperless_plan") or {}).get("vorschlaege") or []
+        try:
+            v = vs[int(vorschlag)]
+        except (TypeError, ValueError, IndexError):
+            return {"ok": False, "fehler": "Unbekannter Vorschlag."}
+        v["verworfen"] = _iso()
+        self.kern._speichern()  # noqa: SLF001
+        return {"ok": True}
+
+    async def _uebernehmen(self, f: dict[str, Any], a: dict[str, Any], vorschlag: Any) -> dict[str, Any]:
+        """Vorschlag aus der Karte umsetzen: neuen Tag bzw. Dokumenttyp anlegen und zuordnen oder Doppel löschen
+        (vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument). „alle“ = alle offenen."""
+        vs = (a.get("paperless_plan") or {}).get("vorschlaege") or []
+        if str(vorschlag or "").strip().lower() in ("", "alle"):
+            nummern = list(range(len(vs)))
+        else:
+            try:
+                nummern = [int(vorschlag)]
+            except (TypeError, ValueError):
+                nummern = []
+            if not nummern or not 0 <= nummern[0] < len(vs):
+                return {"ok": False, "fehler": "Unbekannter Vorschlag."}
+        nummern = [n for n in nummern if not vs[n].get("erledigt") and not vs[n].get("verworfen")]
+        if not nummern:
+            return {"ok": False, "fehler": "Schon erledigt."}
+        pl = self.kern._paperless()  # noqa: SLF001
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        erg = a.setdefault("paperless_ergebnis", {"geaendert": [], "uebersprungen": [], "fehler": [], "angelegt": [],
+                                                  "zeit": _iso()})
+        for k in ("geaendert", "uebersprungen", "fehler", "angelegt"):
+            erg.setdefault(k, [])
+        texte: list[str] = []
+        geaendert = 0
+        async with self._sperre:
+            for n in nummern:
+                v = vs[n]
+                vorher = len(erg["geaendert"])
+                if v["art"] in ("tag", "dokumenttyp"):
+                    art = "tags" if v["art"] == "tag" else "document_types"
+                    try:
+                        nr = await self._name_neu(pl, art, v["name"], erg, auto=art != "tags")
+                    except QuellenFehler as err:
+                        erg["fehler"].append({"text": f"„{v['name']}“: {err}"[:200]})
+                        continue
+                    for dok in v.get("dokumente") or []:
+                        aenderung = ({"tags": [nr], "tag_namen": [v["name"]]} if art == "tags" else
+                                     {"dokumenttyp": nr, "dokumenttyp_name": v["name"]})
+                        await self._eintragen(pl, int(dok), aenderung, erg, herkunft=f"Vorschlag „{v['name']}“")
+                    v["ergebnis"] = (f"„{v['name']}“ angelegt und {len(erg['geaendert']) - vorher} Dokument"
+                                     f"{'' if len(erg['geaendert']) - vorher == 1 else 'en'} gegeben.")
+                elif v["art"] == "doppel":
+                    v["ergebnis"] = await self._doppel_loeschen(pl, v, erg)
+                v["erledigt"] = _iso()
+                texte.append(v.get("ergebnis") or "")
+                geaendert += len(erg["geaendert"]) - vorher + len(v.get("geloescht") or [])
+            self.kern._speichern()  # noqa: SLF001
+        if geaendert:
+            self._melden(f, a, geaendert)
+        return {"ok": True, "text": " ".join(t for t in texte if t), "anzahl": geaendert}
+
+    async def _doppel_loeschen(self, pl: Paperless, v: dict[str, Any], erg: dict[str, Any]) -> str:
+        """Kopien eines Doppels löschen (Papierkorb von Paperless) – nach dem Übertragen der Angaben."""
+        try:
+            behalten = await pl.dokument(int(v["behalten"]))
+        except QuellenFehler as err:
+            return f"#{v['behalten']} ist nicht mehr da ({err}) – nichts gelöscht."
+        verwaltet = self._verwaltet()
+        weg: list[dict[str, Any]] = []
+        hinweise: list[str] = []
+        for n in v.get("loeschen") or []:
+            try:
+                d = await pl.dokument(int(n))
+            except QuellenFehler:
+                continue  # schon weg
+            if d.get("archive_serial_number"):
+                hinweise.append(f"#{n} hat eine Archivnummer – nicht gelöscht")
+            elif int(n) in verwaltet:
+                hinweise.append(f"#{n} führt der peBs Assistent – nicht gelöscht")
+            else:
+                weg.append(d)
+        geloescht: list[int] = []
+        if weg:
+            try:
+                werte = R.doppel_werte(behalten, weg)
+                if werte:
+                    await pl.aendern(int(v["behalten"]), werte)
+                for d in weg:
+                    for notiz in await pl.notizen_lesen(int(d["id"])):
+                        await pl.notiz(int(v["behalten"]), f"(aus #{d['id']}) {notiz}"[:2000])
+                    await pl.loeschen(int(d["id"]))
+                    geloescht.append(int(d["id"]))
+            except QuellenFehler as err:
+                hinweise.append(str(err)[:200])
+        v["geloescht"] = geloescht
+        if not geloescht:
+            return "; ".join(hinweise) or "Nichts gelöscht."
+        text = (f"{len(geloescht)} Kopie{'' if len(geloescht) == 1 else 'n'} von „{txt(behalten.get('title'), 80)}“ in "
+                "den Papierkorb von Paperless gelegt")
+        return text + (f" ({'; '.join(hinweise)})." if hinweise else ".")

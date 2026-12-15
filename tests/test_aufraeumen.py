@@ -1,0 +1,277 @@
+"""Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag → Claude entscheidet →
+die Integration trägt geprüft ein, Vorschläge, Rückgängig. Alle Daten frei erfunden."""
+
+from datetime import date
+
+import pytest
+
+from conftest import dienst, einrichten, fertig
+from custom_components.pebs_assistent import paperless_regeln as R
+
+NAMEN = {"tags": {"Haus": 7, "Steuer": 8, "HA-Import": 9, "_neu": 10},
+         "korrespondenten": {"Stadtwerke Musterstadt": 3, "Musterbank": 4},
+         "dokumenttypen": {"Rechnung": 5, "Bescheid": 6}}
+HEUTE = date(2026, 12, 7)
+
+
+def _dok(nr, titel, **felder):
+    return {"id": nr, "title": titel, "content": f"{titel}\nBriefkopf Musterstadt\nText", "tags": [],
+            "correspondent": None, "document_type": None, "created": "2026-11-02", "page_count": 1, **felder}
+
+
+# ---------------------------------------------------------------- reine Logik
+
+def test_teile_und_texte():
+    teile = R.teile_bilden("tags", list(range(1, 46)), [])
+    assert [len(t["dokumente"]) for t in teile] == [20, 20, 5]
+    assert R.auftrag_text(teile[0]) == "Tags vergeben – 20 Dokumente (Teil 1 von 3)"
+    eins = R.teile_bilden("korrespondent", [5], [])
+    assert R.auftrag_text(eins[0]) == "Korrespondenten zuordnen – 1 Dokument"
+    gruppen = R.gruppen_sauber([[1, 2], [2, 3], [4], "x", [5, 6, 7]])
+    assert gruppen == [[1, 2], [5, 6, 7]]  # 2 nur einmal, Einzelne fallen weg
+    d = R.teile_bilden("doppel", [], gruppen)
+    assert d[0]["dokumente"] == [1, 2, 5, 6, 7] and R.auftrag_text(d[0]) == "Mögliche Doppel prüfen – 2 Gruppen"
+    assert "Tags vergeben:" in R.anleitung("tags") and "auftrag_speichern" in R.anleitung("doppel")
+    assert R.ids_sauber("12, #13 13 x -4") == [12, 13]
+
+
+def test_plan_pruefen_tags():
+    roh = {"dokumente": {"1": {"tags": ["haus", "Gibtsnicht"]}, "2": {"tags": ["HA-Import"]},
+                         "3": {"korrespondent": "Musterbank"}, "99": {"tags": ["Haus"]}}}
+    plan, fehler = R.plan_pruefen(roh, "tags", [1, 2, 3], [], NAMEN, {9, 10}, HEUTE)
+    text = " ".join(fehler)
+    assert "„Gibtsnicht“ gibt es in Paperless nicht" in text and "HA-Import" in text and "99" in text
+    assert "korrespondent gehört nicht zu diesem Auftrag" in text
+    assert plan["dokumente"] == {"1": {"tags": [7], "tag_namen": ["Haus"]}}
+    # neuer Tag als Vorschlag, so_lassen
+    roh = {"dokumente": [{"paperless_id": 1, "tags": ["Haus", "Restaurant"]},
+                         {"paperless_id": 2, "tags": "Restaurant"}],
+           "neu": {"tags": [{"name": "Restaurant", "dokumente": [1, 77]}]},
+           "so_lassen": [{"paperless_id": 3, "grund": "Eigenes Foto"}, {"paperless_id": 55}]}
+    plan, fehler = R.plan_pruefen(roh, "tags", [1, 2, 3], [], NAMEN, {9, 10}, HEUTE)
+    assert fehler == []
+    assert plan["dokumente"] == {"1": {"tags": [7], "tag_namen": ["Haus"]}}
+    assert plan["vorschlaege"] == [{"art": "tag", "name": "Restaurant", "dokumente": [1, 2]}]
+    assert plan["so_lassen"] == [{"paperless_id": 3, "grund": "Eigenes Foto"}]
+    assert R.plan_pruefen("kaputt", "tags", [1], [], NAMEN, set(), HEUTE)[1]
+    assert R.plan_pruefen(None, "tags", [1], [], NAMEN, set(), HEUTE) == ({"dokumente": {}, "vorschlaege": [],
+                                                                            "so_lassen": []}, [])
+
+
+def test_plan_pruefen_korrespondent_titel_datum_posteingang():
+    roh = {"dokumente": {"1": {"korrespondent": "stadtwerke musterstadt"}, "2": {"korrespondent": "Neuer Laden GmbH"},
+                         "3": {"korrespondent": "Unbekannt AG"}},
+           "neu": {"korrespondenten": ["Neuer Laden GmbH"]}}
+    plan, fehler = R.plan_pruefen(roh, "korrespondent", [1, 2, 3], [], NAMEN, set(), HEUTE)
+    assert plan["dokumente"]["1"] == {"korrespondent": 3, "korrespondent_name": "Stadtwerke Musterstadt"}
+    assert plan["dokumente"]["2"] == {"korrespondent_neu": "Neuer Laden GmbH"}
+    assert len(fehler) == 1 and "Unbekannt AG" in fehler[0] and "neu.korrespondenten" in fehler[0]
+    roh = {"dokumente": {"1": {"titel": "Tankbeleg Musterstadt 2026"}, "2": {"titel": "x"}}}
+    plan, fehler = R.plan_pruefen(roh, "titel", [1, 2], [], NAMEN, set(), HEUTE)
+    assert plan["dokumente"]["1"]["titel"] == "Tankquittung Musterstadt 2026" and "zu kurz" in fehler[0]
+    roh = {"dokumente": {"1": {"datum": "17.03.2024"}, "2": {"datum": "2031-01-01"}}}
+    plan, fehler = R.plan_pruefen(roh, "datum", [1, 2], [], NAMEN, set(), HEUTE)
+    assert plan["dokumente"] == {"1": {"datum": "2024-03-17"}} and "plausibles Datum" in fehler[0]
+    roh = {"dokumente": {"1": {"korrespondent": "Musterbank", "dokumenttyp": "Rechnung", "tags": ["Steuer"],
+                               "titel": "Musterbank – Kontoauszug 2026"}},
+           "neu": {"dokumenttypen": [{"name": "Kontoauszug", "dokumente": [1]}]}}
+    plan, fehler = R.plan_pruefen(roh, "posteingang", [1], [], NAMEN, set(), HEUTE)
+    assert fehler == [] and plan["dokumente"]["1"]["dokumenttyp"] == 5 and plan["dokumente"]["1"]["tags"] == [8]
+    assert plan["vorschlaege"] == [{"art": "dokumenttyp", "name": "Kontoauszug", "dokumente": [1]}]
+
+
+def test_plan_pruefen_doppel():
+    gruppen = [[1, 2], [3, 4, 5]]
+    roh = {"doppel": [{"behalten": 1, "loeschen": [2], "grund": "gleicher Text"},
+                      {"behalten": 3, "loeschen": [1]}, {"behalten": 4, "loeschen": [5, 4]}],
+           "so_lassen": [3]}
+    plan, fehler = R.plan_pruefen(roh, "doppel", [1, 2, 3, 4, 5], gruppen, NAMEN, set(), HEUTE)
+    assert plan["vorschlaege"] == [{"art": "doppel", "behalten": 1, "loeschen": [2], "grund": "gleicher Text"},
+                                   {"art": "doppel", "behalten": 4, "loeschen": [5], "grund": ""}]
+    assert len(fehler) == 1 and "derselben Gruppe" in fehler[0]
+    assert R.plan_pruefen({"doppel": [{"behalten": 1, "loeschen": [2]}]}, "tags", [1, 2], [], NAMEN, set(),
+                          HEUTE)[1]
+
+
+def test_aenderung_und_rueckgaengig():
+    d = {"id": 1, "title": "IMG_0001", "tags": [8], "correspondent": None, "document_type": 6,
+         "created": "2026-11-02"}
+    a = {"tags": [7, 8], "tag_namen": ["Haus", "Steuer"], "korrespondent": 3, "korrespondent_name": "Stadtwerke "
+         "Musterstadt", "dokumenttyp": 5, "titel": "Stadtwerke Musterstadt – Rechnung", "datum": "2026-10-30"}
+    b = R.aenderung_berechnen(d, a)
+    assert b["werte"] == {"tags": [8, 7], "correspondent": 3, "title": "Stadtwerke Musterstadt – Rechnung"}
+    assert b["datum"] == "2026-10-30" and "hat schon einen anderen Dokumenttyp" in b["gruende"]
+    assert R.aenderung_text(b["merken"]).startswith("Tags: Haus · Korrespondent: Stadtwerke Musterstadt")
+    nachher = {**d, **b["werte"], "created": "2026-10-30"}
+    z = R.rueckgaengig_berechnen(nachher, b["merken"])
+    assert z["werte"] == {"tags": [8], "correspondent": None, "title": "IMG_0001"} and z["datum"] == "2026-11-02"
+    # von Hand inzwischen geändert: bleibt
+    z = R.rueckgaengig_berechnen({**nachher, "correspondent": 4, "title": "Eigener Titel"}, b["merken"])
+    assert z["werte"] == {"tags": [8]} and len(z["gruende"]) == 2
+
+
+def test_doppel_werte():
+    behalten = {"id": 1, "tags": [7], "correspondent": None, "document_type": 5, "storage_path": None,
+                "custom_fields": [{"field": 1, "value": "12,00"}]}
+    weg = [{"id": 2, "tags": [8, 7], "correspondent": 3, "document_type": 6, "storage_path": 2,
+            "custom_fields": [{"field": 1, "value": "99"}, {"field": 2, "value": "2026-12-01"}]}]
+    assert R.doppel_werte(behalten, weg) == {"tags": [7, 8], "correspondent": 3, "storage_path": 2,
+                                             "custom_fields": [{"field": 1, "value": "12,00"},
+                                                               {"field": 2, "value": "2026-12-01"}]}
+
+
+# ---------------------------------------------------------------- Ablauf in Home Assistant
+
+NEU = dict(aktion="neu", herkunft="peBs Strom & Wasser", schluessel="pl-ordnung_ohne_tag",
+           titel="Paperless aufräumen: Ohne Tag", kontext="Ohne Tag – Dokumente ganz ohne Tag.", wann="lauf",
+           pfad="/pebs-assistent/paperless-ordnung")
+
+
+@pytest.mark.asyncio
+async def test_tags_vergeben_mit_vorschlag_und_rueckgaengig(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.namen_daten["tags"].update({"HA-Import": 9, "_neu": 10})
+    paperless.posteingang = {10}
+    paperless.dokumente.update({501: _dok(501, "Stromrechnung November", correspondent=3),
+                                502: _dok(502, "Restaurant Musterstadt Rechnung"),
+                                503: _dok(503, "Stromrechnung Oktober", correspondent=3, tags=[7], document_type=5)})
+    ereignisse = []
+    hass.bus.async_listen("pebs_assistent_paperless_geaendert", ereignisse.append)
+
+    for falsch, fehler in ((dict(NEU, was="quatsch", dokumente=[1]), "was:"), (dict(NEU, was="tags"), "Keine"),
+                           (dict(NEU, was="tags", dokumente=[501], schluessel="!"), "Schlüssel")):
+        antwort = await dienst(hass, "paperless_auftrag", **falsch)
+        assert not antwort["ok"] and fehler in antwort["fehler"], antwort
+    neu = await dienst(hass, "paperless_auftrag", **dict(NEU, was="tags", dokumente=[501, 502]))
+    assert neu["ok"] and neu["teile"] == 1 and "nächsten geplanten Lauf" in neu["hinweis"]
+    zweimal = await dienst(hass, "paperless_auftrag", **dict(NEU, was="tags", dokumente=[501]))
+    assert not zweimal["ok"] and "schon beauftragt" in zweimal["fehler"]
+    kennung = neu["auftraege"][0]
+    f = kern.daten["fragen"][neu["frage"]]
+    assert f["auftraege"][0]["text"] == "Tags vergeben – 2 Dokumente"
+
+    offen = await dienst(hass, "offene_auftraege")
+    pk = offen["auftraege"][0]["dokument"]["paperless_auftrag"]
+    assert pk["was"] == "tags" and [d["paperless_id"] for d in pk["dokumente"]] == [501, 502]
+    assert pk["vorbilder"] == {"Stadtwerke Musterstadt": {"anzahl": 1, "tags": {"Haus": 1},
+                                                          "dokumenttypen": {"Rechnung": 1}}}
+    assert set(pk["sonder_tags"]) == {"HA-Import", "_neu"} and "Tags vergeben:" in pk["anleitung"]
+    assert "Musterstadt" in pk["dokumente"][0]["text"]
+
+    # erster Versuch mit unbekanntem Tag: zurück an Claude, nichts gespeichert
+    falsch = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Tags vergeben.",
+                          paperless={"dokumente": {"501": {"tags": ["Haus", "Gibtsnicht"]}}})
+    assert not falsch["ok"] and "Gibtsnicht" in falsch["fehler"]
+    assert f["auftraege"][0]["status"] == "laeuft"
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="501 bekommt Haus, für 502 neuer Tag.",
+                       paperless={"dokumente": {"501": {"tags": ["Haus"]}, "502": {"tags": ["Restaurant"]}},
+                                  "neu": {"tags": [{"name": "Restaurant", "dokumente": [502]}]}})
+    assert gut["ok"] and gut["paperless"]["eintragen"] == 1 and gut["paperless"]["vorschlaege"] == 1, gut
+    await fertig(kern)
+    a = f["auftraege"][0]
+    assert a["status"] == "beantwortet" and a["paperless_stand"] == "fertig"
+    assert paperless.dokumente[501]["tags"] == [7] and paperless.dokumente[502]["tags"] == []
+    assert a["paperless_ergebnis"]["geaendert"][0]["text"] == "Tags: Haus"
+    assert ereignisse[-1].data == {"herkunft": "peBs Strom & Wasser", "schluessel": "pl-ordnung_ohne_tag",
+                                   "auftrag": kennung, "was": "tags", "anzahl": 1}
+    sicht = kern.fragen_fuer("peBs Strom & Wasser")["fragen"][0]["auftraege"][0]
+    assert sicht["paperless_plan"]["vorschlaege"][0]["name"] == "Restaurant"
+
+    # Vorschlag übernehmen: Tag anlegen (ohne Automatik) und vergeben
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="0")
+    assert erg["ok"] and "„Restaurant“ angelegt" in erg["text"], erg
+    assert ("tags", "Restaurant", False) in paperless.angelegt
+    neu_tag = paperless.namen_daten["tags"]["Restaurant"]
+    assert paperless.dokumente[502]["tags"] == [neu_tag]
+    assert not (await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="0"))["ok"]
+
+    # alles zurück
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung)
+    assert zurueck["ok"] and zurueck["anzahl"] == 2, zurueck
+    assert paperless.dokumente[501]["tags"] == [] and paperless.dokumente[502]["tags"] == []
+    assert not (await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_korrespondent_zweiter_versuch_und_schon_erledigt(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.namen_daten["correspondents"]["Musterbank"] = 4
+    paperless.dokumente.update({601: _dok(601, "Brief Musterbank"), 602: _dok(602, "Neuer Laden Rechnung"),
+                                603: _dok(603, "Unklarer Zettel"), 604: _dok(604, "Hat schon", correspondent=4)})
+    neu = await dienst(hass, "paperless_auftrag", **dict(NEU, was="korrespondent", schluessel="pl-ordnung_ohne_korr",
+                                                          dokumente=[601, 602, 603, 604]))
+    kennung = neu["auftraege"][0]
+    offen = await dienst(hass, "offene_auftraege")
+    pk = offen["auftraege"][0]["dokument"]["paperless_auftrag"]
+    assert [d["paperless_id"] for d in pk["dokumente"]] == [601, 602, 603] and pk["schon_erledigt"] == [604]
+    entscheidung = {"dokumente": {"601": {"korrespondent": "musterbank"}, "602": {"korrespondent": "Neuer Laden"},
+                                  "603": {"korrespondent": "Erfunden AG"}},
+                    "neu": {"korrespondenten": ["Neuer Laden"]},
+                    "so_lassen": [{"paperless_id": 603, "grund": "Notizzettel ohne Absender"}]}
+    eins = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Zugeordnet.", paperless=entscheidung)
+    assert not eins["ok"] and "Erfunden AG" in eins["fehler"]
+    zwei = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Zugeordnet.", paperless=entscheidung)
+    assert zwei["ok"] and zwei["paperless"]["nicht_uebernommen"] and zwei["paperless"]["so_lassen"] == 1
+    await fertig(kern)
+    a = kern._auftrag_finden(kennung)[0]  # noqa: SLF001
+    assert paperless.dokumente[601]["correspondent"] == 4
+    neu_nr = paperless.namen_daten["correspondents"]["Neuer Laden"]
+    assert paperless.dokumente[602]["correspondent"] == neu_nr and ("correspondents", "Neuer Laden", True) in \
+        paperless.angelegt
+    assert a["paperless_ergebnis"]["angelegt"] == ["Neuer Laden"] and paperless.dokumente[603]["correspondent"] is None
+
+    # nochmal beauftragt, alles schon erledigt → wird ohne Claude beantwortet
+    paperless.dokumente[603]["correspondent"] = 3
+    nochmal = await dienst(hass, "paperless_auftrag", **dict(NEU, was="korrespondent",
+                                                             schluessel="pl-ordnung_ohne_korr", dokumente=[601, 603]))
+    offen = await dienst(hass, "offene_auftraege")
+    assert offen["auftraege"] == [] and offen["anzahl_offen"] == 0
+    b = kern._auftrag_finden(nochmal["auftraege"][0])[0]  # noqa: SLF001
+    assert b["status"] == "beantwortet" and b["antwort"].startswith("Schon erledigt")
+
+
+@pytest.mark.asyncio
+async def test_doppel_pruefen_und_loeschen(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.dokumente.update({
+        701: _dok(701, "Arztbrief", tags=[8], page_count=2, md5="abc"),
+        702: _dok(702, "Arztbrief", tags=[7], correspondent=3, md5="abc"),
+        703: _dok(703, "Rechnung", archive_serial_number=17),
+        704: _dok(704, "Rechnung")})
+    paperless.dokumente[703]["content"] = paperless.dokumente[704]["content"] = "Ganz anderer Text"
+    paperless.notiz_texte[702] = ["Bezahlt am 03.12."]
+    neu = await dienst(hass, "paperless_auftrag", **dict(NEU, was="doppel", schluessel="pl-ordnung_doppelt",
+                                                          gruppen=[[701, 702], [704, 703]]))
+    kennung = neu["auftraege"][0]
+    offen = await dienst(hass, "offene_auftraege")
+    gruppen = offen["auftraege"][0]["dokument"]["paperless_auftrag"]["gruppen"]
+    assert gruppen[0]["gleiche_datei"] and gruppen[0]["gleicher_text"] and gruppen[0]["aehnlichkeit"] == 1.0
+    assert gruppen[1]["dokumente"][1]["archivnummer"] == 17
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Eine Gruppe ist doppelt.",
+                       paperless={"doppel": [{"behalten": 701, "loeschen": [702], "grund": "gleiche Datei"},
+                                             {"behalten": 704, "loeschen": [703]}]})
+    assert gut["ok"] and gut["paperless"]["vorschlaege"] == 2
+    await fertig(kern)
+    assert 702 in paperless.dokumente  # gelöscht wird erst nach Zustimmung in der Karte
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="alle")
+    assert erg["ok"] and "Archivnummer" in erg["text"], erg
+    assert paperless.geloescht == [702] and 703 in paperless.dokumente
+    behalten = paperless.dokumente[701]
+    assert behalten["tags"] == [8, 7] and behalten["correspondent"] == 3
+    assert (701, "(aus #702) Bezahlt am 03.12.") in paperless.notizen
+    # Rückgängig holt die Kopie aus dem Papierkorb
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung)
+    assert zurueck["ok"] and 702 in paperless.dokumente
+
+
+@pytest.mark.asyncio
+async def test_teilauftraege_und_sofort_start(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    neu = await dienst(hass, "paperless_auftrag", **dict(NEU, was="tags", dokumente=list(range(800, 845)),
+                                                          wann="sofort"))
+    assert neu["ok"] and neu["teile"] == 3
+    f = kern.daten["fragen"][neu["frage"]]
+    assert [a["text"] for a in f["auftraege"]] == ["Tags vergeben – 20 Dokumente (Teil 1 von 3)",
+                                                   "Tags vergeben – 20 Dokumente (Teil 2 von 3)",
+                                                   "Tags vergeben – 5 Dokumente (Teil 3 von 3)"]
+    assert all(a["status"] == "faellig" for a in f["auftraege"])

@@ -58,6 +58,9 @@ class FakePaperless:
         self.neu_aufrufe: list[dict[str, Any]] = []
         self.laden_fehler: set[int] = set()  # Originale, deren Laden fehlschlägt
         self.geladen: list[int] = []
+        self.posteingang: set[int] = set()  # Kennungen der Posteingangs-Tags
+        self.papierkorb: dict[int, dict[str, Any]] = {}
+        self.notiz_texte: dict[int, list[str]] = {}
 
     def link(self, dok_id: int | None) -> str:
         return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
@@ -246,7 +249,31 @@ class FakePaperless:
 
     async def loeschen(self, dok_id: int) -> None:
         self.geloescht.append(dok_id)
-        self.dokumente.pop(dok_id, None)
+        if dok_id in self.dokumente:
+            self.papierkorb[dok_id] = self.dokumente.pop(dok_id)
+
+    # ---- Paperless aufräumen lassen (ab 1.39.0)
+    async def posteingang_tags(self) -> set[int]:
+        self._pruefe()
+        return set(self.posteingang)
+
+    async def mit_korrespondenten(self, kennungen: list[int]) -> list[dict[str, Any]]:
+        self._pruefe()
+        return [{"id": nr, "correspondent": d.get("correspondent"), "document_type": d.get("document_type"),
+                 "tags": list(d.get("tags") or [])} for nr, d in sorted(self.dokumente.items())
+                if d.get("correspondent") in kennungen]
+
+    async def pruefsumme(self, dok_id: int) -> str:
+        return str((self.dokumente.get(dok_id) or {}).get("md5") or "")
+
+    async def notizen_lesen(self, dok_id: int) -> list[str]:
+        return list(self.notiz_texte.get(dok_id, []))
+
+    async def papierkorb_zurueck(self, kennungen: list[int]) -> None:
+        self._pruefe()
+        for nr in kennungen:
+            if nr in self.papierkorb:
+                self.dokumente[nr] = self.papierkorb.pop(nr)
 
 
 class FakeWebDav:

@@ -55,6 +55,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import dateien, logik
+from .aufraeumen import Aufraeumen
 from .const import (
     ABLAGEORTE_S,
     ABGLEICH_ALLE_S,
@@ -112,6 +113,7 @@ from .const import (
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PAPERLESS_TITEL,
     DIENST_PAPERLESS_UEBERNEHMEN,
+    DIENST_PAPERLESS_AUFTRAG,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
@@ -330,6 +332,7 @@ class Dokumentenimport:
         self.pl_eingang = PaperlessEingang(self)  # Dokumente übernehmen, die direkt in Paperless ankommen
         self.nas = Nas(hass)  # Synology-NAS über die Synology-Integration (Link zur Oberfläche, Berichte lesen)
         self.mail = Mailkorb(self)  # E-Mail-Postfach: Liste, Abruf, Auswertung, Zuordnen, Ablegen
+        self.aufraeumen = Aufraeumen(self)  # Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung)
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -1098,7 +1101,9 @@ class Dokumentenimport:
         if name == DIENST_OFFENE_AUFTRAEGE:
             return await self._offene_auftraege(daten)
         if name == DIENST_AUFTRAG_SPEICHERN:
-            return self._auftrag_speichern(daten)
+            return await self._auftrag_speichern_pruefen(daten)
+        if name == DIENST_PAPERLESS_AUFTRAG:
+            return await self.aufraeumen.dienst(daten)
         if name == DIENST_PAPERLESS_SUCHEN:
             return await self._paperless_suchen(daten)
         if name == DIENST_PAPERLESS_LISTE:
@@ -2333,44 +2338,62 @@ class Dokumentenimport:
         self._speichern(dok)
         return {"ok": True}
 
+    def frage_werte(self, daten: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        """Eintrag einer anderen peBs-Karte prüfen: herkunft, schluessel, titel, kontext, pfad → (Werte, Fehler)."""
+        herkunft = txt(daten.get("herkunft"), 60)
+        schluessel = txt(daten.get("schluessel") or daten.get("key"), 40).lower()
+        titel = txt(daten.get("titel"), 160)
+        kontext = mehrzeilig(daten.get("kontext"), MAX_KONTEXT)
+        pfad = str(daten.get("pfad") or "").strip()
+        if not herkunft or not re.fullmatch(r"[a-z0-9:_-]{2,40}", schluessel):
+            return {}, "Herkunft und Schlüssel des Eintrags fehlen."
+        if not titel and not kontext:
+            return {}, "Zum Eintrag fehlt der Text."
+        if len(pfad) > 300 or not re.fullmatch(r"/[^\\\s<>\"'`]*", pfad):
+            pfad = ""
+        return {"herkunft": herkunft, "schluessel": schluessel, "titel": titel, "kontext": kontext, "pfad": pfad}, ""
+
+    def frage_holen(self, werte: dict[str, Any]) -> dict[str, Any]:
+        """Eintrag (herkunft + schluessel) holen oder anlegen und auf den aktuellen Stand bringen."""
+        jetzt = dt_util.now()
+        f = next((x for x in self.daten["fragen"].values()
+                  if x.get("herkunft") == werte["herkunft"] and x.get("schluessel") == werte["schluessel"]), None)
+        if f is None:
+            f = {"id": logik.neue_id("f"), "frage": True, "herkunft": werte["herkunft"],
+                 "schluessel": werte["schluessel"], "erstellt": _iso(jetzt), "auftraege": []}
+            self.daten["fragen"][f["id"]] = f
+        # der Eintrag kann sich inzwischen geändert haben: immer den aktuellen Stand nehmen
+        f.update(titel=werte["titel"] or f.get("titel") or werte["herkunft"], kontext=werte["kontext"],
+                 pfad=werte["pfad"] or f.get("pfad") or "", geaendert=_iso(jetzt))
+        return f
+
+    @staticmethod
+    def auftrag_neu(text: str, wann: str, zeitpunkt: datetime | None) -> dict[str, Any]:
+        """Neue Rückfrage (fällig sofort bzw. mit dem nächsten Lauf, sonst geplant)."""
+        return {
+            "id": logik.neue_id("q"), "text": text, "wann": wann, "faellig": _iso(zeitpunkt) if zeitpunkt else "",
+            "status": "faellig" if wann in ("sofort", "lauf") else "geplant", "erstellt": _iso(dt_util.now()),
+            "starts": 0, "versuche": 0,
+        }
+
     def _frage(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Andere peBs-Karte (Knopf „Claude fragen“): Frage an Claude zu einem Eintrag – etwa einer Buchung oder
         einem Hinweis. Je Eintrag (herkunft + schluessel) eine Frage; weitere Fragen dazu kommen als Rückfragen
         hinzu. Claude bekommt den Text des Eintrags (kontext) wie den Text eines Dokuments und antwortet über
         dieselbe Aufgabe (offene_auftraege → auftrag_speichern)."""
-        herkunft = txt(daten.get("herkunft"), 60)
-        schluessel = txt(daten.get("schluessel") or daten.get("key"), 40).lower()
-        titel = txt(daten.get("titel"), 160)
-        kontext = mehrzeilig(daten.get("kontext"), MAX_KONTEXT)
+        werte, fehler = self.frage_werte(daten)
+        if fehler:
+            return {"ok": False, "fehler": fehler}
         text = mehrzeilig(daten.get("text"), 1000)
-        pfad = str(daten.get("pfad") or "").strip()
-        if not herkunft or not re.fullmatch(r"[a-z0-9:_-]{2,40}", schluessel):
-            return {"ok": False, "fehler": "Herkunft und Schlüssel des Eintrags fehlen."}
-        if not titel and not kontext:
-            return {"ok": False, "fehler": "Zum Eintrag fehlt der Text."}
         if not text:
             return {"ok": False, "fehler": "Bitte eine Frage oder einen Auftrag eingeben."}
-        if len(pfad) > 300 or not re.fullmatch(r"/[^\\\s<>\"'`]*", pfad):
-            pfad = ""
         jetzt = dt_util.now()
         wann, zeitpunkt, fehler = logik.auftrag_faellig(daten.get("wann"), daten.get("stunden"), jetzt,
                                                        AUFTRAG_UHRZEITEN)
         if fehler:
             return {"ok": False, "fehler": fehler}
-        f = next((x for x in self.daten["fragen"].values()
-                  if x.get("herkunft") == herkunft and x.get("schluessel") == schluessel), None)
-        if f is None:
-            f = {"id": logik.neue_id("f"), "frage": True, "herkunft": herkunft, "schluessel": schluessel,
-                 "erstellt": _iso(jetzt), "auftraege": []}
-            self.daten["fragen"][f["id"]] = f
-        # der Eintrag kann sich inzwischen geändert haben: immer den aktuellen Stand nehmen
-        f.update(titel=titel or f.get("titel") or herkunft, kontext=kontext, pfad=pfad or f.get("pfad") or "",
-                 geaendert=_iso(jetzt))
-        auftrag: dict[str, Any] = {
-            "id": logik.neue_id("q"), "text": text, "wann": wann, "faellig": _iso(zeitpunkt) if zeitpunkt else "",
-            "status": "faellig" if wann in ("sofort", "lauf") else "geplant", "erstellt": _iso(jetzt),
-            "starts": 0, "versuche": 0,
-        }
+        f = self.frage_holen(werte)
+        auftrag = self.auftrag_neu(text, wann, zeitpunkt)
         f["auftraege"].append(auftrag)
         del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
         self._fragen_kuerzen()
@@ -2461,8 +2484,26 @@ class Dokumentenimport:
                     namen[art] = []
             antwort["paperless"] = {"korrespondenten": namen["correspondents"],
                                     "dokumenttypen": namen["document_types"], "tags": namen["tags"]}
-        for a, dok in faellig[:maximal]:
+        geliefert = 0
+        for a, dok in faellig:
+            if geliefert >= maximal:
+                break
             kontext = self._frage_kontext(dok) if dok.get("frage") else self._auftrag_kontext(dok)
+            if a.get("paperless"):  # Aufräum-Auftrag aus peBs Paperless-Ordnung (ab 1.39.0)
+                if pl is None:
+                    continue
+                try:
+                    pk = await self.aufraeumen.kontext(a, pl)
+                except QuellenFehler as err:
+                    antwort["fehler"].append(f"{a['id']}: {err}")
+                    continue
+                if pk is None:  # inzwischen erledigt – Claude muss nichts mehr tun
+                    a.update(status="beantwortet", beantwortet=_iso(jetzt), gelesen=None, fehler="",
+                             antwort="Schon erledigt – bei diesen Dokumenten ist inzwischen alles eingetragen.")
+                    antwort["anzahl_offen"] = max(0, antwort["anzahl_offen"] - 1)
+                    continue
+                kontext["paperless_auftrag"] = pk
+            geliefert += 1
             if dok.get("mail"):  # Rückfrage zu einer Mail: Text aus der Liste, Absender und Betreff dazu
                 text, gekuerzt = logik.text_kuerzen(maskieren(await self.mail.text(dok["id"])), TEXT_KOPF, TEXT_ENDE)
                 kontext.update(art=f"E-Mail{': ' + kontext['art'] if kontext.get('art') else ''}",
@@ -2488,6 +2529,34 @@ class Dokumentenimport:
                 self.mail.speichern()
         self._speichern()
         return antwort
+
+    async def _auftrag_speichern_pruefen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """auftrag_speichern: Bei Aufräum-Aufträgen (ab 1.39.0) erst die Entscheidung im Feld „paperless“ prüfen –
+        Fehler gehen an Claude zurück (beim zweiten Versuch wird übernommen, was passt) –, dann speichern und im
+        Hintergrund in Paperless eintragen."""
+        a, dok = self._auftrag_finden(daten.get("auftrag") or daten.get("id"))
+        plan: dict[str, Any] | None = None
+        hinweise: list[str] = []
+        if a is not None and a.get("paperless") and a.get("status") != "abgebrochen" and \
+                daten.get("paperless") not in (None, "", {}, []):
+            plan, fehler = await self.aufraeumen.plan_pruefen(a, daten.get("paperless"))
+            if fehler:
+                a["plan_fehler"] = int(a.get("plan_fehler") or 0) + 1
+                if plan is None or a["plan_fehler"] < 2:
+                    self._speichern()
+                    return {"ok": False, "fehler": "paperless: " + " ".join(fehler) + " – korrigieren und einmal neu "
+                                                   "senden (beim zweiten Mal wird übernommen, was passt)."}
+                hinweise = fehler
+        erg = self._auftrag_speichern(daten)
+        if not erg.get("ok") or a is None or dok is None or plan is None:
+            return erg
+        a.update(paperless_plan=plan, paperless_hinweise=hinweise, paperless_stand="laeuft")
+        self._speichern()
+        self.entry.async_create_background_task(self.hass, self.aufraeumen.ausfuehren(a["id"]),
+                                                f"{DOMAIN}_paperless_auftrag")
+        return {**erg, "paperless": {"eintragen": len(plan["dokumente"]), "vorschlaege": len(plan["vorschlaege"]),
+                                     "so_lassen": len(plan["so_lassen"]), "nicht_uebernommen": hinweise,
+                                     "hinweis": "Die Integration trägt die Entscheidungen jetzt in Paperless ein."}}
 
     @callback
     def _auftrag_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:

@@ -224,6 +224,25 @@
         "privat": "Private prescription (3 months)",
         "sonstige": "Other prescription"
       }
+    },
+    "paperless_aktion": {
+      "options": {
+        "neu": "New order",
+        "rueckgaengig": "Undo",
+        "uebernehmen": "Apply suggestion",
+        "verwerfen": "Dismiss suggestion"
+      }
+    },
+    "paperless_was": {
+      "options": {
+        "tags": "Assign tags",
+        "korrespondent": "Assign correspondents",
+        "dokumenttyp": "Assign document types",
+        "titel": "Meaningful titles",
+        "datum": "Check date",
+        "posteingang": "Work through inbox",
+        "doppel": "Check possible duplicates"
+      }
     }
   },
   "entity": {
@@ -1060,6 +1079,60 @@
         "am": {
           "name": "Redeemed on",
           "description": "For eingeloest: day of dispensing (otherwise today)."
+        }
+      }
+    },
+    "paperless_auftrag": {
+      "name": "Let Claude tidy up Paperless",
+      "description": "For peBs Paperless-Ordnung (administrators only): Claude decides for the documents of a finding (tags, correspondent, document type, title, date, inbox, possible duplicates), the integration enters it into Paperless after checking – tags only added, nothing overwritten. New tags and types and deleting duplicates only with “uebernehmen”. Also: rueckgaengig, verwerfen.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "neu (create order), rueckgaengig (undo), uebernehmen (apply suggestion) or verwerfen (dismiss)."
+        },
+        "was": {
+          "name": "What",
+          "description": "tags, korrespondent, dokumenttyp, titel, datum, posteingang or doppel."
+        },
+        "dokumente": {
+          "name": "Documents",
+          "description": "Paperless IDs (at most 200)."
+        },
+        "gruppen": {
+          "name": "Groups",
+          "description": "For doppel: groups of possible duplicates, at least two IDs each."
+        },
+        "herkunft": {
+          "name": "Origin",
+          "description": "Name of the integration the order comes from."
+        },
+        "schluessel": {
+          "name": "Key",
+          "description": "Fixed key of the finding (the result shows up there)."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Short title of the finding."
+        },
+        "kontext": {
+          "name": "Finding",
+          "description": "Text of the finding."
+        },
+        "pfad": {
+          "name": "Page",
+          "description": "Page of the card for the link back."
+        },
+        "wann": {
+          "name": "When",
+          "description": "sofort (default) or lauf (with the next scheduled run)."
+        },
+        "auftrag": {
+          "name": "Order",
+          "description": "ID q… (for rueckgaengig, uebernehmen, verwerfen)."
+        },
+        "vorschlag": {
+          "name": "Suggestion",
+          "description": "Number of the suggestion (from 0) or alle."
         }
       }
     }
