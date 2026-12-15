@@ -18,7 +18,8 @@ Auswertung werden Fahrtenbuch, Krankenkasse, Versicherungen und Strom & Wasser a
 
 Paperless-Eingang (paperless_eingang.py): Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den
 Import-Tag), werden alle 2 Minuten übernommen – Original laden, anlegen wie einen Upload (quelle „paperless“,
-paperless_id gesetzt); in Paperless wird daran nichts geändert (wie bei einem Duplikat).
+paperless_id gesetzt). Ab 1.36.0 trägt die Auswertung bei ihnen wie bei eigenen Uploads Titel, Absender, Typ, Datum,
+Tags und Notiz in Paperless ein (kein Duplikat); unter 1.35.0 schon ausgewertete holt der Takt nach.
 
 E-Mail-Postfach (mails.py): alle eingehenden Mails kommen in eine eigene Liste; dieselbe Claude-Aufgabe wertet sie aus
 (offene_dokumente liefert sie in „mails“, auswertung_speichern nimmt Kennungen m…). Aufgaben und Rückfragen zu Mails
@@ -324,8 +325,20 @@ class Dokumentenimport:
                 if isinstance(gespeichert.get(schluessel), dict):
                     self.daten[schluessel] = gespeichert[schluessel]
         self._alte_zeitueberschreitungen()
+        self._direkte_umstellen()
         await self.mail.async_laden()
         self.start = await async_start_daten_lesen(self.hass)
+
+    def _direkte_umstellen(self) -> None:
+        """1.35.0 führte direkt in Paperless angekommene Dokumente als Duplikat (in Paperless nichts ändern). Ab 1.36.0
+        trägt der Assistent auch bei ihnen die Auswertung ein – schon ausgewertete holt der Takt nach."""
+        for dok in self.daten["dokumente"].values():
+            if dok.get("quelle") != QUELLE_PAPERLESS or not dok.get("duplikat"):
+                continue
+            dok["duplikat"] = False
+            ((dok.get("schritte") or {}).get("paperless") or {})["duplikat"] = False
+            if dok.get("auswertung") and not dok.get("paperless_stand"):
+                dok["paperless_nachtragen"] = 0  # Zahl der Versuche
 
     def _alte_zeitueberschreitungen(self) -> None:
         """Bis 1.1.4 galt eine Datei nach 45 Minuten als Fehler, auch wenn sie nur in der Warteschlange von Paperless
@@ -348,7 +361,7 @@ class Dokumentenimport:
         self._abmelden.append(async_track_time_interval(self.hass, self.post.pruefen,
                                                         timedelta(seconds=BEOBACHTEN_S)))
         self._abmelden.append(async_call_later(self.hass, 90, self.post.orte_laden))
-        # Paperless alle 2 Minuten nach Dokumenten fragen, die ohne den Assistenten dort ankamen (erstmals nach 1 Minute)
+        # Paperless alle 2 Minuten nach Dokumenten fragen, die ohne den Assistenten dort ankamen (erstmals nach 1 Min.)
         self._abmelden.append(async_track_time_interval(self.hass, self.pl_eingang.pruefen,
                                                         timedelta(seconds=PAPERLESS_EINGANG_S)))
         self._abmelden.append(async_call_later(self.hass, 60, self.pl_eingang.pruefen))
@@ -573,7 +586,7 @@ class Dokumentenimport:
                        zusatz: dict[str, Any] | None = None) -> dict[str, Any]:
         """Dokument anlegen und verarbeiten. quelle: karte | dienst | drive (Datei liegt schon im Import-Ordner,
         drive_pfad) | drive-ordner (aus einem Unterordner des Import-Ordners) | paperless (kam direkt in Paperless an,
-        paperless_id – dort wird nichts geändert); zusatz: weitere Felder am Dokument (z. B. aus_paperless)."""
+        paperless_id – nichts hochladen, die Auswertung trägt dort ein); zusatz: weitere Felder, z. B. aus_paperless."""
         dok_id = logik.neue_id()
         lokal = self._eingang(dok_id, name)
         await self.hass.async_add_executor_job(dateien.schreiben, lokal, inhalt)
@@ -690,9 +703,9 @@ class Dokumentenimport:
             dok.update(status="fehler", fehler="Paperless-ngx ist in Home Assistant nicht eingerichtet.")
             return
         if dok.get("quelle") == QUELLE_PAPERLESS and dok.get("paperless_id"):
-            # kam direkt in Paperless an: nichts hochladen, dort nichts ändern – nur auswerten
-            dok["duplikat"] = True
-            s.update(ok=True, duplikat=True, fertig=_iso(), fehler="", gefunden_ueber="paperless",
+            # kam direkt in Paperless an: nichts hochladen – die Auswertung trägt dort ein wie bei eigenen Uploads
+            dok["duplikat"] = False
+            s.update(ok=True, duplikat=False, fertig=_iso(), fehler="", gefunden_ueber="paperless",
                      sha256=dok.get("sha256") or "")
             await self._paperless_fertig(dok, pl)
             return
@@ -830,6 +843,29 @@ class Dokumentenimport:
                 dok.update(status="paperless", fehler="")
                 self._verarbeiten_planen(dok["id"])
 
+    async def _paperless_nachtragen(self) -> None:
+        """Direkt in Paperless angekommene Dokumente, die unter 1.35.0 schon ausgewertet wurden: Titel, Absender, Typ,
+        Datum, Tags und Notiz jetzt in Paperless eintragen (je Dokument höchstens 5 Versuche)."""
+        if self._paperless() is None:  # z. B. kurz nach dem Start noch nicht geladen – kein Versuch
+            return
+        for dok in list(self.daten["dokumente"].values()):
+            versuche = dok.get("paperless_nachtragen")
+            if versuche is None or dok["id"] in self._laufend or self._stopp:
+                continue
+            if not dok.get("auswertung") or dok.get("warte_auf_neu") or dok.get("paperless_stand") or \
+                    int(versuche) >= 5:
+                if dok.get("paperless_stand") or not dok.get("auswertung"):
+                    dok.pop("paperless_nachtragen", None)  # erledigt bzw. die nächste Auswertung trägt ein
+                continue
+            erg = await self._paperless_eintragen(dok)
+            if erg.get("ok"):
+                dok.pop("paperless_nachtragen", None)
+                self._tags_abgleichen_planen(dok["id"])
+                _LOGGER.info("peBs Assistent: Auswertung von %s in Paperless nachgetragen", dok["id"])
+            else:
+                dok["paperless_nachtragen"] = int(versuche) + 1
+            self._speichern()
+
     async def _nach_pruefsumme(self, dok: dict[str, Any], pl: Paperless) -> int | None:
         """Dokument in Paperless über die Prüfsumme der hochgeladenen Datei suchen."""
         s = dok["schritte"].setdefault("paperless", {})
@@ -919,6 +955,7 @@ class Dokumentenimport:
                     await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
                     dok["lokal"] = ""
         await self._abgelaufene_pruefen(jetzt)
+        await self._paperless_nachtragen()
         letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
         if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
             self._abgleich_planen()

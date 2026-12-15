@@ -42,9 +42,11 @@ German user interface.*
   Upload nach Paperless, Mail-Regel von Paperless, Hochladen in Paperless selbst –, übernimmt er **alle 2 Minuten** in
   seine Liste. Erkannt werden sie daran, dass ihnen der Import-Tag („HA-Import“) fehlt, den alles bekommt, was der
   Assistent selbst hochlädt. Er lädt das Original, legt eine Kopie in den Import-Ordner in Drive und lässt das
-  Dokument auswerten (Aufgaben, Weitergabe, Einsortieren wie bei jedem Upload); **in Paperless ändert er daran nichts**
-  – wie bei einem Duplikat. Übersprungen wird, was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher
-  Inhalt), unbekannte Dateitypen und Dateien über 50 MB. Beim allerersten Start nimmt er die letzten 3 Tage mit, nach
+  Dokument auswerten (Aufgaben, Weitergabe, Einsortieren wie bei jedem Upload). Ab 1.36.0 trägt er die Auswertung
+  **wie bei eigenen Uploads in Paperless ein** – Titel, Absender, Typ, Datum, Tags (dann auch „HA-Import“, „Zu
+  erledigen“ bzw. „Bezahlt“) und eine Notiz; unter 1.35.0 schon ausgewertete trägt er nach dem Update nach.
+  Übersprungen wird, was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), unbekannte
+  Dateitypen und Dateien über 50 MB. Beim allerersten Start nimmt er die letzten 3 Tage mit, nach
   dem Wiedereinschalten nur, was danach kommt; gesucht wird jeweils in den letzten 7 Tagen. Höchstens 20 am Tag von
   selbst (Schutz beim Nachimportieren eines Archivs) – mehr steht in der Karte unter „Nicht übernommen“ mit „Doch
   übernehmen“. Abschaltbar in der Karte unter Einstellungen.
@@ -348,7 +350,7 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`) und das E-Mail-Postfach ändern |
-| `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`); in Paperless wird nichts geändert |
+| `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
 | `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |

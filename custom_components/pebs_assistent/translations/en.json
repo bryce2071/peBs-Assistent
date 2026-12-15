@@ -442,7 +442,7 @@
         },
         "paperless_eingang": {
           "name": "Take over documents added directly to Paperless",
-          "description": "Take over and analyse documents that arrive in Paperless without the assistant (scanner app, Paperless mail rule) – nothing is changed in Paperless."
+          "description": "Take over and analyse documents that arrive in Paperless without the assistant (scanner app, Paperless mail rule) – the analysis is written to Paperless as for own uploads."
         },
         "postfach": {
           "name": "Mailbox",
@@ -974,7 +974,7 @@
     },
     "paperless_uebernehmen": {
       "name": "Take over Paperless document",
-      "description": "Take over a document that arrived directly in Paperless and was skipped (e.g. daily limit) and have it analysed. Nothing is changed in Paperless.",
+      "description": "Take over a document that arrived directly in Paperless and was skipped (e.g. daily limit) and have it analysed.",
       "fields": {
         "paperless_id": {
           "name": "Paperless id",

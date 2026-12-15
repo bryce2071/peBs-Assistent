@@ -45,7 +45,7 @@ def test_dateiname_aus_paperless():
 
 
 @pytest.mark.asyncio
-async def test_direkt_in_paperless_wird_uebernommen_und_nicht_geaendert(hass, paperless, webdav):
+async def test_direkt_in_paperless_wird_uebernommen_und_eingetragen(hass, paperless, webdav):
     paperless.namen_daten["tags"]["HA-Import"] = IMPORT_TAG
     paperless.direkt(300, "Versicherung Beispiel Nachtrag 2026-12-07 09-30")
     paperless.direkt(301, "Vom Assistenten selbst", tags=[IMPORT_TAG])
@@ -56,14 +56,14 @@ async def test_direkt_in_paperless_wird_uebernommen_und_nicht_geaendert(hass, pa
     alle = doks(kern)
     assert len(alle) == 1
     d = alle[0]
-    assert d["quelle"] == "paperless" and d["paperless_id"] == 300 and d["duplikat"]
+    assert d["quelle"] == "paperless" and d["paperless_id"] == 300 and not d["duplikat"]
     assert d["von"] == "Paperless" and d["status"] == "wartet"
     assert d["name"] == "Versicherung Beispiel Nachtrag 2026-12-07 09-30.pdf"
     assert d["aus_paperless"]["id"] == 300
     assert (d["schritte"]["paperless"] or {}).get("gefunden_ueber") == "paperless"
     # Kopie in den Import-Ordner – als eigene Datei, nicht noch einmal importiert
     assert webdav.hochgeladen == [f"{IMPORT}/Versicherung Beispiel Nachtrag 2026-12-07 09-30.pdf"]
-    # in Paperless nichts hochgeladen und nichts geändert
+    # nichts nach Paperless hochgeladen, dort vor der Auswertung nichts geändert
     assert paperless.gesendet == [] and paperless.geaendert == [] and paperless.notizen == []
     assert paperless.neu_aufrufe[-1]["ohne_tag"] == IMPORT_TAG
 
@@ -71,16 +71,18 @@ async def test_direkt_in_paperless_wird_uebernommen_und_nicht_geaendert(hass, pa
     await blick(kern)
     assert len(doks(kern)) == 1 and paperless.geladen == [300]
 
-    # Auswertung: Aufgaben wie immer, Paperless bleibt unverändert
+    # Auswertung: Aufgaben wie immer – und wie bei eigenen Uploads in Paperless eingetragen
     antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG)
-    assert antwort["ok"] and "War schon in Paperless (#300)" in antwort["paperless"]["hinweis"]
-    assert paperless.geaendert == [] and paperless.notizen == [] and paperless.daten_gesetzt == []
-    assert [a["text"] for a in d["aufgaben"]][0].startswith("123,45 €")
+    assert antwort["ok"] and antwort["paperless"]["ok"] and antwort["paperless"].get("notiz")
+    nr, werte = paperless.geaendert[-1]
+    assert nr == 300 and werte["title"] == "Stromrechnung Dezember 2026" and werte["correspondent"] == 3
+    assert IMPORT_TAG in werte["tags"] and paperless.namen_daten["tags"]["Zu erledigen"] in werte["tags"]
+    assert paperless.daten_gesetzt == [(300, "2026-12-01")] and paperless.notizen[0][0] == 300
+    assert [a["text"] for a in d["aufgaben"]][0].startswith("123,45 €") and d.get("paperless_stand")
 
-    # Entfernen löscht in Paperless nichts
-    antwort = await dienst(hass, "entfernen", id=d["id"], paperless_loeschen=True)
-    assert antwort["ok"] and paperless.geloescht == []
-    # … und es kommt auch nicht wieder
+    # aus der Liste genommen (in Paperless bleibt es) – es kommt nicht wieder
+    antwort = await dienst(hass, "entfernen", id=d["id"])
+    assert antwort["ok"] and paperless.geloescht == [] and 300 in paperless.dokumente
     await blick(kern)
     assert doks(kern) == []
 
@@ -195,3 +197,45 @@ async def test_paperless_nicht_erreichbar(hass, paperless, webdav):
     paperless.direkt(360, "Danach")
     await blick(kern)
     assert kern.pl_eingang.status()["fehler"] == "" and [d["paperless_id"] for d in doks(kern)] == [360]
+
+
+@pytest.mark.asyncio
+async def test_unter_1_35_ausgewertete_werden_nachgetragen(hass, paperless, webdav):
+    """1.35.0 führte direkt angekommene Dokumente als Duplikat und trug nichts in Paperless ein – wird nachgeholt."""
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.direkt(370, "Versicherung Beispiel Nachtrag")
+    await blick(kern)
+    (d,) = doks(kern)
+    assert (await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG))["ok"]
+    # Stand wie unter 1.35.0: Duplikat, in Paperless nichts eingetragen
+    d["duplikat"] = True
+    d["schritte"]["paperless"]["duplikat"] = True
+    d.pop("paperless_stand", None)
+    paperless.geaendert.clear()
+    paperless.notizen.clear()
+
+    kern._direkte_umstellen()  # noqa: SLF001 – beim Laden nach dem Update
+    assert not d["duplikat"] and d["paperless_nachtragen"] == 0
+    # Paperless noch nicht geladen: kein Versuch verbraucht
+    echt = kern._paperless  # noqa: SLF001
+    kern._paperless = lambda: None  # noqa: SLF001
+    await kern._paperless_nachtragen()  # noqa: SLF001
+    assert d["paperless_nachtragen"] == 0 and paperless.geaendert == []
+    kern._paperless = echt  # noqa: SLF001
+    await kern._paperless_nachtragen()  # noqa: SLF001
+    assert "paperless_nachtragen" not in d and d.get("paperless_stand")
+    assert paperless.geaendert[-1][0] == 370 and paperless.notizen[-1][0] == 370
+    # ein zweiter Takt trägt nicht noch einmal ein
+    await kern._paperless_nachtragen()  # noqa: SLF001
+    assert len(paperless.notizen) == 1
+
+
+@pytest.mark.asyncio
+async def test_noch_nicht_ausgewertet_braucht_kein_nachtragen(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.direkt(380, "Wartet noch")
+    await blick(kern)
+    (d,) = doks(kern)
+    d["duplikat"] = True  # wie unter 1.35.0, aber noch nicht ausgewertet
+    kern._direkte_umstellen()  # noqa: SLF001
+    assert not d["duplikat"] and "paperless_nachtragen" not in d

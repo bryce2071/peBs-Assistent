@@ -5,8 +5,9 @@ Upload nach Paperless, Mail-Regel von Paperless, Hochladen in Paperless selbst �
   Start: seit 3 Tagen) und den Import-Tag („HA-Import“) nicht tragen – den bekommt alles, was der Assistent selbst
   hochlädt. Gesucht wird in den letzten 7 Tagen; was schon einmal dran war, merkt er sich (``gesehen``).
 - Je Dokument lädt er das Original und legt es wie einen Upload an (``quelle`` „paperless“, ``paperless_id``
-  gesetzt): Kopie in den Import-Ordner in Synology Drive, Auswertung durch Claude, Weitergabe, Einsortieren. In
-  Paperless ändert er nichts (wie bei einem Duplikat) – Titel, Tags und Posteingang bleiben Sache von Paperless.
+  gesetzt): Kopie in den Import-Ordner in Synology Drive, Auswertung durch Claude, Weitergabe, Einsortieren. Ab 1.36.0
+  trägt die Auswertung wie bei eigenen Uploads Titel, Absender, Typ, Datum, Tags (mit dem Import-Tag, „Zu erledigen“,
+  „Bezahlt“) und eine Notiz in Paperless ein.
 - Übersprungen werden Dokumente, die schon in der Liste stehen (gleiche Paperless-Kennung oder gleicher Inhalt),
   Dateitypen, die der Assistent nicht kennt, und Dateien über 50 MB. Mehr als 20 an einem Tag (z. B. beim
   Nachimportieren eines Archivs) übernimmt er nicht von selbst – „Doch übernehmen“ in der Karte holt sie einzeln

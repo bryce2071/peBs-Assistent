@@ -27,7 +27,10 @@
   `added__gt` und `tags__id__none`, Rückfall auf `added__date__gte`), seit `beginn` (erster Start: minus
   `PAPERLESS_EINGANG_ERSTE_TAGE`; Wiedereinschalten: jetzt) im Fenster der letzten `PAPERLESS_EINGANG_FENSTER_TAGE`.
   Übernehmen = Original laden und `kern._anlegen` mit `quelle` „paperless“, `paperless_id` und `aus_paperless`;
-  `_schritt_paperless` setzt dann nur `duplikat` (in Paperless wird nichts geändert, keine Tags) und wertet aus. Stand
+  `_schritt_paperless` lädt nichts hoch (kein Duplikat), die Auswertung trägt ab 1.36.0 wie bei eigenen Uploads in
+  Paperless ein (`_paperless_eintragen`, `_tags_abgleichen`). Unter 1.35.0 als Duplikat geführte stellt
+  `_direkte_umstellen` beim Laden um; schon ausgewertete trägt `_paperless_nachtragen` im Takt nach
+  (`dok["paperless_nachtragen"]` = Versuche, höchstens 5). Stand
   in `daten["paperless_eingang"]` (`beginn`, `gesehen` Kennung → added, `versuche`, `uebernommen`, `uebersprungen`
   mit `art` tageslimit|doppelt|fehler). Mehr als `PAPERLESS_EINGANG_MAX_TAG` je 24 Stunden nicht von selbst; die Karte
   holt sie mit `paperless_uebernehmen`. Option `paperless_eingang` (Karte, Dienst `einstellungen`).

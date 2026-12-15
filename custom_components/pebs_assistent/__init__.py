@@ -22,8 +22,8 @@ E-Mail-Postfach: alle eingehenden Mails (Zugang einer IMAP-Integration, nur lese
 ``postfach_lesen``.
 
 Paperless-Eingang: Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den Import-Tag), übernimmt er alle
-2 Minuten in seine Liste und lässt sie auswerten – in Paperless ändert er daran nichts. Übersprungene holt die Karte
-mit ``paperless_uebernehmen``.
+2 Minuten in seine Liste und lässt sie auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein.
+Übersprungene holt die Karte mit ``paperless_uebernehmen``.
 """
 
 from __future__ import annotations

@@ -442,7 +442,7 @@
         },
         "paperless_eingang": {
           "name": "Direkt in Paperless angekommene übernehmen",
-          "description": "Dokumente, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless), übernehmen und auswerten lassen – in Paperless wird daran nichts geändert."
+          "description": "Dokumente, die ohne den Assistenten in Paperless ankommen (Scan-App, Mail-Regel von Paperless), übernehmen und auswerten lassen – die Auswertung kommt wie bei eigenen Uploads nach Paperless."
         },
         "postfach": {
           "name": "E-Mail-Postfach",
@@ -974,7 +974,7 @@
     },
     "paperless_uebernehmen": {
       "name": "Paperless-Dokument übernehmen",
-      "description": "Ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch in die Liste übernehmen und auswerten lassen. In Paperless wird daran nichts geändert.",
+      "description": "Ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch in die Liste übernehmen und auswerten lassen.",
       "fields": {
         "paperless_id": {
           "name": "Paperless-Kennung",
