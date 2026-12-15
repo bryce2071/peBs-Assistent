@@ -45,6 +45,8 @@ async def test_einsortieren_aus_bleibt_im_import(hass, paperless, webdav):
     offen = await dienst(hass, "offene_dokumente")
     assert offen["anzahl_offen"] == 1 and offen["einsortieren"] == "aus"
     assert "ablage" not in offen and webdav.baum_aufrufe == 0  # Ordner werden nicht angesehen
+    # Regeln für vorher → nachher kommen mit (alter Betrag: erst Paperless, dann Kontoauszüge)
+    assert "paperless_suchen" in offen["vergleich_anleitung"] and "kontoauszug_suchen" in offen["vergleich_anleitung"]
     eintrag = offen["dokumente"][0]
     assert "zahlbar bis 20.12.2026" in eintrag["text"] and eintrag["paperless_jetzt"]["korrespondent"] == \
         "Stadtwerke Musterstadt"
@@ -487,6 +489,7 @@ async def test_rueckfrage_sofort_mit_antwort_und_vorschlag(hass, paperless, webd
     assert offen["anzahl_offen"] == 0 and offen["auftraege_offen"] == 1
     fragen = await dienst(hass, "offene_auftraege")
     assert fragen["anzahl_offen"] == 1 and fragen["paperless"]["dokumenttypen"] == ["Bescheid", "Rechnung"]
+    assert "paperless_suchen" in fragen["vergleich_anleitung"]  # Vergleich in der Antwort wie 2n
     eintrag = fragen["auftraege"][0]
     assert eintrag["auftrag"] == kennung and "zahlbar bis 20.12.2026" in eintrag["dokument"]["text"]
     aufgaben = eintrag["dokument"]["aufgaben"]

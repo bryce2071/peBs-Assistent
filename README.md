@@ -166,7 +166,11 @@ German user interface.*
   Einnahme, **grün** = günstiger bzw. mehr Einnahme –, mit Prozent und (bei Beträgen je Monat, Quartal …) aufs Jahr
   gerechnet. Dasselbe farbige Kästchen (z. B. „▲ +6,50 €/Monat“) steht in der Dokumentliste und an den Aufgaben unter
   „Zu tun“; die Zeile auch in der To-do-Liste, in der Notiz in Paperless und beim Kopieren/Teilen. Steht der alte
-  Betrag nicht im Schreiben, sucht Claude die letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“). Eine
+  Betrag nicht im Schreiben, sucht Claude ihn ab 1.37.0 schon bei der Auswertung selbst: zuerst in früheren
+  Schreiben zum selben Vertrag in Paperless (Vertrags- oder Kundennummer, „vorher: … (Paperless 426)“), sonst die
+  letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“); zahlt der Arbeitgeber (Direktversicherung), nur in
+  Paperless, auch in der letzten Gehaltsabrechnung. Die Regeln dafür kommen als `vergleich_anleitung` mit
+  `offene_dokumente` und `offene_auftraege` (`logik.VERGLEICH_ANLEITUNG`). Eine
   Rückfrage kann den Vergleich nachtragen oder berichtigen (Feld `vergleich` in `auftrag_speichern`); von Hand mit
   dem Dienst `vergleich`. Eine neue Auswertung ohne Vergleich behält einen aus einer Rückfrage oder von Hand.
 - **Paperless**: Titel, Korrespondent und Dokumenttyp (vorhandene bevorzugt, sonst neu), passende vorhandene Tags,

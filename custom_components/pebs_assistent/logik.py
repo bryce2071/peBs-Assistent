@@ -229,6 +229,24 @@ ABLAGE_ANLEITUNG = (
 )
 
 
+VERGLEICH_ANLEITUNG = (
+    "vergleich (vorher → nachher): Ändert das Dokument einen Betrag (Beitrag, Preis, Abschlag, Miete, Rente, Zins …), "
+    "je Posten name, alt, neu (Zahlen), einheit („€/Monat“, „ct/kWh“), ab (JJJJ-MM-TT), Gesamtbetrag zuerst; "
+    "einnahme: true, wenn mehr gut ist (Rente, Gutschrift). Steht der alte Betrag nicht im Dokument, such ihn gleich "
+    "selbst – höchstens etwa 5 Suchen je Dokument, Aufrufe wie in Schritt 4: "
+    "1. Paperless, frühere Schreiben zum selben Vertrag: paperless_suchen mit der Vertrags-, Versicherungs- oder "
+    "Kundennummer als text, sonst mit korrespondent und bis = Tag vor dem Datum des Dokuments; das Dokument selbst "
+    "(seine paperless_id) zählt nicht. Passende Treffer ganz lesen ({\"dokument\": <paperless_id>}) und den zuletzt "
+    "gültigen Betrag vor der Änderung nehmen – nur aus einem Schreiben, das eindeutig denselben Vertrag betrifft. "
+    "quelle: „<Absender> <Art> <MM/JJJJ> (Paperless <id>)“. "
+    "2. Sonst die letzte Abbuchung in peBs Kontoauszüge (kontoauszug_suchen mit Empfänger oder Vertragsnummer, "
+    "richtung „aus“, von etwa 3 Monate vor ab), quelle „Abbuchung TT.MM.JJJJ“. Zahlt der Arbeitgeber "
+    "(Direktversicherung, Entgeltumwandlung) oder läuft es über das Gehalt, gibt es keine Abbuchung – dann nur "
+    "Paperless, auch die letzte Gehaltsabrechnung. "
+    "Nichts Sicheres gefunden: vergleich weglassen und in hinweis kurz sagen, wo du gesucht hast – nie schätzen."
+)
+
+
 def abs_pfad(wurzel: str, rel: str = "") -> str:
     """Absoluter Pfad auf dem WebDAV-Server aus Wurzel („/home/Drive“) und relativem Pfad."""
     w = "/" + str(wurzel or "").strip().strip("/")

@@ -130,6 +130,19 @@ def _erlaubte_liste_voll(voll):
     return erlaubt
 
 
+def test_vergleich_regeln_kommen_mit_den_daten():
+    """Schritt 2n verweist auf vergleich_anleitung; die nutzt nur Dienste, die die festen Regeln erlauben."""
+    from custom_components.pebs_assistent import logik
+
+    voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8")
+    kurz = (ANWEISUNG / "aufgabe.md").read_text(encoding="utf-8")
+    assert "vergleich_anleitung" in voll
+    genutzt = {f"pebs_assistent.{d}" for d in re.findall(r"\b(paperless_suchen|kontoauszug_suchen)\b",
+                                                         logik.VERGLEICH_ANLEITUNG)}
+    assert genutzt == {"pebs_assistent.paperless_suchen", "pebs_assistent.kontoauszug_suchen"}
+    assert genutzt <= _erlaubte_dienste(kurz)
+
+
 def test_arbeitsanweisung_laesst_sich_selbst_einfuegen():
     """Unter 20.000 Zeichen – auch wenn der Editor auf claude.ai Zeilenumbrüche doppelt zählt."""
     voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8").strip()

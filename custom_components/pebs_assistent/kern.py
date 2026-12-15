@@ -1129,6 +1129,7 @@ class Dokumentenimport:
             "einsortieren": self.einsortieren,
             "haushalt": self._haushalt(),
             "ziele": self.post.ziele_fuer_auswertung(),
+            "vergleich_anleitung": logik.VERGLEICH_ANLEITUNG,  # Schritt 2n und Rückfragen (Schritt 4)
             "dokumente": [],
             "fehler": [],
         }
@@ -2267,6 +2268,8 @@ class Dokumentenimport:
             "heute": jetzt.date().isoformat(), "jetzt": _iso(jetzt), "wochentag": WOCHENTAGE[jetzt.weekday()],
             "anzahl_offen": len(faellig), "haushalt": self._haushalt(), "auftraege": [], "fehler": [],
         }
+        if faellig:
+            antwort["vergleich_anleitung"] = logik.VERGLEICH_ANLEITUNG
         if not faellig:
             return antwort
         pl = self._paperless()

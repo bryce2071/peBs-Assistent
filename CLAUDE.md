@@ -162,7 +162,11 @@
   kann; Absätze in einer Zeile. Die planmäßige Aufgabe lässt sich per `update_trigger` ändern (mit ausdrücklicher
   Zustimmung des Nutzers), die Sofort-Aufgabe (im Web angelegt) nur vom Nutzer im Editor. Ob der letzte Lauf die
   Arbeitsanweisung geholt hat, zeigt die Karte (Einstellungen; `lauf.anweisung`).
-- Vorher → nachher: `auswertung.vergleich` (Liste mit name, alt, neu, einheit, ab, quelle, hinweis, einnahme) und
+- Vorher → nachher: Die Regeln für Claude (auch das Suchen des alten Betrags in früheren Paperless-Schreiben zum
+  selben Vertrag, dann in den Kontoauszügen) stehen ab 1.37.0 in `logik.VERGLEICH_ANLEITUNG` und kommen als
+  `vergleich_anleitung` mit `offene_dokumente` und (bei fälligen Rückfragen) `offene_auftraege` – Änderungen dort
+  brauchen kein neues Einfügen und kosten keinen Platz in der Arbeitsanweisung (Schritt 2n verweist nur darauf).
+  `auswertung.vergleich` (Liste mit name, alt, neu, einheit, ab, quelle, hinweis, einnahme) und
   `auswertung.vergleich_von` (auswertung | rueckfrage | hand). Prüfen und Anzeigetexte in `logik.vergleich_pruefen`
   und `logik.vergleich_anzeige` (Karte, Notiz in Paperless, To-do-Liste, Weitergeben nehmen die fertigen Texte); setzen
   über `auswertung_speichern`, `auftrag_speichern` (Feld `vergleich`) und den Dienst `vergleich`.
