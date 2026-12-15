@@ -18,7 +18,7 @@ Zum Aufräumen in Paperless (etwa ein Befund aus peBs Paperless-Ordnung, an Clau
 
 E-Mail-Postfach: alle eingehenden Mails (Zugang einer IMAP-Integration, nur lesend) – Liste im Reiter „E-Mails“
 (Websocket ``mails``, ``mail_text``), Auswertung durch dieselbe Claude-Aufgabe, Zuordnen und Ablegen über den Dienst
-``mail``, Abruf über ``mails_abrufen``. peBs Dexcom Sensorbestand bekommt seine Mails direkt und liest über
+``mail``, Abruf über ``mails_abrufen``. Dexcom (peBs Medikamente) bekommt seine Mails direkt und liest über
 ``postfach_lesen``.
 
 Paperless-Eingang: Dokumente, die ohne den Assistenten in Paperless ankommen (ohne den Import-Tag), übernimmt er alle

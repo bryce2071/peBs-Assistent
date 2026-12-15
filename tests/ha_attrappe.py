@@ -222,6 +222,9 @@ class Dienste:
                        supports_response: Any = None) -> None:
         self.registriert[(domain, dienst)] = (handler, supports_response)
 
+    def async_remove(self, domain: str, dienst: str) -> None:
+        self.registriert.pop((domain, dienst), None)
+
     async def async_call(self, domain: str, dienst: str, daten: dict[str, Any], blocking: bool = False,
                          return_response: bool = False, user_id: str | None = None) -> Any:
         handler, _ = self.registriert[(domain, dienst)]

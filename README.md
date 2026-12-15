@@ -10,7 +10,7 @@ einsortiert (passender Ordner, neue Ordner bei Bedarf, sprechender Dateiname). D
 Posteingang** für die anderen peBs-Integrationen: Finanzguru-Exporte gehen an peBs Kontoauszüge, Tankbelege ans
 Fahrtenbuch, Unterlagen der Krankenkasse, Versicherungen und Strom & Wasser an die passende Integration. Auch alle
 **eingehenden E-Mails** landen hier: Claude beurteilt sie, prüft sie auf Spam und Phishing, schlägt ein Gmail-Label
-und die Anhänge vor, die als Dokument abgelegt werden sollten, und Mails für peBs Dexcom Sensorbestand gehen direkt
+und die Anhänge vor, die als Dokument abgelegt werden sollten, und Mails für Dexcom (in peBs Medikamente) gehen direkt
 dorthin. Mails lassen sich als erledigt markieren, im Postfach löschen, in den Spam-Ordner verschieben – und von
 Newslettern meldest du dich mit einem Tipp ab, sobald Absender und Link geprüft sind. **E-Rezepte** landen in einer
 Rezeptliste mit dem Tag, bis zu dem sie gelten – aus Screenshots und Rezeptausdrucken, aus dem Teilen-Menü der
@@ -81,8 +81,10 @@ German user interface.*
   nur: im Postfach wird nichts als gelesen markiert, verschoben oder gelöscht – außer du legst eine Mail per Knopf in
   Gmail ab, löschst sie oder verschiebst sie in den Spam-Ordner.
   - **Vorsortiert** nach festen Regeln (Newsletter, Werbung, Versand …). Mails von Dexcom und DHL-Mails zu
-    Dexcom-Sendungen gehen sofort an **peBs Dexcom Sensorbestand** (Dienst `mails_uebernehmen`), ohne Claude – dessen
-    Knopf „Mails holen“ lässt einfach den Assistenten nachsehen.
+    Dexcom-Sendungen gehen sofort an den Dexcom-Teil von **peBs Medikamente** (ab 1.1.0, Dienst
+    `pebs_medikamente.dexcom_mails_uebernehmen`; solange es ihn nicht gibt, an die frühere Integration peBs Dexcom
+    Sensorbestand, `dexcom_bestand.mails_uebernehmen`), ohne Claude – deren Knopf „Mails holen“ lässt einfach den
+    Assistenten nachsehen.
   - **Claude wertet alle anderen aus** – mit derselben Aufgabe wie die Dokumente, wählbar sofort (nach etwa 10
     Minuten), höchstens stündlich, höchstens alle 3 Stunden (Standard) oder nur bei den geplanten Läufen; nachts
     (22:00–06:30) startet kein eigener Lauf. Ergebnis: Kategorie, Zusammenfassung, **muss / sollte / nichts zu tun**

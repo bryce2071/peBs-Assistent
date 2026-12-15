@@ -216,8 +216,9 @@ def fach(monkeypatch) -> FakePostfach:
     return f
 
 
-def dexcom_anmelden(hass) -> list[dict]:
-    """peBs Dexcom Sensorbestand: nimmt Mails an und erkennt die DHL-Mail."""
+def dexcom_anmelden(hass, domain: str = "dexcom_bestand", dienst_name: str = "mails_uebernehmen") -> list[dict]:
+    """Dexcom nimmt Mails an und erkennt die DHL-Mail – früher peBs Dexcom Sensorbestand (dexcom_bestand), ab peBs
+    Medikamente 1.1.0 dessen Dexcom-Teil (pebs_medikamente.dexcom_mails_uebernehmen)."""
     erhalten: list[dict] = []
 
     async def mails_uebernehmen(call):
@@ -225,7 +226,7 @@ def dexcom_anmelden(hass) -> list[dict]:
         return {"ok": True, "mails": {m["uid"]: {"typ": "dhl", "text": "Lieferung kommt heute"}
                                       for m in call.data["mails"]}}
 
-    hass.services.async_register("dexcom_bestand", "mails_uebernehmen", mails_uebernehmen)
+    hass.services.async_register(domain, dienst_name, mails_uebernehmen)
     return erhalten
 
 
@@ -386,6 +387,25 @@ async def test_abruf_vorsortieren_dexcom_und_claude(hass, paperless, webdav, fac
     assert [m["id"] for m in kern.mail.liste("werbung")["mails"]] == [m103]
     assert kern.mail.liste("alle", "stromrechnung")["gesamt"] == 1
     assert kern.mail.liste("zugeordnet")["gesamt"] == 1  # die Dexcom-Mail
+
+
+@pytest.mark.asyncio
+async def test_dexcom_mails_an_pebs_medikamente(hass, paperless, webdav, fach):
+    """Läuft der Dexcom-Teil von peBs Medikamente, bekommt er die Mails – auch wenn es dexcom_bestand noch gibt."""
+    alt = dexcom_anmelden(hass)
+    neu = dexcom_anmelden(hass, "pebs_medikamente", "dexcom_mails_uebernehmen")
+    kern = await mit_postfach(hass, paperless, webdav)
+    assert kern.mail.mail_dienst("dexcom") == ("pebs_medikamente", "dexcom_mails_uebernehmen")
+    status = next(z for z in kern.mail.ziele_status() if z["ziel"] == "dexcom")
+    assert status["da"] and status["domain"] == "pebs_medikamente" and status["name"] == "Dexcom (peBs Medikamente)"
+    erg = await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    assert erg["weitergegeben"] == {"dexcom": 1}
+    assert len(neu) == 1 and neu[0]["mails"][0]["uid"] == "102" and not alt
+    # ohne beide: die Regel greift nicht, die Mail bleibt bei Claude
+    hass.services.async_remove("pebs_medikamente", "dexcom_mails_uebernehmen")
+    hass.services.async_remove("dexcom_bestand", "mails_uebernehmen")
+    assert kern.mail.mail_dienst("dexcom") is None and not kern.mail.mail_ziel_da("dexcom")
 
 
 @pytest.mark.asyncio

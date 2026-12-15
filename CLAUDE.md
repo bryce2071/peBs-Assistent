@@ -131,13 +131,16 @@
   lesend, mit subject:-Wörtern, ohne Mails der Liste). Ausführen über den Dienst `mail` mit `ids` und `postfach` ([{uid, gm_msgid}],
   Schlüssel `p<msgid>`, `kern._nur_postfach`): `ablegen` (`postfach.labels_setzen`, je 100 auf einmal), `loeschen`/
   `spam` (`postfach.verschieben`, jetzt mit `_echte_uids` und je 100), `erledigt`, `uebernehmen` (`_zuordnen_viele`).
-- Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit peBs Dexcom Sensorbestand,
-  `dexcom_bestand.mails_uebernehmen` mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
+- Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit Dexcom: ab 1.41.0
+  `pebs_medikamente.dexcom_mails_uebernehmen` – den Dienst gibt es nur, solange der Dexcom-Teil von peBs Medikamente
+  läuft –, sonst `frueher` `dexcom_bestand.mails_uebernehmen` der früheren Integration peBs Dexcom Sensorbestand;
+  `Mailkorb.mail_dienst` wählt; Aufruf mit `{"mails": [{uid, datum, von, betreff, text, id}]}` → `{"mails": {uid: {typ,
   text}}}`), Regel in `mail_logik.MAIL_REGELN`. Dexcom ruft `pebs_assistent.mails_abrufen` (Knopf „Mails holen“) und
   `pebs_assistent.postfach_lesen` (alles neu lesen nach geänderter Erkennung) auf – ändern sich Dienste, Felder oder
-  Antworten, im Dexcom-Repo (`kern.py`, Quelle „assistent“) mitziehen. Dexcom bekommt den Text in der Textart
+  Antworten, in peBs Medikamente (Repo peBs-ha-medikamenten-verwaltung-einnahmeplan, `dexcom/kern.py`, Quelle
+  „assistent“) mitziehen. Dexcom bekommt den Text in der Textart
   „einfach“ (`MAIL_ZIELE[…]["textart"]`, `postfach_lesen` mit `textart`): `mail_logik.text_einfach` ist eine Kopie von
-  Dexcoms `mail._text_aus` und muss gleich bleiben, sonst erkennt Dexcom Mails anders als beim eigenen Abruf.
+  Dexcoms `mail._text_aus` (in peBs Medikamente `dexcom/mail.py`) und muss gleich bleiben, sonst erkennt Dexcom Mails anders als beim eigenen Abruf.
 - Paperless aufräumen ab 1.33.0: `paperless_liste` (`ohne` korrespondent|dokumenttyp|tags oder `ids`, Seiten nach
   Kennung über `Paperless.liste`, Textanfang `logik.textanfang` + `maskieren`, `namen` über `Paperless.uebersicht`)
   und `paperless_aendern` (Namen über `_name_id`, neu nur mit `anlegen` und „Automatisch“; ohne `ueberschreiben`

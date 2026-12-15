@@ -3,7 +3,7 @@
 - Mails lesen: Kopfzeilen entschlüsseln, Text aus Text- und HTML-Teilen (Links nur als Domain), Anhänge auflisten
   und herausholen.
 - Vorsortieren nach festen Regeln (Newsletter, Werbung, Versand, Rechnung, Sicherheit) und Regeln für Mail-Ziele
-  (peBs Dexcom Sensorbestand bekommt seine Mails direkt).
+  (Dexcom in peBs Medikamente bekommt seine Mails direkt).
 - Kennung, Link in Gmail, Gmail-Labels (Namen in IMAP-UTF-7).
 - Auswertung der Claude-Aufgabe für eine Mail prüfen – wie bei Dokumenten, dazu Kategorie, Label-Vorschlag, was als
   Dokument übernommen werden soll, „wichtig“, Verdacht auf Phishing oder Spam und ob Abmelden unbedenklich ist; bei
@@ -442,8 +442,8 @@ _TERMIN = re.compile(r"\btermin|einladung:|invitation:|terminbestätigung|termin
 
 
 def dexcom_passt(von: str, betreff: str, text: str = "") -> bool:
-    """Mails für peBs Dexcom Sensorbestand: von dexcom.com, vom Dexcom-Support (custhelp.com) und DHL-Mails zu
-    Dexcom-Sendungen (wie die Erkennung dort)."""
+    """Mails für Dexcom (peBs Medikamente, früher peBs Dexcom Sensorbestand): von dexcom.com, vom Dexcom-Support
+    (custhelp.com) und DHL-Mails zu Dexcom-Sendungen (wie die Erkennung dort)."""
     adr = str(von or "").lower()
     dom = domain_von(adr)
     if dom.endswith("dexcom.com") or dom.endswith("custhelp.com"):

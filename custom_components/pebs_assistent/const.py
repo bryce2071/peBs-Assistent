@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.40.0"
+VERSION = "1.41.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -212,12 +214,16 @@ MAIL_WERBUNG_TAGE = 14  # Werbung und Newsletter ohne Aufgaben fallen danach aus
 MAIL_MAX = 3000  # höchstens so viele Mails in der Liste
 MAIL_LABELS_S = 6 * 3600  # Gmail-Labels so lange zwischenspeichern
 # Integrationen, die Mails direkt bekommen (statt eines Dokuments): Dienst bekommt {"mails": [{uid, datum, von,
-# betreff, text}]} und antwortet {"ok", "mails": {uid: {"typ", "text"}}}
+# betreff, text}]} und antwortet {"ok", "mails": {uid: {"typ", "text"}}}. „frueher“: Dienste, die genommen werden,
+# solange es den eigentlichen nicht gibt (in dieser Reihenfolge).
 ZIEL_DEXCOM = "dexcom"
-MAIL_ZIELE: dict[str, dict[str, str]] = {
+MAIL_ZIELE: dict[str, dict[str, Any]] = {
     ZIEL_DEXCOM: {
-        "name": "peBs Dexcom Sensorbestand", "kurz": "Dexcom", "domain": "dexcom_bestand",
-        "dienst": "mails_uebernehmen", "karte": "custom:dexcom-karte",
+        # ab peBs Medikamente 1.1.0 dort (Dienst nur, solange der Dexcom-Teil läuft); vorher die eigene Integration
+        # peBs Dexcom Sensorbestand
+        "name": "Dexcom (peBs Medikamente)", "kurz": "Dexcom", "domain": "pebs_medikamente",
+        "dienst": "dexcom_mails_uebernehmen", "frueher": (("dexcom_bestand", "mails_uebernehmen"),),
+        "karte": "custom:dexcom-karte",
         "was": "Mails von Dexcom, dem Dexcom-Support und DHL-Mails zu Dexcom-Sendungen (Ankündigung, Versand, "
                "Lieferung, Reklamation, Folgerezept) – die Integration wertet sie selbst aus",
         # Text so, wie Dexcom ihn selbst gelesen hat (seine Erkennung ist darauf abgestimmt): mail_logik.text_einfach

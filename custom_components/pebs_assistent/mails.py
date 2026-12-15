@@ -4,7 +4,7 @@ Ablauf
 1. Abruf alle 10 Minuten, bei jeder neuen Mail laut IMAP-Integration und auf Knopfdruck (auch aus peBs Dexcom):
    neue eingegangene Mails kommen in die Liste – Kopfzeilen, Anhänge, Vorschau. Der Text liegt in
    ``<config>/pebs_assistent/mails/<id>.txt``. Gelesen wird nur (``BODY.PEEK``), im Postfach ändert sich nichts.
-2. Vorsortieren nach festen Regeln. Mails, die eine Integration selbst auswertet (peBs Dexcom Sensorbestand), gehen
+2. Vorsortieren nach festen Regeln. Mails, die eine Integration selbst auswertet (Dexcom in peBs Medikamente), gehen
    gleich dorthin (Dienst ``mails_uebernehmen``) und brauchen Claude nicht.
 3. Alle anderen wertet die Claude-Aufgabe aus (``offene_dokumente`` → ``mails[]`` → ``auswertung_speichern``): was
    ist es, muss oder sollte man etwas tun (Aufgaben unter „Zu tun“), Kategorie, Gmail-Label als Ablage-Vorschlag,
@@ -247,9 +247,19 @@ class Mailkorb:
     async def text(self, mail_id: str) -> str:
         return await self.hass.async_add_executor_job(dateien.text_lesen, self._pfad(mail_id))
 
-    def mail_ziel_da(self, ziel: str) -> bool:
+    def mail_dienst(self, ziel: str) -> tuple[str, str] | None:
+        """(Domain, Dienst), der die Mails des Ziels annimmt: der eigentliche, sonst ein früherer (Dexcom: vor peBs
+        Medikamente 1.1.0 bzw. solange dessen Dexcom-Teil wartet, die Integration peBs Dexcom Sensorbestand)."""
         info = MAIL_ZIELE.get(ziel)
-        return bool(info) and self.hass.services.has_service(info["domain"], info["dienst"])
+        if not info:
+            return None
+        for domain, dienst in ((info["domain"], info["dienst"]), *info.get("frueher", ())):
+            if self.hass.services.has_service(domain, dienst):
+                return domain, dienst
+        return None
+
+    def mail_ziel_da(self, ziel: str) -> bool:
+        return self.mail_dienst(ziel) is not None
 
     def ziele_fuer_auswertung(self) -> dict[str, str]:
         """Für die Claude-Aufgabe: wohin eine Mail gehören kann (Mail-Ziele und Dokument-Ziele)."""
@@ -261,7 +271,8 @@ class Mailkorb:
         """Für die Karte: Mail-Ziele mit Stand und Ort ihrer Karte."""
         self.k.post.orte_auffrischen()
         return [{"ziel": z, "name": i["name"], "kurz": i["kurz"], "was": i["was"], "da": self.mail_ziel_da(z),
-                 "domain": i["domain"], "ort": self.k.post.orte.get(z), "mail": True} for z, i in MAIL_ZIELE.items()]
+                 "domain": (self.mail_dienst(z) or (i["domain"], ""))[0], "ort": self.k.post.orte.get(z), "mail": True}
+                for z, i in MAIL_ZIELE.items()]
 
     # ------------------------------------------------------------ Abruf
 
@@ -499,11 +510,12 @@ class Mailkorb:
             await self.an_mail_ziel(ziel, liste, von="regel")
 
     async def an_mail_ziel(self, ziel: str, mails: list[dict[str, Any]], *, von: str) -> dict[str, Any]:
-        """Mails an eine Integration geben, die sie selbst auswertet (peBs Dexcom)."""
+        """Mails an eine Integration geben, die sie selbst auswertet (Dexcom in peBs Medikamente)."""
         info = MAIL_ZIELE[ziel]
         if not mails:
             return {"ok": True, "uebernommen": 0}
-        if not self.mail_ziel_da(ziel):
+        ziel_dienst = self.mail_dienst(ziel)
+        if ziel_dienst is None:
             for m in mails:
                 self._zuordnung_setzen(m, ziel, "fehler", f"{info['name']} ist nicht eingerichtet oder zu alt (Dienst "
                                                           f"{info['dienst']} fehlt).", von)
@@ -524,8 +536,8 @@ class Mailkorb:
                           "text": text[:8000], "id": m["id"]})
         try:
             async with asyncio.timeout(180):
-                erg = await self.hass.services.async_call(info["domain"], info["dienst"], {"mails": daten},
-                                                          blocking=True, return_response=True)
+                erg = await self.hass.services.async_call(*ziel_dienst, {"mails": daten}, blocking=True,
+                                                          return_response=True)
         except Exception as err:  # noqa: BLE001 – Fehler der anderen Integration gehören an die Mail
             text = f"{info['name']}: {txt(err, 200) or type(err).__name__}"
             for m in mails:
