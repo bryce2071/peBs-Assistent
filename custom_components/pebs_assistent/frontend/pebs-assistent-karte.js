@@ -40,7 +40,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.39.0";
+const VERSION = "1.40.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -3543,10 +3543,21 @@ class PebsAssistentKarte extends HTMLElement {
         ${r.dosierung ? `<div class="r-notiz">Dosierung: ${esc(r.dosierung)}</div>` : ""}
         ${r.notiz ? `<div class="r-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon>${esc(r.notiz)}</div>` : ""}
         ${r.rezept_id && r.medikament ? `<div class="r-notiz">Rezept-ID ${esc(r.rezept_id)}</div>` : ""}
+        ${this._rezeptBestandHtml(r)}
         <div class="chips">${chips.join("")}</div>
         ${bearbeiten ? this._rezeptFormHtml(r) : `<div class="knoepfe">${knoepfe}</div>`}
       </div>
     </div>`;
+  }
+
+  /* peBs Medikamente (ab 1.40.0): Was das Einlösen im Bestand gebucht hat – oder dass es dort zuzuordnen ist. */
+  _rezeptBestandHtml(r) {
+    const b = r.bestand;
+    if (!b?.text) return "";
+    const klasse = b.fehler ? "rot" : b.gebucht ? "gruen" : "orange";
+    const seite = this._hass?.panels?.["pebs-medikamente"] ? (b.gebucht ? "bestand" : "heute") : "";
+    const link = seite ? ` <button class="link" data-aktion="medikamente-oeffnen" data-wert="${seite}"><ha-icon icon="mdi:open-in-app"></ha-icon>Öffnen</button>` : "";
+    return `<div class="r-notiz ${klasse}"><ha-icon icon="mdi:package-variant-closed-check"></ha-icon><span>${esc(b.text)}${link}</span></div>`;
   }
 
   /* „Zu tun“ › Rezepte einlösen: Kreis = eingelöst, Link in die Rezeptliste. */
@@ -4312,6 +4323,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Einlösbar bis</b>: Steht es auf dem Rezept oder im Screenshot („einlösbar bis …“), gilt das. Sonst rechnet der Assistent: Kassenrezept 28 Tage nach der Ausstellung, Privatrezept 3 Monate – dann steht „(berechnet)“ dabei. Ein abgelaufenes Kassenrezept geht meist noch bis 3 Monate nach der Ausstellung als Privatrezept (du zahlst selbst); das steht dann am Rezept. Bei Entlass-, BtM- und T-Rezepten rechnet der Assistent nicht – trag das Datum dort von Hand ein.`,
       `<b>Eingelöst</b> hakt das Rezept ab – die Aufgabe „Rezept einlösen“ seines Dokuments gleich mit (Notiz „Automatisch: in der Rezeptliste als eingelöst markiert“). Umgekehrt genauso: Hakst du die Aufgabe unter „Zu tun“ oder in der To-do-Liste ab, gelten ihre Rezepte als eingelöst. „Wieder offen“ bzw. die Aufgabe wieder öffnen nimmt beides zurück. Zeigt ein Screenshot ein Rezept als eingelöst, übernimmt die Auswertung das auch.`,
       `Rezepte ohne eigene Aufgabe – geteilte und von Hand eingetragene – stehen unter „Zu tun“ › „Rezepte einlösen“; der Kreis davor markiert sie als eingelöst. Läuft eins bald ab oder ist es abgelaufen, steht das auch oben in der Kopfzeile.`,
+      `<b>peBs Medikamente</b> (falls eingerichtet): Markierst du ein Rezept als eingelöst – hier, unter „Zu tun“ oder über seine Aufgabe –, bucht peBs Medikamente die Menge in den Bestand des passenden Artikels (Medikament, Stärke, für wen). Was dort passiert ist, steht am Rezept in <b class="gruen">Grün</b> („Im Bestand: +100 Tabletten …“); <b class="orange">orange</b> heißt, es ließ sich nicht sicher zuordnen – in peBs Medikamente unter „Heute › Rezept zuordnen“ den Artikel wählen. „Wieder offen“ nimmt den Zugang dort zurück. Schon vorher eingelöste Rezepte werden nicht nachgebucht.`,
       `<b>Ändern</b> (bzw. <b>Ergänzen</b>, wenn ein geteiltes Rezept noch keinen Namen hat): Medikament, Menge, Dosierung, Praxis, für wen, Art, Ausstellung und Ablauf. Was du änderst, bleibt – eine spätere Auswertung ergänzt nur noch Leeres. „Einlösbar bis“ leer lassen heißt: berechnen. <b>Entfernen</b> nimmt das Rezept nach einer Rückfrage aus der Liste; das Dokument bleibt. Entfernst du ein Dokument, gehen seine Rezepte mit – geteilte und geänderte bleiben.`,
       `<b>Teilen aus der E-Rezept-App</b>: Die Home-Assistant-App schickt nur Text und Links, keine Bilder. Ob dabei der Name des Medikaments mitkommt, siehst du unter „Zuletzt geteilt“. Fehlt er, steht das Rezept mit seiner Rezept-ID da – „Ergänzen“ trägt Namen und Datum nach. Kommt später der Screenshot dazu, führt der Assistent beides über die Rezept-ID (oder Medikament und Ausstellung) zu einem Rezept zusammen. Abschalten: Einstellungen › E-Rezepte.`,
       `<b>Zugangscode</b>: Mit Rezept-ID und Zugangscode (64 Zeichen) lässt sich ein E-Rezept einlösen. Den Zugangscode entfernt der Assistent aus allem Geteilten, bevor er etwas speichert, und Claude schreibt ihn bei der Auswertung nicht ab. Home Assistant selbst hebt geteilte Inhalte wie jedes Ereignis einige Tage in seiner Datenbank auf – wer das nicht möchte, trägt in configuration.yaml unter <code>recorder: exclude: event_types:</code> den Eintrag <code>mobile_app.share</code> ein.`,
@@ -4753,6 +4765,10 @@ class PebsAssistentKarte extends HTMLElement {
       this._rezepteFertigAuf = !this._rezepteFertigAuf;
       if (this._rezepteFertigAuf) this._zielSetzen('[data-anker="aufklapp:rezepte"]');
       this._render();
+      return;
+    }
+    if (a === "medikamente-oeffnen") {
+      navigieren(`/pebs-medikamente?pebs_med=${encodeURIComponent(el.dataset.wert || "bestand")}`);
       return;
     }
     if (a === "rezept-zeigen") {
@@ -5929,6 +5945,7 @@ class PebsAssistentKarte extends HTMLElement {
       .r-titel { font-weight: 600; overflow-wrap: anywhere; } .r-titel small { font-weight: 400; }
       .r-notiz { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--ink2); margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
       .r-notiz ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .r-notiz.gruen { color: var(--gruen); } .r-notiz.orange { color: var(--orange); } .r-notiz.rot { color: var(--rot); } .r-notiz .link { margin-left: 4px; }
       .rezept .knoepfe { margin: 6px 0 0; }
       .chip.lang { white-space: normal; }
       .rezept-form { border: 1px solid var(--rand); border-radius: 12px; padding: 6px 10px 2px; margin: 6px 0; background: var(--wash); }

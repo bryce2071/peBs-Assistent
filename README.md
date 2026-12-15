@@ -195,6 +195,10 @@ German user interface.*
   einlösen“ des Dokuments mit ab – und umgekehrt; „Wieder offen“ nimmt beides zurück. Rezepte ohne eigene Aufgabe
   (geteilt, von Hand) stehen unter „Zu tun“ › „Rezepte einlösen“. Eingelöste und abgelaufene fallen nach 120 Tagen
   aus der Liste.
+  **peBs Medikamente** (ab 1.40.0, falls eingerichtet): Wechselt ein Rezept auf „eingelöst“ (oder zurück auf „offen“),
+  ruft der Assistent `pebs_medikamente.rezept` auf – der Zugang landet im Bestand des passenden Artikels bzw. wird
+  zurückgenommen. Was dort passiert ist, steht am Rezept („Im Bestand: +100 Tabletten …“, orange: dort zuordnen).
+  Schon vorher eingelöste Rezepte werden nicht nachgebucht.
 - **Paperless**: Titel, Korrespondent und Dokumenttyp (vorhandene bevorzugt, sonst neu), passende vorhandene Tags,
   Ausstellungsdatum und eine Notiz mit Zusammenfassung, vorher → nachher und Aufgaben. Solange etwas zu tun ist,
   trägt das Dokument den Tag „Zu erledigen“; ist die Zahlung einer Rechnung gefunden, den Tag „Bezahlt“ (beide Namen

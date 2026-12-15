@@ -168,6 +168,8 @@ from .const import (
     QUELLE_PAPERLESS,
     REZEPT_AUFBEWAHREN_TAGE,
     REZEPT_GETEILT_MAX,
+    MEDIKAMENTE_DOMAIN,
+    MEDIKAMENTE_REZEPT,
     REZEPT_MAX,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
@@ -344,6 +346,8 @@ class Dokumentenimport:
                     self.daten[schluessel] = gespeichert[schluessel]
         self._alte_zeitueberschreitungen()
         self._direkte_umstellen()
+        for rezept in self.daten["rezepte"].values():
+            rezept.setdefault("med_status", rezept.get("status") or "offen")
         await self.mail.async_laden()
         self.start = await async_start_daten_lesen(self.hass)
 
@@ -417,8 +421,48 @@ class Dokumentenimport:
         if eintrag is not None and eintrag.get("mail"):
             self.mail.speichern()
             return
+        self._rezepte_melden()
         self._store.async_delay_save(lambda: self.daten, 2)
         async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    def _rezepte_melden(self) -> None:
+        """peBs Medikamente: Wechselt ein Rezept auf „eingelöst“ (oder zurück auf „offen“), bucht peBs Medikamente den
+        Zugang in den Bestand bzw. nimmt ihn zurück (Dienst pebs_medikamente.rezept). Gemeldet werden nur echte
+        Wechsel (Marke med_status) – nichts, was schon vorher eingelöst war oder als eingelöst angelegt wird."""
+        da = self.hass.services.has_service(MEDIKAMENTE_DOMAIN, MEDIKAMENTE_REZEPT)
+        for r in self.daten["rezepte"].values():
+            status = r.get("status") or "offen"
+            if "med_status" not in r:
+                r["med_status"] = status
+                continue
+            if r["med_status"] == status:
+                continue
+            r["med_status"] = status
+            if not da:
+                continue
+            daten = {"id": r["id"], "status": status,
+                     **{k: r.get(k) or "" for k in ("medikament", "menge", "fuer", "art", "dosierung")}}
+            self.entry.async_create_background_task(self.hass, self._rezept_an_medikamente(r["id"], daten),
+                                                    name=f"{DOMAIN}_rezept_{r['id']}")
+
+    async def _rezept_an_medikamente(self, rezept_id: str, daten: dict[str, Any]) -> None:
+        try:
+            antwort = await self.hass.services.async_call(MEDIKAMENTE_DOMAIN, MEDIKAMENTE_REZEPT, daten,
+                                                          blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001 - ein Fehler dort darf die Rezeptliste nicht aufhalten
+            _LOGGER.warning("peBs Assistent: peBs Medikamente hat das Rezept nicht übernommen: %s", err)
+            antwort = {"ok": False, "fehler": str(err)}
+        r = self.daten["rezepte"].get(rezept_id)
+        if r is None:
+            return
+        a = antwort if isinstance(antwort, dict) else {}
+        text = txt(a.get("text") or ("" if a.get("ok") else f"peBs Medikamente: {a.get('fehler') or 'nicht erreichbar'}"),
+                   200)
+        if text:
+            r["bestand"] = {"text": text, "zeit": _iso(), "gebucht": bool(a.get("gebucht")), "fehler": not a.get("ok")}
+        else:
+            r.pop("bestand", None)
+        self._speichern()
 
     # ------------------------------------------------------------ Hilfen
 

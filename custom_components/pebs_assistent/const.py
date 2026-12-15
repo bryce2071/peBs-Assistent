@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.39.0"
+VERSION = "1.40.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -118,6 +118,9 @@ TEILEN_EREIGNIS = "mobile_app.share"  # Home-Assistant-App: „Teilen“ → Hom
 REZEPT_AUFBEWAHREN_TAGE = 120  # eingelöste und abgelaufene Rezepte bleiben so lange in der Liste
 REZEPT_MAX = 300  # höchstens so viele Rezepte in der Liste
 REZEPT_GETEILT_MAX = 10  # so viele zuletzt geteilte Inhalte bleiben zum Nachsehen (ohne Zugangscode)
+# peBs Medikamente: eingelöste Rezepte in den Bestand buchen (Dienst pebs_medikamente.rezept, ab 1.40.0)
+MEDIKAMENTE_DOMAIN = "pebs_medikamente"
+MEDIKAMENTE_REZEPT = "rezept"
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
 WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen

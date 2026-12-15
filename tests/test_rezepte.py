@@ -319,3 +319,64 @@ async def test_abschliessen_mit_aufgaben_loest_die_rezepte_ein(hass, paperless, 
     (r,) = kern.daten["rezepte"].values()
     assert r["status"] == "eingeloest" and r["mit_aufgabe"]
     assert kern.ergebnis()["zaehler"]["rezepte_offen"] == 0
+
+
+# ---------------------------------------------------------------- peBs Medikamente (ab 1.40.0)
+
+@pytest.mark.asyncio
+async def test_eingeloest_bucht_in_pebs_medikamente(hass, paperless, webdav):
+    """Wechsel auf „eingelöst“ bzw. zurück auf „offen“ gehen an pebs_medikamente.rezept; die Antwort steht am Rezept.
+    Schon vorher eingelöste und als eingelöst angelegte Rezepte werden nicht gemeldet."""
+    kern = await einrichten(hass, paperless, webdav)
+    alt = await dienst(hass, "rezept", aktion="anlegen", medikament="Altes Mittel 1 mg", ausgestellt="2026-12-01")
+    await dienst(hass, "rezept", aktion="eingeloest", id=alt["id"])  # vor peBs Medikamente: nichts zu melden
+    aufrufe = []
+
+    async def rezept(call):
+        aufrufe.append(dict(call.data))
+        if call.data["status"] == "offen":
+            return {"ok": True, "gebucht": False, "text": "Zugang zurückgenommen: 100 Tabletten Beispielin 5 mg"}
+        return {"ok": True, "gebucht": True, "text": "Im Bestand: +100 Tabletten Beispielin 5 mg (Max)"}
+
+    hass.services.async_register("pebs_medikamente", "rezept", rezept)
+    neu = await dienst(hass, "rezept", aktion="anlegen", medikament="Beispielin 5 mg Filmtabletten", menge="N3",
+                       fuer="Max", ausgestellt="2026-12-05")
+    await dienst(hass, "rezept", aktion="offen", id=alt["id"])
+    await dienst(hass, "rezept", aktion="eingeloest", id=alt["id"])
+    await fertig(kern)
+    assert [a["status"] for a in aufrufe] == ["offen", "eingeloest"]  # nur echte Wechsel des alten
+    aufrufe.clear()
+    await dienst(hass, "rezept", aktion="eingeloest", id=neu["id"])
+    await fertig(kern)
+    assert aufrufe == [{"id": neu["id"], "status": "eingeloest", "medikament": "Beispielin 5 mg Filmtabletten",
+                        "menge": "N3", "fuer": "Max", "art": "kasse", "dosierung": ""}]
+    r = kern.daten["rezepte"][neu["id"]]
+    assert r["bestand"]["text"].startswith("Im Bestand: +100") and r["bestand"]["gebucht"]
+    anzeige = next(x for x in kern.ergebnis()["rezepte"] if x["id"] == neu["id"])
+    assert anzeige["bestand"]["text"].startswith("Im Bestand")
+    await dienst(hass, "rezept", aktion="offen", id=neu["id"])
+    await fertig(kern)
+    assert aufrufe[-1]["status"] == "offen" and r["bestand"]["text"].startswith("Zugang zurückgenommen")
+    # gleich als eingelöst angelegt (z. B. Screenshot zeigt „eingelöst“): nichts buchen
+    aufrufe.clear()
+    schon = await dienst(hass, "rezept", aktion="anlegen", medikament="Salbe 2 %")
+    kern.daten["rezepte"][schon["id"]].pop("med_status")
+    kern.daten["rezepte"][schon["id"]]["status"] = "eingeloest"
+    kern._speichern()  # noqa: SLF001
+    await fertig(kern)
+    assert aufrufe == []
+
+
+@pytest.mark.asyncio
+async def test_pebs_medikamente_fehler_steht_am_rezept(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+
+    async def kaputt(call):
+        raise RuntimeError("Test")
+
+    hass.services.async_register("pebs_medikamente", "rezept", kaputt)
+    neu = await dienst(hass, "rezept", aktion="anlegen", medikament="Beispielin 5 mg")
+    await dienst(hass, "rezept", aktion="eingeloest", id=neu["id"])
+    await fertig(kern)
+    b = kern.daten["rezepte"][neu["id"]]["bestand"]
+    assert b["fehler"] and "peBs Medikamente" in b["text"]

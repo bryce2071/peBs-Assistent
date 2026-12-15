@@ -197,3 +197,9 @@
   die Rezepte ihres Dokuments haken sich gegenseitig ab (Marken `mit_rezept` an der Aufgabe, `mit_aufgabe` am
   Rezept; `_rezept_sync` verhindert die Schleife); ohne Frist bekommt die Aufgabe das früheste „einlösbar bis“.
   Sensor `sensor.pebs_assistent_rezepte` (Liste unrecorded), Reiter „Rezepte“ in der Karte.
+- peBs Medikamente ab 1.40.0 (Repo peBs-ha-medikamenten-verwaltung-einnahmeplan): `_speichern` ruft `_rezepte_melden`
+  auf – jeder echte Wechsel von `status` (Marke `med_status`, beim Laden und für neue Rezepte = aktueller Status, also
+  nichts rückwirkend) geht im Hintergrund an `pebs_medikamente.rezept` (id, status, medikament, menge, fuer, art,
+  dosierung); die Antwort (`text`, `gebucht`, Fehler) steht in `rezept["bestand"]` und in der Karte am Rezept
+  (`_rezeptBestandHtml`, Link `/pebs-medikamente?pebs_med=…`). Ändern sich Dienst, Felder oder Antwort, dort
+  (`kern._dienst_rezept`) mitziehen.
