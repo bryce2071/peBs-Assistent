@@ -255,6 +255,9 @@
       },
       "rezepte": {
         "name": "Open prescriptions"
+      },
+      "zu_ueberweisen": {
+        "name": "To transfer"
       }
     },
     "todo": {
@@ -772,19 +775,27 @@
     },
     "zahlung": {
       "name": "Assign payment",
-      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), remove an assignment (loesen) or match now (pruefen).",
+      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), undo a match (loesen), reconcile now (pruefen), mark as paid by hand (bezahlt), undo that (offen) or confirm a missing booking as paid (bestaetigen). For documents and mails.",
       "fields": {
         "aktion": {
           "name": "Action",
-          "description": "zuordnen, ablehnen, loesen or pruefen."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen or bestaetigen."
         },
         "id": {
-          "name": "Document",
-          "description": "Document id (d…)."
+          "name": "Entry",
+          "description": "ID of the document (d…) or mail (m…)."
         },
         "buchung": {
           "name": "Booking",
           "description": "Booking id in peBs Kontoauszüge (for zuordnen and ablehnen)."
+        },
+        "art": {
+          "name": "Kind",
+          "description": "For bezahlt: ueberwiesen (booking is searched, default) or keine (no payment needed)."
+        },
+        "datum": {
+          "name": "Date",
+          "description": "For bezahlt: day of the transfer (default: today)."
         }
       }
     },

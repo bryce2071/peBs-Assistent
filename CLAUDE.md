@@ -81,11 +81,38 @@
   „Zuordnung lösen“ `pebs_assistent.zahlung` (`loesen`) auf. „In den Kontoauszügen ansehen“ springt mit
   `?pebs_suche=` in die Karte von peBs Kontoauszüge. Ändern sich diese Dienste, Felder oder Parameter, in peBs
   Kontoauszüge mitziehen. Echte Kontoauszüge und Rechnungen nie als Testfälle ins Repo – nur erfundene.
+- Reiter Zahlungen ab 1.42.0: `logik.rechnung_status` kennt zusätzlich `markiert` (von Hand bezahlt bzw. alle
+  Zahlungsaufgaben abgehakt – `logik.markierung`), `fehlt` (Kontoauszüge reichen `HAND_NACHFRIST_TAGE` weiter, keine
+  Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` und liefert `empfaenger`, `zweck`/`zweck_name`
+  (`logik.verwendungszweck`), `markiert`, `von_hand`, bei teilweise `rest`. Angezeigt wird über
+  `logik.rechnung_oder_aufgabe` (auch Zahlungsaufgaben ohne erkannten Betrag – die werden nicht abgeglichen); Stand je
+  Eintrag über `kern.zahlung_status`, Übersicht `kern.zahlungen_uebersicht` (`ergebnis()["zahlungen"]`, Sensor
+  `sensor.pebs_assistent_zu_ueberweisen`). Dienst `zahlung`: `bezahlt` (`_bezahlt_markieren`: offene Zahlungsaufgaben
+  abhaken mit Marke `mit_zahlung`, alte Notiz in `zahlung_hand.notizen`, `zahlung_hand` = zeit, datum, art
+  ueberwiesen|keine, aufgaben, bestaetigt), `offen` (`_markierung_loesen`), `bestaetigen`; zuordnen/ablehnen/loesen
+  jetzt auch für Mails. Jede Zahlung (gefunden, bestätigt, von Hand) läuft durch `_zahlung_archivieren`: ohne weitere
+  offene Aufgaben Dokument abschließen bzw. Mail erledigt (auch die Mail aus `aus_mail`), gemerkt in `zahlung_archiv`
+  (abgeschlossen, mail_erledigt, mail, offen) – nur einmal je Zahlung; `_archiv_loesen` nimmt genau das zurück
+  (`offen`, `loesen` ohne `zahlung_hand`, eine von „Bezahlt“ abgehakte Aufgabe wieder geöffnet). Tag „Bezahlt“ hängt
+  an `_bezahlt_stand` (gefunden oder von Hand überwiesen). `_zahlungen_nachziehen` archiviert beim ersten Start mit
+  1.42.0 einmal schon Bezahltes (`daten["zahlungen"]["archiv_v"]`). Bei „keine“ keine unsicheren Vorschläge
+  (`_keine_zahlung`).
+- Mails im Zahlungsabgleich ab 1.42.0: `_rechnungen_mails` – Mails mit Zahlungsaufgabe (`_mail_zahlbar`: ausgewertet,
+  kein Spam/Phishing, nicht im Spam-Ordner), nach den Dokumenten (was ein Dokument hat, bekommt keine Mail; eigene
+  Nummern zählen für die anderen Mails als fremd). Gefunden: Aufgaben abgehakt, Mail erledigt – kein Beleg an der
+  Buchung und keine Tags. Übernimmt ein Dokument die Aufgaben (`uebergeben`), fällt die Mail heraus. `zahlung` darf
+  Claude ab 1.42.0 auch bei Mails liefern (`mail_logik.MAIL_ANLEITUNG`), nur wenn noch etwas zu zahlen ist.
+- Karte: Reiter `zahlungen` (`_zahlungenHtml`, Gruppen `ZAHLUNGS_GRUPPEN`, aufgeklappte Zeile `<Eintrag>:zahlung`
+  mit `_dokHtml`/`_mailHtml` als Einbettung, Knöpfe `_zahlungKnoepfe` auch in der Zahlungsbox von Dokument und Mail).
+  Kartentyp `custom:pebs-zahlungen-karte` (Klasse `PebsZahlungenKarte`, Option `nur_tab`): nur dieser Reiter, z. B.
+  Ansicht „Zu überweisen“ im Dashboard Finanzen; ein eigener Typ, damit `posteingang.orte_laden` weiter die volle Karte
+  des Assistenten als `ORT_ASSISTENT` findet – Links, die einen anderen Reiter bräuchten, öffnen den Assistenten
+  (`_imAssistenten`).
 - E-Mail-Postfach (`mails.py`, Klasse `Mailkorb` am Kern): eigene Liste in `.storage/pebs_assistent.mails`, Text je
   Mail in `<config>/pebs_assistent/mails/<id>.txt`; Kennungen `m…` (`mail_logik.ist_mail_id`), Dokumente `d…`.
   Zugang aus einer IMAP-Integration (Option `postfach` = `imap:<entry_id>`). `_dok` findet nur Dokumente, `_eintrag`
   auch Mails – nur für Aufgaben, Rückfragen und Vergleich; Ablage, Abschluss, Paperless und Zahlungsabgleich gelten
-  nur für Dokumente. Mails gehen nicht in den Zahlungsabgleich: Wird ein Anhang als Dokument übernommen
+  nur für Dokumente; der Zahlungsabgleich ab 1.42.0 auch für Mails mit Zahlungsaufgabe (siehe oben). Wird ein Anhang als Dokument übernommen
   (`dok["aus_mail"]`), sieht dessen Auswertung die offenen Aufgaben der Mail (`aus_mail.aufgaben`), und nach dem
   Speichern blendet `aufgaben_uebergeben` sie an der Mail aus (`m["uebergeben"]`). Die Regeln für Claude stehen in
   `mail_logik.MAIL_ANLEITUNG` und kommen mit `offene_dokumente` (Feld `mail_anleitung`) – Änderungen dort brauchen

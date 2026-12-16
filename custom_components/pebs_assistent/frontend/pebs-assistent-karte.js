@@ -29,7 +29,12 @@
  * und seine Rezepte haken sich gegenseitig ab (in der Integration).
  * Ruhiges Aufklappen: Was aufgeklappt wird, bleibt erst stehen, gleitet dann an den oberen Rand und trägt einen
  * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher).
- * Optionen: tab (zu_tun | mails | dokumente | rezepte | einstellungen), titel.
+ * Zahlungen (Reiter „Zahlungen“, ab 1.42.0): alles, was zu überweisen ist – Rechnungen aus Dokumenten und Mails mit
+ * Zahlungsaufgabe, nach Fälligkeit; „Bezahlt“ (Dienst zahlung, aktion bezahlt) hakt ab und archiviert, der Abgleich
+ * mit peBs Kontoauszüge sucht die Buchung trotzdem weiter („Buchung fehlt“ nach einer Woche ohne). Eigener Kartentyp
+ * custom:pebs-zahlungen-karte (nur dieser Reiter, z. B. als Ansicht im Dashboard Finanzen) – Sprünge aus anderen
+ * peBs-Karten gehen weiter an die Karte des Assistenten.
+ * Optionen: tab (zu_tun | zahlungen | mails | dokumente | rezepte | einstellungen), nur_tab (nur dieser Reiter), titel.
  *
  * Zentrale Stelle für andere peBs-Karten:
  * - window.pebsAssistent.oeffnen(hass, {ansicht: "hochladen" | "entscheiden" | "dokument", ziel, gruppe, dokument, titel,
@@ -40,11 +45,12 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.41.0";
+const VERSION = "1.42.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
+  ["zahlungen", "Zahlungen", "mdi:bank-transfer-out"],
   ["mails", "E-Mails", "mdi:email-outline"],
   ["dokumente", "Dokumente", "mdi:file-document-multiple-outline"],
   ["rezepte", "Rezepte", "mdi:pill"],
@@ -59,20 +65,34 @@ const FILTER = [
 // Stand der Zahlung einer Rechnung (vom Abgleich mit peBs Kontoauszüge): Reihenfolge, Farbe, Symbol, kurzer Text
 const RECHNUNG_STAND = {
   vorschlag: [0, "akzent", "mdi:bank-transfer", "Zahlung gefunden?"],
-  ueberfaellig: [1, "muss", "mdi:alert-circle-outline", "überfällig"],
-  teilweise: [2, "sollte", "mdi:circle-half-full", "teilweise bezahlt"],
-  offen: [3, "", "mdi:cash-clock", "offen"],
-  erwartet: [4, "", "mdi:timer-sand", "erwartet"],
-  erledigt: [5, "", "mdi:check", "abgehakt, ohne Buchung"],
-  beleg: [6, "", "mdi:receipt-text-check-outline", "laut Beleg bezahlt"],
-  bezahlt: [7, "gut", "mdi:bank-check", "bezahlt"],
+  fehlt: [1, "muss", "mdi:bank-remove", "Buchung fehlt"],
+  ueberfaellig: [2, "muss", "mdi:alert-circle-outline", "überfällig"],
+  teilweise: [3, "sollte", "mdi:circle-half-full", "teilweise bezahlt"],
+  offen: [4, "", "mdi:cash-clock", "offen"],
+  erwartet: [5, "", "mdi:timer-sand", "erwartet"],
+  markiert: [6, "gut", "mdi:check-circle-outline", "als bezahlt markiert"],
+  erledigt: [7, "", "mdi:check", "bezahlt, ohne Buchung"],
+  keine: [8, "", "mdi:cancel", "keine Zahlung nötig"],
+  beleg: [9, "", "mdi:receipt-text-check-outline", "laut Beleg bezahlt"],
+  bezahlt: [10, "gut", "mdi:bank-check", "bezahlt"],
 };
 const RECHNUNG_GRUPPEN = [
   ["alle", "Alle", () => true],
-  ["offen", "Offen", (st) => ["ueberfaellig", "offen", "erwartet", "teilweise"].includes(st)],
+  ["offen", "Offen", (st) => ["ueberfaellig", "offen", "erwartet", "teilweise", "fehlt"].includes(st)],
   ["bestaetigen", "Zu bestätigen", (st) => st === "vorschlag"],
-  ["bezahlt", "Bezahlt", (st) => ["bezahlt", "erledigt", "beleg"].includes(st)],
+  ["bezahlt", "Bezahlt", (st) => ["bezahlt", "erledigt", "beleg", "markiert", "keine"].includes(st)],
 ];
+// Reiter Zahlungen: Gruppen in dieser Reihenfolge – Schlüssel, Überschrift, Symbol, Stände, zugeklappt
+const ZL = "zahlung"; // aufgeklappte Zeile im Reiter Zahlungen: „<Eintrag>:zahlung“
+const ZAHLUNGS_GRUPPEN = [
+  ["fehlt", "Buchung fehlt", "mdi:bank-remove", ["fehlt"], false],
+  ["bestaetigen", "Zahlung gefunden? Bitte bestätigen", "mdi:bank-transfer", ["vorschlag"], false],
+  ["ueberweisen", "Zu überweisen", "mdi:bank-transfer-out", ["ueberfaellig", "offen", "teilweise"], false],
+  ["markiert", "Bezahlt – Buchung wird gesucht", "mdi:timer-sand", ["markiert"], false],
+  ["erwartet", "Lastschriften & Gutschriften", "mdi:calendar-sync-outline", ["erwartet"], true],
+  ["archiv", "Bezahlt & archiviert", "mdi:archive-check-outline", ["bezahlt", "erledigt", "beleg", "keine"], true],
+];
+const ARCHIV_TAGE = 90; // so lange stehen Bezahlte unter „Bezahlt & archiviert“
 const IN_ARBEIT = ["neu", "drive", "paperless", "wartet"];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
@@ -2029,6 +2049,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._rezeptForm = null; // Rezept eintragen bzw. ändern: {id ("neu" oder r…), werte}
     this._rezeptEntfernen = null; // Rezept, bei dem „Entfernen“ noch bestätigt werden muss
     this._rezepteFertigAuf = false; // „Eingelöst“ im Reiter Rezepte aufgeklappt
+    this._zAuf = new Set(); // aufgeklappte Gruppen im Reiter Zahlungen (Lastschriften, Bezahlt & archiviert)
   }
 
   static getStubConfig() { return {}; }
@@ -2037,6 +2058,10 @@ class PebsAssistentKarte extends HTMLElement {
     this._config = config || {};
     if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
   }
+
+  /* Nur ein Reiter (Option nur_tab, z. B. custom:pebs-zahlungen-karte im Dashboard Finanzen): ohne Reiterleiste,
+     Hochladen und allgemeine Hinweise. */
+  _nurTab() { return !!this._config?.nur_tab && TABS.some((t) => t[0] === this._config.tab); }
 
   getCardSize() { return 10; }
 
@@ -2131,7 +2156,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (this._tab === "mails") await this._mailsLaden();
     // Hat eine Weitergabe etwas ergeben (z. B. Tankung vorgeschlagen), die Entscheidungen gleich neu holen
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
-    this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
+    if (!this._nurTab()) this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
     this._weiterSig = sig;
     // Steht das Dokument jetzt unter einer anderen Aufgabe, gleitet es dorthin mit
     if (this._aufNachziehen()) this._zielSetzen(`[data-anker="block:${CSS.escape(this._aufAufgabe)}"]`);
@@ -2367,7 +2392,7 @@ class PebsAssistentKarte extends HTMLElement {
      „Erledigt“ zu wandern. true = verschoben. */
   _aufNachziehen() {
     const k = this._aufAufgabe;
-    if (!k || k.endsWith(`:${RF}`)) return false; // aufgeklappte Rückfrage: bleibt, wo sie ist
+    if (!k || k.endsWith(`:${RF}`) || k.endsWith(`:${ZL}`)) return false; // aufgeklappte Rückfrage bzw. Zahlung: bleibt, wo sie ist
     const d = this._eintraege().find((x) => k.startsWith(`${x.id}:`));
     if (!d) return false;
     const a = (d.aufgaben || []).find((x) => String(x.id) === k.slice(String(d.id).length + 1));
@@ -2410,12 +2435,17 @@ class PebsAssistentKarte extends HTMLElement {
     this._ruhigVorher();
     this._spaeter = false;
     const z = this._d?.zaehler || {};
-    const titel = this._config?.titel || "peBs Assistent";
+    const nur = this._nurTab();
+    const titel = this._config?.titel || (nur && this._tab === "zahlungen" ? "Zu überweisen" : "peBs Assistent");
     const offen = this._offeneAufgaben();
     let unter = "";
-    if (this._d) {
+    if (this._d && nur && this._tab === "zahlungen") unter = this._zahlungenUnter();
+    else if (this._d) {
       const teile = [];
       teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen` : "nichts zu tun");
+      const zu = this._d.zahlungen || {};
+      if (zu.anzahl) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="zahlungen" title="Anzeigen">${zu.anzahl} zu überweisen</button>`);
+      if (zu.buchung_fehlt) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="zahlungen" title="Anzeigen"><span class="rot">${zu.buchung_fehlt === 1 ? "1 Buchung fehlt" : `${zu.buchung_fehlt} Buchungen fehlen`}</span></button>`);
       const ne = this._entsOffen().length;
       if (ne) teile.push(`<button class="link kopf-link" data-aktion="ents-zeigen" title="Anzeigen">${ne} ${ne === 1 ? "Entscheidung" : "Entscheidungen"} offen</button>`);
       if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
@@ -2437,21 +2467,22 @@ class PebsAssistentKarte extends HTMLElement {
       <style>${this._css()}</style>
       <ha-card>
         <div class="kopf" data-anker="kopf">
-          <div><div class="titel"><ha-icon icon="mdi:file-document-check-outline"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div></div>
+          <div><div class="titel"><ha-icon icon="${nur && this._tab === "zahlungen" ? "mdi:bank-transfer-out" : "mdi:file-document-check-outline"}"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div></div>
           <div class="knoepfe"><button class="rund" data-aktion="laden" data-pebs-ak title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
         </div>
         ${this._kontextHtml()}
         ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
         ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}${this._hinweis.aktion ? ` <button class="link meldung-knopf" data-aktion="${esc(this._hinweis.aktion.name)}" data-dok="${esc(this._hinweis.aktion.dok)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${esc(this._hinweis.aktion.text)}</button>` : ""}</div>` : ""}
-        ${this._d ? this._hilfeAllgemein() : ""}
-        ${this._d && this._hochladenZeigen() ? this._hochladenHtml() : ""}
-        ${this._d ? `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
+        ${this._d && !nur ? this._hilfeAllgemein() : ""}
+        ${this._d && !nur && this._hochladenZeigen() ? this._hochladenHtml() : ""}
+        ${this._d ? `${nur ? "" : `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
           // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
+          const zu = this._d.zahlungen || {};
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
-        }).join("")}</div>
-        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
-        <div class="fuss">peBs Assistent ${VERSION}</div>
+        }).join("")}</div>`}
+        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
+        <div class="fuss">peBs Assistent ${VERSION}${nur ? ` · <button class="link" data-aktion="assistent-oeffnen">Persönlichen Assistenten öffnen</button>` : ""}</div>
       </ha-card>`;
     this._verdrahten();
     this._ruhigNachher();
@@ -2542,8 +2573,10 @@ class PebsAssistentKarte extends HTMLElement {
     const rf = this._rueckfragen();
     let html = this._entsHtml(null);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
-    const zuBestaetigen = this._dokumente().filter((d) => d.rechnung?.stand === "vorschlag");
-    if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="rechnungen" data-wert="bestaetigen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
+    const zuBestaetigen = this._eintraege().filter((d) => d.rechnung?.stand === "vorschlag");
+    if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
+    const fehlt = this._eintraege().filter((d) => d.rechnung?.stand === "fehlt");
+    if (fehlt.length) html += `<div class="hinweis zahlung fehlt"><ha-icon icon="mdi:bank-remove"></ha-icon><div>${fehlt.length === 1 ? `Für „${esc(this._titelVon(fehlt[0]))}“ fehlt die Buchung` : `Für ${fehlt.length} als bezahlt markierte Rechnungen fehlen die Buchungen`} in den Kontoauszügen – <button class="link" data-aktion="tab" data-wert="zahlungen">im Reiter Zahlungen ansehen</button></div></div>`;
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
     if (rf.oben.length) html += `<h4 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfragen an Claude</h4>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
     // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
@@ -2687,7 +2720,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (!r) return "";
     const [, klasse, icon, text] = RECHNUNG_STAND[r.stand] || [];
     if (!text) return "";
-    if (!["bezahlt", "teilweise", "vorschlag", "erwartet"].includes(r.stand) && this._filter !== "rechnungen") return "";
+    if (!["bezahlt", "teilweise", "vorschlag", "erwartet", "fehlt", "markiert"].includes(r.stand) && this._filter !== "rechnungen") return "";
     let wort = text;
     if (r.stand === "bezahlt") wort = `${d.zahlung?.richtung === "ein" ? "eingegangen" : "bezahlt"}${d.zahlung?.datum ? ` ${datum(d.zahlung.datum)}` : ""}`;
     else if (r.stand === "erwartet") wort = `${r.richtung === "ein" ? "Gutschrift" : "Lastschrift"} erwartet${r.faellig ? ` ${datum(r.faellig)}` : ""}`;
@@ -2753,7 +2786,15 @@ class PebsAssistentKarte extends HTMLElement {
       return `<div class="hinweis-box akzent" data-anker="zahlung:${esc(d.id)}"><ha-icon icon="mdi:bank-transfer"></ha-icon><div><b>Mögliche Zahlung gefunden – ist es diese?</b><div class="klein">Rechnung über ${esc(euro(r.betrag))}${r.faellig ? `, fällig ${esc(datum(r.faellig))}` : ""}. Nicht ganz sicher – deshalb fragt der Assistent nach.</div>${vs}</div></div>`;
     }
     const [, klasse, icon] = RECHNUNG_STAND[r.stand] || [];
-    return `<div class="hinweis-box ${klasse === "muss" ? "muss" : ""}" data-anker="zahlung:${esc(d.id)}"><ha-icon icon="${icon || "mdi:cash-clock"}"></ha-icon><div><b>Zahlung: ${esc(r.text || "")}</b><div class="klein">Rechnung über ${esc(euro(r.betrag))}. Der Assistent sucht nach jedem Import in peBs Kontoauszüge danach und hakt die Zahlung dann selbst ab.</div></div></div>`;
+    const betrag = r.betrag ? `${r.richtung === "ein" ? "Erwartet" : "Rechnung über"} ${esc(euro(r.betrag))}` : "Betrag nicht erkannt – abgeglichen wird erst mit Betrag";
+    const satz = {
+      markiert: "Die Buchung wird trotzdem in peBs Kontoauszüge gesucht – gefunden steht sie hier mit Datum.",
+      fehlt: "Reichen die Kontoauszüge eine Woche weiter und die Überweisung ist nicht da, ist sie vielleicht nicht rausgegangen.",
+      keine: "Es wird keine Buchung erwartet.",
+      erwartet: "Nichts zu tun – sobald die Buchung in peBs Kontoauszüge ist, steht es hier.",
+    }[r.stand] || (r.betrag ? "Der Assistent sucht nach jedem Import in peBs Kontoauszüge danach und hakt die Zahlung dann selbst ab." : "");
+    const box = ["muss", "gut", "sollte"].includes(klasse) ? klasse : "";
+    return `<div class="hinweis-box ${box}" data-anker="zahlung:${esc(d.id)}"><ha-icon icon="${icon || "mdi:cash-clock"}"></ha-icon><div><b>Zahlung: ${esc(r.text || "")}</b><div class="klein">${betrag}.${satz ? ` ${esc(satz)}` : ""}</div>${this._zahlungKnoepfe(d)}</div></div>`;
   }
 
   /* Suchtext für peBs Kontoauszüge: erstes Wort der Gegenpartei und der Betrag („stadtwerke 128,45“). */
@@ -2761,6 +2802,150 @@ class PebsAssistentKarte extends HTMLElement {
     const wort = String(z.gegenpartei || "").toLowerCase().split(/[^a-z0-9äöüß]+/).find((w) => w.length >= 3) || "";
     const betrag = Number(z.buchungen?.length > 1 ? NaN : z.betrag);
     return [wort, Number.isFinite(betrag) ? betrag.toFixed(2).replace(".", ",") : ""].filter(Boolean).join(" ");
+  }
+
+  // ------------------------------------------------------------------ Reiter Zahlungen (ab 1.42.0)
+
+  /* Dokumente und Mails, bei denen es um Geld geht – mit Stand aus dem Abgleich mit peBs Kontoauszüge. */
+  _zahlungsEintraege() { return this._eintraege().filter((e) => e.rechnung?.stand); }
+
+  /* Tag für „Bezahlt & archiviert“: Buchung, Markierung, Ablage, sonst das Datum des Dokuments. */
+  _zahlungTag(e) {
+    return String(e.zahlung?.datum || e.rechnung?.markiert || e.zahlung_archiv?.zeit || e.auswertung?.datum || "").slice(0, 10);
+  }
+
+  /* Kopfzeile der Karte im Dashboard Finanzen (custom:pebs-zahlungen-karte). */
+  _zahlungenUnter() {
+    const u = this._d.zahlungen || {};
+    const teile = [u.anzahl ? `${u.anzahl} ${u.anzahl === 1 ? "Zahlung" : "Zahlungen"} offen` : "nichts zu überweisen"];
+    if (u.ueberfaellig) teile.push(`<span class="rot">${u.ueberfaellig} überfällig</span>`);
+    if (u.naechste_faelligkeit && !u.ueberfaellig) teile.push(`nächste ${esc(fristText(u.naechste_faelligkeit))}`);
+    if (u.zu_bestaetigen) teile.push(`${u.zu_bestaetigen} zu bestätigen`);
+    if (u.buchung_fehlt) teile.push(`<span class="rot">${u.buchung_fehlt === 1 ? "1 Buchung fehlt" : `${u.buchung_fehlt} Buchungen fehlen`}</span>`);
+    return teile.join(" · ");
+  }
+
+  _zahlungenHtml() {
+    const e = this._d.einstellungen || {};
+    const u = this._d.zahlungen || {};
+    const ab = this._d.abgleich || {};
+    const ka = (this._d.ziele || []).find((x) => x.ziel === "kontoauszuege");
+    const alle = this._zahlungsEintraege();
+    const grenze = new Date(Date.now() - ARCHIV_TAGE * 86400000).toISOString().slice(0, 10);
+    const stand = e.kontoauszuege ? `${ab.zeit ? `Abgleich ${esc(zeit(ab.zeit))}` : "Noch kein Abgleich"}${ab.bis ? ` · Kontoauszüge bis ${esc(datum(ab.bis))}` : ""}`
+      : "peBs Kontoauszüge ist nicht eingerichtet – abhaken geht trotzdem, geprüft wird dann nichts.";
+    let html = `<div class="z-kopf" data-anker="z-kopf">
+      <div class="z-summe"><span class="z-betrag">${esc(euro(u.summe || 0))}</span><span>${u.anzahl ? `zu überweisen${this._nurTab() ? "" : ` – ${u.anzahl} ${u.anzahl === 1 ? "Zahlung" : "Zahlungen"}${u.ueberfaellig ? `, <span class="rot">${u.ueberfaellig} überfällig</span>` : ""}`}${u.ohne_betrag ? ` (dazu ${u.ohne_betrag} ohne erkannten Betrag)` : ""}` : "nichts zu überweisen"}</span></div>
+      <div class="klein">${stand}</div>
+      ${e.kontoauszuege ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="abgleichen"><ha-icon icon="mdi:bank-transfer"></ha-icon>Jetzt abgleichen</button>${ka?.ort ? `<button class="knopf klein flach" data-aktion="kontoauszug" data-pfad="${esc(ka.ort.pfad)}" data-suche=""><ha-icon icon="mdi:bank-outline"></ha-icon>Kontoauszüge</button>` : ""}</div>` : ""}
+    </div>`;
+    const faellig = (x) => String(x.rechnung.faellig || x.auswertung?.datum || "9999-12-31");
+    const ordnen = {
+      fehlt: (a, b) => String(a.rechnung.markiert).localeCompare(String(b.rechnung.markiert)),
+      markiert: (a, b) => String(b.rechnung.markiert).localeCompare(String(a.rechnung.markiert)),
+      archiv: (a, b) => this._zahlungTag(b).localeCompare(this._zahlungTag(a)),
+    };
+    let zahl = 0;
+    for (const [key, name, icon, staende, zu] of ZAHLUNGS_GRUPPEN) {
+      let liste = alle.filter((x) => staende.includes(x.rechnung.stand));
+      if (key === "archiv") liste = liste.filter((x) => this._zahlungTag(x) >= grenze);
+      if (!liste.length) continue;
+      zahl += liste.length;
+      liste.sort(ordnen[key] || ((a, b) => faellig(a).localeCompare(faellig(b))));
+      const auf = !zu || this._zAuf.has(key);
+      if (zu) html += `<button class="aufklapp z-auf" data-aktion="z-gruppe" data-wert="${key}" data-anker="zg:${key}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon><ha-icon icon="${icon}"></ha-icon>${name} (${liste.length})</button>`;
+      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon> ${name} (${liste.length})</h4>`;
+      if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("");
+    }
+    if (!zahl) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu überweisen.</div></div>`;
+    return html;
+  }
+
+  /* Eine Zahlung: Empfänger und Betrag, Fälligkeit, Verwendungszweck, woher (Dokument oder Mail), die Knöpfe – und
+     aufgeklappt darunter der ganze Eintrag (dasselbe Dokument bzw. dieselbe Mail wie in den anderen Reitern). */
+  _zahlungZeileHtml(e, gruppe, ka = null) {
+    const r = e.rechnung;
+    const key = `${e.id}:${ZL}`;
+    const auf = this._aufAufgabe === key;
+    const anker = `z:${gruppe}:${e.id}`;
+    const titel = this._titelVon(e);
+    const name = r.empfaenger || titel;
+    const [, klasse, icon] = RECHNUNG_STAND[r.stand] || [];
+    const rest = r.stand === "teilweise" && Number.isFinite(Number(r.rest));
+    const betrag = rest ? euro(r.rest) : r.betrag ? euro(r.betrag) : "";
+    const chips = [];
+    if (["ueberweisen", "bestaetigen"].includes(gruppe) && r.faellig) chips.push(`<span class="chip frist ${fristKlasse(r.faellig)}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${esc(fristText(r.faellig))}</span>`);
+    if (gruppe === "erwartet") chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-sync-outline"></ha-icon>${r.richtung === "ein" ? "Gutschrift" : "Lastschrift"}${r.faellig ? ` ${esc(datum(r.faellig))}` : ""}</span>`);
+    if (rest) chips.push(`<span class="chip sollte"><ha-icon icon="mdi:circle-half-full"></ha-icon>Rest von ${esc(euro(r.betrag))}</span>`);
+    if (r.zweck) chips.push(`<span class="chip" title="${esc(r.zweck_name || "Verwendungszweck")}"><ha-icon icon="mdi:pound"></ha-icon>${esc(r.zweck)}</span>`);
+    chips.push(`<span class="chip"><ha-icon icon="${e.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon>${e.mail ? "E-Mail" : esc(e.auswertung?.art || "Dokument")}${e.auswertung?.datum ? ` vom ${esc(datum(e.auswertung.datum))}` : ""}</span>`);
+    if (["archiv", "markiert"].includes(gruppe) && (e.mail ? e.erledigt : e.abgeschlossen)) chips.push(`<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>archiviert</span>`);
+    // Offene sagen ihre Fälligkeit im Chip – der Text („Offen – fällig am …“) wäre doppelt
+    const text = (gruppe === "ueberweisen" && !rest) || gruppe === "bestaetigen" ? "" : r.text;
+    const kopieren = ["ueberweisen", "fehlt"].includes(gruppe) && !auf ? [
+      betrag && ["Betrag", (rest ? r.rest : r.betrag).toFixed(2).replace(".", ",")],
+      r.empfaenger && ["Empfänger", r.empfaenger],
+      r.zweck && [r.zweck_name || "Verwendungszweck", r.zweck],
+    ].filter(Boolean).map(([n, w]) => `<button class="link" data-aktion="z-kopieren" data-wert="${esc(w)}" title="${esc(w)}"><ha-icon icon="mdi:content-copy"></ha-icon>${esc(n)}</button>`).join(" ") : "";
+    const zeile = `
+      <div class="z-zeile ${auf ? "auf" : ""}" data-anker="${esc(anker)}">
+        <span class="z-symbol ${klasse || ""}"><ha-icon icon="${icon || "mdi:cash"}"></ha-icon></span>
+        <div class="z-text">
+          <div class="z-oben"><span class="z-name">${esc(name)}</span><span class="z-wert ${r.stand === "ueberfaellig" ? "rot" : ""}">${betrag ? esc(betrag) : `<span class="klein">Betrag ?</span>`}</span></div>
+          ${name !== titel ? `<div class="d-unter">${esc(titel)}</div>` : ""}
+          ${text ? `<div class="z-stand ${klasse || ""}">${esc(text)}</div>` : ""}
+          <div class="chips">${chips.join("")}</div>
+          ${kopieren ? `<div class="z-kopieren"><span class="klein">Kopieren:</span> ${kopieren}</div>` : ""}
+          ${!auf && gruppe === "bestaetigen" ? this._zVorschlaegeHtml(e) : ""}
+          ${auf ? "" : this._zahlungKnoepfe(e, ka)}
+        </div>
+        <button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(key)}" data-dok="${esc(e.id)}" title="${auf ? "Zuklappen" : "Aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>
+      </div>`;
+    if (!auf) return zeile;
+    // Aufgeklappt: Zeile und Eintrag zusammen in einem kräftigen Rahmen (wie unter „Zu tun“)
+    return `<div class="auf-block" data-anker="block:${esc(key)}" data-anker-ersatz="${esc(anker)}">${zeile}
+      <div class="einbettung">${e.mail ? this._mailHtml(e, key) : this._dokHtml(e, key)}</div></div>`;
+  }
+
+  /* Mögliche Zahlungen gleich in der Zeile bestätigen oder verwerfen (dieselben Knöpfe wie im Dokument). */
+  _zVorschlaegeHtml(e) {
+    return (e.zahlung_vorschlaege || []).map((v) => `<div class="z-vorschlag">
+        <div><b>${esc(datum(v.datum))} · ${esc(euro(v.betrag))}</b> · ${esc(v.gegenpartei || "Buchung")}${v.konto ? ` · ${esc(v.konto)}` : ""}</div>
+        ${v.zweck ? `<div class="klein">${esc(v.zweck)}</div>` : ""}<div class="klein">${esc(v.grund || "")}</div>
+        <div class="knoepfe"><button class="knopf klein" data-aktion="zahlung-ja" data-dok="${esc(e.id)}" data-buchung="${esc(v.buchung)}"><ha-icon icon="mdi:check"></ha-icon>Ja, das ist die Zahlung</button><button class="knopf klein flach" data-aktion="zahlung-nein" data-dok="${esc(e.id)}" data-buchung="${esc(v.buchung)}"><ha-icon icon="mdi:close"></ha-icon>Nein</button></div></div>`).join("");
+  }
+
+  /* Knöpfe je Stand: offen → Bezahlt, Keine Zahlung nötig; Buchung fehlt → Ist bezahlt, Wieder offen; markiert bzw.
+     ohne Buchung erledigt → Wieder offen; gefunden → In den Kontoauszügen ansehen. */
+  _zahlungKnoepfe(e, ka = null) {
+    const r = e.rechnung;
+    if (!r) return "";
+    ka = ka || (this._d?.ziele || []).find((x) => x.ziel === "kontoauszuege");
+    const k = [];
+    const id = esc(e.id);
+    if (["ueberfaellig", "offen", "teilweise"].includes(r.stand) && r.richtung !== "ein") {
+      k.push(`<button class="knopf klein" data-aktion="z-bezahlt" data-dok="${id}"><ha-icon icon="mdi:check"></ha-icon>Bezahlt</button>`);
+      k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
+    }
+    if (r.stand === "fehlt") {
+      k.push(`<button class="knopf klein" data-aktion="z-bestaetigen" data-dok="${id}"><ha-icon icon="mdi:check-all"></ha-icon>Ist bezahlt</button>`);
+      k.push(`<button class="knopf klein flach" data-aktion="z-offen" data-dok="${id}" title="Nicht bezahlt – wieder unter „Zu überweisen“"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`);
+    }
+    if (["markiert", "keine"].includes(r.stand) || (r.stand === "erledigt" && r.markiert)) k.push(`<button class="knopf klein flach" data-aktion="z-offen" data-dok="${id}"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`);
+    const suche = e.zahlung ? this._kontoSuche(e.zahlung) : r.stand === "fehlt" ? this._kontoSuche({ gegenpartei: r.empfaenger, betrag: r.betrag }) : "";
+    if (ka?.ort && suche && ["bezahlt", "fehlt", "teilweise"].includes(r.stand)) k.push(`<button class="knopf klein flach" data-aktion="kontoauszug" data-pfad="${esc(ka.ort.pfad)}" data-suche="${esc(suche)}"><ha-icon icon="mdi:bank-outline"></ha-icon>${r.stand === "fehlt" ? "Suchen" : "Kontoauszüge"}</button>`);
+    return k.length ? `<div class="knoepfe">${k.join("")}</div>` : "";
+  }
+
+  /* Im Persönlichen Assistenten öffnen (aus der Karte „peBs Zahlungen“): ein Dokument aufgeklappt, sonst die Karte. */
+  async _imAssistenten(id = null) {
+    const pa = window.pebsAssistent;
+    let ok = false;
+    if (id && pa?.oeffnen) ok = await pa.oeffnen(this._hass, { ansicht: "dokument", dokument: id, zurueck: location.pathname + location.search, zurueckText: `Zurück zu „${this._config?.titel || "Zu überweisen"}“`, herkunft: "Zahlungen" });
+    else if (pa?.ort) {
+      try { const ort = await pa.ort(this._hass); if (ort?.pfad && pfadOk(ort.pfad) && ort.darf !== false) { navigieren(ort.pfad); ok = true; } } catch (_err) { ok = false; }
+    }
+    if (!ok) this._meldung("Die Karte des Persönlichen Assistenten steht auf keinem Dashboard.", true);
   }
 
   _wannOptionen() {
@@ -3822,6 +4007,7 @@ class PebsAssistentKarte extends HTMLElement {
       const ueb = m.uebergeben;
       if (ueb?.dok) html += `<div class="hinweis-box gut"><ha-icon icon="mdi:file-move-outline"></ha-icon><div>${ueb.anzahl ? `${ueb.anzahl === 1 ? "Die Aufgabe dieser Mail steht" : "Die Aufgaben dieser Mail stehen"} jetzt beim Dokument` : "Zu dieser Mail gibt es das Dokument"} <button class="link" data-aktion="zeige" data-dok="${esc(ueb.dok)}">${esc(ueb.titel || "Dokument")}</button> – dort abhaken, auch die Zahlung wird dort abgeglichen.</div></div>`;
       if ((a.eckdaten || []).length) html += `<table class="eck">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
+      html += this._zahlungHtml(m); // Rechnung im Mailtext: abgleichen, bezahlt markieren (ab 1.42.0)
       if (a.hinweis && !m.phishing) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte die Mail selbst ansehen.</div>`;
     }
@@ -4251,13 +4437,14 @@ class PebsAssistentKarte extends HTMLElement {
       `Was du hochlädst, landet in Synology Drive im Import-Ordner „${esc(ordnerName(e.import_ordner) || "HA Dokumentenimport")}“ und in Paperless-ngx (Texterkennung, Tag „HA-Import“). Mehrere Fotos werden auf Wunsch zu <b>einem</b> PDF, große Fotos vorher verkleinert.`,
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
-      e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Übersicht im Reiter Dokumente unter „Rechnungen“, unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
+      e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner „${esc(ordnerName(e.import_ordner))}“ legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument. Ordner mit „_“ vorne (z. B. „_Unsortiert“) bleiben liegen.`,
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
+      `<b>Zahlungen (neu in 1.42):</b> Der Reiter „Zahlungen“ zeigt alles, was zu überweisen ist – aus Dokumenten und E-Mails, mit Summe, Fälligkeit und Verwendungszweck zum Kopieren. „Bezahlt“ hakt ab und archiviert (Dokument abgeschlossen, Mail erledigt, in Paperless „${esc(e.bezahlt_tag || "Bezahlt")}“); der Abgleich mit peBs Kontoauszüge sucht die Überweisung trotzdem und meldet, wenn sie eine Woche später nicht da ist. Findet er eine Zahlung selbst, ist sie ohne dein Zutun bezahlt und archiviert – Bezahltes von vorher wurde beim Update einmal so abgelegt. Im Dashboard Finanzen steht derselbe Reiter als „Zu überweisen“ (Karte „peBs Zahlungen“). Einzelheiten im Reiter unter „So funktioniert's“.`,
       `<b>E-Rezepte (neu in 1.38):</b> Der Reiter „Rezepte“ ist deine Rezeptliste mit dem Tag, bis zu dem jedes Rezept gilt. Screenshots der E-Rezept-App und Rezeptausdrucke erkennt Claude bei der Auswertung; aus der E-Rezept-App kannst du Rezepte auch über „Teilen“ → Home Assistant schicken (ohne Zugangscode) oder sie von Hand eintragen. Fehlt das Ablaufdatum, rechnet der Assistent (Kassenrezept 28 Tage, Privatrezept 3 Monate). Eingelöst im Reiter oder die Aufgabe „Rezept einlösen“ abgehakt – das andere zieht mit. Einzelheiten im Reiter Rezepte unter „So funktioniert's“.`,
       `<b>Beitragsdifferenz gleich mit (neu in 1.37):</b> Ändert ein Schreiben einen Beitrag, Preis oder Abschlag und nennt den alten Betrag nicht, sucht Claude ihn schon bei der Auswertung selbst – zuerst in früheren Schreiben zum selben Vertrag in Paperless, sonst in den Kontoauszügen (bei Beiträgen über den Arbeitgeber auch in der letzten Gehaltsabrechnung). Vorher → nachher steht dann gleich oben im Dokument, ohne Rückfrage. Findet Claude nichts Sicheres, steht unter „Hinweis“, wo gesucht wurde.`,
       `<b>Direkt in Paperless (neu in 1.35):</b> Kommt ein Dokument ohne den Assistenten in Paperless an – etwa aus einer Scan-App, die direkt nach Paperless hochlädt, über die Mail-Regel von Paperless oder in Paperless selbst hochgeladen –, übernimmt der Assistent es innerhalb von 2 Minuten in die Liste: Kopie in den Import-Ordner in Drive, Auswertung durch Claude (mit Token gleich), Aufgaben unter „Zu tun“, Weitergabe und Einsortieren wie bei jedem anderen Dokument. Erkannt wird es daran, dass ihm der Tag „${esc(e.import_tag || "HA-Import")}“ fehlt. <b>Seit 1.36</b> trägt er die Auswertung auch bei diesen Dokumenten in Paperless ein – Titel, Absender, Dokumenttyp, Datum, Tags (dann auch „${esc(e.import_tag || "HA-Import")}“) und eine Notiz –, genau wie bei allem, was über ihn kommt; „Auch in Paperless löschen“ beim Entfernen gilt dann ebenfalls. Abschalten und den Stand siehst du unter Einstellungen › „Dokumente, die direkt in Paperless ankommen“.`,
@@ -4281,6 +4468,21 @@ class PebsAssistentKarte extends HTMLElement {
 
   _hilfeTab(tab) {
     const e = this._d?.einstellungen || {};
+    if (tab === "zahlungen") return this._hilfe("zahlungen", "So funktioniert's", [
+      `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,
+      `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: Pfeil rechts aufklappen › „Ansehen“.`,
+      `<b>Bezahlt</b> hakt die Zahlungsaufgabe ab und <b>archiviert alles dazu</b>: Ist am Dokument sonst nichts mehr offen, wird es abgeschlossen, und die Mail, aus der es kam, wird als erledigt markiert; in Paperless trägt es „${esc(e.bezahlt_tag || "Bezahlt")}“ statt „${esc(e.erledigen_tag || "Zu erledigen")}“. Unter „Zu tun“ steht nichts mehr dazu. Andere offene Aufgaben desselben Dokuments (etwa „Zählerstand melden“) bleiben stehen.`,
+      `<b>Trotzdem in den Kontoauszügen geprüft:</b> Auch nach „Bezahlt“ sucht der Assistent die Überweisung in peBs Kontoauszüge – nach jedem Import, nach jeder Auswertung und spätestens alle 6 Stunden („Jetzt abgleichen“ sofort). Bis sie da ist, steht sie unter „Bezahlt – Buchung wird gesucht“; gefunden wandert sie zu „Bezahlt &amp; archiviert“, mit Datum und Buchung, und die Rechnung hängt in den Kontoauszügen an der Buchung.`,
+      `<b class="rot">Buchung fehlt</b> (ganz oben): Reichen die Kontoauszüge eine Woche über den Tag hinaus, an dem du „Bezahlt“ gedrückt hast, und die Überweisung ist nicht dabei, ist sie vielleicht nicht rausgegangen. „Ist bezahlt“ (bar, PayPal, von einem anderen Konto …) nimmt den Hinweis weg; „Wieder offen“ holt sie zurück unter „Zu überweisen“, „Suchen“ öffnet die Kontoauszüge mit Empfänger und Betrag. Für Markierungen, die älter als 60 Tage sind, kommt kein Hinweis mehr.`,
+      `<b>Automatisch bezahlt:</b> Findet der Abgleich die Zahlung selbst – Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer im Verwendungszweck; mit Rechnungsnummer auch mit Mahngebühr, Skonto oder in Raten –, ist sie ohne dein Zutun bezahlt, abgehakt und archiviert. Ist er sich nicht sicher, steht sie unter „Zahlung gefunden? Bitte bestätigen“: „Ja, das ist die Zahlung“ oder „Nein“. Rechnungen, die nur in einer Mail stehen, prüft er genauso.`,
+      `<b>Keine Zahlung nötig</b> – etwa storniert, mit einer Gutschrift verrechnet oder schon anders erledigt: abgehakt und archiviert, ohne dass eine Buchung erwartet wird.`,
+      `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung.`,
+      `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, steht dabei „bis … nicht in den Kontoauszügen“.`,
+      `<b>Bezahlt &amp; archiviert</b> (zugeklappt): alles der letzten ${ARCHIV_TAGE} Tage, neueste zuerst. Der Pfeil rechts klappt jeden Eintrag ganz auf – Dokument bzw. Mail mit Auswertung, Aufgaben, „Ansehen“ und „In den Kontoauszügen ansehen“.`,
+      `Den Betrag erkennt Claude bei der Auswertung. Fehlt er, steht „Betrag ?“ – dann wird nicht abgeglichen, abhaken geht trotzdem. Übernimmst du den Anhang einer Mail als Dokument, gehen ihre Aufgaben ans Dokument; dann steht hier nur noch das Dokument. Spam und Phishing stehen nie hier.`,
+      `Der Sensor <b>„peBs Assistent Zu überweisen“</b> zählt die offenen Zahlungen; Summe, nächste Fälligkeit, überfällige, zu bestätigende und fehlende Buchungen stehen in seinen Attributen – etwa für eine Kachel oder eine Erinnerung.`,
+      this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,
+    ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen), nach Fälligkeit geordnet – überfällig, nächste 7 Tage, später, ohne Frist –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
@@ -4292,7 +4494,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
       `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
-      e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden.`,
+      e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Bezahlt“ auch gleich Dokument und Mail.`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
       `<b>Beantwortete Rückfragen</b> der letzten 30 Tage stehen darunter, ebenfalls zum Aufklappen: Eine Rückfrage wandert dorthin, sobald du ihre Antwort aufgeklappt und wieder zugeklappt hast – abgebrochene und nicht beantwortete ebenso. Fragst du zum selben Eintrag noch einmal, steht er wieder oben.`,
     ]);
@@ -4499,13 +4701,13 @@ class PebsAssistentKarte extends HTMLElement {
     const sa = r.querySelector("input[name=sammel-abschliessen]");
     if (sa) sa.addEventListener("change", () => { this._sammelAbschliessen = sa.checked; });
     if (r.querySelector("input[data-ordner-feld]") || r.querySelector(".sammel.offen")) this._ordnerLaden();
-    if (this._tab === "dokumente" || (this._tab === "zu_tun" && this._aufAufgabe)) this._vorschauenSignieren();
+    if (this._tab === "dokumente" || (["zu_tun", "zahlungen"].includes(this._tab) && this._aufAufgabe)) this._vorschauenSignieren();
     if (this._entsOffen().some((x) => x.e.bild)) this._entBilderSignieren();
   }
 
   async _vorschauenSignieren() {
     const jetzt = Date.now();
-    const auswahl = this._tab === "zu_tun" ? this._dokumente().filter((d) => this._aufAufgabe?.startsWith(`${d.id}:`)) : this._gefiltert().slice(0, 40);
+    const auswahl = ["zu_tun", "zahlungen"].includes(this._tab) ? this._dokumente().filter((d) => this._aufAufgabe?.startsWith(`${d.id}:`)) : this._gefiltert().slice(0, 40);
     const offen = auswahl.filter((d) => d.paperless_ok && !(this._signiert.get(`v:${d.id}`)?.bis > jetzt));
     if (!offen.length) return;
     await Promise.all(offen.map(async (d) => {
@@ -4675,6 +4877,20 @@ class PebsAssistentKarte extends HTMLElement {
   async _aktion(el) {
     const a = el.dataset.aktion;
     const dok = el.dataset.dok;
+    if (this._nurTab()) {
+      if (a === "tab" && el.dataset.wert === this._tab) return;
+      if (["tab", "rechnungen", "ents-zeigen", "rueckfragen-zeigen", "antworten"].includes(a)) { this._imAssistenten(); return; }
+      if (a === "zeige" && dok) { this._imAssistenten(dok); return; }
+      if (a === "zeige-mail" && dok) {
+        // Mails mit Zahlung stehen in dieser Liste – dort aufklappen; andere nur im Assistenten (Reiter E-Mails)
+        if (this._zahlungsEintraege().some((x) => x.id === dok)) {
+          this._aufAufgabe = `${dok}:${ZL}`;
+          this._zielSetzen(`[data-anker="block:${CSS.escape(this._aufAufgabe)}"]`);
+          this._render();
+        } else this._meldung("Diese Mail steht im Persönlichen Assistenten unter „E-Mails“.");
+        return;
+      }
+    }
     if (a === "anw-kopieren") {
       const text = (this._anw || {})[el.dataset.wert] || "";
       const ok = text && await PebsWeitergeben.kopieren(text);
@@ -5227,6 +5443,45 @@ class PebsAssistentKarte extends HTMLElement {
       }, { laeuft: "Wird übernommen …", ok: "✓ Übernommen", fehler: "✗ Nicht übernommen" });
       return;
     }
+    if (a === "z-bezahlt" || a === "z-keine") {
+      const keine = a === "z-keine";
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("zahlung", keine ? { aktion: "bezahlt", id: dok, art: "keine" } : { aktion: "bezahlt", id: dok });
+        if (!r) return this._letzterFehler || false;
+        if (!r.ok) { this._meldung(r.fehler || "Nicht gespeichert.", true); return r.fehler || false; }
+        if (this._aufAufgabe === `${dok}:${ZL}`) this._aufAufgabe = null;
+        this._meldung(r.text || "Gespeichert.", false, { name: "z-offen", dok, text: "Rückgängig" });
+        this._ladenBald();
+        return true;
+      }, keine ? { laeuft: "Wird gespeichert …", ok: "✓ Erledigt", fehler: "✗ Nicht gespeichert" } : { laeuft: "Wird gespeichert …", ok: "✓ Bezahlt", fehler: "✗ Nicht gespeichert" });
+      return;
+    }
+    if (a === "z-offen" || a === "z-bestaetigen") {
+      const offen = a === "z-offen";
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("zahlung", { aktion: offen ? "offen" : "bestaetigen", id: dok });
+        if (!r) return this._letzterFehler || false;
+        if (!r.ok) { this._meldung(r.fehler || "Nicht gespeichert.", true); return r.fehler || false; }
+        this._meldung(r.text || "Gespeichert.");
+        this._ladenBald();
+        return true;
+      }, offen ? { laeuft: "Wird geöffnet …", ok: "✓ Wieder offen", fehler: "✗ Nicht geöffnet" } : { laeuft: "Wird gespeichert …", ok: "✓ Bestätigt", fehler: "✗ Nicht gespeichert" });
+      return;
+    }
+    if (a === "z-gruppe") {
+      const k = el.dataset.wert;
+      if (this._zAuf.has(k)) this._zAuf.delete(k);
+      else { this._zAuf.add(k); this._zielSetzen(`[data-anker="zg:${CSS.escape(k)}"]`); }
+      this._render();
+      return;
+    }
+    if (a === "z-kopieren") {
+      const wert = el.dataset.wert || "";
+      const ok = wert && await PebsWeitergeben.kopieren(wert);
+      this._meldung(ok ? `Kopiert: ${wert}` : "Kopieren ging nicht – Text lange antippen und markieren.", !ok);
+      return;
+    }
+    if (a === "assistent-oeffnen") { this._imAssistenten(); return; }
     if (a === "abgleichen") {
       await this._sp.speichern(el, async () => {
         const r = await this._dienst("zahlungen_abgleichen");
@@ -5892,6 +6147,25 @@ class PebsAssistentKarte extends HTMLElement {
       .hinweis-box.akzent { border-left-color: var(--akzent); } .hinweis-box.akzent > ha-icon { color: var(--akzent); }
       .hinweis-box .knoepfe { margin-top: 6px; } .akzent-text { color: var(--akzent); font-weight: 600; } .orange-text { color: var(--orange); }
       .z-vorschlag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; margin-top: 6px; background: var(--wash); }
+      /* Reiter Zahlungen */
+      .z-kopf { border: 1px solid var(--rand); border-radius: 12px; padding: 10px 12px; margin: 6px 0 4px; background: var(--wash); }
+      .z-summe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
+      .z-betrag { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .z-kopf .knoepfe { margin: 6px 0 0; }
+      h4.z-gruppe.fehlt, h4.z-gruppe.fehlt ha-icon { color: var(--rot); } h4.z-gruppe.bestaetigen ha-icon { color: var(--akzent); }
+      .z-auf { font-size: 13px; color: var(--ink); } .z-auf ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      .z-zeile { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--rand); }
+      .z-zeile.auf { border-bottom-color: transparent; }
+      .z-symbol { flex: none; display: flex; color: var(--ink2); padding-top: 2px; } .z-symbol ha-icon { --mdc-icon-size: 22px; }
+      .z-symbol.muss { color: var(--rot); } .z-symbol.gut { color: var(--gruen); } .z-symbol.sollte { color: var(--orange); } .z-symbol.akzent { color: var(--akzent); }
+      .z-text { flex: 1; min-width: 0; font-size: 14px; }
+      .z-oben { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+      .z-name { font-weight: 600; overflow-wrap: anywhere; }
+      .z-wert { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; } .z-wert.rot { color: var(--rot); }
+      .z-stand { font-size: 12px; color: var(--ink2); margin-top: 2px; } .z-stand.muss { color: var(--rot); } .z-stand.gut { color: var(--gruen); }
+      .z-kopieren { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+      .z-text .knoepfe { margin: 6px 0 0; }
+      .hinweis.zahlung.fehlt ha-icon { color: var(--rot); }
       .rechnungen-kopf { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0 8px; font-size: 13px; }
       .rechnungen-kopf .pchips { align-items: center; } .rechnungen-kopf .pchip b { margin-left: 2px; }
       .hinweis.zahlung ha-icon { color: var(--akzent); }
@@ -5993,9 +6267,25 @@ window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
   },
 });
 
+/* Nur der Reiter „Zahlungen“ – etwa als Ansicht „Zu überweisen“ im Dashboard Finanzen. Ein eigener Kartentyp, damit
+ * Sprünge aus anderen peBs-Karten (window.pebsAssistent.oeffnen) weiter bei der vollständigen Karte des Assistenten
+ * landen; Links, die einen anderen Reiter bräuchten, öffnen den Assistenten. Option: titel. */
+class PebsZahlungenKarte extends PebsAssistentKarte {
+  static getStubConfig() { return {}; }
+
+  setConfig(config) { super.setConfig({ ...(config || {}), tab: "zahlungen", nur_tab: true }); }
+
+  _kontextLesen() { /* Sprünge (?pebs=…) gelten der Karte des Assistenten */ }
+}
+
 if (!customElements.get("pebs-assistent-karte")) {
   customElements.define("pebs-assistent-karte", PebsAssistentKarte);
   window.customCards = window.customCards || [];
   window.customCards.push({ type: "pebs-assistent-karte", name: "peBs Assistent", description: "Dokumente hochladen, von Claude auswerten lassen und sehen, was zu tun ist", preview: false });
   console.info(`%c peBs Assistent ${VERSION} `, "background:#257de0;color:#fff;border-radius:3px");
+}
+if (!customElements.get("pebs-zahlungen-karte")) {
+  customElements.define("pebs-zahlungen-karte", PebsZahlungenKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-zahlungen-karte", name: "peBs Zahlungen", description: "Alles, was zu überweisen ist – abhaken, mit den Kontoauszügen abgleichen und archivieren", preview: false });
 }

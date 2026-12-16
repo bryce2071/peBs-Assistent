@@ -1,5 +1,5 @@
-"""Sensoren: offene Aufgaben (zu tun), Dokumente in Arbeit und offene Rezepte – für Dashboard-Kacheln und eigene
-Automationen."""
+"""Sensoren: offene Aufgaben (zu tun), Dokumente in Arbeit, offene Rezepte und was zu überweisen ist – für
+Dashboard-Kacheln und eigene Automationen."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def geraet(entry_id: str) -> DeviceInfo:
 async def async_setup_entry(hass: HomeAssistant, entry: Any, async_add_entities: AddEntitiesCallback) -> None:
     kern = entry.runtime_data
     async_add_entities([ZuTunSensor(kern, entry.entry_id), InArbeitSensor(kern, entry.entry_id),
-                        RezepteSensor(kern, entry.entry_id)])
+                        RezepteSensor(kern, entry.entry_id), ZuUeberweisenSensor(kern, entry.entry_id)])
 
 
 class _Basis(SensorEntity):
@@ -133,4 +133,31 @@ class RezepteSensor(_Basis):
             "naechster_ablauf": z["rezepte_naechster_ablauf"],
             "rezepte": [{"medikament": r["titel"], "einloesbar_bis": r.get("einloesbar_bis") or None,
                          "tage": r.get("tage"), "stand": r["stand"], "fuer": r.get("fuer") or ""} for r in offen[:15]],
+        }
+
+
+class ZuUeberweisenSensor(_Basis):
+    """Was zu überweisen ist (Reiter Zahlungen): offene und überfällige Rechnungen und Zahlungsaufgaben aus Dokumenten
+    und Mails, teilweise bezahlte mit dem Rest – mit Summe, nächster Fälligkeit und was zu prüfen ist."""
+
+    _attr_icon = "mdi:bank-transfer-out"
+    _attr_native_unit_of_measurement = "Zahlungen"
+    # Empfänger und Beträge nicht in die Datenbank (Verlauf) schreiben
+    _unrecorded_attributes = frozenset({"liste"})
+
+    def __init__(self, kern: Any, entry_id: str) -> None:
+        super().__init__(kern, entry_id, "zu_ueberweisen")
+
+    @property
+    def native_value(self) -> int:
+        return int(self._kern.zahlungen_uebersicht()["anzahl"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        u = self._kern.zahlungen_uebersicht(liste=True)
+        return {
+            "summe": u["summe"], "ohne_betrag": u["ohne_betrag"], "ueberfaellig": u["ueberfaellig"],
+            "naechste_faelligkeit": u["naechste_faelligkeit"], "zu_bestaetigen": u["zu_bestaetigen"],
+            "buchung_fehlt": u["buchung_fehlt"], "bezahlt_markiert": u["markiert"], "erwartet": u["erwartet"],
+            "kontoauszuege_bis": u["bis"], "liste": u["liste"],
         }

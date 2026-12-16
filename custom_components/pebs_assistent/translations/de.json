@@ -255,6 +255,9 @@
       },
       "rezepte": {
         "name": "Rezepte offen"
+      },
+      "zu_ueberweisen": {
+        "name": "Zu überweisen"
       }
     },
     "todo": {
@@ -772,19 +775,27 @@
     },
     "zahlung": {
       "name": "Zahlung zuordnen",
-      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen oder jetzt abgleichen (pruefen).",
+      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen) oder eine fehlende Buchung als bezahlt bestätigen (bestaetigen). Für Dokumente und Mails.",
       "fields": {
         "aktion": {
           "name": "Aktion",
-          "description": "zuordnen, ablehnen, loesen oder pruefen."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen oder bestaetigen."
         },
         "id": {
-          "name": "Dokument",
-          "description": "Kennung des Dokuments (d…)."
+          "name": "Eintrag",
+          "description": "Kennung des Dokuments (d…) oder der Mail (m…)."
         },
         "buchung": {
           "name": "Buchung",
           "description": "Kennung der Buchung in peBs Kontoauszüge (bei zuordnen und ablehnen)."
+        },
+        "art": {
+          "name": "Art",
+          "description": "Bei bezahlt: ueberwiesen (Buchung wird gesucht, Standard) oder keine (keine Zahlung nötig)."
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "Bei bezahlt: Tag der Überweisung (Standard: heute)."
         }
       }
     },

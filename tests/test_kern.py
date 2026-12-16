@@ -1001,6 +1001,157 @@ async def test_dokument_entfernen_loest_rechnung_von_der_buchung(hass, paperless
     assert ka.belege[-1] == {"quelle": "pebs_assistent", "id": d["id"], "entfernen": True}
 
 
+# ---------------------------------------------------------------- Reiter Zahlungen (ab 1.42.0)
+
+NUR_ZAHLUNG = {**AUSWERTUNG, "aufgaben": [{"text": "123,45 € an Stadtwerke Musterstadt überweisen", "bis": "2026-12-20",
+                                           "stufe": "muss"}]}
+
+
+@pytest.mark.asyncio
+async def test_bezahlt_von_hand_archiviert_und_buchung_spaeter(hass, paperless, webdav):
+    """„Bezahlt“: Zahlungsaufgabe abgehakt, Dokument abgeschlossen, in Paperless „Bezahlt“. Der Abgleich sucht weiter
+    und findet die Überweisung nach dem nächsten Import – dann steht sie auf bezahlt, die Rechnung an der Buchung."""
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "offen" and (st["zweck_name"], st["zweck"]) == ("Rechnungsnummer", "4711")
+    assert st["empfaenger"] == "Stadtwerke Musterstadt" and st["betrag"] == 123.45
+    u = kern.zahlungen_uebersicht(liste=True)
+    assert (u["anzahl"], u["summe"], u["naechste_faelligkeit"]) == (1, 123.45, "2026-12-20")
+    assert u["liste"] == [{"titel": "Stromrechnung Dezember 2026", "empfaenger": "Stadtwerke Musterstadt",
+                           "betrag": 123.45, "rest": 123.45, "faellig": "2026-12-20", "stand": "offen",
+                           "quelle": "dokument"}]
+    assert kern.ergebnis()["zahlungen"]["anzahl"] == 1
+    sensor = hass.states.get("sensor.pebs_assistent_zu_ueberweisen")
+    assert sensor.state == "1" and sensor.attributes["summe"] == 123.45
+
+    erg = await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"])
+    assert erg["ok"] and erg["archiviert"] and erg["text"].startswith("Als bezahlt markiert und archiviert"), erg
+    a = d["aufgaben"][0]
+    assert a["erledigt"] and a["mit_zahlung"]
+    assert a["notiz"] == "Von dir als bezahlt markiert (07.12.2026) – die Buchung wird in den Kontoauszügen gesucht"
+    assert d["abgeschlossen"] and d["zahlung_archiv"]["abgeschlossen"] and d["zahlung_hand"]["datum"] == "2026-12-07"
+    await hass.spaeter_ausloesen()  # Tags und der Abgleich, der die Buchung gleich sucht
+    assert paperless.namen_daten["tags"]["Bezahlt"] in paperless.dokumente[d["paperless_id"]]["tags"]
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "markiert" and st["von_hand"]
+    assert st["text"] == "Als bezahlt markiert am 07.12.2026 – die Buchung wird in den Kontoauszügen gesucht " \
+                         "(bisher bis 01.12.2026)"
+    u = kern.zahlungen_uebersicht()
+    assert u["anzahl"] == 0 and u["markiert"] == 1 and hass.states.get("sensor.pebs_assistent_zu_ueberweisen").state == "0"
+
+    # die Überweisung kommt mit dem nächsten Export
+    ha_attrappe.UHR.vor(days=2)
+    ka.buchungen.append(buchung(2, "2026-12-08", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711"))
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    assert d["zahlung"]["buchung"] == "fg:2" and d["zahlung_hand"] and d["abgeschlossen"]
+    assert ka.belege[-1]["buchung"] == "fg:2" and ka.belege[-1]["id"] == d["id"]
+    assert next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]["stand"] == "bezahlt"
+    # gefunden: „Wieder offen“ geht nicht mehr, nur „Zuordnung lösen“ – das lässt die Markierung von Hand stehen
+    assert not (await dienst(hass, "zahlung", aktion="offen", id=d["id"]))["ok"]
+    assert (await dienst(hass, "zahlung", aktion="loesen", id=d["id"]))["ok"]
+    assert "zahlung" not in d and d["abgeschlossen"] and d["zahlung_hand"]
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id="d000"))["ok"] is False
+
+
+@pytest.mark.asyncio
+async def test_bezahlt_rueckgaengig_fehlende_buchung_und_keine_zahlung(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    a = d["aufgaben"][0]
+    kern.aufgabe_aendern({"id": d["id"], "aufgabe": a["id"], "notiz": "Überweisung vorbereitet"})
+
+    # „Bezahlt“ und wieder zurück: Aufgabe offen mit der alten Notiz, Dokument wieder in der Liste, Tag weg
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], datum="2026-12-02"))["ok"]
+    assert d["zahlung_hand"]["datum"] == "2026-12-02" and d["abgeschlossen"]
+    await hass.spaeter_ausloesen()
+    erg = await dienst(hass, "zahlung", aktion="offen", id=d["id"])
+    assert erg["ok"] and erg["aufgaben"] == 1
+    assert not a["erledigt"] and a["status"] == "offen" and a["notiz"] == "Überweisung vorbereitet"
+    assert "mit_zahlung" not in a and not d["abgeschlossen"] and "zahlung_archiv" not in d and "zahlung_hand" not in d
+    await hass.spaeter_ausloesen()
+    assert paperless.namen_daten["tags"]["Bezahlt"] not in paperless.dokumente[d["paperless_id"]]["tags"]
+
+    # Bezahlt am 02.12., die Kontoauszüge reichen bis zum 10.12. – keine Buchung: Hinweis „fehlt“
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], datum="2026-12-02"))["ok"]
+    ha_attrappe.UHR.vor(days=5)
+    ka.buchungen.append(buchung(3, "2026-12-10", -9.99, "Musterladen", "Kartenzahlung"))
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "fehlt" and st["text"] == \
+        "Als bezahlt markiert am 02.12.2026 – bis 10.12.2026 keine Buchung in den Kontoauszügen"
+    assert kern.zahlungen_uebersicht()["buchung_fehlt"] == 1
+    assert hass.states.get("sensor.pebs_assistent_zu_ueberweisen").attributes["buchung_fehlt"] == 1
+    # „Ist bezahlt“ (bar, anderes Konto …): kein Hinweis mehr
+    assert (await dienst(hass, "zahlung", aktion="bestaetigen", id=d["id"]))["ok"]
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "erledigt" and st["text"].startswith("Von dir als bezahlt bestätigt am 12.12.2026")
+    assert kern.zahlungen_uebersicht()["buchung_fehlt"] == 0 and d["abgeschlossen"]
+
+    # die Aufgabe, die „Bezahlt“ abgehakt hat, von Hand wieder öffnen: dann ist es auch nicht bezahlt
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], erledigt=False))["ok"]
+    assert "zahlung_hand" not in d and not d["abgeschlossen"] and "zahlung_archiv" not in d
+
+    # Keine Zahlung nötig: abgelegt, ohne Tag „Bezahlt“, nicht mehr zu überweisen
+    erg = await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="keine")
+    assert erg["ok"] and erg["text"] == "Keine Zahlung nötig – erledigt und archiviert."
+    await hass.spaeter_ausloesen()
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "keine" and kern.zahlungen_uebersicht()["anzahl"] == 0 and d["abgeschlossen"]
+    assert paperless.namen_daten["tags"]["Bezahlt"] not in paperless.dokumente[d["paperless_id"]]["tags"]
+    assert not (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="irgendwie"))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_gefundene_zahlung_archiviert_nur_ohne_weitere_aufgaben(hass, paperless, webdav):
+    """Gefunden heißt bezahlt: ist am Dokument sonst nichts offen, wird es abgeschlossen; „Zuordnung lösen“ holt es
+    zurück. Mit einer weiteren offenen Aufgabe bleibt es in der Liste."""
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(2, "2026-12-05", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    assert d["zahlung"]["buchung"] == "fg:2" and d["abgeschlossen"] and d["zahlung_archiv"]["grund"] == "gefunden"
+    assert (await dienst(hass, "zahlung", aktion="loesen", id=d["id"]))["ok"]
+    assert not d["abgeschlossen"] and "zahlung_archiv" not in d and not d["aufgaben"][0]["erledigt"]
+    assert ka.belege[-1] == {"quelle": "pebs_assistent", "id": d["id"], "entfernen": True}
+
+    zwei = await ausgewertet(hass, kern, name="Zweite.pdf", auswertung={**AUSWERTUNG, "titel": "Rechnung 4712",
+                             "eckdaten": [{"name": "Betrag", "wert": "60,00 €"}, {"name": "Rechnungsnummer",
+                                                                                 "wert": "4712"}],
+                             "aufgaben": [{"text": "60,00 € überweisen", "stufe": "muss"},
+                                          {"text": "Zählerstand im Januar melden", "stufe": "sollte"}]})
+    ka.buchungen.append(buchung(4, "2026-12-06", -60.0, "Stadtwerke Musterstadt", "Rechnung 4712"))
+    await dienst(hass, "zahlungen_abgleichen")
+    assert zwei["zahlung"]["buchung"] == "fg:4" and not zwei.get("abgeschlossen")
+    assert zwei["zahlung_archiv"]["offen"] == 1 and not zwei["zahlung_archiv"]["abgeschlossen"]
+
+
+@pytest.mark.asyncio
+async def test_schon_bezahltes_wird_einmal_nachgezogen(hass, paperless, webdav):
+    """Nach dem Update: was schon bezahlt ist und sonst nichts offen hat, wird einmal archiviert – danach nicht noch
+    einmal (wer es wieder öffnet, bleibt dabei)."""
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(2, "2026-12-05", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    # Stand wie vor 1.42.0: bezahlt gefunden, aber nicht abgeschlossen
+    d.pop("zahlung_archiv")
+    d["abgeschlossen"] = ""
+    kern.daten["zahlungen"] = {}
+    kern._zahlungen_nachziehen()
+    assert d["abgeschlossen"] and d["zahlung_archiv"]["grund"] == "nachgezogen"
+    assert kern.daten["zahlungen"]["archiv_v"] == 1 and kern.daten["zahlungen"]["nachgezogen"] == 1
+    d["abgeschlossen"] = ""  # selbst wieder geöffnet
+    kern._zahlungen_nachziehen()
+    assert not d["abgeschlossen"]
+
+
 @pytest.mark.asyncio
 async def test_kontoauszug_suchen_fuer_claude(hass, paperless, webdav):
     await einrichten(hass, paperless, webdav)

@@ -1626,7 +1626,8 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "betrag": betrag, "richtung": richtung, "art": zahlart, "empfaenger": empfaenger,
         "referenzen": referenzen[:8], "datum": datum_sauber(aus.get("datum")) or "", "faellig": faellig or "",
-        "hochgeladen": str(dok.get("hochgeladen") or "")[:10], "aufgaben": [a["id"] for a in offen],
+        # Mails haben kein „hochgeladen“ – dort zählt der Eingang der Mail
+        "hochgeladen": str(dok.get("hochgeladen") or dok.get("datum") or "")[:10], "aufgaben": [a["id"] for a in offen],
         "zahlungsaufgaben": [a["id"] for a in alle_aufgaben],
     }
 
@@ -1872,18 +1873,101 @@ def differenz_text(differenz: Any, richtung: str = "aus") -> str:
         f"{euro_text(-d)} weniger als die Rechnung (z. B. Skonto)"
 
 
+# Von Hand als bezahlt markiert (Knopf „Bezahlt“ im Reiter Zahlungen oder alle Zahlungsaufgaben abgehakt): Der
+# Abgleich sucht die Buchung trotzdem weiter. Fehlt sie, wenn die Kontoauszüge eine Woche weiter reichen, gibt es einen
+# Hinweis – bei älteren Markierungen nicht mehr (z. B. bar oder von einem anderen Konto bezahlt).
+HAND_NACHFRIST_TAGE = 7
+HAND_WARNEN_TAGE = 60
+HAND_ARTEN = ("ueberwiesen", "keine")  # überwiesen (Buchung erwartet) bzw. keine Zahlung nötig (storniert, verrechnet)
+ZU_UEBERWEISEN = ("offen", "ueberfaellig", "teilweise")
+ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "keine")  # erledigt: abgehakt und bestätigt bzw. alt, ohne Buchung
+
+
+def zahlungsaufgaben(dok: dict[str, Any], *, offen: bool = False) -> list[dict[str, Any]]:
+    """Aufgaben ums Bezahlen (nicht ausgeblendet; mit offen nur die nicht abgehakten)."""
+    return [a for a in dok.get("aufgaben") or [] if not a.get("geloescht") and zahlungs_aufgabe(a.get("text"))
+            and not (offen and a.get("erledigt"))]
+
+
+def rechnung_oder_aufgabe(dok: dict[str, Any]) -> dict[str, Any] | None:
+    """Für die Anzeige im Reiter Zahlungen: die Rechnung (rechnung_aus_dokument) – oder, wenn sich kein Betrag finden
+    lässt, die Zahlungsaufgaben selbst (betrag None; abgeglichen wird dann nicht)."""
+    if (r := rechnung_aus_dokument(dok)) is not None:
+        return r
+    aus = dok.get("auswertung") or {}
+    alle = zahlungsaufgaben(dok)
+    if not aus or not alle or "fahrtenbuch" in (aus.get("ziel") or []):
+        return None
+    offen = [a for a in alle if not a.get("erledigt")]
+    if _KEINE_RECHNUNG_ART.search(str(aus.get("art") or "")) and not offen:
+        return None  # wie bei rechnung_aus_dokument: Information, Angebot … nur mit offener Zahlungsaufgabe
+    fristen = sorted(a["bis"] for a in offen or alle if a.get("bis"))
+    text = " ".join(str(a.get("text") or "") for a in offen or alle)
+    art = "lastschrift" if _LASTSCHRIFT_TEXT.search(text) and not _UEBERWEISUNG_TEXT.search(text) else "ueberweisung"
+    z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
+    empfaenger = [t for t in (txt(z.get("empfaenger"), 100), txt(aus.get("absender"), 100)) if t]
+    return {"betrag": None, "richtung": "aus", "art": art, "empfaenger": list(dict.fromkeys(empfaenger)),
+            "referenzen": [], "datum": datum_sauber(aus.get("datum")) or "", "faellig": fristen[0] if fristen else "",
+            "hochgeladen": str(dok.get("hochgeladen") or dok.get("datum") or "")[:10],
+            "aufgaben": [a["id"] for a in offen], "zahlungsaufgaben": [a["id"] for a in alle]}
+
+
+def verwendungszweck(dok: dict[str, Any]) -> tuple[str, str]:
+    """(Bezeichnung, Wert) für den Verwendungszweck einer Überweisung: die Referenz der Auswertung, sonst Rechnungs-,
+    Kassen- oder Belegnummer aus den Eckdaten, sonst Kunden- bzw. Vertragsnummer – so, wie sie im Dokument steht."""
+    aus = dok.get("auswertung") or {}
+    z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
+    if wert := txt(z.get("referenz"), 60):
+        return "Verwendungszweck", wert
+    eckdaten = [e for e in aus.get("eckdaten") or [] if isinstance(e, dict)]
+    for nur_fest in (True, False):
+        for e in eckdaten:
+            name = str(e.get("name") or "")
+            if _REFERENZ_NAME.search(name) and (not nur_fest or not _DAUER_NAME.search(name)) \
+                    and _gueltige_nummer(_kompakt(e.get("wert"))) and not ist_geheim(name, str(e.get("wert") or "")):
+                return txt(name, 40), txt(e.get("wert"), 60)
+    return "", ""
+
+
+def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
+    """Von Hand als bezahlt markiert? {datum, art, bestaetigt, hand} – hand: Knopf „Bezahlt“ (zahlung_hand); sonst alle
+    Zahlungsaufgaben abgehakt (Datum des letzten Hakens). None, wenn nicht."""
+    h = dok.get("zahlung_hand") if isinstance(dok.get("zahlung_hand"), dict) else None
+    if h:
+        return {"datum": str(h.get("datum") or h.get("zeit") or "")[:10], "art": h.get("art") or "ueberwiesen",
+                "bestaetigt": str(h.get("bestaetigt") or "")[:10], "hand": True}
+    alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
+    if alle and all(a.get("erledigt") for a in alle):
+        return {"datum": max(str(a["erledigt"])[:10] for a in alle), "art": "ueberwiesen", "bestaetigt": "",
+                "hand": False}
+    return None
+
+
 def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "") -> dict[str, Any] | None:
-    """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, vorschlag, erwartet (Lastschrift oder
-    Gutschrift noch nicht da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (Aufgabe abgehakt),
-    ueberfaellig oder offen – mit Text. bis: Datum der neuesten Buchung in peBs Kontoauszüge."""
+    """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, vorschlag, keine (von Hand: keine Zahlung nötig),
+    markiert (von Hand als bezahlt markiert bzw. abgehakt – die Buchung wird noch gesucht), fehlt (markiert, aber die
+    Kontoauszüge reichen eine Woche weiter und zeigen keine Buchung), erwartet (Lastschrift oder Gutschrift noch nicht
+    da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (markiert und bestätigt oder länger her – ohne
+    Buchung), ueberfaellig oder offen – mit Text, Empfänger, Verwendungszweck und offenem Rest. bis: Datum der neuesten
+    Buchung in peBs Kontoauszüge."""
     z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else None
     if r is None and not z:
         return None
     r = r or {"betrag": z.get("rechnung") or z.get("betrag"), "richtung": z.get("richtung") or "aus", "art": "",
-              "faellig": "", "zahlungsaufgaben": [], "aufgaben": []}
+              "faellig": "", "zahlungsaufgaben": [], "aufgaben": [], "empfaenger": []}
+    zweck_name, zweck = verwendungszweck(dok)
     status: dict[str, Any] = {"betrag": r.get("betrag"), "richtung": r.get("richtung"), "art": r.get("art"),
-                              "faellig": r.get("faellig") or "", "tage": tage_bis(r.get("faellig"), heute)}
+                              "faellig": r.get("faellig") or "", "tage": tage_bis(r.get("faellig"), heute),
+                              "empfaenger": (r.get("empfaenger") or [""])[0], "zweck": zweck, "zweck_name": zweck_name,
+                              "markiert": "", "von_hand": False}
     ein = r.get("richtung") == "ein"
+    mark = markierung(dok, r)
+    if mark:
+        status.update(markiert=mark["datum"], von_hand=mark["hand"])
+    if z and z.get("vollstaendig", True) is False and mark and mark["hand"] and mark["art"] != "keine":
+        # teilweise in den Kontoauszügen, den Rest von Hand als bezahlt markiert (z. B. bar): gilt als markiert
+        status["rest"] = round(float(r.get("betrag") or 0) - float(z.get("betrag") or 0), 2)
+        return _markiert_status(status, mark, heute, bis)
     if z:
         vollstaendig = z.get("vollstaendig", True)
         teile = [f"{'Eingegangen' if ein else 'Bezahlt'} am {datum_de(z.get('datum'))}" if vollstaendig else
@@ -1895,10 +1979,17 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
         if vollstaendig and (d := differenz_text(z.get("differenz"), r.get("richtung") or "aus")):
             teile.append(d)
         status.update(stand="bezahlt" if vollstaendig else "teilweise", text=" · ".join(teile))
+        if not vollstaendig and r.get("betrag"):
+            status["rest"] = round(float(r["betrag"]) - float(z.get("betrag") or 0), 2)
         return status
     if dok.get("zahlung_vorschlaege"):
         status.update(stand="vorschlag", text="Mögliche Zahlung gefunden – bitte bestätigen")
         return status
+    if mark and mark["hand"] and mark["art"] == "keine":
+        status.update(stand="keine", text=f"Keine Zahlung nötig – von dir am {datum_de(mark['datum'])} markiert")
+        return status
+    if mark and mark["hand"]:
+        return _markiert_status(status, mark, heute, bis)
     alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
     noch_nicht = bool(bis and r.get("faellig") and r["faellig"] > bis)
     if r.get("art") == "lastschrift" or ein:
@@ -1911,9 +2002,8 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     if r.get("art") == "beleg":
         status.update(stand="beleg", text="Laut Beleg bezahlt – Buchung nicht gefunden")
         return status
-    if alle and all(a.get("erledigt") for a in alle):
-        status.update(stand="erledigt", text="Als erledigt abgehakt – keine Abbuchung gefunden")
-        return status
+    if mark and alle:
+        return _markiert_status(status, mark, heute, bis)
     tage = status["tage"]
     if tage is not None and tage < 0:
         status.update(stand="ueberfaellig", text=f"Offen – fällig seit {datum_de(r['faellig'])}")
@@ -1923,6 +2013,49 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     if bis and status["stand"] in ("offen", "ueberfaellig"):
         status["text"] += f" (Kontoauszüge bis {datum_de(bis)})"
     return status
+
+
+def _markiert_status(status: dict[str, Any], mark: dict[str, Any], heute: date, bis: str) -> dict[str, Any]:
+    """markiert, fehlt oder erledigt (bestätigt bzw. zu lange her, um noch zu warnen)."""
+    wort = "Als bezahlt markiert" if mark["hand"] else "Abgehakt"
+    tag = mark["datum"]
+    if mark.get("bestaetigt"):
+        status.update(stand="erledigt", text=f"Von dir als bezahlt bestätigt am {datum_de(mark['bestaetigt'])} – "
+                                             f"ohne Buchung in den Kontoauszügen")
+        return status
+    alt = (_abstand(heute.isoformat(), tag) or 0) > HAND_WARNEN_TAGE
+    if alt:
+        status.update(stand="erledigt", text=f"{wort} am {datum_de(tag)} – keine Buchung gefunden")
+    elif bis and tag and bis >= _plus(tag, HAND_NACHFRIST_TAGE):
+        status.update(stand="fehlt", text=f"{wort} am {datum_de(tag)} – bis {datum_de(bis)} keine Buchung in den "
+                                          f"Kontoauszügen")
+    else:
+        status.update(stand="markiert", text=f"{wort} am {datum_de(tag)} – die Buchung wird in den Kontoauszügen "
+                                             f"gesucht" + (f" (bisher bis {datum_de(bis)})" if bis else ""))
+    return status
+
+
+def zu_ueberweisen(st: dict[str, Any] | None) -> bool:
+    """Steht im Reiter Zahlungen unter „Zu überweisen“: offen, überfällig oder teilweise bezahlt, keine Gutschrift."""
+    return bool(st) and st.get("stand") in ZU_UEBERWEISEN and st.get("richtung") != "ein"
+
+
+def offener_betrag(st: dict[str, Any] | None) -> float:
+    """Was davon noch zu zahlen ist (teilweise bezahlt: der Rest; ohne Betrag 0)."""
+    if not st:
+        return 0.0
+    try:
+        return round(float(st["rest"] if st.get("stand") == "teilweise" and "rest" in st else st.get("betrag") or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def hand_datum(wert: Any, heute: date) -> str:
+    """Tag der Zahlung bei „Bezahlt“: angegeben (nicht in der Zukunft, höchstens ein Jahr zurück), sonst heute."""
+    tag = datum_sauber(wert, heute) if wert else ""
+    if not tag or tag > heute.isoformat() or tag < (heute - timedelta(days=366)).isoformat():
+        return heute.isoformat()
+    return tag
 
 
 # ---------------------------------------------------------------- Posteingang: Import-Ordner und Weitergabe

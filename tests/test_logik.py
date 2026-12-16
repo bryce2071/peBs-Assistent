@@ -461,8 +461,18 @@ def test_rechnung_status():
     st = logik.rechnung_status({**dok, "zahlung": {"datum": "2026-10-22", "betrag": 15.0, "vollstaendig": False}}, r, heute)
     assert st["stand"] == "teilweise" and st["text"] == "Teilweise bezahlt: 15,00 € von 42,50 €"
     assert logik.rechnung_status({**dok, "zahlung_vorschlaege": [{"buchung": "fg:1"}]}, r, heute)["stand"] == "vorschlag"
+    # abgehakt: der Abgleich sucht weiter; reichen die Kontoauszüge eine Woche weiter ohne Buchung, gibt es einen Hinweis
     erledigt = {**dok, "aufgaben": [{"id": "a1", "text": "42,50 € überweisen", "erledigt": "2026-12-01"}]}
-    assert logik.rechnung_status(erledigt, logik.rechnung_aus_dokument(erledigt), heute)["stand"] == "erledigt"
+    r_e = logik.rechnung_aus_dokument(erledigt)
+    st = logik.rechnung_status(erledigt, r_e, heute)
+    assert st["stand"] == "markiert" and st["markiert"] == "2026-12-01" and not st["von_hand"]
+    assert st["text"] == "Abgehakt am 01.12.2026 – die Buchung wird in den Kontoauszügen gesucht"
+    assert logik.rechnung_status(erledigt, r_e, heute, "2026-12-07")["stand"] == "markiert"  # erst 6 Tage weiter
+    st = logik.rechnung_status(erledigt, r_e, heute, "2026-12-08")
+    assert st["stand"] == "fehlt" and st["text"] == \
+        "Abgehakt am 01.12.2026 – bis 08.12.2026 keine Buchung in den Kontoauszügen"
+    st = logik.rechnung_status(erledigt, r_e, date(2027, 2, 15), "2027-02-14")  # länger als 60 Tage her: kein Hinweis
+    assert st["stand"] == "erledigt" and st["text"] == "Abgehakt am 01.12.2026 – keine Buchung gefunden"
     spaeter = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "28.12.2026"}])
     assert logik.rechnung_status(spaeter, logik.rechnung_aus_dokument(spaeter), heute)["text"] == \
         "Offen – fällig am 28.12.2026"
@@ -471,6 +481,73 @@ def test_rechnung_status():
     st = logik.rechnung_status(lastschrift, logik.rechnung_aus_dokument(lastschrift), heute, "2026-12-07")
     assert st["stand"] == "erwartet" and st["text"] == "Lastschrift am 11.12.2026 erwartet"
     assert logik.rechnung_status(rechnung(art="Information"), None, heute) is None
+
+
+def test_zahlung_von_hand_und_ohne_betrag():
+    heute = date(2026, 12, 16)
+    dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Kundennummer", "wert": "K 4455667"},
+                             {"name": "Rechnungsnummer", "wert": "RE-2026-0815"}, {"name": "Zahlbar bis", "wert": "20.12.2026"}],
+                   aufgaben=[{"id": "a1", "text": "42,50 € überweisen"}, {"id": "a2", "text": "Zählerstand melden"}])
+    r = logik.rechnung_aus_dokument(dok)
+    st = logik.rechnung_status(dok, r, heute)
+    assert st["stand"] == "offen" and logik.zu_ueberweisen(st) and logik.offener_betrag(st) == 42.5
+    # Verwendungszweck: Rechnungsnummer vor Kundennummer, die Referenz der Auswertung vor beidem
+    assert (st["zweck_name"], st["zweck"]) == ("Rechnungsnummer", "RE-2026-0815")
+    assert st["empfaenger"] == "Stadtwerke Musterstadt"
+    mit_referenz = {**dok, "auswertung": {**dok["auswertung"], "zahlung": {"betrag": 42.5, "referenz": "RE 0815 K 44"}}}
+    assert logik.verwendungszweck(mit_referenz) == ("Verwendungszweck", "RE 0815 K 44")
+    assert logik.verwendungszweck(rechnung()) == ("", "")
+
+    # von Hand als bezahlt markiert (Tag der Überweisung): die Buchung wird gesucht, eine Woche weiter ohne: Hinweis
+    hand = {**dok, "zahlung_hand": {"zeit": "2026-12-16T09:00:00+01:00", "datum": "2026-12-15", "art": "ueberwiesen"}}
+    st = logik.rechnung_status(hand, r, heute, "2026-12-14")
+    assert st["stand"] == "markiert" and st["von_hand"] and st["markiert"] == "2026-12-15"
+    assert st["text"] == "Als bezahlt markiert am 15.12.2026 – die Buchung wird in den Kontoauszügen gesucht " \
+                         "(bisher bis 14.12.2026)"
+    assert not logik.zu_ueberweisen(st)
+    assert logik.rechnung_status(hand, r, heute, "2026-12-22")["stand"] == "fehlt"
+    bestaetigt = {**hand, "zahlung_hand": {**hand["zahlung_hand"], "bestaetigt": "2026-12-23"}}
+    st = logik.rechnung_status(bestaetigt, r, heute, "2026-12-22")
+    assert st["stand"] == "erledigt" and st["text"] == \
+        "Von dir als bezahlt bestätigt am 23.12.2026 – ohne Buchung in den Kontoauszügen"
+    keine = {**dok, "zahlung_hand": {"datum": "2026-12-16", "art": "keine"}}
+    st = logik.rechnung_status(keine, r, heute, "2026-12-30")
+    assert st["stand"] == "keine" and st["text"] == "Keine Zahlung nötig – von dir am 16.12.2026 markiert"
+    # gefunden und Vorschläge gehen vor
+    assert logik.rechnung_status({**hand, "zahlung": {"datum": "2026-12-15", "betrag": 42.5}}, r, heute)["stand"] == \
+        "bezahlt"
+    assert logik.rechnung_status({**hand, "zahlung_vorschlaege": [{"buchung": "fg:1"}]}, r, heute)["stand"] == \
+        "vorschlag"
+    # teilweise bezahlt: der Rest ist noch zu überweisen
+    st = logik.rechnung_status({**dok, "zahlung": {"datum": "2026-12-10", "betrag": 15.0, "vollstaendig": False}}, r,
+                               heute)
+    assert st["stand"] == "teilweise" and st["rest"] == 27.5 and logik.offener_betrag(st) == 27.5
+    assert logik.zu_ueberweisen(st)
+    # den Rest von Hand als bezahlt markiert: nicht mehr zu überweisen, die Buchung wird gesucht
+    st = logik.rechnung_status({**hand, "zahlung": {"datum": "2026-12-10", "betrag": 15.0, "vollstaendig": False}}, r,
+                               heute, "2026-12-14")
+    assert st["stand"] == "markiert" and not logik.zu_ueberweisen(st)
+
+    # Zahlungsaufgabe ohne erkennbaren Betrag: steht trotzdem im Reiter Zahlungen (abgeglichen wird nicht)
+    ohne = rechnung(art="Brief", aufgaben=[{"id": "a1", "text": "Mitgliedsbeitrag überweisen", "bis": "2026-12-31"},
+                                           {"id": "a2", "text": "Termin eintragen"}])
+    assert logik.rechnung_aus_dokument(ohne) is None
+    r0 = logik.rechnung_oder_aufgabe(ohne)
+    assert r0["betrag"] is None and r0["faellig"] == "2026-12-31" and r0["aufgaben"] == ["a1"] and \
+        r0["art"] == "ueberweisung" and r0["empfaenger"] == ["Stadtwerke Musterstadt"]
+    st = logik.rechnung_status(ohne, r0, heute)
+    assert st["stand"] == "offen" and st["text"] == "Offen – fällig am 31.12.2026" and logik.offener_betrag(st) == 0
+    assert logik.rechnung_oder_aufgabe(rechnung(art="Information", aufgaben=[
+        {"id": "a1", "text": "Prüfen, ob bezahlt", "erledigt": "2026-12-01"}])) is None
+    assert logik.rechnung_oder_aufgabe(rechnung(aufgaben=[{"id": "a1", "text": "Termin eintragen"}])) is None
+    assert logik.rechnung_oder_aufgabe({"aufgaben": [{"id": "a1", "text": "überweisen"}]}) is None  # nicht ausgewertet
+
+    # Tag der Überweisung: nicht in der Zukunft, höchstens ein Jahr zurück
+    assert logik.hand_datum("2026-12-12", heute) == "2026-12-12"
+    assert logik.hand_datum("12.12.2026", heute) == "2026-12-12"
+    assert logik.hand_datum("2026-12-20", heute) == "2026-12-16"
+    assert logik.hand_datum("2020-01-01", heute) == "2026-12-16"
+    assert logik.hand_datum("", heute) == logik.hand_datum("Quatsch", heute) == "2026-12-16"
 
 
 def test_auswertung_mit_zahlung():

@@ -469,6 +469,9 @@ zahlung:
             - "ablehnen"
             - "loesen"
             - "pruefen"
+            - "bezahlt"
+            - "offen"
+            - "bestaetigen"
     id:
       example: "d1a2b3c4d5e"
       selector:
@@ -477,6 +480,17 @@ zahlung:
       example: "fg:123456"
       selector:
         text:
+    art:
+      example: "ueberwiesen"
+      selector:
+        select:
+          options:
+            - "ueberwiesen"
+            - "keine"
+    datum:
+      example: "2026-12-16"
+      selector:
+        date:
 claude_starten:
   fields:
     quelle:

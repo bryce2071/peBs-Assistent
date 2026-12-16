@@ -247,6 +247,27 @@ German user interface.*
   „Zu tun“. Eine falsche Zuordnung nimmt „Zuordnung lösen“ wieder weg (auch in peBs Kontoauszüge); automatisch
   abgehakte Aufgaben werden dann wieder offen, und diese Buchung wird der Rechnung nicht noch einmal zugeordnet.
   Eine Buchung mit der Nummer einer anderen Rechnung oder schon einer anderen Rechnung zugeordnet bleibt außen vor.
+- **Zahlungen** (Reiter „Zahlungen“, ab 1.42.0 – im Dashboard Finanzen als eigene Karte
+  `custom:pebs-zahlungen-karte`, z. B. Ansicht „Zu überweisen“): alles, was zu überweisen ist, an einer Stelle – jede
+  Rechnung aus Dokumenten und jede Mail mit Zahlungsaufgabe, nach Fälligkeit, mit Summe, Empfänger, Verwendungszweck
+  (Rechnungs-, Kunden- oder Vertragsnummer) und „Kopieren“ für die Banking-App. Gruppen: Buchung fehlt, Zahlung
+  gefunden? (bestätigen), Zu überweisen, Bezahlt – Buchung wird gesucht, Lastschriften & Gutschriften, Bezahlt &
+  archiviert (90 Tage).
+  - **Bezahlt** (Dienst `zahlung`, `aktion: bezahlt`) hakt die Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts
+    offen, wird das Dokument abgeschlossen und die Mail, aus der es kam, als erledigt markiert; in Paperless „Bezahlt“
+    statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.
+  - **Trotzdem geprüft**: Der Abgleich sucht die Überweisung weiter. Gefunden → bezahlt, die Rechnung hängt an der
+    Buchung. Reichen die Kontoauszüge eine Woche über den Tag von „Bezahlt“ hinaus und die Buchung fehlt, steht sie
+    unter **Buchung fehlt** (bis 60 Tage danach) – „Ist bezahlt“ (`bestaetigen`) oder „Wieder offen“ (`offen`).
+    Abgehakte Zahlungsaufgaben unter „Zu tun“ zählen genauso.
+  - **Automatisch**: Findet der Abgleich eine Zahlung sicher, ist sie ohne Zutun bezahlt und archiviert; „Zuordnung
+    lösen“ holt alles zurück. Schon Bezahltes wurde beim Update auf 1.42.0 einmal so archiviert.
+  - **Mails**: Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem noch nicht übernommenen Anhang) stehen
+    mit in der Liste und werden genauso abgeglichen – ohne Beleg an der Buchung (der gehört dem Dokument); Spam und
+    Phishing nie. Übernimmst du den Anhang als Dokument, steht nur noch das Dokument da.
+  - Sensor `sensor.pebs_assistent_zu_ueberweisen`: Anzahl offener Zahlungen; Attribute `summe`, `ohne_betrag`,
+    `ueberfaellig`, `naechste_faelligkeit`, `zu_bestaetigen`, `buchung_fehlt`, `bezahlt_markiert`, `erwartet`,
+    `kontoauszuege_bis`, `liste` (nicht im Verlauf).
 - **Rechnungen** (Filter im Reiter Dokumente): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen,
   überfällig, offen, Lastschrift erwartet, teilweise oder bezahlt (mit Datum, Betrag und Differenz) –, wann zuletzt
   abgeglichen wurde und bis wann die Kontoauszüge reichen. „In den Kontoauszügen ansehen“ springt zur Buchung.
@@ -347,7 +368,8 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
    claude.ai/code/routines eine zweite Aufgabe mit derselben Anweisung, Auslöser **API** und dem Konnektor zu Home
    Assistant anlegen (der Token erscheint beim Erstellen) und deren Fire URL eintragen.
 4. Karte `type: custom:pebs-assistent-karte` in ein Dashboard setzen (wird automatisch geladen, keine Ressource nötig).
-   Optionen: `tab` (zu_tun, mails, dokumente, einstellungen), `titel`.
+   Optionen: `tab` (zu_tun, zahlungen, mails, dokumente, rezepte, einstellungen), `titel`. Nur die Zahlungen – etwa als
+   Ansicht im Dashboard Finanzen: `type: custom:pebs-zahlungen-karte` (Option `titel`, Standard „Zu überweisen“).
 5. Für die E-Mails: die Integration **IMAP** einrichten (Einstellungen → Geräte & Dienste → Integration hinzufügen →
    IMAP; bei Gmail `imap.gmail.com` mit einem App-Passwort) und in der Karte unter **Einstellungen › E-Mail-Postfach**
    auswählen.
@@ -415,7 +437,7 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.paperless_auftrag` | Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung): `aktion` `neu` mit `was` (tags, korrespondent, dokumenttyp, titel, datum, posteingang, doppel), `dokumente` bzw. `gruppen` (Doppel), `herkunft`, `schluessel`, `titel`, `kontext`, `pfad`, `wann` (sofort, lauf) – oder `rueckgaengig`, `uebernehmen`/`verwerfen` (`auftrag`, `vorschlag` Nummer oder alle) (nur Administratoren) |
 | `pebs_assistent.paperless_titel` | zum Aufräumen: je Dokument einen eigenen Titel setzen – `titel` als Objekt Kennung → Titel (oder Liste mit `dokument` und `titel`, höchstens 100); „Tankbeleg …“ wird „Tankquittung …“; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen` (Titel schon so), `fehler` (nur Administratoren) |
 | `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
-| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`) oder abgleichen (`pruefen`) |
+| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`), abgleichen (`pruefen`), von Hand bezahlt (`bezahlt`, optional `datum`, `art: keine` = keine Zahlung nötig), zurücknehmen (`offen`), fehlende Buchung bestätigen (`bestaetigen`) – `id` eines Dokuments (d…) oder einer Mail (m…) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |

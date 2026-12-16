@@ -296,7 +296,10 @@ def test_auswertung_pruefen_mail():
            "handlung": {"stufe": "muss", "text": "Überweisen."},
            "aufgaben": [{"text": "123,45 € überweisen (Rechnung 4711)", "bis": "2026-12-20", "stufe": "muss"}],
            "ablage": {"label": "finanzen/strom", "archivieren": True, "grund": "Stromrechnung"},
-           "uebernehmen": ["rechnung_4711.pdf", "mail", "gibtsnicht.pdf"], "ziel": ["strom_wasser"], "wichtig": True}
+           "uebernehmen": ["rechnung_4711.pdf", "mail", "gibtsnicht.pdf"], "ziel": ["strom_wasser"], "wichtig": True,
+           "zahlung": {"betrag": "123,45", "empfaenger": "Stadtwerke Musterstadt", "referenz": "4711",
+                       "faellig": "20.12.2026"}}
+    assert "zahlung (Felder wie bei Dokumenten) nur, wenn er noch etwas bezahlen muss" in ML.MAIL_ANLEITUNG
     aus, fehler, hinweise = ML.mail_auswertung_pruefen(
         roh, heute=__import__("datetime").date(2026, 12, 9), ziele_erlaubt=("strom_wasser", "dexcom"),
         labels=["Finanzen", "Finanzen/Strom"], anhaenge_namen=["Rechnung_4711.pdf"], betreff="Ihre Rechnung 4711")
@@ -305,6 +308,9 @@ def test_auswertung_pruefen_mail():
     assert aus["ablage"] == {"label": "Finanzen/Strom", "neu": False, "archivieren": True, "grund": "Stromrechnung"}
     assert aus["uebernehmen"] == ["Rechnung_4711.pdf", "mail"] and aus["ziel"] == ["strom_wasser"]
     assert any("gibtsnicht" in h for h in hinweise)
+    # Zahlung aus der Mail (ab 1.42.0): für den Reiter Zahlungen und den Abgleich
+    assert aus["zahlung"] == {"betrag": 123.45, "empfaenger": "Stadtwerke Musterstadt", "referenz": "4711",
+                              "faellig": "2026-12-20", "art": "ueberweisung"}
 
 
 def test_text_zu_pdf_lesbar():
@@ -566,6 +572,53 @@ async def test_aufgaben_gehen_mit_dem_dokument(hass, paperless, webdav, fach):
     mail = next(x for x in (await dienst(hass, "offene_dokumente"))["mails"] if x["id"] == m["id"])
     assert mail["als_dokument"][0]["titel"] == "Stromrechnung Dezember 2026"
     assert mail["als_dokument"][0]["aufgaben"][0].startswith("123,45 €")
+
+
+@pytest.mark.asyncio
+async def test_zahlung_aus_mail_abgleichen_und_archivieren(hass, paperless, webdav, fach):
+    """Rechnung nur in der Mail (Anhang nicht übernommen): steht im Reiter Zahlungen, wird mit den Kontoauszügen
+    abgeglichen; gefunden ist die Aufgabe abgehakt und die Mail erledigt – ohne Beleg an der Buchung (der gehört einem
+    Dokument). Spam zählt nie."""
+    from test_kern import FakeKontoauszuege, buchung  # noqa: PLC0415
+
+    kern = await mit_postfach(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [])
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    m = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "101")
+    w = next(x for x in kern.mail.daten["mails"].values() if x["uid"] == "103")
+    assert (await dienst(hass, "auswertung_speichern", id=m["id"], auswertung={
+        "art": "Rechnung", "titel": "Stromrechnung 4711", "absender": "Stadtwerke Musterstadt", "datum": "2026-12-09",
+        "zusammenfassung": "Rechnung über 123,45 €.", "kategorie": "rechnung",
+        "eckdaten": [{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "4711"}],
+        "aufgaben": [{"text": "123,45 € an Stadtwerke Musterstadt überweisen (Rechnung 4711)", "bis": "2026-12-20",
+                      "stufe": "muss"}]}))["ok"]
+    assert (await dienst(hass, "auswertung_speichern", id=w["id"], auswertung={
+        "titel": "Gewinn", "zusammenfassung": "Angeblicher Gewinn.", "kategorie": "werbung", "spam": True,
+        "aufgaben": [{"text": "49,00 € Gebühr überweisen", "stufe": "muss"}]}))["ok"]
+    karte = kern.mail.fuer_karte(m)
+    assert karte["rechnung"]["stand"] == "offen" and karte["rechnung"]["betrag"] == 123.45
+    assert karte["rechnung"]["zweck"] == "4711" and karte["zahlung"] is None
+    assert kern.mail.fuer_karte(w)["rechnung"] is None  # Spam ist nie zu überweisen
+    u = kern.zahlungen_uebersicht(liste=True)
+    assert u["anzahl"] == 1 and u["liste"][0]["quelle"] == "mail" and u["liste"][0]["titel"] == "Stromrechnung 4711"
+
+    ka.buchungen.append(buchung(5, "2026-12-11", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711"))
+    ha_attrappe.UHR.vor(days=5)
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    assert m["zahlung"]["buchung"] == "fg:5" and m["aufgaben"][0]["erledigt"] and m["erledigt"]
+    assert m["aufgaben"][0]["notiz"].startswith("Automatisch: bezahlt am 11.12.2026")
+    assert m["zahlung_archiv"]["mail_erledigt"] and ka.belege == []
+    assert kern.mail.fuer_karte(m)["rechnung"]["stand"] == "bezahlt" and kern.zahlungen_uebersicht()["anzahl"] == 0
+    # Zuordnung lösen: Aufgabe und Mail wieder offen
+    assert (await dienst(hass, "zahlung", aktion="loesen", id=m["id"]))["ok"]
+    assert not m["erledigt"] and not m["aufgaben"][0]["erledigt"] and "zahlung" not in m and m["zahlung_abgelehnt"]
+    # von Hand bezahlt: Mail erledigt; wieder offen holt beides zurück
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=m["id"]))["ok"]
+    assert m["erledigt"] and m["aufgaben"][0]["erledigt"] and kern.mail.fuer_karte(m)["rechnung"]["stand"] == "markiert"
+    assert (await dienst(hass, "zahlung", aktion="offen", id=m["id"]))["ok"]
+    assert not m["erledigt"] and not m["aufgaben"][0]["erledigt"]
 
 
 @pytest.mark.asyncio

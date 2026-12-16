@@ -1408,6 +1408,10 @@ class Mailkorb:
             abmelden=ML.abmelden_bewerten(m), nach_abmeldung=m.get("nach_abmeldung") or None,
             echtheit=ML.echtheit_stufe(m.get("echtheit"), m.get("von") or "")[1] if m.get("kopf_v") else "",
             abstellen=self._abstellen_karte(m),
+            # Zahlung (ab 1.42.0, Reiter Zahlungen): Stand, gefundene Zahlung, „Bezahlt“ von Hand, Vorschläge, Ablage
+            rechnung=self.k.zahlung_status(m, heute, str(self.k.daten.get("abgleich", {}).get("bis") or "")),
+            zahlung=m.get("zahlung") or None, zahlung_hand=m.get("zahlung_hand") or None,
+            zahlung_vorschlaege=m.get("zahlung_vorschlaege") or [], zahlung_archiv=m.get("zahlung_archiv") or None,
             **self._gmail_stand(m),
         )
         if kurz:
