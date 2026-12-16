@@ -528,6 +528,13 @@ def test_zahlung_von_hand_und_ohne_betrag():
                                heute, "2026-12-14")
     assert st["stand"] == "markiert" and not logik.zu_ueberweisen(st)
 
+    # von dir abgeschlossen ohne offene Zahlungsaufgabe: nicht mehr zu überweisen; mit offener weiter
+    zu = {**dok, "aufgaben": [{"id": "a2", "text": "Zählerstand melden"}], "abgeschlossen": "2026-12-12T08:00:00+01:00"}
+    st = logik.rechnung_status(zu, logik.rechnung_aus_dokument(zu), heute, "2026-12-14")
+    assert st["stand"] == "erledigt" and st["text"] == "Abgeschlossen am 12.12.2026 – keine Buchung gefunden"
+    assert not logik.zu_ueberweisen(st)
+    assert logik.rechnung_status({**dok, "abgeschlossen": "2026-12-12T08:00:00+01:00"}, r, heute)["stand"] == "offen"
+
     # Zahlungsaufgabe ohne erkennbaren Betrag: steht trotzdem im Reiter Zahlungen (abgeglichen wird nicht)
     ohne = rechnung(art="Brief", aufgaben=[{"id": "a1", "text": "Mitgliedsbeitrag überweisen", "bis": "2026-12-31"},
                                            {"id": "a2", "text": "Termin eintragen"}])

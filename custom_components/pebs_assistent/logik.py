@@ -2004,6 +2004,11 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
         return status
     if mark and alle:
         return _markiert_status(status, mark, heute, bis)
+    if dok.get("abgeschlossen") and not dok.get("mail") and not r.get("aufgaben"):
+        # von dir abgeschlossen, keine offene Zahlungsaufgabe: nicht mehr zu überweisen (bar, Karte, anders erledigt)
+        status.update(stand="erledigt", text=f"Abgeschlossen am {datum_de(str(dok['abgeschlossen'])[:10])} – keine "
+                                             f"Buchung gefunden")
+        return status
     tage = status["tage"]
     if tage is not None and tage < 0:
         status.update(stand="ueberfaellig", text=f"Offen – fällig seit {datum_de(r['faellig'])}")

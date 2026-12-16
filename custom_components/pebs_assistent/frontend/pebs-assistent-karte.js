@@ -45,7 +45,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.42.0";
+const VERSION = "1.42.1";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -4479,6 +4479,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung.`,
       `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, steht dabei „bis … nicht in den Kontoauszügen“.`,
       `<b>Bezahlt &amp; archiviert</b> (zugeklappt): alles der letzten ${ARCHIV_TAGE} Tage, neueste zuerst. Der Pfeil rechts klappt jeden Eintrag ganz auf – Dokument bzw. Mail mit Auswertung, Aufgaben, „Ansehen“ und „In den Kontoauszügen ansehen“.`,
+      `Ein Dokument, das du selbst abgeschlossen hast und an dem keine Zahlungsaufgabe mehr offen ist, gilt als erledigt („Abgeschlossen am … – keine Buchung gefunden“) und steht nicht unter „Zu überweisen“.`,
       `Den Betrag erkennt Claude bei der Auswertung. Fehlt er, steht „Betrag ?“ – dann wird nicht abgeglichen, abhaken geht trotzdem. Übernimmst du den Anhang einer Mail als Dokument, gehen ihre Aufgaben ans Dokument; dann steht hier nur noch das Dokument. Spam und Phishing stehen nie hier.`,
       `Der Sensor <b>„peBs Assistent Zu überweisen“</b> zählt die offenen Zahlungen; Summe, nächste Fälligkeit, überfällige, zu bestätigende und fehlende Buchungen stehen in seinen Attributen – etwa für eine Kachel oder eine Erinnerung.`,
       this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,

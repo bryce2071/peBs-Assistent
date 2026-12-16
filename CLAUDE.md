@@ -83,7 +83,8 @@
   Kontoauszüge mitziehen. Echte Kontoauszüge und Rechnungen nie als Testfälle ins Repo – nur erfundene.
 - Reiter Zahlungen ab 1.42.0: `logik.rechnung_status` kennt zusätzlich `markiert` (von Hand bezahlt bzw. alle
   Zahlungsaufgaben abgehakt – `logik.markierung`), `fehlt` (Kontoauszüge reichen `HAND_NACHFRIST_TAGE` weiter, keine
-  Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` und liefert `empfaenger`, `zweck`/`zweck_name`
+  Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` (ab 1.42.1 auch: selbst abgeschlossen ohne offene Zahlungsaufgabe →
+  `erledigt`, nicht mehr zu überweisen) und liefert `empfaenger`, `zweck`/`zweck_name`
   (`logik.verwendungszweck`), `markiert`, `von_hand`, bei teilweise `rest`. Angezeigt wird über
   `logik.rechnung_oder_aufgabe` (auch Zahlungsaufgaben ohne erkannten Betrag – die werden nicht abgeglichen); Stand je
   Eintrag über `kern.zahlung_status`, Übersicht `kern.zahlungen_uebersicht` (`ergebnis()["zahlungen"]`, Sensor
