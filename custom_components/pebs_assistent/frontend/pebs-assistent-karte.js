@@ -31,7 +31,8 @@
  * Rezepte ohne eigene Aufgabe stehen unter „Zu tun“ › „Rezepte einlösen“; die Aufgabe „Rezept einlösen“ eines Dokuments
  * und seine Rezepte haken sich gegenseitig ab (in der Integration).
  * Ruhiges Aufklappen: Was aufgeklappt wird, bleibt erst stehen, gleitet dann an den oberen Rand und trägt einen
- * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher).
+ * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher);
+ * Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist (PebsPosition.zeigen).
  * Zahlungen (Reiter „Zahlungen“, ab 1.42.0): alles, was zu überweisen ist – Rechnungen aus Dokumenten und Mails mit
  * Zahlungsaufgabe, nach Fälligkeit; „Bezahlt“ (Dienst zahlung, aktion bezahlt) hakt ab und archiviert, der Abgleich
  * mit peBs Kontoauszüge sucht die Buchung trotzdem weiter („Buchung fehlt“ nach einer Woche ohne). Eigener Kartentyp
@@ -51,7 +52,7 @@
  *   ein Eintrag kann details mitbringen (Zeilen mit Datum, Text, Betrag, Angaben, Link, Knöpfen je Zeile).
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
  */
-const VERSION = "1.49.0";
+const VERSION = "1.50.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -232,6 +233,358 @@ const fristKlasse = (iso) => { const t = tageBis(iso); return t === null ? "" : 
 const groesse = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} kB`);
 const zufall = (n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
 const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+// ------------------------------------------------------------------ Position halten (gleich in allen peBs-Karten)
+// Was man antippt, bleibt beim Neuzeichnen der Karte genau an seiner Stelle auf dem Bildschirm – auch wenn sie kurz
+// nachlädt (solange hält die Karte ihre Höhe). Verschwindet es (z. B. ein erledigter Eintrag), rückt das Nächste an
+// seine Stelle. Zeichnet die Karte ohne Tippen neu (neue Daten), bleibt stehen, was oben im Bild ist. Rollt man selbst
+// (Wischen, Mausrad, Tasten), tippt man außerhalb der Karte oder ändert sich die Größe des Bildes (Tastatur auf dem
+// Handy), hält der Baustein nichts mehr fest; Elemente in einem Fenster über der Seite hält er nie. Von selbst rollt
+// eine Karte nie mehr ganz nach oben: PebsPosition.zeigen(el) bringt Aufgeklapptes nur so weit ins Bild, dass sein
+// Anfang zu sehen ist ({ ganz: true }: das ganze Element, wenn es passt); nur Sprünge aus einer anderen Karte dürfen
+// mit { oben: true } an den oberen Rand. Erkannt werden Elemente am Merkmal (data-…, id, name, for, href; sonst Tag und
+// Klassen) und ihrer Nummer darunter – so übersteht der Halt das Neuzeichnen (innerHTML).
+// Einbinden: PebsPosition.anbinden(this.shadowRoot) direkt nach attachShadow; mehrfaches Anbinden schadet nicht.
+class PebsPosition {
+  static anbinden(wurzel) {
+    if (!wurzel || typeof MutationObserver === "undefined" || typeof wurzel.addEventListener !== "function") return null;
+    let p = PebsPosition.gebunden.get(wurzel);
+    if (!p) {
+      try {
+        p = new PebsPosition(wurzel);
+      } catch (_e) {
+        return null; // Tests ohne echtes DOM: ohne Halt
+      }
+      PebsPosition.gebunden.set(wurzel, p);
+    }
+    return p;
+  }
+
+  // Element ins Bild bringen, ohne zu springen: nur wenn sein Anfang nicht zu sehen ist, und nur so weit wie nötig.
+  static zeigen(el, { oben = false, ganz = false, glatt = true } = {}) {
+    if (!el?.isConnected || typeof el.getBoundingClientRect !== "function") return;
+    for (const w of [el.shadowRoot, el.getRootNode?.()]) {
+      const p = w && PebsPosition.gebunden.get(w);
+      if (!p) continue;
+      p.loslassen(); // die Karte will selbst dorthin – nichts mehr festhalten …
+      p.frei = Date.now() + 1200; // … auch nicht beim gleich folgenden Neuzeichnen
+    }
+    const r = el.getBoundingClientRect();
+    if (!r.height && !r.width) return;
+    const kopf = PebsPosition.kopf(el);
+    const hoehe = window.innerHeight || document.documentElement.clientHeight || 0;
+    let dy = 0;
+    if (oben || r.top < kopf) dy = r.top - kopf - 8;
+    else {
+      // so viel vom Anfang soll zu sehen sein: ein Drittel des Bildes – mit ganz das ganze Element, wenn es passt
+      const passt = ganz && r.height <= hoehe - kopf - 16;
+      const anfang = passt ? r.height : Math.min(r.height, Math.max(80, (hoehe - kopf) * 0.33));
+      if (r.top + anfang > hoehe) dy = Math.min(r.top + anfang - hoehe + 8, r.top - kopf - 8);
+    }
+    if (Math.abs(dy) >= 1) PebsPosition.rollen(el, dy, glatt);
+  }
+
+  // Unterkante der Kopfleiste von Home Assistant (Titel und Tabs) – darunter beginnt das Sichtbare
+  static kopf(start) {
+    let n = start;
+    for (let i = 0; i < 40 && n; i += 1) {
+      const host = n.getRootNode?.()?.host;
+      if (!host) break;
+      if (host.localName === "hui-root") {
+        const r = host.shadowRoot?.querySelector(".header")?.getBoundingClientRect();
+        if (r) return r.height > 0 ? Math.max(0, r.bottom) : 0;
+        break;
+      }
+      n = host;
+    }
+    try {
+      const h = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-height"));
+      return Number.isFinite(h) && h > 0 ? h : 56;
+    } catch (_e) {
+      return 56;
+    }
+  }
+
+  // Der Bereich, in dem die Karte rollt (in Home Assistant meist die ganze Seite)
+  static rollbar(start) {
+    for (let n = start; n;) {
+      n = n.assignedSlot || n.parentElement || n.parentNode?.host || null;
+      if (!n || n === document.body || n === document.documentElement) break;
+      let oy = "";
+      try {
+        oy = getComputedStyle(n).overflowY;
+      } catch (_e) {
+        oy = "";
+      }
+      if (["auto", "scroll", "overlay"].includes(oy) && n.scrollHeight > n.clientHeight + 1) return n;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  // Rollen; gibt den Bereich zurück und wie weit er sich (sofort) bewegt hat
+  static rollen(start, dy, glatt = false) {
+    const s = PebsPosition.rollbar(start);
+    const vorher = s.scrollTop;
+    let ruhig = false;
+    try {
+      ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (_e) {
+      ruhig = false;
+    }
+    try {
+      s.scrollBy({ top: dy, behavior: glatt && !ruhig ? "smooth" : "instant" });
+    } catch (_e) {
+      s.scrollTop += dy;
+    }
+    return { s, bewegt: s.scrollTop - vorher };
+  }
+
+  // Merkmal eines Elements, das das Neuzeichnen übersteht (leer: keins)
+  static merkmal(el) {
+    if (!el || el.nodeType !== 1 || !el.attributes) return "";
+    const teile = [];
+    for (const a of el.attributes) {
+      const stark = (a.name.startsWith("data-") && !a.name.startsWith("data-pebs")) ||
+        ["id", "name", "for", "href"].includes(a.name);
+      if (stark && a.value.length <= 300) teile.push(`[${a.name}="${window.CSS.escape(a.value)}"]`);
+    }
+    if (teile.length) return el.localName + teile.join("");
+    const klassen = [...(el.classList || [])].filter((k) => !/^(auf|zu|offen|aktiv|an|aus|busy|laeuft|neu|gewaehlt|markiert)$/.test(k));
+    return klassen.length ? el.localName + klassen.map((k) => `.${window.CSS.escape(k)}`).join("") : "";
+  }
+
+  static global() {
+    if (PebsPosition.angemeldet) return;
+    PebsPosition.angemeldet = true;
+    const nutzer = () => {
+      const t = Date.now();
+      for (const p of PebsPosition.alle) {
+        if (!p.wurzel.host?.isConnected) PebsPosition.alle.delete(p); // kommt beim nächsten Tippen wieder dazu
+        p.bewegt = t;
+        p.loslassen();
+      }
+    };
+    let startY = null;
+    window.addEventListener("wheel", nutzer, { passive: true, capture: true });
+    window.addEventListener("touchstart", (ev) => { startY = ev.touches?.[0]?.clientY ?? null; }, { passive: true, capture: true });
+    window.addEventListener("touchmove", (ev) => {
+      const y = ev.touches?.[0]?.clientY;
+      if (startY === null || y === undefined || Math.abs(y - startY) > 10) nutzer(); // kleines Zittern beim Tippen zählt nicht
+    }, { passive: true, capture: true });
+    window.addEventListener("keydown", (ev) => {
+      const t = ev.composedPath?.()[0];
+      if (t && (t.isContentEditable || ["input", "textarea", "select"].includes(t.localName))) return;
+      if (["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End", " "].includes(ev.key)) nutzer();
+    }, true);
+    // Ein Tipp außerhalb einer Karte (auch auf die Bildlaufleiste) beendet ihren Halt
+    window.addEventListener("pointerdown", (ev) => {
+      const pfad = ev.composedPath?.() || [];
+      for (const p of PebsPosition.alle) if (!pfad.includes(p.wurzel)) p.loslassen();
+    }, { passive: true, capture: true });
+    // Tastatur auf dem Handy, Drehen, anderes Fenster: das Bild ändert sich – der Browser rollt dann selbst
+    window.addEventListener("resize", nutzer, { passive: true });
+    window.visualViewport?.addEventListener("resize", nutzer, { passive: true });
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.halt = null; // nach dem Tippen: { kette, seit, ende, max, hoehe }
+    this.oben = null; // ohne Tippen: was oben im Bild ist
+    this.bewegt = 0;
+    this.gerollt = 0;
+    this.min = null;
+    this.box = null;
+    this.uhr = null;
+    this.bild = 0;
+    this.frei = 0; // bis dahin hält der Baustein nichts fest (die Karte rollt selbst, zeigen)
+    const merken = (ev) => this.tippen(ev);
+    wurzel.addEventListener("pointerdown", merken, true);
+    wurzel.addEventListener("click", merken, true);
+    wurzel.addEventListener("change", merken, true);
+    wurzel.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") merken(ev); }, true);
+    PebsPosition.global();
+    this.beob = new MutationObserver(() => this.neu());
+    this.beob.observe(wurzel, { childList: true, subtree: true });
+  }
+
+  tippen(ev) {
+    const jetzt = Date.now();
+    if (ev.type !== "pointerdown" && this.halt && jetzt - this.halt.seit < 800) return; // schon gemerkt
+    const host = this.wurzel.host;
+    if (!host?.isConnected) return;
+    const pfad = ev.composedPath?.() || [];
+    const ziel = pfad.find((n) => n?.nodeType === 1 && n.getRootNode?.() === this.wurzel);
+    const kette = [];
+    for (let el = ziel; el && kette.length < 8; el = el.parentElement) {
+      const k = this.eintrag(el);
+      if (k) kette.push(k);
+    }
+    const oben = this.obenFinden();
+    if (oben) kette.push(oben); // zur Not: was oben im Bild ist
+    if (!kette.length) return;
+    PebsPosition.alle.add(this);
+    this.anschliessen();
+    this.mindestEnde();
+    this.halt = { kette, seit: jetzt, ende: jetzt + PebsPosition.FENSTER, max: jetzt + PebsPosition.MAX,
+      hoehe: host.getBoundingClientRect().height || 0 };
+    this.wecker();
+  }
+
+  eintrag(el) {
+    const sel = PebsPosition.merkmal(el);
+    if (!sel) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.height && !r.width) return null;
+    return { sel, nr: this.nummer(el, sel), top: r.top, danach: this.nachbar(el, "nextElementSibling"),
+      davor: this.nachbar(el, "previousElementSibling") };
+  }
+
+  nachbar(el, richtung) {
+    let n = el[richtung];
+    for (let i = 0; n && i < 6; i += 1, n = n[richtung]) {
+      const sel = PebsPosition.merkmal(n);
+      const r = n.getBoundingClientRect();
+      if (sel && (r.height || r.width)) return { sel, nr: this.nummer(n, sel), top: r.top };
+    }
+    return null;
+  }
+
+  nummer(el, sel) {
+    try {
+      return Math.max(0, [...this.wurzel.querySelectorAll(sel)].indexOf(el));
+    } catch (_e) {
+      return 0;
+    }
+  }
+
+  finden(sel, nr) {
+    try {
+      return this.wurzel.querySelectorAll(sel)[nr] || null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  // Nach dem Neuzeichnen (MutationObserver – noch vor dem nächsten Bild)
+  neu() {
+    const jetzt = Date.now();
+    if (this.halt && jetzt > this.halt.ende) this.loslassen();
+    const host = this.wurzel.host;
+    if (!host?.isConnected) return;
+    PebsPosition.alle.add(this);
+    this.anschliessen(); // ab jetzt merkt sich der Baustein beim Rollen, was oben im Bild ist
+    if (jetzt < this.frei) {
+      // die Karte rollt gerade selbst (zeigen) – nichts festhalten
+    } else if (this.halt) {
+      this.halt.ende = Math.min(this.halt.max, Math.max(this.halt.ende, jetzt + PebsPosition.NACHLAUF));
+      this.mindestHalten(); // erst die Höhe halten, dann messen – sonst rollt der Browser schon nach oben
+      if (this.halten(this.halt.kette, true)) this.mindestEnde();
+      this.wecker();
+    } else if (this.oben && jetzt - this.bewegt > 400 && jetzt - this.gerollt > 200) {
+      this.halten([this.oben], false); // nicht, während die Seite noch rollt (Schwung nach dem Wischen)
+    }
+    this.oben = this.obenFinden();
+  }
+
+  halten(kette, tipp) {
+    for (const k of kette) {
+      let el = this.finden(k.sel, k.nr);
+      let soll = k.top;
+      if (!el && k.danach) el = this.finden(k.danach.sel, k.danach.nr); // das Nächste rückt an die Stelle
+      if (!el && k.davor) {
+        el = this.finden(k.davor.sel, k.davor.nr);
+        soll = k.davor.top;
+      }
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.height && !r.width) continue;
+      const dy = r.top - soll;
+      if (Math.abs(dy) < 1) return true;
+      const { s, bewegt } = PebsPosition.rollen(this.wurzel.host, dy, false);
+      if (Math.abs(bewegt) >= 1 && Math.abs(el.getBoundingClientRect().top - r.top) < 0.5) {
+        // bleibt beim Rollen stehen (z. B. in einem Fenster über der Seite): zurück, das Nächste versuchen
+        try {
+          s.scrollBy({ top: -bewegt, behavior: "instant" });
+        } catch (_e) {
+          s.scrollTop -= bewegt;
+        }
+        continue;
+      }
+      return true;
+    }
+    return !tipp;
+  }
+
+  // Was oben im Bild ist (nur wenn die Karte oben aus dem Bild ragt)
+  obenFinden() {
+    const host = this.wurzel.host;
+    if (!host?.isConnected || typeof this.wurzel.elementFromPoint !== "function") return null;
+    const kopf = PebsPosition.kopf(host);
+    const h = host.getBoundingClientRect();
+    if (h.top >= kopf || h.bottom <= kopf + 20) return null;
+    const x = Math.min(Math.max(h.left + h.width / 2, 1), (window.innerWidth || 1) - 1);
+    let el = this.wurzel.elementFromPoint(x, kopf + 12);
+    for (; el && el.getRootNode?.() === this.wurzel; el = el.parentElement) {
+      const k = this.eintrag(el);
+      if (k) return k;
+    }
+    return null;
+  }
+
+  anschliessen() {
+    const s = PebsPosition.rollbar(this.wurzel.host);
+    if (s === this.box) return;
+    const auf = s === document.scrollingElement || s === document.documentElement ? window : s;
+    if (this.box) (this.box === document.scrollingElement || this.box === document.documentElement ? window : this.box)
+      .removeEventListener("scroll", this.beimRollen);
+    this.beimRollen = this.beimRollen || (() => {
+      this.gerollt = Date.now();
+      if (this.bild) return;
+      this.bild = requestAnimationFrame(() => {
+        this.bild = 0;
+        if (!this.halt) this.oben = this.obenFinden();
+      });
+    });
+    auf.addEventListener("scroll", this.beimRollen, { passive: true });
+    this.box = s;
+  }
+
+  mindestHalten() {
+    const host = this.wurzel.host;
+    if (this.min || !host?.style || !this.halt?.hoehe) return;
+    this.min = { alt: host.style.minHeight };
+    host.style.minHeight = `${Math.round(this.halt.hoehe)}px`;
+  }
+
+  mindestEnde() {
+    const host = this.wurzel.host;
+    if (!this.min) return;
+    if (host?.style) host.style.minHeight = this.min.alt;
+    this.min = null;
+  }
+
+  wecker() {
+    clearTimeout(this.uhr);
+    const h = this.halt;
+    if (!h) return;
+    this.uhr = setTimeout(() => {
+      if (this.halt === h && Date.now() >= h.ende) this.loslassen();
+      else if (this.halt === h) this.wecker();
+    }, Math.max(50, h.ende - Date.now() + 20));
+  }
+
+  loslassen() {
+    this.halt = null;
+    clearTimeout(this.uhr);
+    this.mindestEnde();
+  }
+}
+PebsPosition.gebunden = new WeakMap();
+PebsPosition.alle = new Set();
+PebsPosition.angemeldet = false;
+PebsPosition.FENSTER = 2500; // so lange nach dem Tippen hält der Baustein fest …
+PebsPosition.NACHLAUF = 1500; // … und nach jedem Neuzeichnen noch so lange (die Antwort des Diensts kommt später) …
+PebsPosition.MAX = 10000; // … höchstens aber so lange
 
 // ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
 // Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
@@ -2185,7 +2538,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (this._hass) {
       this._zielSetzen(art === "dokument" && this._kontext.dok
-        ? `[data-anker="dok:${CSS.escape(this._kontext.dok)}"]` : '[data-anker="kontext"]', "start", 4000);
+        ? `[data-anker="dok:${CSS.escape(this._kontext.dok)}"]` : '[data-anker="kontext"]', "oben", 4000);
       this._render();
     }
   }
@@ -2232,9 +2585,9 @@ class PebsAssistentKarte extends HTMLElement {
   // Die Karte zeichnet mit innerHTML neu. Dabei verliert der Browser seinen Halt (Scroll-Verankerung) und den Fokus:
   // Klappt weiter oben etwas zu oder erscheint oben eine Meldung, verrutscht sonst alles. Deshalb merkt sich _render(),
   // was gerade angetippt wurde bzw. oben im Bild steht (Elemente mit data-anker), und rückt es vor dem nächsten Bild
-  // wieder an dieselbe Stelle – noch bevor etwas zu sehen ist. Ein gerade geöffnetes Element (_zielSetzen) gleitet danach
-  // sanft an den oberen Rand, unter die Kopfleiste von Home Assistant (scroll-margin-top). Tippen, Wischen oder eine Taste
-  // während des Gleitens beendet es; bei „Bewegung reduzieren“ (Bedienungshilfen) springt es ohne Gleiten.
+  // wieder an dieselbe Stelle – noch bevor etwas zu sehen ist. Ein gerade geöffnetes Element (_zielSetzen) rollt danach
+  // nur so weit ins Bild, dass sein Anfang zu sehen ist (PebsPosition.zeigen) – an den oberen Rand nur bei Sprüngen aus
+  // einer anderen Karte („oben“). Bei „Bewegung reduzieren“ (Bedienungshilfen) springt es ohne Gleiten.
 
   /* Selektor, über den sich das Element nach dem Neuzeichnen wiederfindet: data-anker oder Aktion und Kennungen. */
   _merkmal(el) {
@@ -2334,8 +2687,9 @@ class PebsAssistentKarte extends HTMLElement {
     });
   }
 
-  /* Element nach dem nächsten Neuzeichnen sanft an den oberen Rand bringen (block wie bei scrollIntoView). */
-  _zielSetzen(sel, block = "start", dauer = 1600) {
+  /* Element nach dem nächsten Neuzeichnen ins Bild bringen: „anfang“ = nur so weit, dass sein Anfang zu sehen ist,
+     „oben“ = an den oberen Rand (nur bei Sprüngen aus einer anderen Karte). */
+  _zielSetzen(sel, block = "anfang", dauer = 1600) {
     this._ziel = { sel, block, seit: Date.now(), bis: Date.now() + dauer, los: false };
   }
 
@@ -2344,10 +2698,8 @@ class PebsAssistentKarte extends HTMLElement {
     return z && Date.now() < z.bis ? z : null;
   }
 
-  _hinGleiten(el, block = "start") {
-    let ruhig = false;
-    try { ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_e) { /* ältere Browser */ }
-    try { el.scrollIntoView({ behavior: ruhig ? "auto" : "smooth", block }); } catch (_e) { el.scrollIntoView(block !== "end"); }
+  _hinGleiten(el, block = "anfang") {
+    PebsPosition.zeigen(el, { oben: block === "oben" });
   }
 
   /* Den Bereich, in dem die Karte rollt (in Home Assistant meist die ganze Seite), ohne Animation verschieben. */
@@ -4096,7 +4448,7 @@ class PebsAssistentKarte extends HTMLElement {
     await this._mailsLaden(id);
     this._mailGesehen(id);
     this._antwortenGelesen(id);
-    this._zielSetzen(`[data-anker="mail:${CSS.escape(id)}"]`, "start", 4000);
+    this._zielSetzen(`[data-anker="mail:${CSS.escape(id)}"]`, "anfang", 4000);
     this._render();
   }
 
@@ -4727,6 +5079,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Neu laden und Neu auswerten:</b> Drückst du das ⟳ oben, dreht es sich mit pulsierendem Ring, bis Dokumente und Entscheidungen neu geladen sind – danach kurz ein grünes ✓. „Neu auswerten“ an einem Dokument dreht sein ⟳ mit Lichtstreifen, bis die neue Auswertung angefordert ist („Angefordert“ mit ✓, sonst rot mit dem Grund).`,
       `<b>Ruhiges Aufklappen:</b> Was du aufklappst – ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu entscheiden“ oder „Erledigt“ –, bleibt erst an seinem Platz und gleitet dann sanft an den oberen Rand, direkt unter die Kopfleiste. Solange es offen ist, trägt es einen kräftigen farbigen Rahmen. Zuklappen lässt es stehen, wo es ist; ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt. Wischst oder tippst du während des Gleitens, hört es auf. Ist am Gerät „Bewegung reduzieren“ an, springt es ohne Gleiten nach oben.`,
       `<b>Nichts verrutscht:</b> Aktualisiert sich die Karte, während du liest (neue Daten, eine Meldung oben, eine Antwort von Claude), bleibt stehen, was du gerade siehst. Der Fokus bleibt auf dem Knopf, den du angetippt hast – mit der Tastatur geht es dort weiter.`,
+      `<b>Ansicht bleibt stehen (neu in 1.50):</b> Aufgeklapptes und angesprungene Einträge rollen nur so weit ins Bild, dass ihr Anfang zu sehen ist – nicht mehr ganz nach oben. An den oberen Rand kommt ein Eintrag nur, wenn du aus einer anderen Karte hierher springst. Was du antippst oder oben im Bild steht, bleibt beim Neuzeichnen wie bisher an seiner Stelle.`,
     ]);
   }
 
@@ -5073,10 +5426,10 @@ class PebsAssistentKarte extends HTMLElement {
       this._suche = "";
       this._hochZiel = null;
       // Mit Ziel bzw. aus einer anderen Karte: das neue Dokument gleich aufklappen – dort geht es weiter. Es steht erst
-      // nach dem Neuladen in der Liste; dann gleitet es nach oben.
+      // nach dem Neuladen in der Liste; dann rollt es ins Bild (aus einer anderen Karte an den oberen Rand).
       if (ziel && ids.length) {
         this._offen = ids[ids.length - 1];
-        this._zielSetzen(`[data-anker="dok:${CSS.escape(this._offen)}"]`, "start", 6000);
+        this._zielSetzen(`[data-anker="dok:${CSS.escape(this._offen)}"]`, k ? "oben" : "anfang", 6000);
       }
       if (k?.art === "hochladen" && ids.length) k.hochgeladen = true;
     }

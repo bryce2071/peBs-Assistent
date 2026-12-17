@@ -302,3 +302,9 @@
   (`_personHtml`, `_personVon`, Aktionen `person`/`person-auto`) unter den Eckdaten, mit `_kostenChip`; der Chip wird
   50 und 80 Sekunden nach einer Änderung neu geholt (die Kostenaufstellung sammelt Signale 45 Sekunden). Ändert sich
   `person`/`person_von`, in der Kostenaufstellung (`logik.posten_bauen`, `_person_zuordnen`) mitziehen.
+- Position halten ab 1.50.0: Die Karte hält ihre Ansicht weiter mit dem eigenen „Ruhig bleiben beim Neuzeichnen“
+  (`_ruhigVorher`/`_ruhigNachher`, Elemente mit `data-anker`) – `PebsPosition.anbinden` ist hier deshalb nicht
+  eingebunden. Der gemeinsame Baustein `PebsPosition` (gleich in allen peBs-Karten, vor den übrigen Bausteinen) steht
+  trotzdem in der Karte: `_hinGleiten` rollt mit `PebsPosition.zeigen` nur so weit, dass der Anfang zu sehen ist;
+  `_zielSetzen(sel, "oben")` (an den oberen Rand) nur für Sprünge aus einer anderen Karte (`_kontext`, Hochladen aus einer
+  anderen Karte). Kein `scrollIntoView` mit `block: "start"`/`"center"` – nie von selbst ganz nach oben.
