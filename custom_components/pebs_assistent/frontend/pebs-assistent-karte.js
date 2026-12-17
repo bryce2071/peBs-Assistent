@@ -51,7 +51,7 @@
  *   ein Eintrag kann details mitbringen (Zeilen mit Datum, Text, Betrag, Angaben, Link, Knöpfen je Zeile).
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
  */
-const VERSION = "1.48.0";
+const VERSION = "1.48.1";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;

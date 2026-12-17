@@ -71,7 +71,8 @@ class WerteLesen:
             return platz["jpeg"]
         if nr not in self._frei:
             try:
-                self._frei[nr] = await self.hass.async_add_executor_job(seiten.platzhalter, f"Platz {nr} ist frei")
+                self._frei[nr] = await self.hass.async_add_executor_job(seiten.platzhalter,
+                                                                        f"Platz {nr} ist frei – nichts zu lesen")
             except Exception:  # noqa: BLE001 – ohne Pillow kein Platzhalter
                 return None
         return self._frei[nr]

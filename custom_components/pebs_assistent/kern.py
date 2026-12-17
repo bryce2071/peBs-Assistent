@@ -361,6 +361,12 @@ class Dokumentenimport:
             logik.erstellt_nachtragen(dok)
         for rezept in self.daten["rezepte"].values():
             rezept.setdefault("med_status", rezept.get("status") or "offen")
+        # „Werte lesen“: Seitenbilder liegen nur im Speicher – nach einem Neustart sind sie weg; abgeholte Aufträge
+        # wieder fällig machen, damit Claude sie mit neu aufgelegten Seiten bekommt (ab 1.48.1)
+        for f in self.daten["fragen"].values():
+            for a in f.get("auftraege") or []:
+                if a.get("lesen") and a.get("status") == "laeuft":
+                    a["status"] = "faellig"
         await self.mail.async_laden()
         self.start = await async_start_daten_lesen(self.hass)
 

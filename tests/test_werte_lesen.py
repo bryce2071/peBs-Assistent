@@ -228,3 +228,22 @@ async def test_plaetze_reichen_nicht_fuer_alle(hass, paperless, webdav):
     offen = await dienst(hass, "offene_auftraege")
     wl = next(a for a in offen["auftraege"] if a["dokument"]["titel"] == "Digital")["dokument"]["werte_lesen"]
     assert wl["bilder"] == [] and "ein Scan" in wl["bilder_hinweis"] and "Brutto 100,00" in wl["text"]
+
+
+@pytest.mark.asyncio
+async def test_nach_neustart_wieder_faellig(hass, paperless, webdav):
+    """Ab 1.48.1: Die Seitenbilder liegen nur im Speicher – ein abgeholter Auftrag wird nach dem Neustart wieder
+    fällig, damit Claude ihn mit neu aufgelegten Seiten bekommt."""
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.dokumente[5] = {"id": 5, "title": "Scan", "content": "", "tags": [], "page_count": 1,
+                              "datei": _pdf(_seite())}
+    assert (await dienst(hass, "werte_lesen", herkunft="pebs_test", schluessel="d5", titel="Scan", paperless_id=5,
+                         felder=FELDER[:1], wann="lauf"))["ok"]
+    assert len((await dienst(hass, "offene_auftraege"))["auftraege"]) == 1
+    a = next(iter(kern.daten["fragen"].values()))["auftraege"][0]
+    assert a["status"] == "laeuft"
+    kern._speichern()  # noqa: SLF001 – so liegt es nach einem Neustart im Speicher
+    await kern.async_laden()
+    a = next(iter(kern.daten["fragen"].values()))["auftraege"][0]
+    assert a["status"] == "faellig"
+    assert "ist frei" in logik.WERTE_ANLEITUNG and "offene_auftraege erneut" in logik.WERTE_ANLEITUNG

@@ -276,7 +276,9 @@
   keine Werte heraus, `zaehler` zählt sie getrennt (`werte_lesen`). Claude braucht dafür keinen neuen Dienst – nur
   `ha_get_camera_image` (Werkzeug der ha-mcp-Verbindung, im Satz in Schritt 4 genannt). Nutzer: peBs
   Gehaltsabrechnungen (Repo peBs-ha-gehaltsabrechnungen, `kern.py`/`logik.py` „Claude liest“) – ändern sich Dienst,
-  Felder oder Antwort, dort mitziehen.
+  Felder oder Antwort, dort mitziehen. Ab 1.48.1: Seitenbilder liegen nur im Speicher – `async_laden` macht
+  `lesen`-Aufträge mit status laeuft wieder fällig; der Platzhalter („Platz N ist frei – nichts zu lesen“) und
+  `WERTE_ANLEITUNG` sagen Claude, dann offene_auftraege neu zu holen.
 - peBs Kostenaufstellung ab 1.45.0 (Repo peBs-ha-kostenaufstellung): Feld `kosten` der Auswertung (`logik.kosten_pruefen`,
   Regeln `logik.KOSTEN_ANLEITUNG`, kommt mit `offene_dokumente` als `kosten_anleitung` zusammen mit `kosten_gruppen` aus
   `pebs_kostenaufstellung.gruppen` – nur, wenn es den Dienst gibt; Schritt 2p der Arbeitsanweisung verweist nur darauf,

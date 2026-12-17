@@ -2405,7 +2405,9 @@ WERTE_ANLEITUNG = (
     "mit werte (Objekt key → Wert, nur keys aus felder), unsicher (Liste der keys, bei denen du dir nicht sicher bist) "
     "und antwort (1–3 Sätze: was gelesen wurde, was fehlt oder unsicher ist – ohne Beträge, Namen und Nummern). Nie "
     "IBAN, Steuer-ID, Sozialversicherungs-, Personal- oder andere Nummern eintragen oder nennen. Lassen sich die "
-    "Bilder nicht abrufen und reicht text nicht: werte {} und das in antwort sagen."
+    "Bilder nicht abrufen und reicht text nicht: werte {} und das in antwort sagen. Zeigt ein Bild nur „Platz … ist "
+    "frei“ (Home Assistant hat neu gestartet), erst offene_auftraege erneut holen – die Seiten werden dann neu "
+    "aufgelegt."
 )
 
 
