@@ -2083,7 +2083,7 @@ class Dokumentenimport:
             self._rezepte_nach_aufgabe(dok, aufgabe)  # „Rezept einlösen“ abgehakt: Rezepte als eingelöst markieren
         if war_mit_zahlung and not aufgabe.get("erledigt") and isinstance(dok.get("zahlung_hand"), dict) \
                 and not self._vollstaendig(dok):
-            # Die Aufgabe, die „Bezahlt“ abgehakt hat, ist wieder offen: dann ist es auch nicht bezahlt
+            # Die Aufgabe, die „Als bezahlt markieren“ abgehakt hat, ist wieder offen: dann ist es auch nicht bezahlt
             dok.pop("zahlung_hand", None)
             self._archiv_loesen(dok)
         self._speichern(dok)
@@ -2262,8 +2262,8 @@ class Dokumentenimport:
                 self._speichern()
 
     def _bezahlt_stand(self, dok: dict[str, Any]) -> dict[str, Any] | None:
-        """Woran „Bezahlt“ hängt: die gefundene Zahlung – sonst die Markierung „Bezahlt“ von Hand (überwiesen, nicht
-        „keine Zahlung nötig“). None: nicht bezahlt."""
+        """Woran der Tag „Bezahlt“ hängt: die gefundene Zahlung – sonst „Als bezahlt markieren“ von Hand (überwiesen,
+        nicht „keine Zahlung nötig“). None: nicht bezahlt."""
         if self._vollstaendig(dok):
             return dok["zahlung"]
         h = dok.get("zahlung_hand")
@@ -3768,9 +3768,10 @@ class Dokumentenimport:
     # ------------------------------------------------------------ Reiter Zahlungen: von Hand bezahlt, archivieren
 
     def _bezahlt_markieren(self, e: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
-        """„Bezahlt“ (bzw. „Keine Zahlung nötig“ mit art keine): offene Zahlungsaufgaben abhaken (Marke mit_zahlung,
-        alte Notiz gemerkt), zahlung_hand setzen und alles dazu ablegen. Der Abgleich sucht die Buchung weiter – wird
-        sie gefunden, steht es auf „bezahlt“; fehlt sie eine Woche später noch, zeigt der Reiter einen Hinweis."""
+        """„Als bezahlt markieren“ (bzw. „Keine Zahlung nötig“ mit art keine): offene Zahlungsaufgaben abhaken (Marke
+        mit_zahlung, alte Notiz gemerkt), zahlung_hand setzen und alles dazu ablegen. Der Abgleich sucht die Buchung
+        weiter – wird sie gefunden, steht es auf „bezahlt“; fehlt sie eine Woche später noch, zeigt der Reiter einen
+        Hinweis."""
         if self._vollstaendig(e):
             return {"ok": True, "text": "Schon bezahlt – die Zahlung steht in den Kontoauszügen."}
         art = str(daten.get("art") or "ueberwiesen").strip().lower()
@@ -3842,7 +3843,7 @@ class Dokumentenimport:
         if h is None:
             mark = logik.markierung(e, logik.rechnung_oder_aufgabe(e) or {})
             if mark is None:
-                return {"ok": False, "fehler": "Nicht als bezahlt markiert – zuerst „Bezahlt“."}
+                return {"ok": False, "fehler": "Nicht als bezahlt markiert – zuerst „Als bezahlt markieren“."}
             h = {"zeit": _iso(), "datum": mark["datum"], "art": "ueberwiesen", "aufgaben": [], "notizen": {}}
             e["zahlung_hand"] = h
         h["bestaetigt"] = dt_util.now().date().isoformat()

@@ -292,11 +292,11 @@ German user interface.*
   (Rechnungs-, Kunden- oder Vertragsnummer) und „Kopieren“ für die Banking-App. Gruppen: Buchung fehlt, Zahlung
   gefunden? (bestätigen), Zu überweisen, Bezahlt – Buchung wird gesucht, Lastschriften & Gutschriften, Bezahlt &
   archiviert (90 Tage).
-  - **Bezahlt** (Dienst `zahlung`, `aktion: bezahlt`) hakt die Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts
-    offen, wird das Dokument abgeschlossen und die Mail, aus der es kam, als erledigt markiert; in Paperless „Bezahlt“
-    statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.
+  - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“) hakt die
+    Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts offen, wird das Dokument abgeschlossen und die Mail, aus
+    der es kam, als erledigt markiert; in Paperless „Bezahlt“ statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.
   - **Trotzdem geprüft**: Der Abgleich sucht die Überweisung weiter. Gefunden → bezahlt, die Rechnung hängt an der
-    Buchung. Reichen die Kontoauszüge eine Woche über den Tag von „Bezahlt“ hinaus und die Buchung fehlt, steht sie
+    Buchung. Reichen die Kontoauszüge eine Woche über den Tag von „Als bezahlt markieren“ hinaus und die Buchung fehlt, steht sie
     unter **Buchung fehlt** (bis 60 Tage danach) – „Ist bezahlt“ (`bestaetigen`) oder „Wieder offen“ (`offen`).
     Abgehakte Zahlungsaufgaben unter „Zu tun“ zählen genauso.
   - **Automatisch**: Findet der Abgleich eine Zahlung sicher, ist sie ohne Zutun bezahlt und archiviert; „Zuordnung

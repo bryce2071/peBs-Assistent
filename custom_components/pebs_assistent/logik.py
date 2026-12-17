@@ -2151,9 +2151,9 @@ def differenz_text(differenz: Any, richtung: str = "aus") -> str:
         f"{euro_text(-d)} weniger als die Rechnung (z. B. Skonto)"
 
 
-# Von Hand als bezahlt markiert (Knopf „Bezahlt“ im Reiter Zahlungen oder alle Zahlungsaufgaben abgehakt): Der
-# Abgleich sucht die Buchung trotzdem weiter. Fehlt sie, wenn die Kontoauszüge eine Woche weiter reichen, gibt es einen
-# Hinweis – bei älteren Markierungen nicht mehr (z. B. bar oder von einem anderen Konto bezahlt).
+# Von Hand als bezahlt markiert (Knopf „Als bezahlt markieren“ im Reiter Zahlungen oder alle Zahlungsaufgaben
+# abgehakt): Der Abgleich sucht die Buchung trotzdem weiter. Fehlt sie, wenn die Kontoauszüge eine Woche weiter
+# reichen, gibt es einen Hinweis – bei älteren Markierungen nicht mehr (z. B. bar oder von einem anderen Konto bezahlt).
 HAND_NACHFRIST_TAGE = 7
 HAND_WARNEN_TAGE = 60
 HAND_ARTEN = ("ueberwiesen", "keine")  # überwiesen (Buchung erwartet) bzw. keine Zahlung nötig (storniert, verrechnet)
@@ -2208,8 +2208,8 @@ def verwendungszweck(dok: dict[str, Any]) -> tuple[str, str]:
 
 
 def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
-    """Von Hand als bezahlt markiert? {datum, art, bestaetigt, hand} – hand: Knopf „Bezahlt“ (zahlung_hand); sonst alle
-    Zahlungsaufgaben abgehakt (Datum des letzten Hakens). None, wenn nicht."""
+    """Von Hand als bezahlt markiert? {datum, art, bestaetigt, hand} – hand: Knopf „Als bezahlt markieren“
+    (zahlung_hand); sonst alle Zahlungsaufgaben abgehakt (Datum des letzten Hakens). None, wenn nicht."""
     h = dok.get("zahlung_hand") if isinstance(dok.get("zahlung_hand"), dict) else None
     if h:
         return {"datum": str(h.get("datum") or h.get("zeit") or "")[:10], "art": h.get("art") or "ueberwiesen",
@@ -2334,7 +2334,8 @@ def offener_betrag(st: dict[str, Any] | None) -> float:
 
 
 def hand_datum(wert: Any, heute: date) -> str:
-    """Tag der Zahlung bei „Bezahlt“: angegeben (nicht in der Zukunft, höchstens ein Jahr zurück), sonst heute."""
+    """Tag der Zahlung bei „Als bezahlt markieren“: angegeben (nicht in der Zukunft, höchstens ein Jahr zurück),
+    sonst heute."""
     tag = datum_sauber(wert, heute) if wert else ""
     if not tag or tag > heute.isoformat() or tag < (heute - timedelta(days=366)).isoformat():
         return heute.isoformat()

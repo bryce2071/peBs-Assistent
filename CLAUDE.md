@@ -110,7 +110,7 @@
   jetzt auch für Mails. Jede Zahlung (gefunden, bestätigt, von Hand) läuft durch `_zahlung_archivieren`: ohne weitere
   offene Aufgaben Dokument abschließen bzw. Mail erledigt (auch die Mail aus `aus_mail`), gemerkt in `zahlung_archiv`
   (abgeschlossen, mail_erledigt, mail, offen) – nur einmal je Zahlung; `_archiv_loesen` nimmt genau das zurück
-  (`offen`, `loesen` ohne `zahlung_hand`, eine von „Bezahlt“ abgehakte Aufgabe wieder geöffnet). Tag „Bezahlt“ hängt
+  (`offen`, `loesen` ohne `zahlung_hand`, eine von „Als bezahlt markieren“ abgehakte Aufgabe wieder geöffnet). Tag „Bezahlt“ hängt
   an `_bezahlt_stand` (gefunden oder von Hand überwiesen). `_zahlungen_nachziehen` archiviert beim ersten Start mit
   1.42.0 einmal schon Bezahltes (`daten["zahlungen"]["archiv_v"]`). Bei „keine“ keine unsicheren Vorschläge
   (`_keine_zahlung`).
