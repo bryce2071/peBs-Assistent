@@ -47,9 +47,19 @@
  *   Filter „Rechnungen“ im Reiter Dokumente.
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
+ *   Ab 1.46: Bereiche mit mehr als ENT_ZU_AB Einträgen sind zugeklappt (Kopf antippen; Wahl je Bereich gemerkt), und
+ *   ein Eintrag kann details mitbringen (Zeilen mit Datum, Text, Betrag, Angaben, Link, Knöpfen je Zeile).
  */
-const VERSION = "1.45.0";
+const VERSION = "1.46.0";
 const DOMAIN = "pebs_assistent";
+// „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
+const ENT_ZU_AB = 5;
+const ENT_ANSICHT_SPEICHER = "pebs-assistent-zu-entscheiden";
+// Dokument im Eintrag („Zu entscheiden“): pdf.js aus frontend/pdfjs, erst bei Bedarf geladen; höchstens so viele gemerkt
+const PDFJS_VERSION = "6.2.108";
+const PDFJS_BASIS = new URL("./pdfjs/", import.meta.url).href;
+const ENT_DOK_MERKEN = 4;
+const ENT_DOK_ZOOM = [1, 1.5, 2, 3];
 const HERKUNFT = "peBs Assistent";
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
@@ -2050,6 +2060,10 @@ class PebsAssistentKarte extends HTMLElement {
     this._entsFrage = null; // Rückfrage der Integration (z. B. km-Stand): {key, aktion, text, werte}
     this._bestaetigen = null; // „key|aktion“, das noch bestätigt werden muss
     this._verworfenAuf = new Set();
+    this._entDetails = new Map(); // Details je Eintrag von Hand auf- (true) oder zugeklappt (false)
+    this._entAnsicht = this._entAnsichtLesen(); // je Bereich: {auf, details} – im Browser gemerkt
+    this._entDokAuf = new Set(); // Einträge mit „Dokument anzeigen“ (mit offenem Formular immer)
+    this._entDoks = new Map(); // Adresse des Dokuments → {el, pdf, zoom, seiten, bis, …} (bleibt beim Neuzeichnen)
     this._hochZiel = null; // Upload für einen Eintrag (z. B. Beleg zu einer Tankzahlung): {ziel, titel}
     this._abschlussFrage = null; // offene Aufgaben beim Abschließen: {dok, art: "abschliessen" | "einsortieren-abschliessen"}
     this._anderOrdner = null; // Dokument, bei dem „Anderer Ordner / Name“ aufgeklappt ist
@@ -2120,6 +2134,8 @@ class PebsAssistentKarte extends HTMLElement {
 
   disconnectedCallback() {
     this._besuchEnde();
+    for (const c of this._entDoks?.values() || []) this._entDokWeg(c);
+    this._entDoks?.clear();
     if (this._sichtbar) document.removeEventListener("visibilitychange", this._sichtbar);
     if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
     if (this._ortHoerer) {
@@ -4619,6 +4635,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
+      this._anbieter().length && `<b>„Zu entscheiden“ übersichtlicher (neu in 1.46):</b> Bereiche mit mehr als ${ENT_ZU_AB} Einträgen sind zugeklappt (Kopf antippen), und jeder Eintrag zeigt seine Details – etwa die einzelnen Zahlungen mit Betrag und Verwendungszweck, mit Knöpfen je Zahlung. Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       this._hass?.services?.pebs_kostenaufstellung && `<b>Kostenaufstellung (neu in 1.45):</b> Claude ordnet Rechnungen und Belege mit Betrag bei der Auswertung einer Gruppe der peBs Kostenaufstellung zu (z. B. „Kombi · Reifen &amp; Radwechsel“) – der Chip am Dokument zeigt das und springt dorthin. Was unklar bleibt, etwa Leasing oder Kfz-Versicherung bei zwei Autos, steht unter „Zu entscheiden“ › „Kosten zuordnen“: Vorschlag antippen, „Andere Gruppe …“ oder „Zählt nicht mit“ – Zahlungen eines Vertrags stehen zusammen, die Wahl gilt für alle.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
       `<b>Neues unter „Zu tun“ finden (neu in 1.43):</b> Über der Liste schaltest du zwischen „Nach Frist“ und „Neueste zuerst“ um; welche beim Öffnen kommt, legst du mit „Als Standard“ oder unter Einstellungen fest. Was seit deinem letzten Blick auf die Liste dazukam, trägt ein blaues <b>neu</b> – wie viele, steht auch oben („12 Aufgaben offen (3 neu)“). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
@@ -4672,6 +4689,8 @@ class PebsAssistentKarte extends HTMLElement {
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft an den oberen Rand. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
+      this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Kopf antippen klappt auf oder zu, am Ende steht „… zuklappen“. Was du wählst, merkt sich dieser Browser je Bereich.`,
+      this._anbieter().length && `<b>Details (neu in 1.46):</b> Bringt eine Integration Einzelheiten mit – bei der Kostenaufstellung jede einzelne Zahlung mit Datum, Betrag, Verwendungszweck, Konto und Kategorie –, stehen sie unter dem Eintrag. „Details immer zeigen“ je Bereich (an = aufgeklappt), einzeln über den Pfeil. Knöpfe an einer Zeile entscheiden nur diese Zahlung, „In den Kontoauszügen ansehen“ springt zur Buchung.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
@@ -4752,6 +4771,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   _verdrahten() {
     const r = this.shadowRoot;
+    this._entDoksEinsetzen();
     r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => {
       ev.preventDefault();
       this._klick = el; // was angetippt wurde, bleibt beim Neuzeichnen an seinem Platz (nur im selben Durchlauf)
@@ -5487,6 +5507,49 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       return;
     }
+    if (a === "ent-bereich") {
+      const gk = el.dataset.key;
+      const f = (this._ents || []).find((x) => x.domain === gk.split("|")[0]);
+      const g = (f?.gruppen || []).find((x) => x.key === gk.split("|").slice(1).join("|"));
+      const auf = !this._entGruppeOffen(gk, (g?.eintraege || []).length);
+      this._entAnsichtSetzen(gk, { auf });
+      // zugeklappt: zum Bereich, damit der nächste gleich darunter steht
+      this._zielSetzen(`[data-anker="entgruppe:${CSS.escape(gk)}"]`);
+      this._render();
+      return;
+    }
+    if (a === "ent-dok") {
+      const k = el.dataset.key;
+      if (this._entDokAuf.has(k)) this._entDokAuf.delete(k);
+      else { this._entDokAuf.add(k); this._zielSetzen(`[data-anker="ent:${CSS.escape(k)}"]`); }
+      this._render();
+      return;
+    }
+    if (a === "ent-details") {
+      const k = el.dataset.key;
+      this._entDetails.set(k, !this._entDetailsOffen(k));
+      this._render();
+      return;
+    }
+    if (a === "ent-details-immer") {
+      const gk = el.dataset.key;
+      this._entAnsichtSetzen(gk, { details: !this._entDetailsImmer(gk) });
+      for (const k of [...this._entDetails.keys()]) if (k.startsWith(`${gk}|`)) this._entDetails.delete(k);
+      this._render();
+      return;
+    }
+    if (a === "ent-teil") {
+      // Knopf an einer Zeile der Details: entscheidet nur diese Zeile (eigene Kennung der Integration)
+      this._entTun(el.dataset.key, el.dataset.ent, { id: el.dataset.teil });
+      return;
+    }
+    if (a === "ent-link") {
+      const pfad = el.dataset.pfad;
+      if (!pfadOk(pfad)) return;
+      const suche = el.dataset.suche || "";
+      navigieren(suche ? `${pfad}?${new URLSearchParams({ pebs_suche: suche, pebs_t: String(Date.now()) }).toString()}` : pfad);
+      return;
+    }
     if (a === "verworfen-auf") {
       const k = el.dataset.key;
       if (this._verworfenAuf.has(k)) this._verworfenAuf.delete(k);
@@ -5980,11 +6043,25 @@ class PebsAssistentKarte extends HTMLElement {
         const weg = g.verworfen || [];
         if (!liste.length && !k) continue;
         const gk = `${a.domain}|${g.key}`;
+        // im Sprung aus einer anderen Karte immer offen, sonst zugeklappt ab ENT_ZU_AB Einträgen (Wahl gemerkt)
+        const offen = !!k || this._entGruppeOffen(gk, liste.length);
+        const mitDetails = liste.some((e) => Array.isArray(e.details) && e.details.length);
+        const kopf = k ? "" : `<h4 class="ent-kopf" data-aktion="ent-bereich" data-key="${esc(gk)}" title="${offen ? "Zuklappen" : "Aufklappen"}"><ha-icon icon="${esc(g.icon || "mdi:scale-balance")}"></ha-icon>${esc(g.titel)}${liste.length ? ` <span class="zahl">${liste.length}</span>` : ""}<small class="von">${esc(a.name)}</small><ha-icon class="ent-kopf-pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></h4>`;
+        if (!offen) {
+          html += `<div class="ent-gruppe zu" data-anker="entgruppe:${esc(gk)}">${kopf}
+            <button class="aufklapp" data-aktion="ent-bereich" data-key="${esc(gk)}"><ha-icon icon="mdi:chevron-down"></ha-icon>${liste.length === 1 ? "1 Eintrag" : `${liste.length} Einträge`} anzeigen</button>
+          </div>`;
+          continue;
+        }
+        const detailsSchalter = mitDetails && !k ? `<label class="schalter ent-details-immer"><input type="checkbox" data-aktion="ent-details-immer" data-key="${esc(gk)}" ${this._entDetailsImmer(gk) ? "checked" : ""}><span>Details immer zeigen</span></label>` : "";
+        const zuklappen = !k && liste.length > ENT_ZU_AB ? `<button class="aufklapp" data-aktion="ent-bereich" data-key="${esc(gk)}"><ha-icon icon="mdi:chevron-up"></ha-icon>„${esc(g.titel)}“ zuklappen</button>` : "";
         html += `<div class="ent-gruppe" data-anker="entgruppe:${esc(gk)}">
-          ${k ? "" : `<h4><ha-icon icon="${esc(g.icon || "mdi:scale-balance")}"></ha-icon>${esc(g.titel)}${liste.length ? ` <span class="zahl">${liste.length}</span>` : ""}<small class="von">${esc(a.name)}</small></h4>`}
+          ${kopf}
           ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)])}
+          ${detailsSchalter}
           ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
           ${liste.map((e) => this._entHtml(a, g, e)).join("")}
+          ${zuklappen}
           ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}" data-anker="aufklapp:verworfen:${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${this._verworfenText(weg)}</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
         </div>`;
       }
@@ -5994,6 +6071,236 @@ class PebsAssistentKarte extends HTMLElement {
       return html + zurueck;
     }
     return html ? `<div class="ents" data-anker="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden</h3>${html}</div>` : "";
+  }
+
+  /* Adresse des Dokuments eines Eintrags: Dokument des Assistenten (gleiche Paperless-Kennung), sonst Paperless direkt
+     (nur Administratoren), sonst die Datei, die die Integration selbst anbietet. */
+  _entDokPfad(e) {
+    const pid = Number(e?.paperless_id);
+    if (Number.isInteger(pid) && pid > 0) {
+      const dok = this._dokumente().find((d) => Number(d.paperless_id) === pid);
+      if (dok) return `/api/${DOMAIN}/datei/${encodeURIComponent(dok.id)}`;
+      return this._hass?.user?.is_admin ? `/api/${DOMAIN}/paperless/${pid}` : "";
+    }
+    return typeof e?.datei === "string" && pfadOk(e.datei) ? e.datei : "";
+  }
+
+  /* Nach jedem Zeichnen: gemerkte Dokumente an ihren Platz (Seiten bleiben gezeichnet), neue laden. */
+  _entDoksEinsetzen() {
+    const plaetze = [...(this.shadowRoot?.querySelectorAll("[data-ent-dok]") || [])];
+    for (const platz of plaetze) {
+      const pfad = platz.dataset.entDok;
+      let c = this._entDoks.get(pfad);
+      if (!c) {
+        c = this._entDokNeu(pfad);
+        this._entDoks.set(pfad, c);
+        this._entDokLaden(c);
+      }
+      c.zeit = Date.now();
+      if (c.el.parentNode !== platz) platz.appendChild(c.el);
+      if (c.pdf && c.breite !== this._entDokBreite(platz)) this._pdfZeichnen(c, platz);
+    }
+    // höchstens ENT_DOK_MERKEN Dokumente behalten (die zuletzt gezeigten)
+    if (this._entDoks.size > ENT_DOK_MERKEN) {
+      const sichtbar = new Set(plaetze.map((x) => x.dataset.entDok));
+      const alt = [...this._entDoks.entries()].filter(([p]) => !sichtbar.has(p)).sort((a, b) => a[1].zeit - b[1].zeit);
+      for (const [p, c] of alt.slice(0, this._entDoks.size - ENT_DOK_MERKEN)) { this._entDokWeg(c); this._entDoks.delete(p); }
+    }
+  }
+
+  _entDokNeu(pfad) {
+    const el = document.createElement("div");
+    el.className = "ent-dok-inhalt";
+    el.innerHTML = `<div class="klein ent-dok-laedt"><ha-icon icon="mdi:timer-sand"></ha-icon> Dokument wird geladen …</div>`;
+    // eigene Klicks (Zoom, Seiten, Öffnen) – das Element bleibt über das Neuzeichnen hinweg bestehen
+    el.addEventListener("click", (ev) => {
+      const k = ev.target.closest?.("[data-dok-aktion]");
+      if (!k) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this._entDokAktion(pfad, k.dataset.dokAktion);
+    });
+    return { pfad, el, zeit: Date.now(), zoom: 1, bis: 2, seiten: 0, pdf: null, bild: "", aufgaben: [] };
+  }
+
+  _entDokWeg(c) {
+    for (const t of c.aufgaben || []) { try { t.cancel(); } catch (_err) { /* schon fertig */ } }
+    if (c.pdf) { try { c.pdf.destroy(); } catch (_err) { /* egal */ } }
+    if (c.bild) URL.revokeObjectURL(c.bild);
+    c.pdf = null;
+    c.el.remove();
+  }
+
+  _entDokBreite(platz) {
+    return Math.max(240, Math.floor((platz || this.shadowRoot?.querySelector(".ent-dok"))?.clientWidth || 600));
+  }
+
+  async _pdfLib() {
+    if (!PebsAssistentKarte._pdfjs) {
+      PebsAssistentKarte._pdfjs = import(`${PDFJS_BASIS}pdf.min.js?v=${PDFJS_VERSION}`).then((m) => {
+        m.GlobalWorkerOptions.workerSrc = `${PDFJS_BASIS}pdf.worker.min.js?v=${PDFJS_VERSION}`;
+        return m;
+      }).catch((err) => { PebsAssistentKarte._pdfjs = null; throw err; });
+    }
+    return PebsAssistentKarte._pdfjs;
+  }
+
+  async _entDokLaden(c) {
+    try {
+      const s = await this._hass.callWS({ type: "auth/sign_path", path: c.pfad, expires: 120 });
+      const antwort = await fetch(s.path);
+      if (!antwort.ok) throw new Error((await antwort.text().catch(() => "")).slice(0, 200) || `Fehler ${antwort.status}`);
+      const typ = (antwort.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const daten = new Uint8Array(await antwort.arrayBuffer());
+      const istPdf = typ === "application/pdf" || (daten[0] === 0x25 && daten[1] === 0x50 && daten[2] === 0x44 && daten[3] === 0x46);
+      if (/^image\/(png|jpe?g|gif|webp|bmp)$/.test(typ)) {
+        c.bild = URL.createObjectURL(new Blob([daten], { type: typ }));
+        c.el.innerHTML = `${this._entDokLeiste(c)}<div class="ent-dok-seiten"><img class="ent-dok-bild" src="${c.bild}" alt="Dokument"></div>`;
+        this._entDokZoomSetzen(c);
+        return;
+      }
+      if (!istPdf) throw new Error("Diese Datei lässt sich hier nicht anzeigen.");
+      const lib = await this._pdfLib();
+      c.pdf = await lib.getDocument({ data: daten, wasmUrl: `${PDFJS_BASIS}wasm/`, useSystemFonts: true, enableXfa: false }).promise;
+      c.seiten = c.pdf.numPages;
+      const platz = c.el.parentNode;
+      await this._pdfZeichnen(c, platz);
+    } catch (err) {
+      c.fehler = err?.message || String(err);
+      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
+    }
+  }
+
+  _entDokLeiste(c) {
+    const pdf = !!c.pdf;
+    return `<div class="knoepfe ent-dok-leiste">
+      <button class="knopf klein flach" data-dok-aktion="kleiner" title="Kleiner" ${c.zoom <= ENT_DOK_ZOOM[0] ? "disabled" : ""}><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
+      <span class="klein">${Math.round(c.zoom * 100)} %</span>
+      <button class="knopf klein flach" data-dok-aktion="groesser" title="Größer" ${c.zoom >= ENT_DOK_ZOOM[ENT_DOK_ZOOM.length - 1] ? "disabled" : ""}><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
+      ${pdf && c.seiten > 1 ? `<span class="klein">${Math.min(c.bis, c.seiten)} von ${c.seiten} ${c.seiten === 1 ? "Seite" : "Seiten"}</span>` : ""}
+      <button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button>
+    </div>`;
+  }
+
+  /* Seiten auf Canvas zeichnen: so breit wie der Platz (mal Zoom), scharf für die Pixeldichte des Geräts. */
+  async _pdfZeichnen(c, platz) {
+    if (!c.pdf) return;
+    for (const t of c.aufgaben) { try { t.cancel(); } catch (_err) { /* egal */ } }
+    c.aufgaben = [];
+    const lauf = (c.lauf || 0) + 1;
+    c.lauf = lauf;
+    c.breite = this._entDokBreite(platz);
+    const bis = Math.min(c.bis, c.seiten);
+    c.el.innerHTML = `${this._entDokLeiste(c)}<div class="ent-dok-seiten"></div>${c.seiten > bis ? `<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere Seiten (${c.seiten - bis})</button></div>` : ""}`;
+    const seiten = c.el.querySelector(".ent-dok-seiten");
+    // Breite innen (ohne Rand und Abstand des Rahmens) – angehängt genau gemessen, sonst geschätzt
+    const innen = Math.max(200, (seiten.clientWidth || c.breite - 14) - 2);
+    const dichte = Math.min(window.devicePixelRatio || 1, 3);
+    for (let nr = 1; nr <= bis; nr++) {
+      if (c.lauf !== lauf || !c.pdf) return;
+      try {
+        const seite = await c.pdf.getPage(nr);
+        const v1 = seite.getViewport({ scale: 1 });
+        const css = innen * c.zoom;
+        const viewport = seite.getViewport({ scale: (css / v1.width) * dichte });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.width = `${Math.floor(css)}px`;
+        canvas.className = "ent-dok-seite";
+        seiten.appendChild(canvas);
+        const aufgabe = seite.render({ canvas, viewport });
+        c.aufgaben.push(aufgabe);
+        await aufgabe.promise;
+      } catch (err) {
+        if (err?.name === "RenderingCancelledException") return;
+        seiten.insertAdjacentHTML("beforeend", `<div class="klein rot">Seite ${nr} lässt sich nicht zeichnen: ${esc(err?.message || err)}</div>`);
+      }
+    }
+  }
+
+  _entDokZoomSetzen(c) {
+    const img = c.el.querySelector(".ent-dok-bild");
+    if (img) img.style.width = `${Math.round(c.zoom * 100)}%`;
+  }
+
+  async _entDokAktion(pfad, aktion) {
+    const c = this._entDoks.get(pfad);
+    if (!c) return;
+    if (aktion === "oeffnen") {
+      try {
+        const s = await this._hass.callWS({ type: "auth/sign_path", path: pfad, expires: 300 });
+        window.open(s.path, "_blank", "noopener");
+      } catch (err) {
+        this._meldung(`Öffnen nicht möglich: ${err?.message || err}`, true);
+      }
+      return;
+    }
+    if (aktion === "mehr") { c.bis = c.seiten; this._pdfZeichnen(c, c.el.parentNode); return; }
+    const i = ENT_DOK_ZOOM.indexOf(c.zoom);
+    if (aktion === "groesser" && i < ENT_DOK_ZOOM.length - 1) c.zoom = ENT_DOK_ZOOM[i + 1];
+    else if (aktion === "kleiner" && i > 0) c.zoom = ENT_DOK_ZOOM[i - 1];
+    else return;
+    if (c.pdf) this._pdfZeichnen(c, c.el.parentNode);
+    else {
+      const leiste = c.el.querySelector(".ent-dok-leiste");
+      if (leiste) leiste.outerHTML = this._entDokLeiste(c);
+      this._entDokZoomSetzen(c);
+    }
+  }
+
+  /* Bereiche in „Zu entscheiden“: offen/zu und „Details immer zeigen“ je Bereich (domain|gruppe), im Browser gemerkt. */
+  _entAnsichtLesen() {
+    try {
+      const d = JSON.parse(window.localStorage.getItem(ENT_ANSICHT_SPEICHER) || "{}");
+      return d && typeof d === "object" && !Array.isArray(d) ? d : {};
+    } catch (_err) {
+      return {};
+    }
+  }
+
+  _entAnsichtSetzen(gk, werte) {
+    this._entAnsicht = { ...this._entAnsicht, [gk]: { ...(this._entAnsicht[gk] || {}), ...werte } };
+    try { window.localStorage.setItem(ENT_ANSICHT_SPEICHER, JSON.stringify(this._entAnsicht)); } catch (_err) { /* nur für diese Sitzung */ }
+  }
+
+  _entGruppeOffen(gk, anzahl) {
+    const auf = this._entAnsicht[gk]?.auf;
+    return typeof auf === "boolean" ? auf : anzahl <= ENT_ZU_AB;
+  }
+
+  _entDetailsImmer(gk) {
+    const d = this._entAnsicht[gk]?.details;
+    return typeof d === "boolean" ? d : true;
+  }
+
+  _entDetailsOffen(key) {
+    if (this._entDetails.has(key)) return this._entDetails.get(key);
+    const [domain, gruppe] = String(key).split("|");
+    return this._entDetailsImmer(`${domain}|${gruppe}`);
+  }
+
+  /* Details eines Eintrags: z. B. die einzelnen Zahlungen eines Vertrags oder Empfängers – mit Knöpfen je Zeile. */
+  _entDetailsHtml(key, e, busy) {
+    const zeilen = (Array.isArray(e.details) ? e.details : []).filter((r) => r && typeof r === "object");
+    if (!zeilen.length) return "";
+    const auf = this._entDetailsOffen(key);
+    const titel = e.details_titel || (zeilen.length > 1 ? `${zeilen.length} Einzelheiten` : "Details");
+    const knopf = `<button class="link ent-details-knopf" data-aktion="ent-details" data-key="${esc(key)}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${esc(titel)}</button>`;
+    if (!auf) return `<div class="ent-details-block">${knopf}</div>`;
+    const html = zeilen.map((r) => {
+      const tag = String(r.datum || "");
+      const angaben = (Array.isArray(r.angaben) ? r.angaben : []).filter((x) => Array.isArray(x) && x[1] !== undefined && x[1] !== null && String(x[1]).trim() !== "");
+      const link = r.link && pfadOk(r.link.pfad) ? `<button class="link" data-aktion="ent-link" data-pfad="${esc(r.link.pfad)}" data-suche="${esc(r.link.suche || "")}"><ha-icon icon="${esc(r.link.icon || "mdi:open-in-app")}"></ha-icon>${esc(r.link.text || "Ansehen")}</button>` : "";
+      const knoepfe = (Array.isArray(r.aktionen) ? r.aktionen : []).map((x) => `<button class="knopf klein flach" data-aktion="ent-teil" data-key="${esc(key)}" data-teil="${esc(r.id)}" data-ent="${esc(x.key)}" ${busy ? "disabled" : ""}><ha-icon icon="${esc(x.icon || "mdi:check")}"></ha-icon>${esc(x.name)}</button>`).join("");
+      return `<div class="ent-d-zeile">
+        <div class="ent-d-kopf">${tag ? `<b>${esc(datum(tag))}</b>` : ""}<span class="ent-d-titel">${esc(r.titel || "")}</span><span class="ent-d-betrag">${r.betrag !== null && r.betrag !== undefined && Number.isFinite(Number(r.betrag)) ? esc(euro(r.betrag)) : ""}</span></div>
+        ${r.text ? `<div class="ent-d-text">${esc(r.text)}</div>` : ""}
+        ${angaben.length ? `<div class="ent-d-angaben">${angaben.map(([k, v]) => `<span><i>${esc(k)}:</i> ${esc(v)}</span>`).join("")}</div>` : ""}
+        ${link || knoepfe ? `<div class="knoepfe ent-d-knoepfe">${knoepfe}${link}</div>` : ""}
+      </div>`;
+    }).join("");
+    return `<div class="ent-details-block">${knopf}<div class="ent-details">${html}</div></div>`;
   }
 
   _verworfenText(weg) {
@@ -6018,6 +6325,10 @@ class PebsAssistentKarte extends HTMLElement {
     }).join("");
     const offeneFrage = this._bestaetigen?.startsWith(`${key}§`) ? (e.aktionen || []).find((x) => `${key}§${x.key}` === this._bestaetigen) : null;
     const art = e.art === "vorschlag" ? "vorschlag" : e.art === "regel" ? "regel" : "";
+    // Dokument des Eintrags (Paperless bzw. Datei der Integration): mit offenem Formular immer, sonst auf Wunsch
+    const dokPfad = verworfen ? "" : this._entDokPfad(e);
+    const dokAuf = !!dokPfad && (auf || this._entDokAuf.has(key));
+    const dokKnopf = dokPfad && !auf ? `<button class="link ent-dok-knopf" data-aktion="ent-dok" data-key="${esc(key)}"><ha-icon icon="${dokAuf ? "mdi:chevron-up" : "mdi:file-eye-outline"}"></ha-icon>${dokAuf ? "Dokument ausblenden" : "Dokument anzeigen"}</button>` : "";
     return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
       <div class="ent-zeile">
         ${bild ? `<img class="ent-bild" src="${esc(bild)}" alt="" loading="lazy" data-aktion="ent-ansehen" data-key="${esc(key)}" title="Beleg ansehen">` : ""}
@@ -6029,11 +6340,14 @@ class PebsAssistentKarte extends HTMLElement {
           ${e.hinweis ? `<div class="klein ent-hinweis">${esc(e.hinweis)}</div>` : ""}
           ${dok && this._tab === "zu_tun" ? `<button class="link" data-aktion="zeige" data-dok="${esc(dok.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(dok))}</button>` : ""}
           ${e.datei && !bild ? `<button class="link" data-aktion="ent-ansehen" data-key="${esc(key)}"><ha-icon icon="${esc(e.datei_icon || "mdi:file-eye-outline")}"></ha-icon>${esc(e.datei_text || "Beleg ansehen")}</button>` : ""}
+          ${dokKnopf}
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
+      ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
       <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
       ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
+      ${dokAuf ? `<div class="ent-dok" data-ent-dok="${esc(dokPfad)}" data-anker="${praefix}entdok:${esc(key)}"></div>` : ""}
       ${auf ? this._entFormHtml(key, e) : ""}
     </div>`;
   }
@@ -6348,6 +6662,26 @@ class PebsAssistentKarte extends HTMLElement {
       .h-ziel { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin: 0 2px 8px; } .h-ziel ha-icon { --mdc-icon-size: 18px; color: var(--akzent); } .h-ziel span { flex: 1; }
       .ents h3 { font-size: 14px; margin: 8px 0 2px; display: flex; align-items: center; gap: 6px; } .ents h3 ha-icon { --mdc-icon-size: 18px; color: var(--akzent); }
       .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 { flex-wrap: wrap; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; margin-left: auto; }
+      .ent-gruppe.zu { margin-bottom: 4px; border-bottom: 1px solid var(--rand); } .ent-gruppe.zu .aufklapp { padding: 2px 0 8px; }
+      h4.ent-kopf { cursor: pointer; user-select: none; } h4.ent-kopf .ent-kopf-pfeil { --mdc-icon-size: 20px; color: var(--ink2); }
+      .ent-details-immer { font-size: 12px; margin: 2px 0 4px; }
+      .ent-dok { margin: 8px 0 4px; min-height: 60px; }
+      .ent-dok-inhalt { border: 1px solid var(--rand); border-radius: 10px; padding: 6px; background: var(--card-background-color, #fff); }
+      .ent-dok-leiste { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; } .ent-dok-leiste ha-icon { --mdc-icon-size: 16px; }
+      .ent-dok-seiten { overflow: auto; max-height: 75vh; -webkit-overflow-scrolling: touch; }
+      .ent-dok-seite { display: block; margin: 0 0 6px; box-shadow: 0 0 0 1px var(--rand); background: #fff; }
+      .ent-dok-bild { display: block; max-width: none; height: auto; }
+      .ent-dok-laedt { padding: 10px 4px; }
+      .ent-details-block { margin: 2px 0 0 54px; } .ent-details-knopf { margin-top: 2px; }
+      @media (max-width: 520px) { .ent-details-block { margin-left: 0; } }
+      .ent-details { margin: 6px 0 0; border-top: 1px dashed var(--rand); }
+      .ent-d-zeile { padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--rand) 60%, transparent); font-size: 12px; }
+      .ent-d-zeile:last-child { border-bottom: 0; }
+      .ent-d-kopf { display: flex; gap: 8px; align-items: baseline; } .ent-d-kopf b { white-space: nowrap; font-weight: 600; }
+      .ent-d-titel { flex: 1; min-width: 0; overflow-wrap: anywhere; } .ent-d-betrag { white-space: nowrap; font-weight: 600; }
+      .ent-d-text { color: var(--ink2); overflow-wrap: anywhere; margin-top: 2px; line-height: 1.35; }
+      .ent-d-angaben { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--ink2); margin-top: 2px; } .ent-d-angaben i { font-style: normal; color: var(--ink); }
+      .ent-d-knoepfe { margin: 4px 0 0; } .ent-d-knoepfe .knopf.klein { padding: 4px 8px; } .ent-d-knoepfe ha-icon { --mdc-icon-size: 14px; }
       .ent { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
       .ent.verworfen { opacity: .75; border-style: dashed; }
       .ent.ent-vorschlag { border-color: color-mix(in srgb, var(--orange) 55%, var(--rand)); background: color-mix(in srgb, var(--orange) 7%, transparent); }

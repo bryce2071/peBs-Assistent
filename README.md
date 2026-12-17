@@ -161,6 +161,8 @@ German user interface.*
   `assistent_entscheiden` anbieten – derzeit das Fahrtenbuch mit Tankbelegen ohne Tankung und Tankzahlungen laut
   peBs Kontoauszüge ohne Eintrag: eintragen (fehlende Werte wie km-Stand oder Liter), verwerfen, wiederherstellen.
   Passt ein Eintrag zu einem Dokument (gleiches Paperless-Dokument), steht er auch dort.
+  Ab 1.46.0: Bereiche mit mehr als 5 Einträgen zugeklappt, Details je Eintrag (z. B. jede Zahlung mit eigenen
+  Knöpfen) und das Dokument direkt im Eintrag, über den Eingabefeldern.
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
@@ -426,6 +428,16 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 `einheit`, `schritt`, `min`, `max`, `hinweis`) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
 `art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
 `trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
+
+Ab 1.46.0 kann ein Eintrag `details` mitbringen – Zeilen `{id, datum, titel, text, betrag, angaben: [[Name, Wert]],
+link: {pfad, suche, text, icon}, aktionen: [{key, name, icon}]}` (z. B. die einzelnen Zahlungen eines Vertrags) und
+`details_titel` für den Knopf. Die Karte zeigt sie aufklappbar unter dem Eintrag („Details immer zeigen“ je Bereich,
+Standard an); ein Knopf an einer Zeile ruft `assistent_entscheiden` mit der `id` der Zeile auf (ohne `frage`), `link`
+springt mit `?pebs_suche=` zur Seite. Hat ein Eintrag `paperless_id` (oder `datei`), zeigt die Karte das Dokument im
+Eintrag – mit offenem Formular immer über den Feldern, sonst über „Dokument anzeigen“: Seiten mit pdf.js
+(`frontend/pdfjs`, erst bei Bedarf geladen) bzw. das Bild, mit Zoom und „Öffnen“. Dokumente, die nicht in der Liste
+des Assistenten stehen, kommen über `/api/pebs_assistent/paperless/<Kennung>` (nur Administratoren). Bereiche mit mehr
+als 5 Einträgen sind zugeklappt (Kopf antippen); offen/zu merkt sich der Browser je Bereich.
 
 ## Dienste
 

@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.45.0"
+VERSION = "1.46.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -16,6 +16,8 @@ KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
 HOCHLADEN_URL = "/api/pebs_assistent/hochladen"
 DATEI_URL = "/api/pebs_assistent/datei"
 VORSCHAU_URL = "/api/pebs_assistent/vorschau"
+# ab 1.46.0: Dokument aus Paperless über seine Kennung (Einträge anderer Integrationen unter „Zu entscheiden“)
+PAPERLESS_DATEI_URL = "/api/pebs_assistent/paperless"
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
 WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus anderen peBs-Karten)

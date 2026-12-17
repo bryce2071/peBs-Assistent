@@ -260,6 +260,12 @@
   dosierung); die Antwort (`text`, `gebucht`, Fehler) steht in `rezept["bestand"]` und in der Karte am Rezept
   (`_rezeptBestandHtml`, Link `/pebs-medikamente?pebs_med=…`). Ändern sich Dienst, Felder oder Antwort, dort
   (`kern._dienst_rezept`) mitziehen.
+- „Zu entscheiden“ ab 1.46.0 (Karte): Bereiche ab `ENT_ZU_AB` Einträgen zugeklappt, Wahl je Bereich im Browser
+  (`ENT_ANSICHT_SPEICHER`, `_entGruppeOffen`), Feld `details` je Eintrag (`_entDetailsHtml`, Zeilen-Knöpfe `ent-teil` →
+  `_entTun` mit `id` der Zeile, `ent-link`), Dokument im Eintrag (`_entDokPfad`: Dokument des Assistenten, sonst
+  `PaperlessAnsicht` `/api/pebs_assistent/paperless/<Kennung>` nur für Administratoren, sonst `datei`; `_entDoks` hält das
+  gezeichnete Element über das Neuzeichnen, `_entDoksEinsetzen` in `_verdrahten`). pdf.js liegt unverändert in
+  `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen.
 - peBs Kostenaufstellung ab 1.45.0 (Repo peBs-ha-kostenaufstellung): Feld `kosten` der Auswertung (`logik.kosten_pruefen`,
   Regeln `logik.KOSTEN_ANLEITUNG`, kommt mit `offene_dokumente` als `kosten_anleitung` zusammen mit `kosten_gruppen` aus
   `pebs_kostenaufstellung.gruppen` – nur, wenn es den Dienst gibt; Schritt 2p der Arbeitsanweisung verweist nur darauf,

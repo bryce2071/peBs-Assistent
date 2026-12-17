@@ -52,6 +52,7 @@ from . import dateien, logik
 from .const import (
     CONF_NUR_ADMINS,
     DATEI_URL,
+    PAPERLESS_DATEI_URL,
     DIENST_ABLEGEN,
     DIENST_ABSCHLIESSEN,
     DIENST_AUFGABE,
@@ -182,6 +183,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
+    hass.http.register_view(PaperlessAnsicht(hass))
     return True
 
 
@@ -455,6 +457,37 @@ class VorschauAnsicht(HomeAssistantView):
             return web.Response(status=404, text="Keine Vorschau")
         return web.Response(body=inhalt, content_type=typ.split(";")[0],
                             headers={"Cache-Control": "private, max-age=86400"})
+
+
+class PaperlessAnsicht(HomeAssistantView):
+    """GET: Dokument aus Paperless über seine Kennung – für Einträge anderer peBs-Integrationen unter „Zu entscheiden“
+    (z. B. eine Gehaltsabrechnung, deren Beträge sich nicht lesen ließen), die nicht in der Liste des Assistenten
+    stehen. Nur für Administratoren: jede Kennung ist erreichbar, nicht nur die eigenen Dokumente."""
+
+    url = PAPERLESS_DATEI_URL + "/{pid}"
+    name = "api:pebs_assistent:paperless"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, pid: str) -> web.StreamResponse:
+        kern = _geladen(self.hass)
+        benutzer = request.get("hass_user")
+        if kern is None or not (benutzer and benutzer.is_admin):
+            return web.Response(status=403, text="Nicht erlaubt")
+        if not pid.isdigit() or len(pid) > 12:
+            return web.Response(status=404, text="Dokument nicht gefunden")
+        pl = kern._paperless()  # noqa: SLF001
+        if pl is None:
+            return web.Response(status=404, text="Paperless ist nicht eingerichtet")
+        try:
+            inhalt, typ, name = await pl.laden(int(pid))
+        except QuellenFehler as err:
+            return web.Response(status=502, text=str(err))
+        kopf = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": f'inline; filename="{_ascii(name or f"dokument-{pid}.pdf")}"'}
+        return web.Response(body=inhalt, content_type=typ.split(";")[0], headers=kopf)
 
 
 def _ascii(name: str) -> str:
