@@ -1240,6 +1240,41 @@
         "pfad": {
           "name": "Path",
           "description": "Where the entry lives in Home Assistant (optional)."
+        },
+        "art": {
+          "name": "Kind",
+          "description": "werte (read fields, default) or einkauf (whole receipt for peBs Einkäufe, no fields)."
+        }
+      }
+    },
+    "einkauf_belege": {
+      "name": "Receipts for peBs Einkäufe",
+      "description": "For peBs Einkäufe: all evaluated receipts with the line items Claude read (field einkauf; read only, response only).",
+      "fields": {}
+    },
+    "einkauf_nachholen": {
+      "name": "Let Claude read older receipts",
+      "description": "For peBs Einkäufe: let Claude read receipts already in Paperless – one “Werte lesen” job with art einkauf per document (administrators only).",
+      "fields": {
+        "herkunft": {
+          "name": "Origin",
+          "description": "Domain of the integration that receives the receipts."
+        },
+        "bekannte": {
+          "name": "Known",
+          "description": "Paperless ids the integration already has."
+        },
+        "max": {
+          "name": "At most",
+          "description": "That many receipts at once (1–20)."
+        },
+        "dokumenttyp": {
+          "name": "Document type",
+          "description": "Paperless document type, default “Kassenzettel”."
+        },
+        "wann": {
+          "name": "When",
+          "description": "lauf (with the next scheduled run) or sofort."
         }
       }
     }

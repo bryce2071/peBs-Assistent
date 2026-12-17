@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.50.0"
+VERSION = "1.51.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -137,6 +137,9 @@ MEDIKAMENTE_REZEPT = "rezept"
 # peBs Kostenaufstellung (ab 1.45.0): Gruppen für das Feld „kosten“ der Auswertung, Zuordnung je Dokument für die Karte
 KOSTEN_DOMAIN = "pebs_kostenaufstellung"
 KOSTEN_GRUPPEN = "gruppen"
+# peBs Einkäufe (ab 1.51.0): Kategorien für das Feld „einkauf“ eines Kassenbons (Positionen für den Preisvergleich)
+EINKAUF_DOMAIN = "pebs_einkaeufe"
+EINKAUF_KATEGORIEN = "kategorien"
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
 WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen
@@ -309,6 +312,8 @@ DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes
 DIENST_REZEPT = "rezept"  # Karte: Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen, entfernen
 DIENST_KOSTEN_BELEGE = "kosten_belege"  # peBs Kostenaufstellung: Belege mit Betrag bzw. Zuordnung (ab 1.45.0)
 DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wählen oder zurück auf automatisch (ab 1.47.0)
+DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Positionen (Feld „einkauf“, ab 1.51.0)
+DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag
@@ -321,11 +326,11 @@ LESEN_TEXT_MAX = 6000  # Zeichen Texterkennung, die Claude zu den Bildern bekomm
 LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rückfragen gelten eine Stunde als in Arbeit)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
-             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN)  # nur Administratoren
+             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
-               DIENST_KOSTEN_BELEGE)
+               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;

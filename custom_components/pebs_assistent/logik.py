@@ -354,6 +354,142 @@ def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str
     }
 
 
+# ---------------------------------------------------------------- Kassenzettel für peBs Einkäufe (ab 1.51.0)
+
+EINKAUF_MAX_POSITIONEN = 200
+EINKAUF_TOLERANZ = 0.05  # € – darüber stimmt die Summe der Positionen nicht
+
+EINKAUF_ANLEITUNG = (
+    "einkauf (nur bei einem Kassenbon bzw. Kassenzettel eines Ladens – Supermarkt, Discounter, Drogerie, Bäckerei, "
+    "Metzgerei, Getränke-, Bau-, Tier-, Elektro- oder Modemarkt, Apotheke ohne Rezept; auch ein digitaler Bon (eBon) "
+    "als PDF. Nicht bei Tankquittungen, Restaurant-, Café- oder Imbissrechnungen, Online-Bestellungen und Rechnungen "
+    "mit Rechnungsnummer): Lies jede Zeile des Bons in seiner Reihenfolge und setz einkauf = {haendler, filiale, "
+    "datum, uhrzeit, summe, zahlung, positionen, sicherheit, hinweis}. haendler: Kette oder Laden ohne Rechtsform "
+    "(„REWE“, „Lidl“, „dm“, „Bäckerei Muster“), filiale: Ort kurz; datum JJJJ-MM-TT und uhrzeit HH:MM vom Bon; summe: "
+    "der zu zahlende Endbetrag als Zahl (12.34). zahlung: Liste {art, betrag} mit art „karte“ (Girocard/EC, "
+    "Kreditkarte, Apple/Google Pay), „bar“ (gegeben minus Rückgeld), „gutschein“ (Gutschein, Guthaben, Bonus, "
+    "eingelöster Pfandbon) oder „sonstiges“. positionen: jede Zeile, die etwas kostet oder abzieht, als {text, name, "
+    "sorte, menge, einheit, inhalt, inhalt_einheit, preis, typ, kategorie, konto, fuer}: text = die Zeile genau wie "
+    "gedruckt ohne Preis; name = lesbarer Produktname mit Marke, wenn erkennbar („ja! H-Milch 3,5 % 1 l“); sorte = "
+    "allgemeine Sorte ohne Marke zum Preisvergleich zwischen Läden („H-Milch 3,5 %“, „Bananen“, „Toilettenpapier "
+    "3-lagig“); menge = Anzahl (einheit „stk“) oder bei loser Ware Gewicht bzw. Volumen (einheit „kg“ oder „l“, z. B. "
+    "0.532); inhalt und inhalt_einheit = Packungsgröße, wenn sie dasteht oder eindeutig ist (500 „g“, 1.5 „l“, "
+    "10 „stk“), sonst weglassen; preis = bezahlter Betrag der Zeile (Menge mal Einzelpreis) – ein Rabatt direkt unter "
+    "einem Artikel wird von diesem abgezogen und ist keine eigene Position; Rückgabe negativ. typ: „ware“, „pfand“ "
+    "(Pfand; Leergut negativ) oder „rabatt“ (Rabatt oder Coupon auf den ganzen Einkauf, negativ). kategorie: id aus "
+    "einkauf_kategorien (dort stehen Beispiele); im Zweifel „sonstiges“. konto: nur, wenn eine Kategorie aus "
+    "einkauf_konto genau zum Artikel passt und genauer ist als das konto der kategorie (Shampoo → "
+    "„Drogerie/Haarshampoo“, Aquarienfutter → eine Aquarium-Kategorie) – sonst weglassen. fuer: Name aus haushalt, "
+    "wenn der Artikel erkennbar für eine Person ist (Kinderschuhe, Rasierer), sonst leer = Familie; gilt der ganze "
+    "Bon für eine Person, sie bei c) fuer nennen. Die Summe aller preis muss summe ergeben – sonst nachsehen, was "
+    "fehlt. Keine Positionen sind: Zwischensumme, Summe, MwSt.-Zeilen, gegeben, Rückgeld, Bonus- oder Punkte-Infos, "
+    "Kartendaten. Nie Karten-, Terminal-, TSE-, Transaktions- oder Kundennummern übernehmen. sicherheit hoch, mittel "
+    "oder niedrig; hinweis: was unklar ist. Für den Kassenbon sonst: art „Kassenbon“, paperless.dokumenttyp "
+    "„Kassenzettel“, handlung „nein“ ohne Aufgaben (nur bei Garantie „Garantie bis …“ als „sollte“), kein Feld "
+    "zahlung (der Bon wird über peBs Einkäufe der Buchung zugeordnet)."
+)
+
+EINKAUF_LESEN_ANLEITUNG = (
+    "Kassenzettel lesen für peBs Einkäufe: 1. Lies text (Texterkennung aus Paperless, oft fehlerhaft). Stimmt die "
+    "Summe der Positionen damit nicht, fehlt etwas oder sagt hinweis, dass es nicht stimmte: sieh dir jedes Bild aus "
+    "bilder an – mit dem Werkzeug ha_get_camera_image der Home-Assistant-Verbindung (nur lesend; laden mit ToolSearch "
+    "select:mcp__ha-mcp__ha_get_camera_image), entity_id = bild; die Bilder gehen vor. 2. Lies den Bon genau nach "
+    "einkauf_anleitung (Liste der kategorien in einkauf_kategorien, Kategorien im Konto in einkauf_konto, Personen in "
+    "haushalt). 3. Speichern: auftrag_speichern mit einkauf (das ganze Objekt) und antwort (1–2 Sätze: Laden, Datum, "
+    "Zahl der Positionen, ob die Summe stimmt – ohne Beträge und Nummern). Ist es gar kein Kassenbon oder nicht "
+    "lesbar: einkauf weglassen und das in antwort sagen. Zeigt ein Bild nur „Platz … ist frei“ (Home Assistant hat "
+    "neu gestartet), erst offene_auftraege erneut holen."
+)
+
+
+def _vorzeichen_zahl(wert: Any) -> float | None:
+    """Zahl mit Vorzeichen aus Zahl oder Text („-0,25“, „1.234,56“, „3.49“)."""
+    if isinstance(wert, bool) or wert is None:
+        return None
+    if isinstance(wert, (int, float)):
+        x = float(wert)
+    else:
+        s = str(wert).strip().replace("€", "").replace("EUR", "").replace(" ", "").replace("−", "-")
+        s = s.replace("–", "-")
+        if "," in s:
+            s = s.replace(".", "").replace(",", ".")
+        try:
+            x = float(s)
+        except ValueError:
+            return None
+    return round(x, 3) if abs(x) < 1_000_000 else None
+
+
+_EINKAUF_FELDER_TEXT = {"text": 80, "name": 80, "sorte": 60, "einheit": 10, "inhalt_einheit": 10, "typ": 20,
+                        "kategorie": 40, "konto": 80, "fuer": 60}
+
+
+def einkauf_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
+    """Feld „einkauf“ der Auswertung (Kassenbon für peBs Einkäufe): bereinigen und die Summe prüfen.
+
+    Rückgabe (einkauf oder None, Hinweise, pruefung {positionen, summe, differenz, stimmt}). Nummern werden maskiert;
+    die genauen Regeln (Kategorien, Produkte) prüft peBs Einkäufe."""
+    if roh is None or roh == {}:
+        return None, [], {}
+    if not isinstance(roh, dict):
+        return None, ["„einkauf“ ist kein Objekt – weggelassen."], {}
+    hinweise: list[str] = []
+    positionen: list[dict[str, Any]] = []
+    for x in roh.get("positionen") or []:
+        if not isinstance(x, dict):
+            continue
+        if len(positionen) >= EINKAUF_MAX_POSITIONEN:
+            hinweise.append(f"Mehr als {EINKAUF_MAX_POSITIONEN} Positionen – der Rest fehlt.")
+            break
+        preis = _vorzeichen_zahl(x.get("preis"))
+        text = maskieren(txt(x.get("text"), 80)) or maskieren(txt(x.get("name"), 80))
+        if preis is None or not text:
+            continue
+        p: dict[str, Any] = {"text": text, "preis": round(preis, 2)}
+        for feld, laenge in _EINKAUF_FELDER_TEXT.items():
+            if feld != "text" and (wert := maskieren(txt(x.get(feld), laenge))):
+                p[feld] = wert
+        for feld in ("menge", "inhalt", "rabatt"):
+            if (zahl := _vorzeichen_zahl(x.get(feld))) is not None:
+                p[feld] = zahl
+        positionen.append(p)
+    summe = _vorzeichen_zahl(roh.get("summe"))
+    if not positionen:
+        return None, hinweise + ["„einkauf“ ohne lesbare Positionen – weggelassen."], {}
+    if summe is None:
+        summe = round(sum(p["preis"] for p in positionen), 2)
+        hinweise.append("Summe des Bons fehlte – aus den Positionen gerechnet.")
+    zahlung = []
+    for z in roh.get("zahlung") or []:
+        if isinstance(z, dict) and (b := _vorzeichen_zahl(z.get("betrag"))) is not None:
+            zahlung.append({"art": txt(z.get("art"), 20).lower(), "betrag": round(b, 2)})
+    s_pos = round(sum(p["preis"] for p in positionen), 2)
+    diff = round(summe - s_pos, 2)
+    pruefung = {"positionen": s_pos, "summe": round(summe, 2), "differenz": diff,
+                "stimmt": abs(diff) <= EINKAUF_TOLERANZ}
+    sicherheit = txt(roh.get("sicherheit"), 10).lower()
+    aus = {
+        "haendler": txt(roh.get("haendler"), 60), "filiale": maskieren(txt(roh.get("filiale"), 80)),
+        "datum": datum_sauber(roh.get("datum"), heute) or "", "uhrzeit": txt(roh.get("uhrzeit"), 5),
+        "summe": round(summe, 2), "zahlung": zahlung[:6], "positionen": positionen,
+        "sicherheit": sicherheit if sicherheit in SICHERHEIT else "mittel",
+        "hinweis": maskieren(txt(roh.get("hinweis"), 300)),
+    }
+    return aus, hinweise, pruefung
+
+
+def einkauf_beleg(dok: dict[str, Any]) -> dict[str, Any] | None:
+    """Ein Kassenzettel für peBs Einkäufe (Dienst einkauf_belege) – None ohne Feld „einkauf“."""
+    aus_ = dok.get("auswertung") or {}
+    einkauf = aus_.get("einkauf")
+    if not isinstance(einkauf, dict) or dok.get("warte_auf_neu"):
+        return None
+    return {"id": dok["id"], "paperless_id": dok.get("paperless_id"), "titel": txt(aus_.get("titel"), 120),
+            "datum": aus_.get("datum") or einkauf.get("datum") or str(dok.get("hochgeladen") or "")[:10],
+            "person": person_von(dok)["name"], "stand": aus_.get("stand") or "", "einkauf": einkauf,
+            "abgeschlossen": bool(dok.get("abgeschlossen"))}
+
+
 def abs_pfad(wurzel: str, rel: str = "") -> str:
     """Absoluter Pfad auf dem WebDAV-Server aus Wurzel („/home/Drive“) und relativem Pfad."""
     w = "/" + str(wurzel or "").strip().strip("/")

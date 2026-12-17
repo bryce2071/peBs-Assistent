@@ -1240,6 +1240,41 @@
         "pfad": {
           "name": "Pfad",
           "description": "Wo der Eintrag in Home Assistant steht (optional)."
+        },
+        "art": {
+          "name": "Art",
+          "description": "werte (Felder lesen, Standard) oder einkauf (ganzer Kassenzettel für peBs Einkäufe, ohne Felder)."
+        }
+      }
+    },
+    "einkauf_belege": {
+      "name": "Kassenzettel für peBs Einkäufe",
+      "description": "Für peBs Einkäufe: alle ausgewerteten Kassenzettel mit den Positionen, die Claude gelesen hat (Feld einkauf; nur lesen, nur Antwort).",
+      "fields": {}
+    },
+    "einkauf_nachholen": {
+      "name": "Ältere Kassenzettel lesen lassen",
+      "description": "Für peBs Einkäufe: Kassenzettel, die schon in Paperless liegen, von Claude lesen lassen – je Dokument ein Auftrag „Werte lesen“ mit art einkauf (nur Administratoren).",
+      "fields": {
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Domain der Integration, die die Bons bekommt."
+        },
+        "bekannte": {
+          "name": "Bekannte",
+          "description": "Paperless-Kennungen, die die Integration schon hat."
+        },
+        "max": {
+          "name": "Höchstens",
+          "description": "So viele Kassenzettel auf einmal (1–20)."
+        },
+        "dokumenttyp": {
+          "name": "Dokumenttyp",
+          "description": "Dokumenttyp in Paperless, Standard „Kassenzettel“."
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "lauf (mit dem nächsten geplanten Lauf) oder sofort."
         }
       }
     }

@@ -183,6 +183,8 @@ class FakePaperless:
                 continue
             if filter.get("is_tagged") == "0" and d.get("tags"):
                 continue
+            if filter.get("document_type__id") is not None and d.get("document_type") != filter["document_type__id"]:
+                continue
             if nur and nr not in nur:
                 continue
             aus.append({"id": nr, "title": d.get("title"), "created": d.get("created") or "2026-09-30",

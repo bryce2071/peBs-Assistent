@@ -167,6 +167,12 @@ German user interface.*
   der Auswertung einer Gruppe (Fahrzeug, Haus …) und Kategorie zu (Feld `kosten`, Regeln in `kosten_anleitung`, Gruppen
   in `kosten_gruppen` von `offene_dokumente`). Der Chip am Dokument zeigt die Zuordnung und springt in die
   Kostenaufstellung; Unklares steht unter „Zu entscheiden“ › „Kosten zuordnen“ (Auswahlfelder für Gruppe und Kategorie).
+- **Kassenzettel für peBs Einkäufe** (ab 1.51.0, mit peBs Einkäufe): Bei einem Kassenbon liest Claude jede Zeile mit
+  Produkt, Sorte, Menge, Packungsgröße, Preis, Kategorie und Person (Feld `einkauf`, Regeln in `einkauf_anleitung`,
+  Kategorien in `einkauf_kategorien` und `einkauf_konto` von `offene_dokumente`). Ergeben die Positionen nicht die
+  Summe des Bons, geht die Auswertung einmal an Claude zurück. peBs Einkäufe holt die Bons mit `einkauf_belege`; am
+  Dokument steht der Chip „N Artikel“, der in die Karte von peBs Einkäufe springt. Ältere Kassenzettel aus Paperless
+  liest Claude über „Werte lesen“ mit `art: einkauf` (Dienst `einkauf_nachholen`, Seitenbilder bei Bedarf).
 - **Für wen** (ab 1.47.0): Im aufgeklappten Dokument steht unter den Eckdaten die Box „Für“ – die Person, die Claude
   erkannt hat (Feld `fuer`: Patient, versicherte Person, für wen gekauft, sonst Empfänger), per Tipp auf einen Namen
   änderbar (Personen in Home Assistant), „niemand Bestimmtes“ oder zurück auf „automatisch“ (Dienst `person`, gemerkt
@@ -484,6 +490,11 @@ und wird geprüft; danach meldet das Ereignis `pebs_assistent_werte_gelesen` (`h
 Liste; je Eintrag `status`, `werte`, `unsicher`, `antwort`, `beantwortet`). Die Karte des Assistenten zeigt diese
 Aufträge nicht.
 
+Mit `art: einkauf` (ab 1.51.0, ohne `felder`) liest Claude einen ganzen Kassenzettel für peBs Einkäufe: Es bekommt
+`einkauf_anleitung`, `einkauf_kategorien`, `einkauf_konto` und `haushalt` dazu, sieht die Bilder bei Bedarf an und
+speichert mit `auftrag_speichern` unter `einkauf` (unter `werte` wird er auch genommen). Stimmt die Summe nicht, geht
+es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einkauf`, `einkauf` und `einkauf_pruefung`.
+
 ## Dienste
 
 | Dienst | Zweck |
@@ -501,6 +512,8 @@ Aufträge nicht.
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`), bei Scans die Textebene nachtragen (`textebene`, ab 1.49.0) und das E-Mail-Postfach ändern |
 | `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
 | `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben, ab 1.47.0 `person` und `person_von` (hand, claude) – ab `ab` (nur lesen) |
+| `pebs_assistent.einkauf_belege` | für peBs Einkäufe (ab 1.51.0): alle ausgewerteten Kassenzettel mit dem Feld `einkauf` (Positionen von Claude), `person`, `stand`, `paperless_id` (nur lesen) |
+| `pebs_assistent.einkauf_nachholen` | für peBs Einkäufe (ab 1.51.0): Kassenzettel, die schon in Paperless liegen (`dokumenttyp`, Standard „Kassenzettel“), von Claude lesen lassen – je Dokument ein Auftrag „Werte lesen“ mit `art: einkauf`, ohne `bekannte` und schon Beauftragte, höchstens `max` (1–20) auf einmal, `wann` lauf oder sofort (nur Administratoren) |
 | `pebs_assistent.person` | für wen ein Dokument ist (ab 1.47.0): `id`, `person` (Name, leer = niemand Bestimmtes) oder `automatisch: true` (wieder Claudes Person) |
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |

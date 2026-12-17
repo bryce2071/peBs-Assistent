@@ -119,6 +119,10 @@ from .const import (
     DIENST_PAPERLESS_TITEL,
     DIENST_PAPERLESS_UEBERNEHMEN,
     DIENST_PERSON,
+    DIENST_EINKAUF_BELEGE,
+    DIENST_EINKAUF_NACHHOLEN,
+    EINKAUF_DOMAIN,
+    EINKAUF_KATEGORIEN,
     DIENST_PAPERLESS_AUFTRAG,
     DIENST_WERTE_LESEN,
     DIENST_PFADE,
@@ -1308,6 +1312,10 @@ class Dokumentenimport:
             return self._rezept_dienst(daten)
         if name == DIENST_KOSTEN_BELEGE:
             return self._kosten_belege(daten)
+        if name == DIENST_EINKAUF_BELEGE:
+            return self._einkauf_belege()
+        if name == DIENST_EINKAUF_NACHHOLEN:
+            return await self._einkauf_nachholen(daten)
         if name == DIENST_PERSON:
             return self._person_setzen(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
@@ -1331,6 +1339,68 @@ class Dokumentenimport:
                 aus.append(eintrag)
         return {"ok": True, "anzahl": len(aus), "dokumente": aus}
 
+    def _einkauf_belege(self) -> dict[str, Any]:
+        """Für peBs Einkäufe: alle Kassenzettel mit dem Feld „einkauf“ (Positionen von Claude). Nur lesen."""
+        aus = []
+        for dok in self._sortiert():
+            if dok.get("frage") or dok.get("mail"):
+                continue
+            try:
+                eintrag = logik.einkauf_beleg(dok)
+            except Exception:  # noqa: BLE001 – ein kaputtes Dokument soll die Liste nicht verhindern
+                _LOGGER.debug("Kassenzettel %s nicht lesbar", dok.get("id"), exc_info=True)
+                continue
+            if eintrag:
+                aus.append(eintrag)
+        return {"ok": True, "anzahl": len(aus), "dokumente": aus}
+
+    async def _einkauf_nachholen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für peBs Einkäufe: Kassenzettel, die schon in Paperless liegen (Dokumenttyp, Standard „Kassenzettel“), von
+        Claude lesen lassen – je Dokument ein Auftrag „Werte lesen“ mit art einkauf (höchstens max auf einmal).
+        bekannte: Paperless-Kennungen, die peBs Einkäufe schon hat. Dokumente aus der Liste des Assistenten mit Feld
+        „einkauf“ zählen als bekannt."""
+        pl = self._paperless()
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        herkunft = txt(daten.get("herkunft"), 60) or EINKAUF_DOMAIN
+        typname = txt(daten.get("dokumenttyp"), 80) or "Kassenzettel"
+        try:
+            maximal = max(1, min(20, int(daten.get("max") or 6)))
+        except (TypeError, ValueError):
+            maximal = 6
+        bekannte = set(logik.zahlen_sauber(daten.get("bekannte"), 5000) or [])
+        bekannte |= {int(d["paperless_id"]) for d in self.daten["dokumente"].values()
+                     if d.get("paperless_id") and isinstance((d.get("auswertung") or {}).get("einkauf"), dict)}
+        try:
+            typen = await self._namen("document_types", pl)
+            nr = next((v for k, v in typen.items() if k.strip().lower() == typname.lower()), None)
+            if nr is None:
+                return {"ok": True, "gefunden": 0, "neu": [], "rest": 0, "dokumenttyp": typname,
+                        "hinweis": f"In Paperless gibt es den Dokumenttyp „{typname}“ nicht."}
+            gesamt, liste = await pl.liste(filter={"document_type__id": nr}, seite=1, anzahl=100)
+        except QuellenFehler as err:
+            return {"ok": False, "fehler": str(err)}
+        # schon beauftragt (offen oder beantwortet) zählt wie bekannt
+        for f in self._fragen():
+            if f.get("herkunft") != herkunft:
+                continue
+            for a in f.get("auftraege") or []:
+                lesen = a.get("lesen") or {}
+                if lesen.get("art") == "einkauf" and a.get("status") not in ("abgebrochen", "gescheitert"):
+                    bekannte.add(int(lesen.get("paperless_id") or 0))
+        kandidaten = [int(x["id"]) for x in liste if int(x["id"]) not in bekannte]
+        neu: list[int] = []
+        for pid in kandidaten[:maximal]:
+            erg = await self.lesen.dienst({
+                "aktion": "neu", "art": "einkauf", "herkunft": herkunft, "schluessel": f"p{pid}",
+                "paperless_id": pid, "titel": f"Kassenzettel (Paperless {pid})",
+                "hinweis": "Älterer Kassenzettel aus Paperless – zuerst text lesen, bei Lücken die Bilder.",
+                "wann": daten.get("wann") or "lauf"})
+            if erg.get("ok") and not erg.get("schon"):
+                neu.append(pid)
+        return {"ok": True, "gefunden": int(gesamt), "neu": neu, "rest": max(0, len(kandidaten) - len(neu)),
+                "dokumenttyp": typname}
+
     async def _kosten_gruppen(self) -> dict[str, Any] | None:
         """Gruppen und Kategorien aus peBs Kostenaufstellung (für das Feld „kosten“ der Auswertung) – None ohne sie."""
         if not self.hass.services.has_service(KOSTEN_DOMAIN, KOSTEN_GRUPPEN):
@@ -1344,6 +1414,24 @@ class Dokumentenimport:
         if not isinstance(r, dict) or not r.get("gruppen"):
             return None
         return {"gruppen": r.get("gruppen"), "kategorien": r.get("kategorien") or []}
+
+    async def _einkauf_kategorien(self) -> dict[str, Any] | None:
+        """Kategorien aus peBs Einkäufe (für das Feld „einkauf“ eines Kassenbons) – None ohne sie (ab 1.51.0)."""
+        if not self.hass.services.has_service(EINKAUF_DOMAIN, EINKAUF_KATEGORIEN):
+            return None
+        try:
+            r = await self.hass.services.async_call(EINKAUF_DOMAIN, EINKAUF_KATEGORIEN, {}, blocking=True,
+                                                    return_response=True)
+        except Exception:  # noqa: BLE001 – ohne peBs Einkäufe geht die Auswertung genauso
+            _LOGGER.debug("peBs Einkäufe: Kategorien nicht lesbar", exc_info=True)
+            return None
+        if not isinstance(r, dict) or not r.get("kategorien"):
+            return None
+        return {"kategorien": r.get("kategorien"), "konto": r.get("konto") or []}
+
+    def _einkauf_kontext(self, kat: dict[str, Any]) -> dict[str, Any]:
+        return {"einkauf_anleitung": logik.EINKAUF_ANLEITUNG, "einkauf_kategorien": kat["kategorien"],
+                "einkauf_konto": kat["konto"]}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für die geplante Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten – dazu
@@ -1379,6 +1467,8 @@ class Dokumentenimport:
         if wartend and (kosten := await self._kosten_gruppen()):  # Schritt 2p: Zuordnung für peBs Kostenaufstellung
             antwort["kosten_gruppen"] = kosten
             antwort["kosten_anleitung"] = logik.KOSTEN_ANLEITUNG
+        if wartend and (kat := await self._einkauf_kategorien()):  # Schritt 2q: Kassenbons für peBs Einkäufe
+            antwort.update(self._einkauf_kontext(kat))
         if mails_wartend and max_mails:
             antwort["mails"] = await self.mail.fuer_claude(max_mails)
             antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG
@@ -1610,6 +1700,22 @@ class Dokumentenimport:
             return {"ok": False, "fehler": " ".join(fehler), "hinweise": hinweise}
         # E-Rezepte (Screenshot der E-Rezept-App, Rezeptausdruck …): kommen in die Rezeptliste
         roh = daten.get("auswertung") if isinstance(daten.get("auswertung"), dict) else {}
+        # Kassenbon für peBs Einkäufe (ab 1.51.0): stimmt die Summe nicht, einmal zurück an Claude
+        einkauf, e_hinweise, e_pruefung = logik.einkauf_pruefen(roh.get("einkauf"), heute)
+        hinweise += e_hinweise
+        if einkauf is not None and not e_pruefung.get("stimmt"):
+            dok["einkauf_versuche"] = int(dok.get("einkauf_versuche") or 0) + 1
+            if dok["einkauf_versuche"] < 2:
+                self._speichern()
+                return {"ok": False, "fehler": (
+                    f"einkauf: Die Positionen ergeben {e_pruefung['positionen']:.2f}, der Bon {e_pruefung['summe']:.2f} "
+                    f"(Differenz {e_pruefung['differenz']:.2f}). Prüfe fehlende Zeilen, Mengen, Rabatte und Pfand und "
+                    "sende einmal neu – beim zweiten Mal wird übernommen, was da ist."), "hinweise": hinweise}
+            hinweise.append("einkauf: Summe stimmt nicht – übernommen; peBs Einkäufe bietet an, den Bon neu lesen zu "
+                            "lassen.")
+        dok.pop("einkauf_versuche", None)
+        if einkauf is not None:
+            aus["einkauf"] = einkauf
         rezepte, r_hinweise = RL.rezepte_pruefen(roh.get("rezepte"), heute)
         hinweise += r_hinweise
         aus["rezepte"] = rezepte
@@ -2825,6 +2931,8 @@ class Dokumentenimport:
         """auftrag_speichern bei „Werte lesen“ (ab 1.48.0): Werte prüfen – Fehler gehen einmal an Claude zurück, beim
         zweiten Versuch wird übernommen, was passt –, dann wie jede Antwort speichern und die Integration
         benachrichtigen."""
+        if a["lesen"].get("art") == "einkauf":
+            return self._einkauf_lesen_speichern(a, f, daten)
         werte, unsicher, fehler = self.lesen.pruefen(a, daten)
         if fehler:
             a["werte_fehler"] = int(a.get("werte_fehler") or 0) + 1
@@ -2840,6 +2948,32 @@ class Dokumentenimport:
         self._speichern()
         self.lesen.beantwortet(a, f)
         return {**erg, "werte": len(werte), **({"nicht_uebernommen": fehler} if fehler else {})}
+
+    @callback
+    def _einkauf_lesen_speichern(self, a: dict[str, Any], f: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        """auftrag_speichern bei „Kassenzettel lesen“ (ab 1.51.0): Feld einkauf prüfen – stimmt die Summe nicht, einmal
+        zurück an Claude –, dann speichern und peBs Einkäufe benachrichtigen. Steht der Bon versehentlich unter werte,
+        wird er auch genommen."""
+        roh = daten.get("einkauf") if isinstance(daten.get("einkauf"), dict) else None
+        if roh is None and isinstance(daten.get("werte"), dict) and daten["werte"].get("positionen"):
+            roh = daten["werte"]
+        einkauf, hinweise, pruefung = logik.einkauf_pruefen(roh, dt_util.now().date())
+        if einkauf is not None and not pruefung.get("stimmt"):
+            a["werte_fehler"] = int(a.get("werte_fehler") or 0) + 1
+            if a["werte_fehler"] < 2:
+                self._speichern()
+                return {"ok": False, "fehler": (
+                    f"einkauf: Die Positionen ergeben {pruefung['positionen']:.2f}, der Bon {pruefung['summe']:.2f}. "
+                    "Sieh dir die Bilder an, prüfe fehlende Zeilen, Mengen, Rabatte und Pfand und sende einmal neu "
+                    "(beim zweiten Mal wird übernommen, was da ist).")}
+        erg = self._auftrag_speichern(daten)
+        if not erg.get("ok"):
+            return erg
+        a.update(einkauf=einkauf, einkauf_pruefung=pruefung, gelesen=a.get("beantwortet"))
+        self._speichern()
+        self.lesen.beantwortet(a, f)
+        return {**erg, "positionen": len((einkauf or {}).get("positionen") or []),
+                **({"hinweise": hinweise} if hinweise else {})}
 
     @callback
     def _auftrag_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -4192,6 +4326,11 @@ class Dokumentenimport:
                           reverse=True):
             eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben", "sha256")}
             eintrag["aufgaben"] = [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []]
+            ek = (dok.get("auswertung") or {}).get("einkauf")
+            if isinstance(ek, dict):  # Kassenbon (ab 1.51.0): die Positionen zeigt peBs Einkäufe – hier nur kurz
+                eintrag["auswertung"] = {**dok["auswertung"], "einkauf": {
+                    "haendler": ek.get("haendler") or "", "summe": ek.get("summe"),
+                    "anzahl": sum(1 for p in ek.get("positionen") or [] if (p.get("typ") or "ware") == "ware")}}
             s = dok.get("schritte") or {}
             pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
             if dok.get("warte_auf_neu") and dok.get("status") == "wartet":

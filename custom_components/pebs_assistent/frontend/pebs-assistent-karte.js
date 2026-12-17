@@ -51,8 +51,10 @@
  *   Ab 1.46: Bereiche mit mehr als ENT_ZU_AB Einträgen sind zugeklappt (Kopf antippen; Wahl je Bereich gemerkt), und
  *   ein Eintrag kann details mitbringen (Zeilen mit Datum, Text, Betrag, Angaben, Link, Knöpfen je Zeile).
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
+ * - Ab 1.51: Kassenbons mit Positionen (Feld einkauf) tragen den Chip „N Artikel“ – er springt mit
+ *   window.pebsEinkaeufe.oeffnen in die Karte von peBs Einkäufe.
  */
-const VERSION = "1.50.0";
+const VERSION = "1.51.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3219,7 +3221,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d)}${this._einkaufChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -3281,6 +3283,13 @@ class PebsAssistentKarte extends HTMLElement {
     return `<div class="person-box" data-anker="person:${esc(d.id)}">
       <div class="person-kopf"><ha-icon icon="mdi:account-outline"></ha-icon><b>Für</b><span class="klein">${herkunft}</span></div>
       <div class="pchips">${chips}</div>${kostenZeile}${hilfe}</div>`;
+  }
+
+  /* Kassenbon mit Positionen (ab 1.51.0): Chip springt in peBs Einkäufe zu diesem Bon. */
+  _einkaufChip(d) {
+    const e = d.auswertung?.einkauf;
+    if (!e || !this._hass?.services?.pebs_einkaeufe) return "";
+    return `<button class="chip kosten-chip" data-aktion="einkauf-oeffnen" data-dok="${esc(d.id)}" title="In peBs Einkäufe öffnen – Positionen, Kategorien und Preise"><ha-icon icon="mdi:cart-outline"></ha-icon>${esc(e.anzahl ?? 0)} Artikel${e.haendler ? ` · ${esc(e.haendler)}` : ""}</button>`;
   }
 
   _kostenChip(d) {
@@ -5539,6 +5548,11 @@ class PebsAssistentKarte extends HTMLElement {
         this._renderSchonend();
         return true;
       }, a === "person-auto" ? { ok: "✓ Automatisch" } : {});
+      return;
+    }
+    if (a === "einkauf-oeffnen" && dok) {
+      const ok = await window.pebsEinkaeufe?.oeffnen?.(this._hass, { bon: dok });
+      if (!ok) this._meldung("Die Karte von peBs Einkäufe steht auf keinem Dashboard.", true);
       return;
     }
     if (a === "kosten-oeffnen" && dok) {

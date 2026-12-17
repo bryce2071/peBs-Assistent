@@ -58,7 +58,7 @@ n) **vergleich** – ändert sich ein Betrag (Beitrag, Preis, Abschlag, Rente �
 
 o) **rezepte** – nur bei einem Rezept (E-Rezept aus der App, Rezeptausdruck, Privatrezept): genau nach rezept_anleitung aus offene_dokumente.
 
-p) **kosten** – nur, wenn offene_dokumente kosten_gruppen liefert: genau nach kosten_anleitung.
+p) **kosten** und q) **einkauf** – nur, wenn kosten_anleitung bzw. einkauf_anleitung mitkommt: genau danach.
 
 ## 3. Speichern
 

@@ -915,6 +915,13 @@ werte_lesen:
       example: '[{"key": "brutto", "name": "Gesamt-Brutto", "typ": "zahl", "einheit": "€"}]'
       selector:
         object:
+    art:
+      example: "einkauf"
+      selector:
+        select:
+          options:
+            - "werte"
+            - "einkauf"
     hinweis:
       example: "Monatswerte, nicht die Jahreswerte."
       selector:
@@ -935,3 +942,34 @@ werte_lesen:
       example: "/dashboard-finanzen/gehalt"
       selector:
         text:
+
+einkauf_belege:
+
+einkauf_nachholen:
+  fields:
+    herkunft:
+      example: "pebs_einkaeufe"
+      selector:
+        text:
+    bekannte:
+      example: "[512, 513]"
+      selector:
+        object:
+    max:
+      example: "6"
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    dokumenttyp:
+      example: "Kassenzettel"
+      selector:
+        text:
+    wann:
+      example: "lauf"
+      selector:
+        select:
+          options:
+            - "lauf"
+            - "sofort"

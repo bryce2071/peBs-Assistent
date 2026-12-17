@@ -136,8 +136,11 @@ class WerteLesen:
             pid = 0
         if pid <= 0:
             return {"ok": False, "fehler": "paperless_id fehlt – welches Dokument soll Claude lesen?"}
+        art = txt(daten.get("art"), 20).lower()
+        if art not in ("", "werte", "einkauf"):
+            return {"ok": False, "fehler": "art: werte (Standard) oder einkauf (Kassenzettel für peBs Einkäufe)."}
         felder = logik.werte_felder_sauber(daten.get("felder"))
-        if not felder:
+        if not felder and art != "einkauf":
             return {"ok": False, "fehler": "felder fehlt – Liste mit key, name, typ (zahl, text, datum, monat, jahr)."}
         hinweis = mehrzeilig(daten.get("hinweis"), 2000)
         jetzt = dt_util.now()
@@ -147,12 +150,16 @@ class WerteLesen:
             return {"ok": False, "fehler": fehler}
         f = self.kern.frage_holen(werte)
         lesen = {"paperless_id": pid, "felder": felder, "hinweis": hinweis}
+        if art == "einkauf":  # ab 1.51.0: einen ganzen Kassenzettel lesen (Feld „einkauf“ statt Werten)
+            lesen["art"] = "einkauf"
         offen = next((a for a in reversed(f["auftraege"]) if a.get("lesen") and a.get("status") in OFFEN), None)
         if offen is not None:  # schon beauftragt: nur die Angaben auffrischen
             offen["lesen"] = lesen
             self.kern._speichern()  # noqa: SLF001
             return {"ok": True, "frage": f["id"], "auftrag": offen["id"], "schon": True}
-        text = txt(daten.get("text"), 300) or txt(f"Werte lesen: {', '.join(x['name'] for x in felder)}", 300)
+        text = txt(daten.get("text"), 300) or (txt(f"Kassenzettel lesen: {txt(daten.get('titel'), 120)}", 300)
+                                               if art == "einkauf" else
+                                               txt(f"Werte lesen: {', '.join(x['name'] for x in felder)}", 300))
         a = self.kern.auftrag_neu(text, wann, zeitpunkt)
         a["lesen"] = lesen
         f["auftraege"].append(a)
@@ -185,6 +192,8 @@ class WerteLesen:
                 "paperless_id": a["lesen"].get("paperless_id"), "werte": dict(a.get("werte") or {}),
                 "unsicher": list(a.get("unsicher") or []), "antwort": a.get("antwort") or "",
                 "fehler": a.get("fehler") or "",
+                **({"art": "einkauf", "einkauf": a.get("einkauf"), "einkauf_pruefung": a.get("einkauf_pruefung")}
+                   if a["lesen"].get("art") == "einkauf" else {}),
             })
         return {"ok": True, "eintraege": eintraege, "sofort": self.kern.start.aktiv,
                 "naechster_lauf": self.kern.naechster_lauf_iso()}
@@ -251,12 +260,20 @@ class WerteLesen:
         self._melden(belegt)
         if not teile and not hinweis_bilder:
             hinweis_bilder = "Keine Seite ist ein Scan – die Werte stehen im text."
-        return {
+        aus = {
             "anleitung": logik.WERTE_ANLEITUNG, "hinweis": lesen.get("hinweis") or "", "felder": lesen["felder"],
             "bilder": bilder, "bilder_hinweis": hinweis_bilder, "titel": txt(meta.get("title"), 128),
             "datum": str(meta.get("created_date") or meta.get("created") or "")[:10], "seiten": meta.get("page_count"),
             "text": text, "text_gekuerzt": gekuerzt,
         }
+        if lesen.get("art") == "einkauf":  # ein ganzer Kassenzettel für peBs Einkäufe (ab 1.51.0)
+            aus.pop("felder", None)
+            aus["anleitung"] = logik.EINKAUF_LESEN_ANLEITUNG
+            aus["einkauf_anleitung"] = logik.EINKAUF_ANLEITUNG
+            aus["haushalt"] = self.kern._haushalt()  # noqa: SLF001
+            if kat := await self.kern._einkauf_kategorien():  # noqa: SLF001
+                aus["einkauf_kategorien"], aus["einkauf_konto"] = kat["kategorien"], kat["konto"]
+        return aus
 
     @staticmethod
     def _entity_id(nr: int) -> str:
@@ -271,4 +288,5 @@ class WerteLesen:
         self.freigeben(a["id"])
         self.hass.bus.async_fire(EREIGNIS_WERTE, {
             "herkunft": f.get("herkunft") or "", "schluessel": f.get("schluessel") or "", "auftrag": a["id"],
-            "anzahl": sum(1 for v in (a.get("werte") or {}).values() if v is not None)})
+            "anzahl": len((a.get("einkauf") or {}).get("positionen") or []) if a["lesen"].get("art") == "einkauf"
+            else sum(1 for v in (a.get("werte") or {}).values() if v is not None)})
