@@ -1159,6 +1159,16 @@
           "description": "For zuordnen: if the name does not exist, create it in Paperless (matching “Auto”)."
         }
       }
+    },
+    "kosten_belege": {
+      "name": "Receipts for the cost overview",
+      "description": "For peBs Kostenaufstellung: evaluated documents with amount or assignment by Claude (field kosten), with payment from the bank statements and completed tasks (read only, response only).",
+      "fields": {
+        "ab": {
+          "name": "From",
+          "description": "Only documents from this day (YYYY-MM-DD)."
+        }
+      }
     }
   }
 }

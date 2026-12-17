@@ -1,0 +1,81 @@
+"""peBs Kostenaufstellung (ab 1.45.0): Feld „kosten“ der Auswertung, Gruppen für Claude, Dienst kosten_belege."""
+
+from datetime import date
+
+import pytest
+
+from conftest import AUSWERTUNG, dienst, einrichten, fertig
+from custom_components.pebs_assistent import logik
+
+HEUTE = date(2026, 12, 7)
+PDF = b"%PDF-1.4\n% Testdokument\n"
+
+
+def test_kosten_pruefen():
+    k, h = logik.kosten_pruefen({"gruppe": "Benziner", "kategorie": "reifen", "was": "Radwechsel mit Wuchten",
+                                 "km_stand": "81.650", "zeitraum": {"von": "2027-01-01", "bis": "2027-12-31"},
+                                 "nur_info": True, "betrag": "48,90 €"}, HEUTE)
+    assert k == {"gruppe": "Benziner", "kategorie": "reifen", "was": "Radwechsel mit Wuchten", "km_stand": 81650,
+                 "betrag": 48.9, "zeitraum": {"von": "2027-01-01", "bis": "2027-12-31"}, "nur_info": True}
+    assert h == []
+    assert logik.kosten_pruefen({"keine": True, "gruppe": "x"}, HEUTE) == ({"keine": True}, [])
+    assert logik.kosten_pruefen(None, HEUTE) == (None, [])
+    k, h = logik.kosten_pruefen({"kategorie": "reifen"}, HEUTE)
+    assert k is None and "ohne Gruppe" in h[0]
+    k, h = logik.kosten_pruefen({"gruppe": "Haus", "km_stand": "viel", "zeitraum": {"von": "gestern"}}, HEUTE)
+    assert k == {"gruppe": "Haus"} and len(h) == 2
+    assert logik.kosten_pruefen("Haus", HEUTE)[0] is None
+
+
+def test_auswertung_behaelt_kosten():
+    roh = dict(AUSWERTUNG, kosten={"gruppe": "Haus", "kategorie": "handwerker"})
+    aus, fehler, _ = logik.auswertung_pruefen(roh, heute=HEUTE, endung_datei=".pdf", einsortieren="aus")
+    assert not fehler and aus["kosten"] == {"gruppe": "Haus", "kategorie": "handwerker"}
+    aus, _, _ = logik.auswertung_pruefen(dict(AUSWERTUNG), heute=HEUTE, endung_datei=".pdf", einsortieren="aus")
+    assert "kosten" not in aus  # ohne Angabe bleibt das Feld weg (ältere Auswertungen ebenso)
+
+
+def test_kosten_beleg():
+    dok = {"id": "dabc123def", "paperless_id": 7, "hochgeladen": "2026-12-01T10:00:00",
+           "auswertung": {"art": "Rechnung", "titel": "Rechnung Radwechsel", "absender": "Reifen Muster",
+                          "datum": "2026-12-01", "zusammenfassung": "Radwechsel.", "zahlung": {"betrag": 48.9,
+                                                                                              "art": "lastschrift"},
+                          "eckdaten": [{"name": "Fahrzeug", "wert": "Benziner"}],
+                          "kosten": {"gruppe": "Benziner", "kategorie": "reifen"}},
+           "zahlung": {"buchung": "fg:1", "buchungen": ["fg:1"], "datum": "2026-12-02"},
+           "aufgaben": [{"id": "a1", "text": "Radmuttern nachziehen", "erledigt": "2026-12-03T08:00:00"},
+                        {"id": "a2", "text": "offen", "erledigt": None}]}
+    b = logik.kosten_beleg(dok, {"stand": "bezahlt"})
+    assert b["betrag"] == 48.9 and b["buchungen"] == ["fg:1"] and b["bezahlt_am"] == "2026-12-02"
+    assert b["fahrzeug"] == "Benziner" and b["kosten"]["gruppe"] == "Benziner" and b["status"] == "bezahlt"
+    assert b["aufgaben"] == [{"text": "Radmuttern nachziehen", "erledigt": "2026-12-03"}]
+    # ohne Geld und ohne Zuordnung: nichts
+    assert logik.kosten_beleg({"id": "d2", "auswertung": {"art": "Information", "titel": "Info"}}, None) is None
+
+
+@pytest.mark.asyncio
+async def test_gruppen_fuer_claude_und_kosten_belege(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    await fertig(kern)
+    # ohne Kostenaufstellung: keine Gruppen, keine Anleitung
+    offen = await dienst(hass, "offene_dokumente")
+    assert "kosten_gruppen" not in offen and "kosten_anleitung" not in offen
+    # mit Kostenaufstellung: Gruppen und Regeln kommen mit
+    async def gruppen(_call):
+        return {"ok": True, "gruppen": [{"id": "g_haus", "name": "Haus", "art": "Haus & Wohnen"}],
+                "kategorien": [{"id": "handwerker", "name": "Handwerker", "fuer": ["Haus & Wohnen"]}]}
+
+    hass.services.async_register("pebs_kostenaufstellung", "gruppen", gruppen)
+    offen = await dienst(hass, "offene_dokumente")
+    assert offen["kosten_gruppen"]["gruppen"][0]["name"] == "Haus"
+    assert "nur_info" in offen["kosten_anleitung"] and "keine" in offen["kosten_anleitung"]
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"],
+                           auswertung=dict(AUSWERTUNG, kosten={"gruppe": "Haus", "kategorie": "handwerker"}))
+    assert antwort["ok"], antwort
+    belege = await dienst(hass, "kosten_belege", ab="2026-01-01")
+    assert belege["ok"] and belege["anzahl"] == 1
+    b = belege["dokumente"][0]
+    assert b["id"] == erg["id"] and b["kosten"] == {"gruppe": "Haus", "kategorie": "handwerker"}
+    assert b["betrag"] == 123.45 and b["titel"] == "Stromrechnung Dezember 2026"
+    assert (await dienst(hass, "kosten_belege", ab="2027-01-01"))["anzahl"] == 0

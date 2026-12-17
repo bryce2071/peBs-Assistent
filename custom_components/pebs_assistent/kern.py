@@ -101,6 +101,7 @@ from .const import (
     DIENST_ENTFERNEN,
     DIENST_IMPORTIEREN,
     DIENST_KONTOAUSZUG_SUCHEN,
+    DIENST_KOSTEN_BELEGE,
     DIENST_LAUF,
     DIENST_MAIL,
     DIENST_MAILS_ABRUFEN,
@@ -135,6 +136,8 @@ from .const import (
     HOCHLADEN_URL,
     KEIN,
     KONTOAUSZUEGE_DOMAIN,
+    KOSTEN_DOMAIN,
+    KOSTEN_GRUPPEN,
     KONTOAUSZUEGE_EREIGNIS,
     MAIL_AEHNLICHE_MAX,
     MAIL_AUFBEWAHREN_TAGE,
@@ -1178,7 +1181,42 @@ class Dokumentenimport:
             return await self._anweisung_abholen(daten)
         if name == DIENST_REZEPT:
             return self._rezept_dienst(daten)
+        if name == DIENST_KOSTEN_BELEGE:
+            return self._kosten_belege(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
+
+    def _kosten_belege(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für peBs Kostenaufstellung: ausgewertete Dokumente mit Betrag bzw. Zuordnung (Feld „kosten“), mit ihrer
+        Zahlung laut Kontoauszügen und erledigten Aufgaben – ab einem Datum (ab, JJJJ-MM-TT). Nur lesen."""
+        ab = logik.datum_sauber(daten.get("ab")) or ""
+        heute = dt_util.now().date()
+        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
+        aus = []
+        for dok in self._sortiert():
+            if dok.get("frage") or dok.get("mail"):
+                continue
+            try:
+                eintrag = logik.kosten_beleg(dok, self.zahlung_status(dok, heute, bis))
+            except Exception:  # noqa: BLE001 – ein kaputtes Dokument soll die Liste nicht verhindern
+                _LOGGER.debug("Kostenbeleg %s nicht lesbar", dok.get("id"), exc_info=True)
+                continue
+            if eintrag and (not ab or str(eintrag.get("datum") or "") >= ab):
+                aus.append(eintrag)
+        return {"ok": True, "anzahl": len(aus), "dokumente": aus}
+
+    async def _kosten_gruppen(self) -> dict[str, Any] | None:
+        """Gruppen und Kategorien aus peBs Kostenaufstellung (für das Feld „kosten“ der Auswertung) – None ohne sie."""
+        if not self.hass.services.has_service(KOSTEN_DOMAIN, KOSTEN_GRUPPEN):
+            return None
+        try:
+            r = await self.hass.services.async_call(KOSTEN_DOMAIN, KOSTEN_GRUPPEN, {}, blocking=True,
+                                                    return_response=True)
+        except Exception:  # noqa: BLE001 – ohne Kostenaufstellung geht die Auswertung genauso
+            _LOGGER.debug("peBs Kostenaufstellung: Gruppen nicht lesbar", exc_info=True)
+            return None
+        if not isinstance(r, dict) or not r.get("gruppen"):
+            return None
+        return {"gruppen": r.get("gruppen"), "kategorien": r.get("kategorien") or []}
 
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für die geplante Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten – dazu
@@ -1211,6 +1249,9 @@ class Dokumentenimport:
             "dokumente": [],
             "fehler": [],
         }
+        if wartend and (kosten := await self._kosten_gruppen()):  # Schritt 2p: Zuordnung für peBs Kostenaufstellung
+            antwort["kosten_gruppen"] = kosten
+            antwort["kosten_anleitung"] = logik.KOSTEN_ANLEITUNG
         if mails_wartend and max_mails:
             antwort["mails"] = await self.mail.fuer_claude(max_mails)
             antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG

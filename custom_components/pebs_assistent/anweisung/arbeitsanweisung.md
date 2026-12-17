@@ -54,9 +54,11 @@ l) **zahlung** – wenn Geld fließt (Rechnung, Beitrag, Abbuchung, Erstattung):
 
 m) **ziel** – Liste mit höchstens zwei Schlüsseln aus ziele, wenn das Dokument eindeutig zu dieser Integration gehört (sie liest es dann aus Paperless ein): „fahrtenbuch“ (Tankbeleg), „krankenkasse“ (Leistungsauskunft, Patientenquittung, Krankmeldung, Schreiben der Krankenkasse zu Leistungen), „versicherungen“ (Versicherungsschein, Nachtrag, Beitragsrechnung oder -anpassung, Spar-, Bauspar- oder Fondsvertrag, Depotauszug, Freistellungsauftrag), „strom_wasser“ (Strom-, Gas- oder Wasserrechnung, Abschlag, Preisanpassung, Lieferantenwechsel, Grundsteuerbescheid, Rundfunk- oder Abfallbeitrag, Testament, Vorsorgevollmacht). Passt keiner, eine leere Liste. Eine Arztrechnung oder Zuzahlung ist kein Fall für „krankenkasse“, ein Kontoauszug keiner für „versicherungen“.
 
-n) **vergleich** – ändert sich ein Betrag (Beitrag, Preis, Abschlag, Rente …): genau nach vergleich_anleitung aus offene_dokumente. Fehlt der alte Betrag im Dokument, suchst du ihn dabei gleich selbst – in früheren Schreiben zum selben Vertrag in Paperless (paperless_suchen), sonst in den Kontoauszügen (kontoauszug_suchen). Sonst weglassen.
+n) **vergleich** – ändert sich ein Betrag (Beitrag, Preis, Abschlag, Rente …): genau nach vergleich_anleitung aus offene_dokumente – den alten Betrag suchst du dabei selbst (paperless_suchen, kontoauszug_suchen). Sonst weglassen.
 
 o) **rezepte** – nur bei einem Rezept (E-Rezept aus der App, Rezeptausdruck, Privatrezept): genau nach rezept_anleitung aus offene_dokumente.
+
+p) **kosten** – nur, wenn offene_dokumente kosten_gruppen liefert: genau nach kosten_anleitung.
 
 ## 3. Speichern
 

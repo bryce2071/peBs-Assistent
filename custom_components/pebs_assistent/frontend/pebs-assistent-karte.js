@@ -48,7 +48,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.44.0";
+const VERSION = "1.45.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -2194,6 +2194,7 @@ class PebsAssistentKarte extends HTMLElement {
     // Hat eine Weitergabe etwas ergeben (z. B. Tankung vorgeschlagen), die Entscheidungen gleich neu holen
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
     if (!this._nurTab()) this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
+    if (!this._nurTab()) this._kostenLaden();
     this._weiterSig = sig;
     // Steht das Dokument jetzt unter einer anderen Aufgabe, gleitet es dorthin mit
     if (this._aufNachziehen()) this._zielSetzen(`[data-anker="block:${CSS.escape(this._aufAufgabe)}"]`);
@@ -2847,7 +2848,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -2857,6 +2858,32 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Stand der Zahlung als Chip in der Liste: bezahlt, teilweise, „Zahlung gefunden?“ und Lastschrift erwartet immer;
      offen, überfällig und abgehakt nur im Filter „Rechnungen“ (sonst sagen das schon die Aufgaben). */
+  /* peBs Kostenaufstellung (ab 1.45.0): Gruppe und Kategorie je Dokument – der Chip springt in die Kostenaufstellung. */
+  async _kostenLaden() {
+    const sv = this._hass?.services?.pebs_kostenaufstellung;
+    if (!sv?.zuordnungen || this._kostenLaeuft || (this._kostenZeit && Date.now() - this._kostenZeit < 30000)) return;
+    this._kostenLaeuft = true;
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: "pebs_kostenaufstellung", service: "zuordnungen", service_data: {}, return_response: true });
+      const neu = r?.response?.dokumente || {};
+      const geaendert = JSON.stringify(neu) !== JSON.stringify(this._kosten || {});
+      this._kosten = neu;
+      this._kostenZeit = Date.now();
+      if (geaendert) this._renderSchonend();
+    } catch (_err) {
+      this._kosten = this._kosten || {};
+    } finally {
+      this._kostenLaeuft = false;
+    }
+  }
+
+  _kostenChip(d) {
+    const k = this._kosten?.[d.id];
+    if (!k || k.status === "aus") return "";
+    if (k.status === "offen") return `<button class="chip kosten-chip offen" data-aktion="kosten-oeffnen" data-dok="${esc(d.id)}" title="peBs Kostenaufstellung: noch keiner Gruppe zugeordnet – unter „Zu entscheiden“"><ha-icon icon="mdi:folder-alert-outline"></ha-icon>Kosten: zuordnen</button>`;
+    return `<button class="chip kosten-chip" data-aktion="kosten-oeffnen" data-dok="${esc(d.id)}" title="In der Kostenaufstellung öffnen (${esc(k.von === "claude" ? "von Claude zugeordnet" : k.von === "hand" ? "von dir zugeordnet" : "automatisch zugeordnet")})"><ha-icon icon="${esc(k.icon || "mdi:folder-outline")}"></ha-icon>${esc(k.gruppe_name)}${k.kategorie_name ? ` · ${esc(k.kategorie_name)}` : ""}</button>`;
+  }
+
   _rechnungChip(d) {
     const r = d.rechnung;
     if (!r) return "";
@@ -4592,6 +4619,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
+      this._hass?.services?.pebs_kostenaufstellung && `<b>Kostenaufstellung (neu in 1.45):</b> Claude ordnet Rechnungen und Belege mit Betrag bei der Auswertung einer Gruppe der peBs Kostenaufstellung zu (z. B. „Kombi · Reifen &amp; Radwechsel“) – der Chip am Dokument zeigt das und springt dorthin. Was unklar bleibt, etwa Leasing oder Kfz-Versicherung bei zwei Autos, steht unter „Zu entscheiden“ › „Kosten zuordnen“: Vorschlag antippen, „Andere Gruppe …“ oder „Zählt nicht mit“ – Zahlungen eines Vertrags stehen zusammen, die Wahl gilt für alle.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
       `<b>Neues unter „Zu tun“ finden (neu in 1.43):</b> Über der Liste schaltest du zwischen „Nach Frist“ und „Neueste zuerst“ um; welche beim Öffnen kommt, legst du mit „Als Standard“ oder unter Einstellungen fest. Was seit deinem letzten Blick auf die Liste dazukam, trägt ein blaues <b>neu</b> – wie viele, steht auch oben („12 Aufgaben offen (3 neu)“). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       `<b>Zahlungen (neu in 1.42):</b> Der Reiter „Zahlungen“ zeigt alles, was zu überweisen ist – aus Dokumenten und E-Mails, mit Summe, Fälligkeit und Verwendungszweck zum Kopieren. „Bezahlt“ hakt ab und archiviert (Dokument abgeschlossen, Mail erledigt, in Paperless „${esc(e.bezahlt_tag || "Bezahlt")}“); der Abgleich mit peBs Kontoauszüge sucht die Überweisung trotzdem und meldet, wenn sie eine Woche später nicht da ist. Findet er eine Zahlung selbst, ist sie ohne dein Zutun bezahlt und archiviert – Bezahltes von vorher wurde beim Update einmal so abgelegt. Im Dashboard Finanzen steht derselbe Reiter als „Zu überweisen“ (Karte „peBs Zahlungen“). Einzelheiten im Reiter unter „So funktioniert's“.`,
@@ -4643,7 +4671,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft an den oberen Rand. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
-      this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch. „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
+      this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
@@ -5045,6 +5073,11 @@ class PebsAssistentKarte extends HTMLElement {
         } else this._meldung("Diese Mail steht im Persönlichen Assistenten unter „E-Mails“.");
         return;
       }
+    }
+    if (a === "kosten-oeffnen" && dok) {
+      const ok = await window.pebsKosten?.oeffnen?.(this._hass, { dokument: dok });
+      if (!ok) this._meldung("Die Karte der Kostenaufstellung steht auf keinem Dashboard.", true);
+      return;
     }
     if (a === "anw-kopieren") {
       const text = (this._anw || {})[el.dataset.wert] || "";
@@ -6010,6 +6043,7 @@ class PebsAssistentKarte extends HTMLElement {
     const felder = (e.felder || []).map((f) => {
       const wert = f.key in w ? w[f.key] : f.wert;
       if (f.typ === "ja_nein") return `<label class="schalter ent-ja-nein"><input type="checkbox" data-feld="${esc(f.key)}" data-key="${esc(key)}" ${wert ? "checked" : ""}><span>${esc(f.name)}</span></label>`;
+      if (f.typ === "auswahl") return `<label class="ent-feld"><span>${esc(f.name)}${f.pflicht ? " *" : ""}</span><select class="feld" data-feld="${esc(f.key)}" data-key="${esc(key)}">${(f.optionen || []).map((o) => `<option value="${esc(o.wert)}" ${String(o.wert) === String(wert ?? "") ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${f.hinweis ? `<small>${esc(f.hinweis)}</small>` : ""}</label>`;
       const typ = f.typ === "datum" ? "date" : "text";
       const stellen = Number(f.schritt) > 0 && Number(f.schritt) < 1 ? Math.min(3, (String(f.schritt).split(".")[1] || "00").length) : 0;
       const anzeige = f.typ === "zahl" && typeof wert === "number" ? wert.toFixed(stellen).replace(".", ",") : (wert ?? "");
@@ -6076,6 +6110,7 @@ class PebsAssistentKarte extends HTMLElement {
       ergebnis = r?.fehler || "Nicht gespeichert.";
     }
     await this._entsLaden(true);
+    if (f.a.domain === "pebs_kostenaufstellung") { this._kostenZeit = 0; this._kostenLaden(); }
     return ergebnis;
   }
 
@@ -6236,6 +6271,8 @@ class PebsAssistentKarte extends HTMLElement {
       .ab-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ab-feld .feld { margin: 2px 0 0; color: var(--ink); }
       .ordner-info { display: flex; flex-direction: column; gap: 4px; margin: 3px 0 4px; } .ordner-info:empty { display: none; }
       .ordner-treffer { display: flex; flex-wrap: wrap; gap: 4px; }
+      .chip.kosten-chip { cursor: pointer; background: transparent; font: inherit; font-size: 11px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); }
+      .chip.kosten-chip.offen { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
       .chip.ordner-chip { cursor: pointer; background: transparent; font: inherit; font-size: 12px; padding: 2px 9px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); white-space: normal; text-align: left; }
       .klein.orange { color: var(--orange); } .klein.gruen { color: var(--gruen); }
       .link.name-vorschlag { margin: 2px 0 4px; overflow-wrap: anywhere; }

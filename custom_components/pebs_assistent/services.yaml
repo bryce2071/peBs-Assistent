@@ -857,3 +857,10 @@ paperless_auftrag:
     anlegen:
       selector:
         boolean:
+
+kosten_belege:
+  fields:
+    ab:
+      example: "2025-01-01"
+      selector:
+        text:

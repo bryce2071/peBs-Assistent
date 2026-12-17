@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.44.0"
+VERSION = "1.45.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -125,6 +125,9 @@ REZEPT_GETEILT_MAX = 10  # so viele zuletzt geteilte Inhalte bleiben zum Nachseh
 # peBs Medikamente: eingelöste Rezepte in den Bestand buchen (Dienst pebs_medikamente.rezept, ab 1.40.0)
 MEDIKAMENTE_DOMAIN = "pebs_medikamente"
 MEDIKAMENTE_REZEPT = "rezept"
+# peBs Kostenaufstellung (ab 1.45.0): Gruppen für das Feld „kosten“ der Auswertung, Zuordnung je Dokument für die Karte
+KOSTEN_DOMAIN = "pebs_kostenaufstellung"
+KOSTEN_GRUPPEN = "gruppen"
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
 WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen
@@ -295,6 +298,7 @@ DIENST_PFADE = "pfade_umziehen"  # peBs Ordnerstruktur hat Dateien verschoben: g
 DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus, aus, an, löschen)
 DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes Paperless-Dokument doch übernehmen
 DIENST_REZEPT = "rezept"  # Karte: Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen, entfernen
+DIENST_KOSTEN_BELEGE = "kosten_belege"  # peBs Kostenaufstellung: Belege mit Betrag bzw. Zuordnung (ab 1.45.0)
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag
@@ -303,7 +307,8 @@ NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIE
              DIENST_PAPERLESS_AUFTRAG)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
-               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE)
+               DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
+               DIENST_KOSTEN_BELEGE)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;

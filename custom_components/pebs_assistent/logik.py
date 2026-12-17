@@ -247,6 +247,97 @@ VERGLEICH_ANLEITUNG = (
 )
 
 
+KOSTEN_ANLEITUNG = (
+    "kosten (nur, wenn kosten_gruppen mitkommt – peBs Kostenaufstellung): Gehört eine Rechnung, ein Beleg oder ein "
+    "Schreiben mit Betrag zu einer Gruppe aus kosten_gruppen.gruppen (ein Fahrzeug, das Haus, ein Rechtsstreit …), setz "
+    "kosten = {gruppe, kategorie}: gruppe = id oder Name aus der Liste, kategorie = id aus kosten_gruppen.kategorien, "
+    "die zur Art der Gruppe passt. Erkennbar an Fahrzeug, Kennzeichen oder Modell im Text, an stichwoerter und notiz "
+    "der Gruppe, am Absender (Werkstatt, Reifenhändler, Autohaus, Handwerker am Haus). Dazu, wenn sicher: was (kurz, "
+    "was gemacht wurde, z. B. „Radwechsel mit Wuchten“), km_stand (Zahl, nur wenn er dasteht), zeitraum {von, bis} "
+    "(JJJJ-MM-TT), wenn die Zahlung für einen Zeitraum gilt (Versicherungsjahr, Steuerjahr), und betrag, wenn nur ein "
+    "Teil zur Gruppe gehört. Ein Schreiben zu einem Vertrag, dessen Zahlungen ohnehin als Abbuchungen kommen "
+    "(Beitragsrechnung oder -anpassung mit Lastschrift, Kfz-Steuerbescheid mit Einzug, Leasingvertrag), bekommt "
+    "nur_info: true – sonst zählte es doppelt. Gehört es eindeutig zu keiner Gruppe (Einkauf, Arzt, Abo …): "
+    "kosten = {keine: true}. Unsicher: kosten weglassen – dann entscheidet der Nutzer. Nie bei Tankbelegen (die zählt "
+    "das Fahrtenbuch) und nie bei Kontoauszügen."
+)
+
+
+def kosten_pruefen(roh: Any, heute: date) -> tuple[dict[str, Any] | None, list[str]]:
+    """Feld „kosten“ der Auswertung: Gruppe und Kategorie für peBs Kostenaufstellung. None = nicht angegeben."""
+    if roh is None or roh == {}:
+        return None, []
+    if not isinstance(roh, dict):
+        return None, ["„kosten“ ist kein Objekt – weggelassen."]
+    if wahr(roh.get("keine")):
+        return {"keine": True}, []
+    hinweise: list[str] = []
+    aus: dict[str, Any] = {}
+    if gruppe := txt(roh.get("gruppe"), 60):
+        aus["gruppe"] = gruppe
+    if kategorie := txt(roh.get("kategorie"), 60):
+        aus["kategorie"] = kategorie
+    if was := maskieren(txt(roh.get("was"), 160)):
+        aus["was"] = was
+    km = roh.get("km_stand")
+    if km not in (None, ""):
+        try:
+            km_zahl = int(float(str(km).replace(".", "").replace(",", ".")))
+        except ValueError:
+            km_zahl = -1
+        if 0 <= km_zahl <= 5_000_000:
+            aus["km_stand"] = km_zahl
+        else:
+            hinweise.append("km-Stand für die Kostenaufstellung nicht lesbar – weggelassen.")
+    if roh.get("betrag") not in (None, ""):
+        if (betrag := betrag_zahl(roh.get("betrag"))) is not None:
+            aus["betrag"] = betrag
+    zr = roh.get("zeitraum")
+    if isinstance(zr, dict):
+        von, bis = datum_sauber(zr.get("von"), heute), datum_sauber(zr.get("bis"), heute)
+        if von and bis and von <= bis:
+            aus["zeitraum"] = {"von": von, "bis": bis}
+        else:
+            hinweise.append("Zeitraum für die Kostenaufstellung nicht lesbar – weggelassen.")
+    if wahr(roh.get("nur_info")):
+        aus["nur_info"] = True
+    if not aus.get("gruppe"):
+        return None, hinweise + ["„kosten“ ohne Gruppe – weggelassen (der Nutzer entscheidet)."]
+    return aus, hinweise
+
+
+_FAHRZEUG_NAME = re.compile(r"fahrzeug|kennzeichen|\bkfz\b|\bauto\b|modell|pkw", re.IGNORECASE)
+
+
+def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Ein Dokument für peBs Kostenaufstellung: Betrag, Zahlung, Zuordnung durch Claude, erledigte Aufgaben – None,
+    wenn es um kein Geld geht und Claude nichts zugeordnet hat."""
+    aus_ = dok.get("auswertung") or {}
+    if not aus_ or dok.get("warte_auf_neu"):
+        return None
+    r = rechnung_aus_dokument(dok)
+    kosten = aus_.get("kosten") if isinstance(aus_.get("kosten"), dict) else None
+    if r is None and not kosten:
+        return None
+    z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else {}
+    buchungen = [str(x) for x in z.get("buchungen") or [] if x] or ([str(z["buchung"])] if z.get("buchung") else [])
+    fahrzeug = next((txt(e.get("wert"), 60) for e in aus_.get("eckdaten") or []
+                     if isinstance(e, dict) and _FAHRZEUG_NAME.search(str(e.get("name") or ""))), "")
+    aufgaben = [{"text": txt(a.get("text"), 200), "erledigt": str(a.get("erledigt") or "")[:10]}
+                for a in dok.get("aufgaben") or []
+                if isinstance(a, dict) and not a.get("geloescht") and not a.get("ausgeblendet") and a.get("erledigt")]
+    return {
+        "id": dok["id"], "titel": txt(aus_.get("titel"), 120), "art": txt(aus_.get("art"), 60),
+        "absender": txt(aus_.get("absender"), 100), "datum": aus_.get("datum") or str(dok.get("hochgeladen") or "")[:10],
+        "betrag": r.get("betrag") if r else None, "richtung": r.get("richtung") if r else "aus",
+        "zahlart": r.get("art") if r else "", "status": (status or {}).get("stand") or "",
+        "bezahlt_am": str(z.get("datum") or "")[:10] if buchungen else "", "buchungen": buchungen,
+        "paperless_id": dok.get("paperless_id"), "kosten": kosten, "fahrzeug": fahrzeug,
+        "zusammenfassung": txt(aus_.get("zusammenfassung"), 300), "aufgaben": aufgaben[:8],
+        "ziel": list(aus_.get("ziel") or []), "abgeschlossen": bool(dok.get("abgeschlossen")),
+    }
+
+
 def abs_pfad(wurzel: str, rel: str = "") -> str:
     """Absoluter Pfad auf dem WebDAV-Server aus Wurzel („/home/Drive“) und relativem Pfad."""
     w = "/" + str(wurzel or "").strip().strip("/")
@@ -491,6 +582,10 @@ def auswertung_pruefen(
     vergleich, v_hinweise = vergleich_pruefen(roh.get("vergleich"), heute)
     hinweise += v_hinweise
 
+    # Zuordnung für peBs Kostenaufstellung (Gruppe und Kategorie, ab 1.45.0)
+    kosten, k_hinweise = kosten_pruefen(roh.get("kosten"), heute)
+    hinweise += k_hinweise
+
     sicherheit = str(roh.get("sicherheit") or "").strip().lower()
     aus = {
         "ziel": ziel,
@@ -511,6 +606,8 @@ def auswertung_pruefen(
         "sicherheit": sicherheit if sicherheit in SICHERHEIT else "mittel",
         "hinweis": maskieren(txt(roh.get("hinweis"), 500)),
     }
+    if kosten is not None:
+        aus["kosten"] = kosten
     return aus, fehler, hinweise
 
 

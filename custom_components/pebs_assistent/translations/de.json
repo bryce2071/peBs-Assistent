@@ -1159,6 +1159,16 @@
           "description": "Bei zuordnen: Gibt es den Namen nicht, ihn in Paperless anlegen (Zuweisung „Automatisch“)."
         }
       }
+    },
+    "kosten_belege": {
+      "name": "Belege für die Kostenaufstellung",
+      "description": "Für peBs Kostenaufstellung: ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld kosten), mit Zahlung laut Kontoauszügen und erledigten Aufgaben (nur lesen, nur Antwort).",
+      "fields": {
+        "ab": {
+          "name": "Ab",
+          "description": "Nur Dokumente ab diesem Tag (JJJJ-MM-TT)."
+        }
+      }
     }
   }
 }

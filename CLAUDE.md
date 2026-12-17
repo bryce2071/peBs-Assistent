@@ -260,3 +260,10 @@
   dosierung); die Antwort (`text`, `gebucht`, Fehler) steht in `rezept["bestand"]` und in der Karte am Rezept
   (`_rezeptBestandHtml`, Link `/pebs-medikamente?pebs_med=…`). Ändern sich Dienst, Felder oder Antwort, dort
   (`kern._dienst_rezept`) mitziehen.
+- peBs Kostenaufstellung ab 1.45.0 (Repo peBs-ha-kostenaufstellung): Feld `kosten` der Auswertung (`logik.kosten_pruefen`,
+  Regeln `logik.KOSTEN_ANLEITUNG`, kommt mit `offene_dokumente` als `kosten_anleitung` zusammen mit `kosten_gruppen` aus
+  `pebs_kostenaufstellung.gruppen` – nur, wenn es den Dienst gibt; Schritt 2p der Arbeitsanweisung verweist nur darauf,
+  kein neuer Dienst für Claude). Dienst `kosten_belege` (`logik.kosten_beleg`) liefert der Kostenaufstellung die
+  Dokumente; die Karte holt je Dokument die Zuordnung über `pebs_kostenaufstellung.zuordnungen` (Chip `_kostenChip`, Sprung
+  `window.pebsKosten.oeffnen`). „Zu entscheiden“ kennt dafür das Feld `typ: "auswahl"` (`optionen` [{wert, name}]).
+  Ändern sich Felder, Dienste oder Antworten, in der Kostenaufstellung (`quellen.py`, `logik.posten_bauen`) mitziehen.

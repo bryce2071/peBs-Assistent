@@ -153,6 +153,10 @@ German user interface.*
   hochladen“, Krankenkasse) springen hierher – oben steht, wofür hochgeladen wird, dazu „Zurück zu …“; das Dokument
   behält den Link zurück. Hinweise wie „8 Tankzahlungen laut Konto ohne Eintrag“ springen in „Zu entscheiden“,
   gefiltert auf genau diese Einträge.
+- **Kostenaufstellung** (ab 1.45.0, mit peBs Kostenaufstellung): Claude ordnet Rechnungen und Belege mit Betrag bei
+  der Auswertung einer Gruppe (Fahrzeug, Haus …) und Kategorie zu (Feld `kosten`, Regeln in `kosten_anleitung`, Gruppen
+  in `kosten_gruppen` von `offene_dokumente`). Der Chip am Dokument zeigt die Zuordnung und springt in die
+  Kostenaufstellung; Unklares steht unter „Zu entscheiden“ › „Kosten zuordnen“ (Auswahlfelder für Gruppe und Kategorie).
 - **Zu entscheiden** (im Reiter „Zu tun“): Einträge aller peBs-Integrationen, die die Dienste `assistent_offen` und
   `assistent_entscheiden` anbieten – derzeit das Fahrtenbuch mit Tankbelegen ohne Tankung und Tankzahlungen laut
   peBs Kontoauszüge ohne Eintrag: eintragen (fehlende Werte wie km-Stand oder Liter), verwerfen, wiederherstellen.
@@ -439,6 +443,7 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`) und das E-Mail-Postfach ändern |
 | `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
+| `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben – ab `ab` (nur lesen) |
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
