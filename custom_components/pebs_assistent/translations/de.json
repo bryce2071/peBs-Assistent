@@ -265,6 +265,11 @@
       "zu_tun": {
         "name": "Zu tun"
       }
+    },
+    "image": {
+      "seite": {
+        "name": "Seite zum Lesen {nr}"
+      }
     }
   },
   "services": {
@@ -1185,6 +1190,52 @@
         "ab": {
           "name": "Ab",
           "description": "Nur Dokumente ab diesem Tag (JJJJ-MM-TT)."
+        }
+      }
+    },
+    "werte_lesen": {
+      "name": "Werte lesen lassen",
+      "description": "Für andere peBs-Integrationen: Claude liest Werte aus einem Paperless-Dokument, die die Texterkennung nicht lesen konnte – anhand der Seiten als Bilder (neu), Stand und Werte abholen (stand) oder abbrechen (nur Administratoren).",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "neu (Auftrag anlegen), stand (Status und Werte je Eintrag) oder abbrechen."
+        },
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Domain der Integration, die lesen lässt."
+        },
+        "schluessel": {
+          "name": "Schlüssel",
+          "description": "Eintrag in dieser Integration (bei stand auch eine Liste)."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Kurz, was gelesen wird, z. B. „Gehaltsabrechnung März 2026“."
+        },
+        "paperless_id": {
+          "name": "Paperless-Dokument",
+          "description": "Kennung des Dokuments in Paperless-ngx."
+        },
+        "felder": {
+          "name": "Felder",
+          "description": "Liste mit key, name, typ (zahl, text, datum, monat, jahr), einheit, hinweis."
+        },
+        "hinweis": {
+          "name": "Hinweis",
+          "description": "Was genau zu lesen ist (für Claude)."
+        },
+        "kontext": {
+          "name": "Kontext",
+          "description": "Kurzer Text zum Eintrag (optional)."
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "sofort (startet die Aufgabe) oder lauf (mit dem nächsten geplanten Lauf)."
+        },
+        "pfad": {
+          "name": "Pfad",
+          "description": "Wo der Eintrag in Home Assistant steht (optional)."
         }
       }
     }

@@ -446,6 +446,34 @@ Eintrag – mit offenem Formular immer über den Feldern, sonst über „Dokumen
 des Assistenten stehen, kommen über `/api/pebs_assistent/paperless/<Kennung>` (nur Administratoren). Bereiche mit mehr
 als 5 Einträgen sind zugeklappt (Kopf antippen); offen/zu merkt sich der Browser je Bereich.
 
+**Werte lesen lassen** (ab 1.48.0): Konnte die Texterkennung die Zahlen eines Scans nicht lesen, gibt eine
+Integration das Dokument mit `pebs_assistent.werte_lesen` an Claude (nur Administratoren, mit `return_response`):
+
+```yaml
+action: pebs_assistent.werte_lesen
+data:
+  aktion: neu                       # neu | stand | abbrechen
+  herkunft: pebs_gehaltsabrechnungen
+  schluessel: d512                  # Eintrag in der Integration (je Eintrag ein offener Auftrag)
+  titel: Gehaltsabrechnung März 2026
+  paperless_id: 512
+  felder:                           # typ: zahl | text | datum | monat | jahr
+    - {key: brutto, name: Gesamt-Brutto, typ: zahl, einheit: "€"}
+    - {key: monat, name: Abrechnungsmonat, typ: monat}
+  hinweis: Monatswerte, nicht die Jahreswerte.
+  wann: lauf                        # oder sofort (startet die Aufgabe)
+```
+
+Die Claude-Aufgabe bekommt den Auftrag mit `offene_auftraege` (Block `werte_lesen`: `anleitung`, `hinweis`,
+`felder`, `bilder`, `text`); dafür schneidet der Assistent die Seiten des Originals aus Paperless in Bilder (je Seite
+obere und untere Hälfte, Graustufen, höchstens drei Seiten) und legt sie auf die Bild-Entitäten
+`image.pebs_assistent_seite_1` … `_6`, die Claude mit `ha_get_camera_image` ansieht. Die Antwort kommt mit
+`auftrag_speichern` (`werte` – nur keys aus `felder`, `null` = steht nicht auf dem Dokument –, `unsicher`, `antwort`)
+und wird geprüft; danach meldet das Ereignis `pebs_assistent_werte_gelesen` (`herkunft`, `schluessel`, `auftrag`,
+`anzahl` – ohne Werte), und die Integration holt die Werte mit `aktion: stand` (`herkunft`, optional `schluessel` als
+Liste; je Eintrag `status`, `werte`, `unsicher`, `antwort`, `beantwortet`). Die Karte des Assistenten zeigt diese
+Aufträge nicht.
+
 ## Dienste
 
 | Dienst | Zweck |
@@ -523,6 +551,11 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 - Abmelden: Die Ein-Klick-Abmeldung schickt Home Assistant nur auf deinen Tipp an den Server des Absenders (POST
   „List-Unsubscribe=One-Click“ ohne Cookies und Weiterleitungen; Adressen im eigenen Netz werden abgelehnt).
   Abmeldeseiten öffnest du selbst im Browser – ohne Referrer.
+- Werte lesen (ab 1.48.0): Die Seitenbilder liegen nur im Speicher von Home Assistant und nur, solange Claude liest
+  (nach der Antwort, spätestens nach 75 Minuten zeigen die Bild-Entitäten wieder „Platz N ist frei“); die Entitäten
+  sind ausgeblendet, im Verlauf steht nur der Zeitpunkt. Wer in Home Assistant Entitäten ansehen darf, könnte ein
+  belegtes Bild in dieser Zeit öffnen. Die gelesenen Werte gibt nur `werte_lesen` mit `stand` heraus (nur
+  Administratoren) – nicht die Karte des Assistenten.
 - E-Rezepte: Der Zugangscode (64 Zeichen – wer ihn mit der Rezept-ID hat, kann das Rezept einlösen) wird aus allem
   Geteilten entfernt, bevor der Assistent etwas speichert, und Claude schreibt ihn nicht ab. Home Assistant selbst
   hebt das Ereignis `mobile_app.share` wie jedes Ereignis einige Tage in seiner Datenbank auf – wer das nicht möchte,

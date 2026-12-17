@@ -7,7 +7,7 @@ from conftest import PAKET
 import yaml
 
 KARTE = PAKET / "frontend" / "pebs-assistent-karte.js"
-PLATZHALTER = {"{routinen}", "{token}"}
+PLATZHALTER = {"{routinen}", "{token}", "{nr}"}  # {nr}: Name der Seitenbilder (translation_placeholders)
 
 
 def test_versionen_gleich():

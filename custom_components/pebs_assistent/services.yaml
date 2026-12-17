@@ -878,3 +878,57 @@ kosten_belege:
       example: "2025-01-01"
       selector:
         text:
+
+werte_lesen:
+  fields:
+    aktion:
+      example: "neu"
+      selector:
+        select:
+          options:
+            - "neu"
+            - "stand"
+            - "abbrechen"
+    herkunft:
+      example: "pebs_gehaltsabrechnungen"
+      selector:
+        text:
+    schluessel:
+      example: "d512"
+      selector:
+        text:
+    titel:
+      example: "Gehaltsabrechnung März 2026"
+      selector:
+        text:
+    paperless_id:
+      example: "512"
+      selector:
+        number:
+          min: 1
+          max: 999999999
+          mode: box
+    felder:
+      example: '[{"key": "brutto", "name": "Gesamt-Brutto", "typ": "zahl", "einheit": "€"}]'
+      selector:
+        object:
+    hinweis:
+      example: "Monatswerte, nicht die Jahreswerte."
+      selector:
+        text:
+          multiline: true
+    kontext:
+      selector:
+        text:
+          multiline: true
+    wann:
+      example: "lauf"
+      selector:
+        select:
+          options:
+            - "sofort"
+            - "lauf"
+    pfad:
+      example: "/dashboard-finanzen/gehalt"
+      selector:
+        text:

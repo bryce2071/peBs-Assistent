@@ -2382,3 +2382,117 @@ def herkunft_pruefen(pfad: Any, text: Any) -> dict[str, str] | None:
         return None
     return {"pfad": p, "text": txt(text, 120) or "vorherige Seite"}
 
+
+
+# ---------------------------------------------------------------- Werte aus Seitenbildern lesen (ab 1.48.0)
+
+WERTE_TYPEN = ("zahl", "text", "datum", "monat", "jahr")
+WERTE_MAX_FELDER = 30
+_WERTE_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
+
+# Regeln für Claude – kommen mit offene_auftraege (werte_lesen.anleitung); Änderungen hier brauchen kein neues Einfügen
+# der Anweisung. Die Integration, die lesen lässt, gibt in werte_lesen.hinweis an, was genau zu lesen ist.
+WERTE_ANLEITUNG = (
+    "Werte lesen: Eine andere peBs-Integration braucht Werte aus einem Dokument, die die Texterkennung nicht sicher "
+    "lesen konnte. 1. Sieh dir jedes Bild aus bilder an – mit dem Werkzeug ha_get_camera_image der "
+    "Home-Assistant-Verbindung (nur lesend; laden mit ToolSearch select:mcp__ha-mcp__ha_get_camera_image), entity_id = "
+    "bild. Obere und untere Hälfte einer Seite überlappen sich etwas. text ist die Texterkennung aus Paperless – oft "
+    "fehlerhaft; die Bilder gehen vor. Ohne bilder nur aus text lesen. hinweis sagt, was genau gemeint ist. "
+    "2. Je Feld aus felder den Wert so, wie er auf dem Dokument steht: typ zahl als Zahl mit Punkt (3210.98, ohne "
+    "Tausenderpunkt und Euro-Zeichen, negativ mit Minus), monat als JJJJ-MM, jahr als JJJJ, datum als JJJJ-MM-TT, text "
+    "kurz. Steht ein Feld gar nicht auf dem Dokument: null. Nichts schätzen, raten oder ausrechnen, außer hinweis "
+    "verlangt es. Was du nicht sicher lesen kannst, weglassen oder in unsicher nennen. 3. Speichern: auftrag_speichern "
+    "mit werte (Objekt key → Wert, nur keys aus felder), unsicher (Liste der keys, bei denen du dir nicht sicher bist) "
+    "und antwort (1–3 Sätze: was gelesen wurde, was fehlt oder unsicher ist – ohne Beträge, Namen und Nummern). Nie "
+    "IBAN, Steuer-ID, Sozialversicherungs-, Personal- oder andere Nummern eintragen oder nennen. Lassen sich die "
+    "Bilder nicht abrufen und reicht text nicht: werte {} und das in antwort sagen."
+)
+
+
+def werte_felder_sauber(roh: Any) -> list[dict[str, Any]]:
+    """Felder, die eine Integration lesen lassen will: [{key, name, typ, einheit, hinweis}] – Unbrauchbares fällt
+    weg, jeder key nur einmal."""
+    aus: list[dict[str, Any]] = []
+    gesehen: set[str] = set()
+    for f in roh if isinstance(roh, list) else []:
+        if not isinstance(f, dict):
+            continue
+        key = str(f.get("key") or "").strip().lower()
+        if not _WERTE_KEY.fullmatch(key) or key in gesehen:
+            continue
+        typ = str(f.get("typ") or "zahl").strip().lower()
+        if typ not in WERTE_TYPEN:
+            continue
+        gesehen.add(key)
+        feld = {"key": key, "name": txt(f.get("name"), 80) or key, "typ": typ}
+        if einheit := txt(f.get("einheit"), 12):
+            feld["einheit"] = einheit
+        if hinweis := txt(f.get("hinweis"), 300):
+            feld["hinweis"] = hinweis
+        aus.append(feld)
+        if len(aus) >= WERTE_MAX_FELDER:
+            break
+    return aus
+
+
+def _wert_sauber(feld: dict[str, Any], wert: Any) -> tuple[Any, str]:
+    """Ein gelesener Wert → (sauberer Wert, Fehler). None bleibt None („steht nicht auf dem Dokument“)."""
+    if wert is None:
+        return None, ""
+    typ, name = feld["typ"], feld["key"]
+    if typ == "zahl":
+        if isinstance(wert, str) and not re.search(r"\d", wert):
+            return None, f"{name}: keine Zahl"
+        z = zahl_lesen(wert)
+        if z is None or abs(z) > 1e8:
+            return None, f"{name}: keine Zahl (Beispiel 3210.98)"
+        return round(z, 2), ""
+    if typ == "monat":
+        m = re.fullmatch(r"\s*((?:19|20)\d{2})-(\d{1,2})\s*", str(wert))
+        if not m or not 1 <= int(m.group(2)) <= 12:
+            return None, f"{name}: Monat als JJJJ-MM"
+        return f"{m.group(1)}-{int(m.group(2)):02d}", ""
+    if typ == "jahr":
+        s = str(wert).strip()
+        if not re.fullmatch(r"(?:19|20)\d{2}", s):
+            return None, f"{name}: Jahr als JJJJ"
+        return int(s), ""
+    if typ == "datum":
+        d = datum_sauber(wert)
+        if not d:
+            return None, f"{name}: Datum als JJJJ-MM-TT"
+        return d, ""
+    t = maskieren(txt(wert, 120))
+    return (t or None), ""
+
+
+def werte_pruefen(roh: Any, unsicher_roh: Any, felder: list[dict[str, Any]]
+                  ) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Antwort der Claude-Aufgabe auf „Werte lesen“ prüfen → (werte, unsicher, fehler). Was passt, bleibt – Fehler
+    gehen an Claude zurück."""
+    if isinstance(roh, str):
+        try:
+            roh = json.loads(roh)
+        except ValueError:
+            roh = None
+    if not isinstance(roh, dict):
+        return {}, [], ["werte fehlt – ein Objekt key → Wert ({} wenn nichts lesbar ist)."]
+    nach_key = {f["key"]: f for f in felder}
+    werte: dict[str, Any] = {}
+    fehler: list[str] = []
+    for key, wert in list(roh.items())[:WERTE_MAX_FELDER * 2]:
+        k = str(key).strip().lower()
+        if k not in nach_key:
+            fehler.append(f"unbekanntes Feld „{txt(key, 40)}“ – nur keys aus felder.")
+            continue
+        sauber, f = _wert_sauber(nach_key[k], wert)
+        if f:
+            fehler.append(f + ".")
+            continue
+        werte[k] = sauber
+    unsicher = []
+    for key in unsicher_roh if isinstance(unsicher_roh, list) else []:
+        k = str(key).strip().lower()
+        if k in nach_key and k not in unsicher:
+            unsicher.append(k)
+    return werte, unsicher, fehler

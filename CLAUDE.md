@@ -266,6 +266,17 @@
   `PaperlessAnsicht` `/api/pebs_assistent/paperless/<Kennung>` nur für Administratoren, sonst `datei`; `_entDoks` hält das
   gezeichnete Element über das Neuzeichnen, `_entDoksEinsetzen` in `_verdrahten`). pdf.js liegt unverändert in
   `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen.
+- Werte lesen ab 1.48.0 (`werte_lesen.py` als `kern.lesen`, Bilder `seiten.py` – blockierend, Executor –, Regeln
+  `logik.WERTE_ANLEITUNG`/`werte_felder_sauber`/`werte_pruefen`, Bild-Entitäten `image.py`): Dienst `werte_lesen`
+  (neu, stand, abbrechen; `NUR_ADMIN`) legt je herkunft+schluessel eine Frage mit Auftrag `lesen` (paperless_id,
+  felder, hinweis) an. `_offene_auftraege` gibt `werte_lesen` (Teile der Seiten auf freien Plätzen
+  `image.pebs_assistent_seite_N`, `LESEN_PLAETZE`; reichen sie nicht, wartet der Auftrag – `hinweis` an Claude),
+  `_werte_speichern` prüft `werte` (Fehler einmal zurück), setzt `gelesen`, gibt die Plätze frei und meldet
+  `EREIGNIS_WERTE` (ohne Werte). Die Karte blendet `lesen`-Aufträge aus (`_rfEintraege`), `_frage_anzeige` gibt
+  keine Werte heraus, `zaehler` zählt sie getrennt (`werte_lesen`). Claude braucht dafür keinen neuen Dienst – nur
+  `ha_get_camera_image` (Werkzeug der ha-mcp-Verbindung, im Satz in Schritt 4 genannt). Nutzer: peBs
+  Gehaltsabrechnungen (Repo peBs-ha-gehaltsabrechnungen, `kern.py`/`logik.py` „Claude liest“) – ändern sich Dienst,
+  Felder oder Antwort, dort mitziehen.
 - peBs Kostenaufstellung ab 1.45.0 (Repo peBs-ha-kostenaufstellung): Feld `kosten` der Auswertung (`logik.kosten_pruefen`,
   Regeln `logik.KOSTEN_ANLEITUNG`, kommt mit `offene_dokumente` als `kosten_anleitung` zusammen mit `kosten_gruppen` aus
   `pebs_kostenaufstellung.gruppen` – nur, wenn es den Dienst gibt; Schritt 2p der Arbeitsanweisung verweist nur darauf,

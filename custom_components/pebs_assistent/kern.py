@@ -116,6 +116,7 @@ from .const import (
     DIENST_PAPERLESS_UEBERNEHMEN,
     DIENST_PERSON,
     DIENST_PAPERLESS_AUFTRAG,
+    DIENST_WERTE_LESEN,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
     DIENST_NAS_BERICHTE,
@@ -224,6 +225,7 @@ from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
 from .paperless_eingang import PaperlessEingang
 from .posteingang import Posteingang
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
+from .werte_lesen import WerteLesen
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -343,6 +345,7 @@ class Dokumentenimport:
         self.nas = Nas(hass)  # Synology-NAS über die Synology-Integration (Link zur Oberfläche, Berichte lesen)
         self.mail = Mailkorb(self)  # E-Mail-Postfach: Liste, Abruf, Auswertung, Zuordnen, Ablegen
         self.aufraeumen = Aufraeumen(self)  # Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung)
+        self.lesen = WerteLesen(self)  # Werte aus Seitenbildern lesen lassen (z. B. peBs Gehaltsabrechnungen)
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -1066,6 +1069,7 @@ class Dokumentenimport:
                     a["status"] = "faellig"
                 if d.get("mail"):
                     self.mail.speichern()
+        self.lesen.freigeben(jetzt=jetzt)  # Seitenbilder ohne laufenden Auftrag (oder zu alt) wegräumen
         # ausgefallenen Sofort-Start nachholen; fällig gewordene Rückfragen starten
         if self.start.aktiv and not self._sofort_timer:
             letzter = _zeit(self.daten["sofort"].get("letzter_start"))
@@ -1158,6 +1162,8 @@ class Dokumentenimport:
             return await self._auftrag_speichern_pruefen(daten)
         if name == DIENST_PAPERLESS_AUFTRAG:
             return await self.aufraeumen.dienst(daten)
+        if name == DIENST_WERTE_LESEN:
+            return await self.lesen.dienst(daten)
         if name == DIENST_PAPERLESS_SUCHEN:
             return await self._paperless_suchen(daten)
         if name == DIENST_PAPERLESS_LISTE:
@@ -2424,6 +2430,8 @@ class Dokumentenimport:
             if a.get("status") == "beantwortet":
                 return {"ok": False, "fehler": "Die Rückfrage ist schon beantwortet."}
             a.update(status="abgebrochen", beendet=_iso(jetzt))
+            if a.get("lesen"):
+                self.lesen.freigeben(a["id"])
         elif aktion == "entfernen":
             dok["auftraege"] = [x for x in dok.get("auftraege") or [] if x is not a]
             if dok.get("frage") and not dok["auftraege"]:
@@ -2534,8 +2542,10 @@ class Dokumentenimport:
 
     @staticmethod
     def _frage_anzeige(f: dict[str, Any]) -> dict[str, Any]:
+        # „Werte lesen“ (ab 1.48.0): ohne Werte und Antwort – die bleiben bei der Integration, die lesen lässt
         return {k: f.get(k) for k in ("id", "herkunft", "schluessel", "titel", "pfad", "erstellt", "geaendert")} | {
-            "auftraege": list(f.get("auftraege") or [])}
+            "auftraege": [{k: v for k, v in a.items() if k not in ("werte", "unsicher", "antwort", "lesen")}
+                          | {"lesen": True} if a.get("lesen") else a for a in f.get("auftraege") or []]}
 
     def _frage_kontext(self, f: dict[str, Any]) -> dict[str, Any]:
         """Wie ein Dokument für die Claude-Aufgabe: text ist der Eintrag aus der anderen Karte."""
@@ -2617,6 +2627,19 @@ class Dokumentenimport:
                     antwort["anzahl_offen"] = max(0, antwort["anzahl_offen"] - 1)
                     continue
                 kontext["paperless_auftrag"] = pk
+            if a.get("lesen"):  # Werte aus Seitenbildern lesen (ab 1.48.0)
+                if pl is None:
+                    continue
+                try:
+                    wl = await self.lesen.kontext(a, pl)
+                except QuellenFehler as err:
+                    antwort["fehler"].append(f"{a['id']}: {err}")
+                    continue
+                if wl is None:  # die Plätze für Seitenbilder sind belegt – kommt mit dem nächsten Abruf
+                    antwort["hinweis"] = "Weitere Rückfragen warten auf freie Plätze für Seitenbilder: erst die " \
+                                         "abgeholten beantworten, dann erneut holen."
+                    continue
+                kontext["werte_lesen"] = wl
             geliefert += 1
             if dok.get("mail"):  # Rückfrage zu einer Mail: Text aus der Liste, Absender und Betreff dazu
                 text, gekuerzt = logik.text_kuerzen(maskieren(await self.mail.text(dok["id"])), TEXT_KOPF, TEXT_ENDE)
@@ -2661,6 +2684,8 @@ class Dokumentenimport:
                     return {"ok": False, "fehler": "paperless: " + " ".join(fehler) + " – korrigieren und einmal neu "
                                                    "senden (beim zweiten Mal wird übernommen, was passt)."}
                 hinweise = fehler
+        if a is not None and dok is not None and a.get("lesen") and a.get("status") != "abgebrochen":
+            return self._werte_speichern(a, dok, daten)
         erg = self._auftrag_speichern(daten)
         if not erg.get("ok") or a is None or dok is None or plan is None:
             return erg
@@ -2671,6 +2696,27 @@ class Dokumentenimport:
         return {**erg, "paperless": {"eintragen": len(plan["dokumente"]), "vorschlaege": len(plan["vorschlaege"]),
                                      "so_lassen": len(plan["so_lassen"]), "nicht_uebernommen": hinweise,
                                      "hinweis": "Die Integration trägt die Entscheidungen jetzt in Paperless ein."}}
+
+    @callback
+    def _werte_speichern(self, a: dict[str, Any], f: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        """auftrag_speichern bei „Werte lesen“ (ab 1.48.0): Werte prüfen – Fehler gehen einmal an Claude zurück, beim
+        zweiten Versuch wird übernommen, was passt –, dann wie jede Antwort speichern und die Integration
+        benachrichtigen."""
+        werte, unsicher, fehler = self.lesen.pruefen(a, daten)
+        if fehler:
+            a["werte_fehler"] = int(a.get("werte_fehler") or 0) + 1
+            if a["werte_fehler"] < 2:
+                self._speichern()
+                return {"ok": False, "fehler": "werte: " + " ".join(fehler) + " Korrigieren und einmal neu senden "
+                                               "(beim zweiten Mal wird übernommen, was passt)."}
+        erg = self._auftrag_speichern(daten)
+        if not erg.get("ok"):
+            return erg
+        # schon „gelesen“: die Antwort ist für die Integration, nicht für die Liste „Zu tun“
+        a.update(werte=werte, unsicher=unsicher, gelesen=a.get("beantwortet"))
+        self._speichern()
+        self.lesen.beantwortet(a, f)
+        return {**erg, "werte": len(werte), **({"nicht_uebernommen": fehler} if fehler else {})}
 
     @callback
     def _auftrag_speichern(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -3925,7 +3971,11 @@ class Dokumentenimport:
             "sollte": sum(1 for a, _d in offen if a.get("stufe") != "muss"),
             "naechste_frist": fristen[0] if fristen else None,
             "dokumente": len(doks),
-            "rueckfragen": sum(1 for a, _d in self._auftraege() if a.get("status") in ("geplant", "faellig", "laeuft")),
+            # „Werte lesen“ zählt nicht mit – die Karte zeigt diese Aufträge nicht (sie gehören zur Integration)
+            "rueckfragen": sum(1 for a, _d in self._auftraege()
+                               if a.get("status") in ("geplant", "faellig", "laeuft") and not a.get("lesen")),
+            "werte_lesen": sum(1 for a, _d in self._auftraege()
+                               if a.get("status") in ("geplant", "faellig", "laeuft") and a.get("lesen")),
             "antworten_neu": sum(1 for a, _d in self._auftraege()
                                  if a.get("status") == "beantwortet" and not a.get("gelesen")),
             "fragen": len(self.daten["fragen"]),

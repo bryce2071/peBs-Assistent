@@ -265,6 +265,11 @@
       "zu_tun": {
         "name": "To do"
       }
+    },
+    "image": {
+      "seite": {
+        "name": "Page to read {nr}"
+      }
     }
   },
   "services": {
@@ -1185,6 +1190,52 @@
         "ab": {
           "name": "From",
           "description": "Only documents from this day (YYYY-MM-DD)."
+        }
+      }
+    },
+    "werte_lesen": {
+      "name": "Have values read",
+      "description": "For other peBs integrations: Claude reads values from a Paperless document that OCR could not read – from the pages as images (neu), fetch status and values (stand) or cancel (abbrechen); administrators only.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "neu (create a job), stand (status and values per entry) or abbrechen (cancel)."
+        },
+        "herkunft": {
+          "name": "Origin",
+          "description": "Domain of the integration asking for the values."
+        },
+        "schluessel": {
+          "name": "Key",
+          "description": "Entry in that integration (a list for stand)."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Short description of what is read."
+        },
+        "paperless_id": {
+          "name": "Paperless document",
+          "description": "ID of the document in Paperless-ngx."
+        },
+        "felder": {
+          "name": "Fields",
+          "description": "List with key, name, typ (zahl, text, datum, monat, jahr), einheit, hinweis."
+        },
+        "hinweis": {
+          "name": "Hint",
+          "description": "What exactly to read (for Claude)."
+        },
+        "kontext": {
+          "name": "Context",
+          "description": "Short text about the entry (optional)."
+        },
+        "wann": {
+          "name": "When",
+          "description": "sofort (starts the task) or lauf (with the next scheduled run)."
+        },
+        "pfad": {
+          "name": "Path",
+          "description": "Where the entry lives in Home Assistant (optional)."
         }
       }
     }

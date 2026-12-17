@@ -556,6 +556,29 @@ class TodoListEntity(Entity):
 class Platform(StrEnum):
     SENSOR = "sensor"
     TODO = "todo"
+    IMAGE = "image"
+
+
+class EntityCategory(StrEnum):
+    CONFIG = "config"
+    DIAGNOSTIC = "diagnostic"
+
+
+class ImageEntity(Entity):
+    """Wie in Home Assistant: async_image liefert den Inhalt, der Zustand ist der Zeitpunkt der letzten Änderung."""
+
+    _attr_content_type = "image/jpeg"
+    _attr_image_last_updated: Any = None
+
+    def __init__(self, hass: Any, verify_ssl: bool = False) -> None:
+        self.hass = hass
+
+    @property
+    def native_value(self) -> str | None:
+        return self._attr_image_last_updated.isoformat() if self._attr_image_last_updated else None
+
+    async def async_image(self) -> bytes | None:
+        return None
 
 
 class DeviceEntryType(StrEnum):
@@ -603,7 +626,7 @@ def installieren() -> None:
            ALLOW_EXTRA="allow_extra")
     _modul("aiohttp", ClientError=ClientError, ClientTimeout=ClientTimeout, web=_Web)
     _modul("homeassistant")
-    _modul("homeassistant.const", Platform=Platform)
+    _modul("homeassistant.const", Platform=Platform, EntityCategory=EntityCategory)
     _modul("homeassistant.core", callback=callback, HomeAssistant=FakeHass, ServiceCall=ServiceCall,
            ServiceResponse=dict, SupportsResponse=SupportsResponse, State=State)
     _modul("homeassistant.exceptions", HomeAssistantError=HomeAssistantError,
@@ -618,6 +641,7 @@ def installieren() -> None:
            ERR_UNAUTHORIZED="unauthorized", event_message=lambda kennung, daten: {"id": kennung, "event": daten})
     _modul("homeassistant.components.http", StaticPathConfig=StaticPathConfig, HomeAssistantView=HomeAssistantView)
     _modul("homeassistant.components.sensor", SensorEntity=SensorEntity)
+    _modul("homeassistant.components.image", ImageEntity=ImageEntity)
     _modul("homeassistant.components.todo", TodoItem=TodoItem, TodoItemStatus=TodoItemStatus,
            TodoListEntity=TodoListEntity, TodoListEntityFeature=TodoListEntityFeature)
     _modul("homeassistant.helpers")
