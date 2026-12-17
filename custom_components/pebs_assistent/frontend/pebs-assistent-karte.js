@@ -54,7 +54,7 @@
  * - Ab 1.51: Kassenbons mit Positionen (Feld einkauf) tragen den Chip „N Artikel“ – er springt mit
  *   window.pebsEinkaeufe.oeffnen in die Karte von peBs Einkäufe.
  */
-const VERSION = "1.51.0";
+const VERSION = "1.51.1";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;

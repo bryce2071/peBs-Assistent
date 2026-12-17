@@ -179,6 +179,13 @@ class WerteLesen:
         nur = {str(x).strip().lower() for x in daten.get("schluessel") or []} \
             if isinstance(daten.get("schluessel"), list) else set()
         eintraege = []
+        # Kassenzettel, die auch als Dokument im Assistenten liegen (ab 1.51.1): Kennung mitgeben, damit peBs Einkäufe
+        # und peBs Kontoauszüge den Kassenzettel hier öffnen können (statt nur über Paperless)
+        dok_zu_pl: dict[int, str] = {}
+        for d in (self.kern.daten.get("dokumente") or {}).values():
+            pid = d.get("paperless_id")
+            if isinstance(pid, int) and not isinstance(pid, bool) and d.get("id"):
+                dok_zu_pl.setdefault(pid, str(d["id"]))
         for f in self.kern._fragen():  # noqa: SLF001
             if f.get("herkunft") != herkunft or (nur and f.get("schluessel") not in nur):
                 continue
@@ -192,7 +199,8 @@ class WerteLesen:
                 "paperless_id": a["lesen"].get("paperless_id"), "werte": dict(a.get("werte") or {}),
                 "unsicher": list(a.get("unsicher") or []), "antwort": a.get("antwort") or "",
                 "fehler": a.get("fehler") or "",
-                **({"art": "einkauf", "einkauf": a.get("einkauf"), "einkauf_pruefung": a.get("einkauf_pruefung")}
+                **({"art": "einkauf", "einkauf": a.get("einkauf"), "einkauf_pruefung": a.get("einkauf_pruefung"),
+                    "dok": dok_zu_pl.get(a["lesen"].get("paperless_id"), "")}
                    if a["lesen"].get("art") == "einkauf" else {}),
             })
         return {"ok": True, "eintraege": eintraege, "sofort": self.kern.start.aktiv,

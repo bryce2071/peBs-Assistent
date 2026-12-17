@@ -318,7 +318,7 @@
   zeigt den Chip „N Artikel“ (`_einkaufChip`, Sprung `window.pebsEinkaeufe.oeffnen` mit `bon`). Werte lesen kennt
   `art: einkauf` (ohne `felder`; `kontext` gibt `EINKAUF_LESEN_ANLEITUNG`, `einkauf_anleitung`, Kategorien und
   `haushalt`; `_einkauf_lesen_speichern` prüft `einkauf` – auch unter `werte` –, `stand` liefert `einkauf` und
-  `einkauf_pruefung`). `einkauf_nachholen` (NUR_ADMIN) legt für Kassenzettel in Paperless (Dokumenttyp, Standard
+  `einkauf_pruefung`, ab 1.51.1 `dok` = Dokument im Assistenten mit derselben Paperless-Kennung). `einkauf_nachholen` (NUR_ADMIN) legt für Kassenzettel in Paperless (Dokumenttyp, Standard
   „Kassenzettel“) solche Aufträge an – ohne `bekannte` und schon beauftragte. Kassenbons bleiben im Zahlungsabgleich
   ein „beleg“ wie bisher. Ändern sich Felder, Dienste oder Antworten, in peBs Einkäufe (`quellen.py`,
   `kern._belege_uebernehmen`, `kern._lesen_uebernehmen`, `logik.bon_sauber`) mitziehen.

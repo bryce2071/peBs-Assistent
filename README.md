@@ -493,7 +493,7 @@ Aufträge nicht.
 Mit `art: einkauf` (ab 1.51.0, ohne `felder`) liest Claude einen ganzen Kassenzettel für peBs Einkäufe: Es bekommt
 `einkauf_anleitung`, `einkauf_kategorien`, `einkauf_konto` und `haushalt` dazu, sieht die Bilder bei Bedarf an und
 speichert mit `auftrag_speichern` unter `einkauf` (unter `werte` wird er auch genommen). Stimmt die Summe nicht, geht
-es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einkauf`, `einkauf` und `einkauf_pruefung`.
+es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einkauf`, `einkauf` und `einkauf_pruefung` – ab 1.51.1 auch `dok`, die Kennung des Dokuments im Assistenten mit derselben Paperless-Kennung (sonst leer).
 
 ## Dienste
 

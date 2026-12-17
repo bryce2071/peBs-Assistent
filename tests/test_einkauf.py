@@ -117,3 +117,14 @@ async def test_kassenzettel_lesen_und_nachholen(hass, paperless, webdav):
     assert neu["ok"]
     assert not (await dienst(hass, "werte_lesen", aktion="neu", art="bild", herkunft="x", schluessel="d2",
                              paperless_id=302))["ok"]
+    # liegt der Kassenzettel auch als Dokument im Assistenten, nennt der Stand dessen Kennung (ab 1.51.1)
+    stand = await dienst(hass, "werte_lesen", aktion="stand", herkunft="pebs_einkaeufe")
+    assert all(x["dok"] == "" for x in stand["eintraege"])
+    erg = await kern.async_hochladen(PDF, "Bon.pdf", von="Peter")
+    await fertig(kern)
+    pid = kern.daten["dokumente"][erg["id"]]["paperless_id"]
+    assert isinstance(pid, int)
+    assert (await dienst(hass, "werte_lesen", aktion="neu", art="einkauf", herkunft="pebs_einkaeufe",
+                         schluessel=f"p{pid}", paperless_id=pid, titel="Kassenzettel"))["ok"]
+    stand = await dienst(hass, "werte_lesen", aktion="stand", herkunft="pebs_einkaeufe")
+    assert next(x for x in stand["eintraege"] if x["schluessel"] == f"p{pid}")["dok"] == erg["id"]
