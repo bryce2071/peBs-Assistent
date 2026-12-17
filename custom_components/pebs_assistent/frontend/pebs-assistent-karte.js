@@ -51,7 +51,7 @@
  *   ein Eintrag kann details mitbringen (Zeilen mit Datum, Text, Betrag, Angaben, Link, Knöpfen je Zeile).
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
  */
-const VERSION = "1.48.1";
+const VERSION = "1.49.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3324,7 +3324,7 @@ class PebsAssistentKarte extends HTMLElement {
       ${d.art_fest !== "finanzguru" ? `<button class="knopf klein" data-aktion="oeffnen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-eye-outline"></ha-icon>Ansehen</button>` : ""}
       ${d.paperless_url ? `<a class="knopf klein flach" href="${esc(d.paperless_url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Paperless</a>` : ""}
       ${d.paperless_ok ? `<button class="knopf klein flach" data-aktion="neu" data-dok="${esc(d.id)}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert"><ha-icon icon="mdi:refresh"></ha-icon>Neu auswerten</button>` : ""}
-      ${d.status === "fehler" || d.warnung || ab.fehler || (d.weitergaben || []).some((w) => w.status === "fehler") ? `<button class="knopf klein flach" data-aktion="wiederholen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button>` : ""}
+      ${d.status === "fehler" || d.warnung || ab.fehler || d.textebene?.wiederholbar || (d.weitergaben || []).some((w) => w.status === "fehler") ? `<button class="knopf klein flach" data-aktion="wiederholen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button>` : ""}
       <button class="knopf klein flach rot" data-aktion="entfernen-frage" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Entfernen</button>
     </div>`;
     if (this._entfernenFrage === d.id) {
@@ -3452,6 +3452,18 @@ class PebsAssistentKarte extends HTMLElement {
     return `<div class="ablauf">${schritte.map(([art, icon, text], i) => `${i ? `<ha-icon class="ablauf-pfeil" icon="mdi:chevron-right"></ha-icon>` : ""}<span class="schritt ${art}${i === jetzt ? " jetzt" : ""}"><ha-icon icon="${art === "fertig" ? "mdi:check-circle" : icon}"></ha-icon>${esc(text)}</span>`).join("")}</div>`;
   }
 
+  /* Stand der Textebene unter dem Ort in Drive (ab 1.49.0): Hatte ein PDF Seiten ohne Text, ersetzt der Assistent die
+     Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung. */
+  _textebeneZeile(d) {
+    const t = d.textebene || {};
+    const seiten = (n) => `${n} ${Number(n) === 1 ? "Seite" : "Seiten"}`;
+    if (t.status === "ersetzt") return `<div class="klein gruen">Text aus Paperless ergänzt – in Drive jetzt durchsuchbar (vorher ${t.ohne_text === t.seiten ? `alle ${seiten(t.seiten)}` : `${t.ohne_text} von ${seiten(t.seiten)}`} ohne Text${t.nachher_ohne ? `, ${t.nachher_ohne} weiterhin ohne` : ""}). Das Original bleibt in Paperless.</div>`;
+    if (t.status === "vorhanden") return `<div class="klein">Mit Textebene – in Drive durchsuchbar.</div>`;
+    if (t.status === "unveraendert") return `<div class="klein">Textebene nicht ergänzt: ${esc(t.hinweis || "")}</div>`;
+    if (t.status === "offen" && t.fehler) return `<div class="klein orange">Textebene wird noch ergänzt – zuletzt: ${esc(t.fehler)} (nächster Versuch von selbst)</div>`;
+    return "";
+  }
+
   /* Name, der im Feld steht, solange nichts geändert wurde: Vorschlag (bei „Umbenennen“) oder der jetzige Name. */
   _nameStart(d) {
     const ab = d.ablage || {};
@@ -3478,6 +3490,7 @@ class PebsAssistentKarte extends HTMLElement {
     const id = esc(d.id);
     let html = `<div class="ablage-bereich" data-anker="ablage:${id}"><h4><ha-icon icon="mdi:folder-arrow-right-outline"></ha-icon> Ablage &amp; Abschluss</h4>${this._ablaufHtml(d)}`;
     if (d.drive_pfad || d.drive_aus === false) html += `<div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
+    html += this._textebeneZeile(d);
     if (IN_ARBEIT.includes(d.status)) return `${html}</div>`; // erst, wenn Drive, Paperless und Auswertung durch sind
     const kannAblegen = e.einsortieren !== "aus" && !!d.auswertung && d.drive_ok && !!d.drive_pfad && e.webdav !== false;
     const w = this._form[`ablage:${d.id}`] || {};
@@ -3798,6 +3811,18 @@ class PebsAssistentKarte extends HTMLElement {
     return html;
   }
 
+  /* Scans ohne Texterkennung (ab 1.49.0): Text aus Paperless in die Datei in Drive übernehmen. */
+  _textebeneHtml() {
+    const e = this._d.einstellungen || {};
+    const ersetzt = this._dokumente().filter((d) => d.textebene?.status === "ersetzt").length;
+    let html = `<h4 data-anker="e:textebene"><ha-icon icon="mdi:text-recognition"></ha-icon> Scans ohne Texterkennung</h4>
+      <label class="schalter"><input type="checkbox" name="textebene" ${e.textebene ? "checked" : ""} ${e.paperless && e.webdav ? "" : "disabled"}><span>Hat ein PDF Seiten ohne Text, die Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung ersetzen</span></label>
+      <div class="klein">Für Scans, die ohne Texterkennung ankommen – etwa aus einer Scan-App, die exportiert hat, bevor ihre Texterkennung fertig war, oder aus Fotos zusammengefügt. Danach kannst du auch in Drive darin suchen und Text markieren. Ersetzt wird nur, wenn Paperless auf den Seiten ohne Text etwas erkannt hat, die Seitenzahl gleich ist und die Datei in Drive seit dem Import niemand geändert hat; das Original bleibt in Paperless. Gilt für PDFs, die ankommen, während der Schalter an ist.</div>`;
+    if (!e.paperless || !e.webdav) return html + `<div class="klein">Dafür müssen Paperless-ngx und die WebDAV-Integration (Synology Drive) eingerichtet sein.</div>`;
+    if (ersetzt) html += `<div class="klein">Bisher bei ${ersetzt} ${ersetzt === 1 ? "Dokument" : "Dokumenten"} ergänzt – am Dokument unter „Ablage &amp; Abschluss“.</div>`;
+    return html;
+  }
+
   /* Import-Ordner gewechselt: Stand des Umzugs (läuft noch) bzw. Ergebnis der letzten 30 Tage. */
   _umzugHtml(b) {
     const u = b?.umzug;
@@ -3852,6 +3877,8 @@ class PebsAssistentKarte extends HTMLElement {
       ${this._beobachtenHtml()}
 
       ${this._paperlessEingangHtml()}
+
+      ${this._textebeneHtml()}
 
       ${this._rezepteEinstellungHtml()}
 
@@ -4676,6 +4703,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       this._anbieter().length && `<b>„Zu entscheiden“ übersichtlicher (neu in 1.46):</b> Bereiche mit mehr als ${ENT_ZU_AB} Einträgen sind zugeklappt (Kopf antippen), und jeder Eintrag zeigt seine Details – etwa die einzelnen Zahlungen mit Betrag und Verwendungszweck, mit Knöpfen je Zahlung. Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
+      e.textebene !== false && `<b>Scans ohne Text (neu in 1.49):</b> Hat ein PDF Seiten ohne Text – etwa ein Scan, den die Scan-App verschickt hat, bevor ihre Texterkennung fertig war, oder Fotos, die zu einem PDF zusammengefügt wurden –, ersetzt der Assistent die Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung. Dann kannst du auch in Drive darin suchen und Text markieren; das Original bleibt in Paperless. Am Dokument steht unter „Ablage &amp; Abschluss“, was daraus wurde. Für Claudes Auswertung braucht es das nicht – die liest ohnehin den Text aus Paperless.`,
       `<b>Werte lesen (neu in 1.48):</b> Konnte die Texterkennung in Paperless die Zahlen eines Scans nicht lesen – etwa bei Gehaltsabrechnungen –, gibt die betroffene peBs-Integration das Dokument hierher. Die Claude-Aufgabe sieht sich die Seiten dann als Bilder an (ausgeblendete Entitäten „Seite zum Lesen 1–6“, belegt nur, solange sie liest) und gibt die Werte als Vorschlag zurück – bestätigen oder ändern tust du sie in der Integration bzw. unter „Zu entscheiden“. Diese Aufträge stehen nicht unter „Rückfragen an Claude“.`,
       this._hass?.services?.pebs_kostenaufstellung && `<b>Kostenaufstellung (neu in 1.45):</b> Claude ordnet Rechnungen und Belege mit Betrag bei der Auswertung einer Gruppe der peBs Kostenaufstellung zu (z. B. „Kombi · Reifen &amp; Radwechsel“) – der Chip am Dokument zeigt das und springt dorthin. Was unklar bleibt, etwa Leasing oder Kfz-Versicherung bei zwei Autos, steht unter „Zu entscheiden“ › „Kosten zuordnen“: Vorschlag antippen, „Andere Gruppe …“ oder „Zählt nicht mit“ – Zahlungen eines Vertrags stehen zusammen, die Wahl gilt für alle.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
@@ -4779,6 +4807,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
       `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein (Titel, Absender, Typ, Datum, Tags, Notiz). Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
+      `<b>Scans ohne Texterkennung</b> (neu in 1.49): Ist der Schalter an, prüft der Assistent jedes PDF, das ankommt, auf Seiten ohne Text. Hat es welche, ersetzt er die Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung – nur wenn Paperless dort etwas erkannt hat, die Seitenzahl gleich ist und niemand die Datei in Drive seit dem Import geändert hat. Das Original bleibt in Paperless. Ältere Dokumente lässt er, wie sie sind.`,
       `<b>E-Rezepte</b>: Ist der Schalter an, kommt in die Rezeptliste (Reiter „Rezepte“), was du in der Home-Assistant-App aus der E-Rezept-App an Home Assistant teilst – oder was eine Rezept-ID bzw. einen Rezept-Link trägt. Alles andere, was du teilst (etwa Links für eigene Automationen), bleibt unberührt; der Zugangscode wird vorher entfernt.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra; „Von Claude prüfen lassen“ im Reiter E-Mails startet auf Wunsch sofort. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch. Im Postfach ändert der Assistent nur etwas auf deinen Knopfdruck: Label setzen, in den Papierkorb, in den Spam-Ordner.`,
@@ -4791,6 +4820,7 @@ class PebsAssistentKarte extends HTMLElement {
     return this._hilfe("dokumente", "So funktioniert's", [
       `Alle hochgeladenen und importierten Dokumente – auch solche, die direkt in Paperless ankamen („von Paperless“) –, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen. Abgeschlossene stehen unter dem Filter <b>Abgeschlossen</b> – die Suche findet sie auch dann.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
+      `<b>Textebene</b> (neu in 1.49, unter „Ablage &amp; Abschluss“ beim Ort in Drive): Hat ein PDF Seiten ohne Text, holt der Assistent den Text aus Paperless – sobald Paperless mit der Texterkennung fertig ist, ersetzt er die Datei in Drive durch dessen Fassung mit Textebene. „Text aus Paperless ergänzt“ heißt: Die Datei in Drive ist jetzt durchsuchbar. „Mit Textebene“: Sie hatte schon Text, etwa aus der Texterkennung der Scan-App. „Nicht ergänzt“ nennt den Grund – Paperless hat auf diesen Seiten auch nichts erkannt, die Seitenzahl wich ab, die Datei in Drive wurde inzwischen geändert (dann bleibt sie, wie sie ist) oder Paperless bzw. Drive waren dreimal nicht erreichbar; im letzten Fall versucht es „Erneut versuchen“ noch einmal. Das Original bleibt immer in Paperless; Name und Ort in Drive ändern sich nicht.`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
       `<b>Für</b> (neu in 1.47): unter den Eckdaten, für wen das Dokument ist – von Claude erkannt, per Tipp auf einen Namen änderbar („niemand Bestimmtes“, „automatisch“). Danach richtet sich peBs Kostenaufstellung: Ausgaben wie Arzt, Zahnarzt, Kleidung oder Mittagessen zählen dort bei dieser Person; der Knopf daneben zeigt Gruppe und Kategorie.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
@@ -4849,6 +4879,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (plEin) plEin.addEventListener("change", async () => { await this._dienst("einstellungen", { paperless_eingang: plEin.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const rzTeilen = r.querySelector("input[name=rezepte_teilen]");
     if (rzTeilen) rzTeilen.addEventListener("change", async () => { await this._dienst("einstellungen", { rezepte_teilen: rzTeilen.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    const textebene = r.querySelector("input[name=textebene]");
+    if (textebene) textebene.addEventListener("change", async () => { await this._dienst("einstellungen", { textebene: textebene.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     // Rezept eintragen bzw. ändern: Eingaben mitschreiben (übersteht das Neuzeichnen)
     r.querySelectorAll("[data-rezept-feld]").forEach((el) => el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", () => {
       if (this._rezeptForm) this._rezeptForm.werte[el.dataset.rezeptFeld] = el.value;

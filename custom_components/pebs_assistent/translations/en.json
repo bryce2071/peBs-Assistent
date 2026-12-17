@@ -473,7 +473,7 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "Change filing, renaming, watching the import folder, taking over documents added directly to Paperless, e-prescriptions from the share menu and the e-mail mailbox.",
+      "description": "Change filing, renaming, watching the import folder, taking over documents added directly to Paperless, e-prescriptions from the share menu, adding the text layer to scans and the e-mail mailbox.",
       "fields": {
         "einsortieren": {
           "name": "File into Drive",
@@ -494,6 +494,10 @@
         "rezepte_teilen": {
           "name": "Take over e-prescriptions from the share menu",
           "description": "Add e-prescriptions shared to Home Assistant from the Home Assistant app to the prescription list (without access code)."
+        },
+        "textebene": {
+          "name": "Add the text layer to scans",
+          "description": "If a PDF has pages without text (scan without OCR), replace the file in Synology Drive with the Paperless version that contains its OCR – the original stays in Paperless."
         },
         "postfach": {
           "name": "Mailbox",

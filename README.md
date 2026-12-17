@@ -54,6 +54,16 @@ German user interface.*
   dem Wiedereinschalten nur, was danach kommt; gesucht wird jeweils in den letzten 7 Tagen. Höchstens 20 am Tag von
   selbst (Schutz beim Nachimportieren eines Archivs) – mehr steht in der Karte unter „Nicht übernommen“ mit „Doch
   übernehmen“. Abschaltbar in der Karte unter Einstellungen.
+- **Scans ohne Texterkennung** (ab 1.49.0): Hat ein PDF Seiten ohne Text – etwa ein Scan, den die Scan-App exportiert
+  hat, bevor ihre Texterkennung fertig war, oder Fotos, die zu einem PDF zusammengefügt wurden –, ersetzt der
+  Assistent die Datei in Drive durch die **archivierte Fassung aus Paperless mit dessen Texterkennung**, sobald
+  Paperless fertig ist. Dann lässt sich auch in Drive darin suchen und Text markieren. Ersetzt wird nur, wenn in
+  Paperless genau diese Datei liegt (Prüfsumme), die Fassung dieselbe Seitenzahl hat, keine Seite Text verliert und
+  mindestens eine welchen bekommt – und nur, wenn die Datei in Drive seit dem Import niemand geändert hat. Name und Ort
+  bleiben, das Original bleibt in Paperless. Sind Paperless oder Drive nicht erreichbar, versucht er es noch zweimal
+  (im Abstand von 15 und 30 Minuten). Am Dokument steht unter „Ablage & Abschluss“, was daraus wurde. Gilt für PDFs,
+  die ankommen, während der Schalter an ist; abschaltbar in der Karte unter Einstellungen. Für die Auswertung braucht
+  Claude das nicht – sie nimmt ohnehin den Text aus Paperless.
 - **Import-Ordner wechseln** (Einstellungen der Integration): Der Inhalt des bisherigen Ordners zieht in den neuen um –
   nichts wird überschrieben (gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie `_Originale` werden
   zusammengeführt), die Dokumente behalten ihre Datei, und der bisherige Ordner wird gelöscht, wenn danach nichts mehr
@@ -488,7 +498,7 @@ Aufträge nicht.
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
-| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`) und das E-Mail-Postfach ändern |
+| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`), bei Scans die Textebene nachtragen (`textebene`, ab 1.49.0) und das E-Mail-Postfach ändern |
 | `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
 | `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben, ab 1.47.0 `person` und `person_von` (hand, claude) – ab `ab` (nur lesen) |
 | `pebs_assistent.person` | für wen ein Dokument ist (ab 1.47.0): `id`, `person` (Name, leer = niemand Bestimmtes) oder `automatisch: true` (wieder Claudes Person) |

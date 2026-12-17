@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.48.1"
+VERSION = "1.49.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -63,6 +63,8 @@ CONF_MAIL_AUFBEWAHREN = "mail_aufbewahren"  # Tage, die Mails in der Liste bleib
 CONF_PAPERLESS_EINGANG = "paperless_eingang"
 # E-Rezepte, die in der Home-Assistant-App über „Teilen“ an Home Assistant gehen, in die Rezeptliste übernehmen
 CONF_REZEPTE_TEILEN = "rezepte_teilen"
+# ab 1.49.0: PDF ohne Textebene (Scan ohne Texterkennung) – die Datei in Drive durch die Fassung aus Paperless ersetzen
+CONF_TEXTEBENE = "textebene"
 
 EINSORTIEREN_AUS = "aus"
 EINSORTIEREN_VORSCHLAG = "vorschlag"
@@ -90,6 +92,7 @@ STANDARD = {
     CONF_MAIL_AUFBEWAHREN: 45,
     CONF_PAPERLESS_EINGANG: True,
     CONF_REZEPTE_TEILEN: True,
+    CONF_TEXTEBENE: True,
 }
 MAIL_CLAUDE_ARTEN = ("sofort", "1", "3", "lauf")
 MAIL_UEBERNEHMEN_ARTEN = ("vorschlag", "automatisch")
@@ -117,6 +120,10 @@ PAPERLESS_EINGANG_JE_BLICK = 5  # Dokumente je Blick (der Rest beim nächsten)
 PAPERLESS_EINGANG_VERSUCHE = 3  # so oft wird ein Dokument versucht (Laden fehlgeschlagen), dann übersprungen
 PAPERLESS_VON = "Paperless"  # „hochgeladen von …“ bei Dokumenten, die direkt in Paperless ankamen
 QUELLE_PAPERLESS = "paperless"
+
+# Textebene nachholen (ab 1.49.0): Scan ohne Text in Drive durch die archivierte Fassung aus Paperless ersetzen
+TEXTEBENE_VERSUCHE = 3  # so oft wird es nach einem Fehler (Paperless oder Drive nicht erreichbar) versucht
+TEXTEBENE_WIEDERHOLEN_S = 15 * 60  # Abstand der Versuche (wächst mit jedem Versuch)
 
 # E-Rezepte: Rezeptliste aus der Auswertung (Screenshot, Rezeptausdruck), aus dem Teilen-Menü der Home-Assistant-App
 # und von Hand (Regeln und Ablaufdatum in rezept_logik.py)

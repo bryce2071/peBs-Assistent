@@ -279,6 +279,15 @@
   Felder oder Antwort, dort mitziehen. Ab 1.48.1: Seitenbilder liegen nur im Speicher – `async_laden` macht
   `lesen`-Aufträge mit status laeuft wieder fällig; der Platzhalter („Platz N ist frei – nichts zu lesen“) und
   `WERTE_ANLEITUNG` sagen Claude, dann offene_auftraege neu zu holen.
+- Textebene ab 1.49.0 (`textebene.py` – ohne HA, blockierend, pypdf: `pruefen` zählt Seiten ohne Text, `lohnt`
+  entscheidet; Kern: `_text_faellig`, `_schritt_text`, `_text_nachholen`): PDFs bekommen beim Anlegen
+  `dok["textebene"] = {"status": "offen"}` (nur bei Option `textebene`); nach Paperless ersetzt `_schritt_text` die
+  Datei in Drive durch die archivierte Fassung aus Paperless (`Paperless.metadaten`: `original_checksum` muss die MD5
+  der Datei sein, `has_archive_version`; `laden` ohne original). Vor dem Hochladen unter `_sem` die Datei in Drive neu
+  laden und per SHA-256 vergleichen – geändert: nichts ersetzen. Endstände `vorhanden` | `ersetzt` | `unveraendert`
+  (`hinweis`); Fehler zählen `versuche` (Takt, `TEXTEBENE_VERSUCHE`, `wiederholbar` für „Erneut versuchen“). Ältere
+  Dokumente ohne den Stand werden nie angefasst. `textebene.sha256` (die neue Fassung) zählt in Posteingang und
+  Paperless-Eingang als schon importiert.
 - peBs Kostenaufstellung ab 1.45.0 (Repo peBs-ha-kostenaufstellung): Feld `kosten` der Auswertung (`logik.kosten_pruefen`,
   Regeln `logik.KOSTEN_ANLEITUNG`, kommt mit `offene_dokumente` als `kosten_anleitung` zusammen mit `kosten_gruppen` aus
   `pebs_kostenaufstellung.gruppen` – nur, wenn es den Dienst gibt; Schritt 2p der Arbeitsanweisung verweist nur darauf,

@@ -473,7 +473,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners, das Übernehmen direkt in Paperless angekommener Dokumente, E-Rezepte aus dem Teilen-Menü und das E-Mail-Postfach ändern.",
+      "description": "Einsortieren, Umbenennen, das Beobachten des Import-Ordners, das Übernehmen direkt in Paperless angekommener Dokumente, E-Rezepte aus dem Teilen-Menü, das Nachtragen der Textebene bei Scans und das E-Mail-Postfach ändern.",
       "fields": {
         "einsortieren": {
           "name": "Einsortieren",
@@ -494,6 +494,10 @@
         "rezepte_teilen": {
           "name": "E-Rezepte aus dem Teilen-Menü übernehmen",
           "description": "In der Home-Assistant-App an Home Assistant geteilte E-Rezepte in die Rezeptliste übernehmen (ohne Zugangscode)."
+        },
+        "textebene": {
+          "name": "Textebene bei Scans nachtragen",
+          "description": "Hat ein PDF Seiten ohne Text (Scan ohne Texterkennung), die Datei in Synology Drive durch die Fassung aus Paperless mit dessen Texterkennung ersetzen – das Original bleibt in Paperless."
         },
         "postfach": {
           "name": "E-Mail-Postfach",

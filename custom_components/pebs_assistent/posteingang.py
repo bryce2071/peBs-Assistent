@@ -462,7 +462,8 @@ class Posteingang:
         """Gleicher Inhalt schon in der Liste (eigene Prüfsumme oder die an Paperless gesendete)?"""
         sha = hashlib.sha256(inhalt).hexdigest()
         for d in self.k.daten["dokumente"].values():
-            if d.get("sha256") == sha or ((d.get("schritte") or {}).get("paperless") or {}).get("sha256") == sha:
+            if d.get("sha256") == sha or ((d.get("schritte") or {}).get("paperless") or {}).get("sha256") == sha or \
+                    (d.get("textebene") or {}).get("sha256") == sha:  # ab 1.49.0 auch die Fassung mit Text in Drive
                 return True
         return False
 

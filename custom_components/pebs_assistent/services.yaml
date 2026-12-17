@@ -168,6 +168,9 @@ einstellungen:
     rezepte_teilen:
       selector:
         boolean:
+    textebene:
+      selector:
+        boolean:
     postfach:
       example: "imap:01ABCDEF"
       selector:

@@ -61,6 +61,7 @@ class FakePaperless:
         self.posteingang: set[int] = set()  # Kennungen der Posteingangs-Tags
         self.papierkorb: dict[int, dict[str, Any]] = {}
         self.notiz_texte: dict[int, list[str]] = {}
+        self.archiv: bytes | None = None  # ab 1.49.0: archivierte Fassung (mit Texterkennung) neuer Dokumente
 
     def link(self, dok_id: int | None) -> str:
         return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
@@ -119,7 +120,10 @@ class FakePaperless:
             nr = self.naechste_id
             self.dokumente[nr] = {"id": nr, "title": titel, "content": self.text, "tags": list(tags),
                                   "correspondent": 3, "document_type": None, "created": "2026-12-07",
-                                  "page_count": 1}
+                                  "page_count": 1, "datei": daten,
+                                  "original_md5": hashlib.md5(daten).hexdigest()}  # noqa: S324
+            if self.archiv is not None:
+                self.dokumente[nr]["archiv"] = self.archiv
             self.aufgaben[kennung] = [{"task_id": kennung, "status": "STARTED"},
                                       {"task_id": kennung, "status": "SUCCESS", "related_document": str(nr)}]
         return kennung
@@ -219,7 +223,16 @@ class FakePaperless:
             raise self.quellen.QuellenFehler(f"Paperless: Datei {dok_id} nicht abrufbar (500).")
         self.geladen.append(dok_id)
         d = self.dokumente.get(dok_id) or {}
+        if not original and not vorschau and "archiv" in d:  # wie Paperless: ohne original die archivierte Fassung
+            return d["archiv"], "application/pdf", "x.pdf"
         return d.get("datei", b"%PDF-1.4 test"), d.get("mime_type", "application/pdf"), "x.pdf"
+
+    async def metadaten(self, dok_id: int) -> dict[str, Any]:
+        self._pruefe()
+        d = self.dokumente.get(dok_id)
+        if d is None:
+            return {}
+        return {"original_checksum": d.get("original_md5", ""), "has_archive_version": "archiv" in d}
 
     def direkt(self, nr: int, titel: str, *, datei: bytes | None = None, stunden_alt: float = 1,
                original: str | None = None, mime: str = "application/pdf", tags: list[int] | None = None) -> None:

@@ -6,6 +6,9 @@ Ablauf je Dokument
 2. Synology Drive: Kopie in den Import-Ordner (Einstellung, z. B. „00 Eingang“) über die WebDAV-Integration.
 3. Paperless-ngx: Datei hochladen (Tag „HA-Import“), auf die Texterkennung warten. Ist sie schon in Paperless
    (Duplikat), wird das vorhandene Dokument ausgewertet, dort aber nichts geändert.
+   Ab 1.49.0: Hat ein PDF Seiten ohne Text (Scan ohne Texterkennung), ersetzt ``_schritt_text`` die Datei in Drive
+   durch die archivierte Fassung aus Paperless mit dessen Texterkennung (Regeln in textebene.py, Stand in
+   ``dok["textebene"]``; das Original bleibt in Paperless).
 4. Status „wartet“: die geplante Claude-Aufgabe holt Text und Rahmendaten über ``offene_dokumente`` und schreibt das
    Ergebnis über ``auswertung_speichern`` zurück. Ist ein API-Token hinterlegt, startet die Aufgabe sofort.
 5. Ergebnis: Titel, Absender, Typ, Datum, Tags und eine Notiz in Paperless; Aufgaben (muss/sollte) in der Karte und
@@ -54,7 +57,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import dateien, logik
+from . import dateien, logik, textebene
 from .aufraeumen import Aufraeumen
 from .const import (
     ABLAGEORTE_S,
@@ -86,6 +89,7 @@ from .const import (
     CONF_POSTFACH,
     CONF_PLAN,
     CONF_REZEPTE_TEILEN,
+    CONF_TEXTEBENE,
     CONF_UMBENENNEN,
     CONF_WEBDAV,
     DIENST_ABLEGEN,
@@ -153,6 +157,7 @@ from .const import (
     MAX_AUFTRAG_VERSUCHE,
     MAX_JE_ABRUF,
     MAX_DATEI_BYTES,
+    MAX_DRIVE_BYTES,
     MAX_ORDNER,
     MAX_SAMMEL,
     MAX_SOFORT_JE_AUFTRAG,
@@ -192,6 +197,8 @@ from .const import (
     TEILEN_EREIGNIS,
     TEXT_ENDE,
     TEXT_KOPF,
+    TEXTEBENE_VERSUCHE,
+    TEXTEBENE_WIEDERHOLEN_S,
     VERSION,
     WEITERGABE_WIEDERHOLEN_S,
     ZIELE_AUSWERTUNG,
@@ -691,6 +698,8 @@ class Dokumentenimport:
             dok.update({k: v for k, v in zusatz.items() if k not in dok})
         if logik.finanzguru_erkennen(name, inhalt):  # geht an peBs Kontoauszüge – nicht an Paperless und Claude
             dok.update(art_fest="finanzguru", titel_eingabe=titel or logik.finanzguru_titel(name))
+        elif endung(name) == ".pdf" and wahr(self.opt.get(CONF_TEXTEBENE, True)):
+            dok["textebene"] = {"status": "offen"}  # ab 1.49.0: nach Paperless die Textebene prüfen (_schritt_text)
         if drive_pfad:
             dok["drive_pfad"] = drive_pfad
             if quelle == "drive" and not dok.get("art_fest"):  # liegt schon im Import-Ordner – keine Kopie nötig
@@ -722,6 +731,7 @@ class Dokumentenimport:
                 return
             await self._schritt_drive(dok)
             await self._schritt_paperless(dok)
+            await self._schritt_text(dok)
         except asyncio.CancelledError:
             raise
         except Exception as err:  # noqa: BLE001 – Fehler gehören in die Liste, nicht ins Nichts
@@ -898,6 +908,106 @@ class Dokumentenimport:
             await asyncio.sleep(pause)
             pause = min(30.0, pause * 1.5)
 
+    # ------------------------------------------------------------ Textebene (ab 1.49.0)
+
+    def _text_faellig(self, dok: dict[str, Any], jetzt: datetime | None = None) -> bool:
+        """Textebene prüfen bzw. nachholen? Nur PDFs, die mit eingeschalteter Einstellung ankamen (Stand „offen“),
+        sobald Paperless und Drive sie haben. Nach einem Fehler höchstens TEXTEBENE_VERSUCHE Mal – mit ``jetzt`` (Takt)
+        erst, wenn seit dem letzten Versuch genug Zeit vergangen ist."""
+        t = dok.get("textebene") or {}
+        if t.get("status") != "offen" or self._stopp or not wahr(self.opt.get(CONF_TEXTEBENE, True)):
+            return False
+        s = dok.get("schritte") or {}
+        if not (s.get("paperless") or {}).get("ok") or not dok.get("paperless_id"):
+            return False
+        if not (s.get("drive") or {}).get("ok") or not dok.get("drive_pfad"):
+            return False
+        versuche = int(t.get("versuche") or 0)
+        if versuche >= TEXTEBENE_VERSUCHE:
+            return False
+        letzte = _zeit(t.get("zeit"))
+        return jetzt is None or not versuche or letzte is None or \
+            (jetzt - letzte).total_seconds() >= TEXTEBENE_WIEDERHOLEN_S * versuche
+
+    @staticmethod
+    def _text_ende(t: dict[str, Any], status: str, hinweis: str = "", *, wiederholbar: bool = False) -> None:
+        """Endstand: vorhanden (hatte schon Text) | ersetzt | unveraendert (Grund in ``hinweis``)."""
+        t.update(status=status, hinweis=hinweis, fertig=_iso(), fehler="", wiederholbar=wiederholbar)
+
+    async def _schritt_text(self, dok: dict[str, Any]) -> None:
+        """PDF mit Seiten ohne Text: die Datei in Drive durch die archivierte Fassung aus Paperless ersetzen, die dessen
+        Texterkennung enthält – damit sich auch in Drive darin suchen und Text markieren lässt. Fehler (Paperless oder
+        Drive nicht erreichbar) versucht der Takt später noch einmal; das Original bleibt immer in Paperless."""
+        if not self._text_faellig(dok):
+            return
+        t = dok["textebene"]
+        pl, wd = self._paperless(), self._webdav()
+        if pl is None or wd is None:
+            return
+        t["zeit"] = _iso()
+        try:
+            await self._text_nachholen(dok, t, pl, wd)
+        except QuellenFehler as err:
+            t["versuche"] = int(t.get("versuche") or 0) + 1
+            t["fehler"] = str(err)[:300]
+            if t["versuche"] >= TEXTEBENE_VERSUCHE:
+                self._text_ende(t, "unveraendert", f"Nicht geklappt: {err}"[:300], wiederholbar=True)
+        self._speichern()
+
+    async def _text_nachholen(self, dok: dict[str, Any], t: dict[str, Any], pl: Paperless, wd: WebDav) -> None:
+        """Ersetzt wird nur, wenn alles passt:
+        - Die Datei hat Seiten ohne Text (textebene.pruefen) – sonst Stand „vorhanden“.
+        - In Paperless liegt genau diese Datei (MD5 des Originals) und eine archivierte Fassung.
+        - Die Fassung lohnt sich (textebene.lohnt: gleiche Seitenzahl, keine Seite verliert Text, mindestens eine
+          bekommt welchen).
+        - In Drive liegt noch genau die geprüfte Datei – hat sie jemand geändert, bleibt sie, wie sie ist.
+        Verschoben oder umbenannt wird nichts; während des Ersetzens kann nichts einsortiert werden (``_sem``)."""
+        inhalt = None
+        if dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
+            inhalt = await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])
+        if inhalt is None:  # später (Takt): die Datei aus Drive selbst
+            inhalt = await wd.laden(str(dok.get("drive_pfad") or ""), MAX_DRIVE_BYTES)
+        vorher = await self.hass.async_add_executor_job(textebene.pruefen, inhalt)
+        t.update(seiten=int(vorher["seiten"]), ohne_text=len(vorher["ohne_text"]))
+        if vorher["fehler"]:
+            self._text_ende(t, "unveraendert", f"Nicht geprüft: {vorher['fehler']}.")
+            return
+        if not vorher["ohne_text"]:
+            self._text_ende(t, "vorhanden")
+            return
+        meta = await pl.metadaten(dok["paperless_id"])
+        if not meta:
+            raise QuellenFehler("Paperless nennt keine Angaben zur Datei (Metadaten).")
+        pruefsumme = str(meta.get("original_checksum") or "")
+        if not pruefsumme or pruefsumme != hashlib.md5(inhalt).hexdigest():  # noqa: S324 – Paperless nennt MD5
+            self._text_ende(t, "unveraendert", "In Paperless liegt nicht genau diese Datei – nichts ersetzt.")
+            return
+        if not meta.get("has_archive_version"):
+            self._text_ende(t, "unveraendert", "Paperless hat keine Fassung mit Texterkennung angelegt.")
+            return
+        archiv, _typ, _name = await pl.laden(dok["paperless_id"])  # ohne original: die archivierte Fassung
+        nachher = await self.hass.async_add_executor_job(textebene.pruefen, archiv)
+        grund = textebene.lohnt(vorher, nachher)
+        if grund:
+            self._text_ende(t, "unveraendert", grund)
+            return
+        sha_vorher = hashlib.sha256(inhalt).hexdigest()
+        async with self._sem:
+            pfad = str(dok.get("drive_pfad") or "")  # erst jetzt lesen: kann inzwischen einsortiert worden sein
+            jetzt_da = await wd.laden(pfad, MAX_DRIVE_BYTES)  # fehlt sie gerade, versucht es der Takt später
+            if hashlib.sha256(jetzt_da).hexdigest() != sha_vorher:
+                self._text_ende(t, "unveraendert", "Die Datei in Drive wurde inzwischen geändert – nichts ersetzt.")
+                return
+            ordner, name = pfad.rsplit("/", 1)
+            if ordner.rstrip("/") == self.import_ordner.rstrip("/"):
+                self.post.eigene_datei(name)  # die neue Fassung im Import-Ordner nicht als neue Datei importieren
+            await wd.hochladen(pfad, archiv, "application/pdf")
+        t.update(nachher_ohne=len(nachher["ohne_text"]), groesse=len(archiv),
+                 sha256=hashlib.sha256(archiv).hexdigest())
+        self._text_ende(t, "ersetzt")
+        _LOGGER.info("peBs Assistent: Textebene von %s aus Paperless ergänzt (%s von %s Seiten ohne Text)",
+                     dok["id"], len(vorher["ohne_text"]), vorher["seiten"])
+
     async def _abgelaufene_pruefen(self, jetzt: datetime) -> None:
         """Dateien, bei denen es in Paperless zu lange nicht weiterging, alle 15 Minuten noch einmal nachfragen
         (höchstens 2 Tage nach dem Senden). Hat sich ihr Stand geändert, geht es von selbst weiter."""
@@ -1033,6 +1143,8 @@ class Dokumentenimport:
                 letzte = _zeit(drive.get("zeit"))
                 if letzte is None or jetzt - letzte > timedelta(minutes=5 * int(drive.get("versuche") or 1)):
                     self._verarbeiten_planen(dok["id"])
+            elif self._text_faellig(dok, jetzt):  # ab 1.49.0: Textebene nach einem Fehler noch einmal
+                self._verarbeiten_planen(dok["id"])
             elif dok.get("lokal") and paperless.get("ok"):
                 hoch = _zeit(dok.get("hochgeladen"))
                 if hoch and jetzt - hoch > timedelta(days=LOKAL_AUFHEBEN_TAGE):
@@ -2223,6 +2335,9 @@ class Dokumentenimport:
                 paperless["gesendet"] = _iso()
         if not (s.get("drive") or {}).get("ok"):
             s["drive"] = {}
+        t = dok.get("textebene") or {}
+        if t.get("wiederholbar") or (t.get("status") == "offen" and t.get("versuche")):
+            t.update(status="offen", versuche=0, fehler="", wiederholbar=False)  # Textebene gleich noch einmal
         dok.update(fehler="", warnung="")
         if not s["paperless"].get("ok"):
             dok["status"] = "neu"
@@ -2298,6 +2413,8 @@ class Dokumentenimport:
                 self._speichern()
         if "rezepte_teilen" in daten:
             neu[CONF_REZEPTE_TEILEN] = wahr(daten["rezepte_teilen"])
+        if "textebene" in daten:
+            neu[CONF_TEXTEBENE] = wahr(daten["textebene"])
         if "postfach" in daten:
             wert = str(daten.get("postfach") or "").strip()
             if wert and wert not in {p["wert"] for p in self.mail.postfaecher()}:
@@ -4123,6 +4240,7 @@ class Dokumentenimport:
                 "hochladen_url": HOCHLADEN_URL,
                 "mail_aufbewahren_tage": list(MAIL_AUFBEWAHREN_TAGE),
                 "rezepte_teilen": bool(self.opt.get(CONF_REZEPTE_TEILEN)),
+                "textebene": wahr(self.opt.get(CONF_TEXTEBENE, True)),
                 "haushalt": self._haushalt(),
             },
             "rezepte": self.rezepte_anzeige(),
