@@ -209,6 +209,16 @@
   die Karte in Strom & Wasser liest Aufträge und Ergebnisse über `pebs_assistent/fragen` (Schlüssel `pl-<Befund>`).
   Ändern sich Dienst, Felder oder Ergebnis, im Repo peBs-strom-wasser-kostentracking (Karte Paperless-Ordnung,
   `koordinator.py`) mitziehen.
+- Von Hand zuordnen ab 1.44.0: `paperless_auftrag` mit aktion `zuordnen` (`Aufraeumen._zuordnen`; was korrespondent|
+  dokumenttyp, `dokumente`, Feld `korrespondent` bzw. `dokumenttyp` = „#Kennung“ aus der Liste oder Name – gefunden
+  über `logik.name_finden`, neu nur mit `anlegen` und „Automatisch“ –, dazu herkunft/schluessel wie bei `neu`). Kein
+  Claude: `_eintragen` wie bei Aufträgen (nichts überschreiben, `merken` für Rückgängig), dann ein eigener Auftrag mit
+  `hand: true`, status beantwortet und schon gelesen (Text `paperless_regeln.hand_text`, Meldung `hand_meldung`) –
+  nur wenn etwas geändert, angelegt oder fehlgeschlagen ist; nur Übersprungenes gibt `ok: false` ohne Eintrag.
+  Antwort: ok, anzahl, name, text, angelegt, geaendert (Kennungen), uebersprungen, auftrag, frage, bei ok false
+  `fehler`. Ereignis wie oben. Die Karte des Assistenten blendet `hand`-Einträge in „Zu tun“ aus (`_rfEintraege`).
+  Die Namen für die Auswahl holt die Karte Paperless-Ordnung über `paperless_liste` mit `namen: true`. Ändern sich
+  Felder oder Antwort, in peBs Strom & Wasser (Karte, „Von Hand zuordnen“) mitziehen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

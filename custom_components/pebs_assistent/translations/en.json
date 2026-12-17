@@ -228,6 +228,7 @@
     "paperless_aktion": {
       "options": {
         "neu": "New order",
+        "zuordnen": "Assign by hand",
         "rueckgaengig": "Undo",
         "uebernehmen": "Apply suggestion",
         "verwerfen": "Dismiss suggestion"
@@ -1095,15 +1096,15 @@
     },
     "paperless_auftrag": {
       "name": "Let Claude tidy up Paperless",
-      "description": "For peBs Paperless-Ordnung (administrators only): Claude decides for the documents of a finding (tags, correspondent, document type, title, date, inbox, possible duplicates), the integration enters it into Paperless after checking – tags only added, nothing overwritten. New tags and types and deleting duplicates only with “uebernehmen”. Also: rueckgaengig, verwerfen.",
+      "description": "For peBs Paperless-Ordnung (administrators only): Claude decides for the documents of a finding (tags, correspondent, document type, title, date, inbox, possible duplicates), the integration enters it into Paperless after checking – tags only added, nothing overwritten. New tags and types and deleting duplicates only with “uebernehmen”. Also: zuordnen (by hand, without Claude), rueckgaengig, verwerfen.",
       "fields": {
         "aktion": {
           "name": "Action",
-          "description": "neu (create order), rueckgaengig (undo), uebernehmen (apply suggestion) or verwerfen (dismiss)."
+          "description": "neu (order for Claude), zuordnen (by hand: give the selected documents a correspondent or document type), rueckgaengig (undo), uebernehmen (apply suggestion) or verwerfen (dismiss)."
         },
         "was": {
           "name": "What",
-          "description": "tags, korrespondent, dokumenttyp, titel, datum, posteingang or doppel."
+          "description": "tags, korrespondent, dokumenttyp, titel, datum, posteingang or doppel – for zuordnen korrespondent or dokumenttyp."
         },
         "dokumente": {
           "name": "Documents",
@@ -1144,6 +1145,18 @@
         "vorschlag": {
           "name": "Suggestion",
           "description": "Number of the suggestion (from 0) or alle."
+        },
+        "korrespondent": {
+          "name": "Correspondent",
+          "description": "For zuordnen: “#12” is the ID from the list, otherwise the name – an existing one is found, even if spelled differently."
+        },
+        "dokumenttyp": {
+          "name": "Document type",
+          "description": "For zuordnen with was dokumenttyp: “#5” or the name."
+        },
+        "anlegen": {
+          "name": "Create",
+          "description": "For zuordnen: if the name does not exist, create it in Paperless (matching “Auto”)."
         }
       }
     }

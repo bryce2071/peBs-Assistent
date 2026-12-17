@@ -177,6 +177,40 @@ def auftrag_text(teil: dict[str, Any]) -> str:
     return f"{titel} – {menge}{stueck}"
 
 
+# Von Hand zuordnen (ab 1.44.0, Knopf „Von Hand zuordnen“ in peBs Paperless-Ordnung): was → (Art in der Paperless-API,
+# Name). Ohne Claude – die Karte nennt Dokumente und einen vorhandenen oder neuen Namen.
+HAND = {"korrespondent": ("correspondents", "Korrespondent"), "dokumenttyp": ("document_types", "Dokumenttyp")}
+
+
+def hand_wahl(wert: Any) -> tuple[int | None, str]:
+    """Gewählter Name: „#12“ = Kennung aus der Liste der Karte, sonst ein Name (zum Finden oder neu Anlegen)."""
+    roh = txt(wert, 128)
+    if re.fullmatch(r"#\s*\d+", roh):
+        return _int(roh.replace(" ", "")), ""
+    return None, roh
+
+
+def hand_text(was: str, name: str, anzahl: int) -> str:
+    """Text des Eintrags beim Befund – z. B. „Von Hand: Korrespondent „Musterbank“ – 3 Dokumente“."""
+    return f"Von Hand: {HAND[was][1]} „{name}“ – {anzahl} Dokument{'' if anzahl == 1 else 'e'}"
+
+
+def hand_meldung(name: str, erg: dict[str, Any]) -> str:
+    """Rückmeldung nach dem Zuordnen von Hand – z. B. „3 Dokumente → „Musterbank“ (neu angelegt), 1 übersprungen (hat
+    schon einen anderen Korrespondenten).“"""
+    n = len(erg.get("geaendert") or [])
+    teile = [f"{n} Dokument{'' if n == 1 else 'e'} → „{name}“" if n else "Nichts geändert"]
+    if erg.get("angelegt"):
+        teile[0] += f" („{name}“ neu angelegt)" if not n else " (neu angelegt)"
+    uebersprungen = erg.get("uebersprungen") or []
+    if uebersprungen:
+        gruende = list(dict.fromkeys(str(x.get("grund")) for x in uebersprungen if x.get("grund")))
+        teile.append(f"{len(uebersprungen)} übersprungen" + (f" ({'; '.join(gruende)})" if gruende else ""))
+    if erg.get("fehler"):
+        teile.append(f"{len(erg['fehler'])} mit Fehler")
+    return ", ".join(teile) + "."
+
+
 def offen(was: str, d: dict[str, Any], posteingang: set[int]) -> bool:
     """Ist beim Dokument noch etwas zu tun? Schon Erledigtes bekommt Claude nicht noch einmal."""
     if was == "tags":

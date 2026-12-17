@@ -9,6 +9,10 @@ danach im Hintergrund ein (``ausfuehren``). Ergebnis, Vorschläge und „Rückg�
 (``paperless_plan``, ``paperless_ergebnis``) und kommen über den Websocket ``pebs_assistent/fragen`` in die Karte.
 Nach jeder Änderung in Paperless meldet das Ereignis ``pebs_assistent_paperless_geaendert`` (herkunft, schluessel,
 auftrag, was, anzahl) – peBs Strom & Wasser liest dann seine Paperless-Übersicht neu.
+
+Von Hand zuordnen (ab 1.44.0): ``paperless_auftrag`` mit aktion ``zuordnen`` (Knopf „Von Hand zuordnen“ der Karte)
+gibt markierten Dokumenten einen vorhandenen oder neuen Korrespondenten bzw. Dokumenttyp – ohne Claude, ebenso ohne zu
+überschreiben. Das Ergebnis steht als eigener, schon gelesener Eintrag (``hand``) beim Befund, mit Rückgängig.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ from .const import (
     EREIGNIS_PAPERLESS,
     MAX_AUFTRAEGE_JE_DOKUMENT,
 )
-from .logik import txt
+from .logik import txt, wahr
 from .quellen import Paperless, QuellenFehler
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,6 +59,8 @@ class Aufraeumen:
         aktion = txt(daten.get("aktion") or "neu", 20).lower()
         if aktion == "neu":
             return self._neu(daten)
+        if aktion == "zuordnen":
+            return await self._zuordnen(daten)
         a, f = self.kern._auftrag_finden(daten.get("auftrag"))  # noqa: SLF001
         if a is None or f is None or not a.get("paperless"):
             return {"ok": False, "fehler": "Unbekannter Paperless-Auftrag – die Kennung q… aus der Karte nehmen."}
@@ -64,7 +70,8 @@ class Aufraeumen:
             return await self._uebernehmen(f, a, daten.get("vorschlag"))
         if aktion == "verwerfen":
             return self._verwerfen(f, a, daten.get("vorschlag"))
-        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ – neu, rueckgaengig, uebernehmen oder verwerfen."}
+        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ – neu, zuordnen, rueckgaengig, uebernehmen oder "
+                                       "verwerfen."}
 
     @callback
     def _neu(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -255,6 +262,92 @@ class Aufraeumen:
             _LOGGER.info("peBs Assistent: Paperless aufgeräumt (%s): %s Dokument(e) geändert",
                          a["paperless"].get("was"), len(erg["geaendert"]))
             self._melden(f, a, len(erg["geaendert"]))
+
+    # ------------------------------------------------------------ Von Hand zuordnen (ab 1.44.0)
+
+    async def _zuordnen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte peBs Paperless-Ordnung, „Von Hand zuordnen“: den markierten Dokumenten einen Korrespondenten (oder
+        Dokumenttyp) geben – Feld ``korrespondent`` bzw. ``dokumenttyp``: „#12“ aus der Liste der Karte oder ein
+        Name; gibt es ihn nicht, legt ``anlegen`` ihn neu an (Zuweisung „Automatisch“, wie in der Oberfläche von
+        Paperless). Ohne Claude, aber wie bei Claudes Aufträgen ohne zu überschreiben. Das Ergebnis steht als eigener,
+        schon gelesener Eintrag „Von Hand: …“ beim Befund (``hand``) – mit Rückgängig; danach meldet das Ereignis die
+        Änderung (Strom & Wasser liest neu)."""
+        was = txt(daten.get("was") or "korrespondent", 20).lower()
+        if was not in R.HAND:
+            return {"ok": False, "fehler": f"was: {' oder '.join(R.HAND)}."}
+        art, wort = R.HAND[was]
+        dokumente = R.ids_sauber(daten.get("dokumente"))
+        if not dokumente:
+            return {"ok": False, "fehler": "Keine Dokumente markiert."}
+        kennung, name = R.hand_wahl(daten.get(was))
+        if kennung is None and not name:
+            return {"ok": False, "fehler": f"{wort} fehlt – aus der Liste wählen oder einen neuen Namen eingeben."}
+        werte, fehler = self.kern.frage_werte(daten)
+        if fehler:
+            return {"ok": False, "fehler": fehler}
+        pl = self.kern._paperless()  # noqa: SLF001
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        erg: dict[str, Any] = {"geaendert": [], "uebersprungen": [], "fehler": [], "angelegt": [], "zeit": ""}
+        async with self._sperre:
+            nr: int | None
+            try:
+                namen = await self.kern._namen(art, pl, neu=True)  # noqa: SLF001
+                if kennung is not None:
+                    name = next((n for n, k in namen.items() if k == kennung), "")
+                    if not name:
+                        return {"ok": False, "fehler": f"Diesen {wort} gibt es in Paperless nicht mehr – bitte neu "
+                                                       "suchen."}
+                    nr = kennung
+                else:
+                    nr = logik.name_finden(namen, name)
+                    if nr is not None:
+                        name = next(n for n, k in namen.items() if k == nr)  # so geschrieben wie in Paperless
+                    elif not wahr(daten.get("anlegen")):
+                        aehnlich = logik.aehnliche_namen(namen, name)
+                        return {"ok": False, "aehnlich": aehnlich,
+                                "fehler": f"{wort} „{name}“ gibt es in Paperless nicht – mit anlegen: true wird er "
+                                          "neu angelegt." + (f" Ähnlich: {', '.join(aehnlich)}." if aehnlich else "")}
+                    else:
+                        nr = await self._name_neu(pl, art, name, erg, auto=True)
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": f"Paperless: {err}"[:300]}
+            aenderung = {was: nr, f"{was}_name": name}
+            for dok in dokumente:
+                await self._eintragen(pl, dok, aenderung, erg)
+            erg["zeit"] = _iso()
+            anzahl = len(erg["geaendert"])
+            a: dict[str, Any] | None = None
+            f: dict[str, Any] | None = None
+            if anzahl or erg["angelegt"] or erg["fehler"]:  # nur übersprungen: nichts zu merken
+                f = self.kern.frage_holen(werte)
+                a = self.kern.auftrag_neu(R.hand_text(was, name, len(dokumente)), "hand", None)
+                a.update(status="beantwortet", beantwortet=erg["zeit"], gelesen=erg["zeit"], hand=True,
+                         paperless={"was": was, "dokumente": dokumente, "gruppen": [], "teil": 1, "teile": 1,
+                                    "hand": True},
+                         paperless_ergebnis=erg, paperless_stand="fertig")
+                f["auftraege"].append(a)
+                del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
+                self.kern._fragen_kuerzen()  # noqa: SLF001
+                self.kern._speichern()  # noqa: SLF001
+        if anzahl and a is not None and f is not None:
+            _LOGGER.info("peBs Assistent: %s Paperless-Dokument(e) von Hand zugeordnet (%s „%s“)", anzahl, wort, name)
+            self._melden(f, a, anzahl)
+        text = R.hand_meldung(name, erg)
+        aus: dict[str, Any] = {
+            "ok": anzahl > 0, "anzahl": anzahl, "name": name, "text": text, "angelegt": list(erg["angelegt"]),
+            "geaendert": [g["paperless_id"] for g in erg["geaendert"]],
+            "uebersprungen": [{"paperless_id": u["paperless_id"], "grund": u.get("grund") or ""}
+                              for u in erg["uebersprungen"]],
+        }
+        if a is not None and f is not None:
+            aus.update(auftrag=a["id"], frage=f["id"])
+        if not anzahl:
+            aus["fehler"] = text
+        elif erg["fehler"]:
+            aus["fehler_dokumente"] = [{"paperless_id": x.get("paperless_id"), "text": x.get("text") or ""}
+                                       for x in erg["fehler"]]
+        return aus
 
     # ------------------------------------------------------------ Rückgängig, Vorschläge
 

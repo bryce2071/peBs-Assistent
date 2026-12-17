@@ -48,7 +48,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.43.0";
+const VERSION = "1.44.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -2372,7 +2372,9 @@ class PebsAssistentKarte extends HTMLElement {
   _eintraege() { return [...this._dokumente(), ...(this._d?.mails || [])]; }
 
   /* Alles, wozu es Rückfragen an Claude gibt: Dokumente, Mails und Fragen aus anderen peBs-Karten. */
-  _rfEintraege() { return [...this._eintraege(), ...(this._d?.fragen || []).map((f) => ({ ...f, frage: true }))]; }
+  // Ohne „Von Hand zuordnen“ aus peBs Paperless-Ordnung (ab 1.44.0, Feld hand): das sind keine Fragen an Claude –
+  // Ergebnis und Rückgängig stehen dort unter dem Befund.
+  _rfEintraege() { return [...this._eintraege(), ...(this._d?.fragen || []).map((f) => ({ ...f, frage: true, auftraege: (f.auftraege || []).filter((x) => !x.hand) }))]; }
 
   /* Rückfrage noch nicht erledigt: Claude ist noch dran, die Antwort (bzw. „nicht beantwortet“) ist ungelesen – oder sie
      ist gerade aufgeklappt (dann bleibt sie stehen, bis sie wieder zu ist). */

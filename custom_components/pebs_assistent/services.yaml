@@ -786,6 +786,7 @@ paperless_auftrag:
         select:
           options:
             - "neu"
+            - "zuordnen"
             - "rueckgaengig"
             - "uebernehmen"
             - "verwerfen"
@@ -845,3 +846,14 @@ paperless_auftrag:
       example: "0"
       selector:
         text:
+    korrespondent:
+      example: "#12"
+      selector:
+        text:
+    dokumenttyp:
+      example: "Rechnung"
+      selector:
+        text:
+    anlegen:
+      selector:
+        boolean:

@@ -228,6 +228,7 @@
     "paperless_aktion": {
       "options": {
         "neu": "Neuer Auftrag",
+        "zuordnen": "Von Hand zuordnen",
         "rueckgaengig": "Rückgängig",
         "uebernehmen": "Vorschlag übernehmen",
         "verwerfen": "Vorschlag verwerfen"
@@ -1095,15 +1096,15 @@
     },
     "paperless_auftrag": {
       "name": "Paperless aufräumen lassen",
-      "description": "Für peBs Paperless-Ordnung (nur Administratoren): Claude entscheidet für die Dokumente eines Befunds (Tags, Korrespondent, Dokumenttyp, Titel, Datum, Posteingang, mögliche Doppel), die Integration trägt es geprüft in Paperless ein – Tags nur dazu, nichts überschreiben. Neue Tags und Typen sowie das Löschen von Doppeln erst mit „uebernehmen“. Auch: rueckgaengig, verwerfen.",
+      "description": "Für peBs Paperless-Ordnung (nur Administratoren): Claude entscheidet für die Dokumente eines Befunds (Tags, Korrespondent, Dokumenttyp, Titel, Datum, Posteingang, mögliche Doppel), die Integration trägt es geprüft in Paperless ein – Tags nur dazu, nichts überschreiben. Neue Tags und Typen sowie das Löschen von Doppeln erst mit „uebernehmen“. Auch: zuordnen (von Hand, ohne Claude), rueckgaengig, verwerfen.",
       "fields": {
         "aktion": {
           "name": "Aktion",
-          "description": "neu (Auftrag anlegen), rueckgaengig, uebernehmen (Vorschlag umsetzen) oder verwerfen."
+          "description": "neu (Auftrag an Claude), zuordnen (von Hand: markierten Dokumenten einen Korrespondenten oder Dokumenttyp geben), rueckgaengig, uebernehmen (Vorschlag umsetzen) oder verwerfen."
         },
         "was": {
           "name": "Was",
-          "description": "tags, korrespondent, dokumenttyp, titel, datum, posteingang oder doppel."
+          "description": "tags, korrespondent, dokumenttyp, titel, datum, posteingang oder doppel – bei zuordnen korrespondent oder dokumenttyp."
         },
         "dokumente": {
           "name": "Dokumente",
@@ -1144,6 +1145,18 @@
         "vorschlag": {
           "name": "Vorschlag",
           "description": "Nummer des Vorschlags (ab 0) oder alle."
+        },
+        "korrespondent": {
+          "name": "Korrespondent",
+          "description": "Bei zuordnen: „#12“ ist die Kennung aus der Liste, sonst der Name – ein vorhandener wird gefunden, auch anders geschrieben."
+        },
+        "dokumenttyp": {
+          "name": "Dokumenttyp",
+          "description": "Bei zuordnen mit was dokumenttyp: „#5“ oder der Name."
+        },
+        "anlegen": {
+          "name": "Neu anlegen",
+          "description": "Bei zuordnen: Gibt es den Namen nicht, ihn in Paperless anlegen (Zuweisung „Automatisch“)."
         }
       }
     }

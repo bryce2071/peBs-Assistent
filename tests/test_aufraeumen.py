@@ -275,3 +275,85 @@ async def test_teilauftraege_und_sofort_start(hass, paperless, webdav):
                                                    "Tags vergeben – 20 Dokumente (Teil 2 von 3)",
                                                    "Tags vergeben – 5 Dokumente (Teil 3 von 3)"]
     assert all(a["status"] == "faellig" for a in f["auftraege"])
+
+
+# ---------------------------------------------------------------- Von Hand zuordnen (ab 1.43.0)
+
+def test_von_hand_texte():
+    assert R.hand_wahl("#12") == (12, "") and R.hand_wahl(" # 7 ") == (7, "")
+    assert R.hand_wahl("Musterbank") == (None, "Musterbank") and R.hand_wahl(None) == (None, "")
+    assert R.hand_text("korrespondent", "Musterbank", 1) == "Von Hand: Korrespondent „Musterbank“ – 1 Dokument"
+    assert R.hand_text("dokumenttyp", "Rechnung", 3) == "Von Hand: Dokumenttyp „Rechnung“ – 3 Dokumente"
+    erg = {"geaendert": [{}, {}], "uebersprungen": [{"grund": "hat schon einen anderen Korrespondenten"}],
+           "fehler": [], "angelegt": ["Neu GmbH"]}
+    assert R.hand_meldung("Neu GmbH", erg) == ("2 Dokumente → „Neu GmbH“ (neu angelegt), 1 übersprungen (hat schon "
+                                               "einen anderen Korrespondenten).")
+    nichts = {"geaendert": [], "uebersprungen": [{"grund": "korrespondent ist schon gesetzt"}] * 2, "fehler": [{}]}
+    assert R.hand_meldung("X", nichts) == ("Nichts geändert, 2 übersprungen (korrespondent ist schon gesetzt), "
+                                           "1 mit Fehler.")
+
+
+HAND = dict(aktion="zuordnen", herkunft="peBs Strom & Wasser", schluessel="pl-ordnung_ohne_korr",
+            titel="Paperless aufräumen: Ohne Korrespondent", kontext="Ohne Korrespondent – Absender fehlt.",
+            pfad="/pebs-assistent/paperless-ordnung")
+
+
+@pytest.mark.asyncio
+async def test_von_hand_zuordnen_neu_anlegen_und_rueckgaengig(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.namen_daten["correspondents"]["Musterbank"] = 4
+    paperless.dokumente.update({901: _dok(901, "Typenschild Foto"), 902: _dok(902, "Seriennummern Foto"),
+                                903: _dok(903, "Hat schon", correspondent=3), 904: _dok(904, "Kontobrief")})
+    ereignisse = []
+    hass.bus.async_listen("pebs_assistent_paperless_geaendert", ereignisse.append)
+    for falsch, text in ((dict(HAND, korrespondent="Musterbank"), "Keine Dokumente"),
+                         (dict(HAND, dokumente=[901]), "fehlt"),
+                         (dict(HAND, dokumente=[901], korrespondent="#999"), "nicht mehr"),
+                         (dict(HAND, dokumente=[901], korrespondent="Musterbank", was="tags"), "was:"),
+                         (dict(HAND, dokumente=[901], korrespondent="Musterbank", schluessel="!"), "Schlüssel")):
+        antwort = await dienst(hass, "paperless_auftrag", **falsch)
+        assert not antwort["ok"] and text in antwort["fehler"], antwort
+    unbekannt = await dienst(hass, "paperless_auftrag", **dict(HAND, dokumente=[901],
+                                                                korrespondent="Musterbank AG"))
+    assert not unbekannt["ok"] and "anlegen: true" in unbekannt["fehler"] and unbekannt["aehnlich"] == ["Musterbank"]
+    assert paperless.angelegt == [] and not kern.daten["fragen"]
+
+    # vorhandener aus der Liste (Kennung): 901 bekommt ihn, 903 hat schon einen anderen – bleibt
+    erg = await dienst(hass, "paperless_auftrag", **dict(HAND, dokumente=[901, 903], korrespondent="#4"))
+    assert erg["ok"] and erg["anzahl"] == 1 and erg["geaendert"] == [901] and erg["name"] == "Musterbank", erg
+    assert erg["uebersprungen"] == [{"paperless_id": 903, "grund": "hat schon einen anderen Korrespondenten"}]
+    assert erg["text"] == "1 Dokument → „Musterbank“, 1 übersprungen (hat schon einen anderen Korrespondenten)."
+    assert paperless.dokumente[901]["correspondent"] == 4 and paperless.dokumente[903]["correspondent"] == 3
+    a = kern._auftrag_finden(erg["auftrag"])[0]  # noqa: SLF001
+    assert a["hand"] and a["status"] == "beantwortet" and a["gelesen"] and a["paperless"]["was"] == "korrespondent"
+    assert a["text"] == "Von Hand: Korrespondent „Musterbank“ – 2 Dokumente"
+    assert a["paperless_ergebnis"]["geaendert"][0]["text"] == "Korrespondent: Musterbank"
+    assert ereignisse[-1].data == {"herkunft": "peBs Strom & Wasser", "schluessel": "pl-ordnung_ohne_korr",
+                                   "auftrag": erg["auftrag"], "was": "korrespondent", "anzahl": 1}
+    offen = await dienst(hass, "offene_auftraege")
+    assert offen["auftraege"] == [] and offen["anzahl_offen"] == 0  # nichts für Claude
+    sicht = kern.fragen_fuer("peBs Strom & Wasser")["fragen"][0]
+    assert sicht["schluessel"] == "pl-ordnung_ohne_korr" and sicht["auftraege"][0]["hand"]
+
+    # neuer Name: angelegt mit Zuweisung „Automatisch“; anders geschrieben vorhanden: kein zweiter
+    neu = await dienst(hass, "paperless_auftrag", **dict(HAND, dokumente=[902], korrespondent="Neuer Hersteller",
+                                                          anlegen=True))
+    assert neu["ok"] and neu["angelegt"] == ["Neuer Hersteller"] and "(neu angelegt)" in neu["text"], neu
+    assert ("correspondents", "Neuer Hersteller", True) in paperless.angelegt
+    assert paperless.dokumente[902]["correspondent"] == paperless.namen_daten["correspondents"]["Neuer Hersteller"]
+    gleich = await dienst(hass, "paperless_auftrag", **dict(HAND, dokumente=[904], korrespondent="musterbank",
+                                                             anlegen="true"))
+    assert gleich["ok"] and gleich["angelegt"] == [] and gleich["name"] == "Musterbank"
+    assert paperless.dokumente[904]["correspondent"] == 4 and len(paperless.angelegt) == 1
+
+    # nur Übersprungenes: nicht ok, kein neuer Eintrag
+    f = kern.daten["fragen"][erg["frage"]]
+    vorher = len(f["auftraege"])
+    nichts = await dienst(hass, "paperless_auftrag", **dict(HAND, dokumente=[903], korrespondent="#4"))
+    assert not nichts["ok"] and nichts["fehler"].startswith("Nichts geändert, 1 übersprungen")
+    assert len(f["auftraege"]) == vorher == 3 and "auftrag" not in nichts
+
+    # Rückgängig nimmt nur die eigene Zuordnung zurück
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=erg["auftrag"])
+    assert zurueck["ok"] and zurueck["anzahl"] == 1, zurueck
+    assert paperless.dokumente[901]["correspondent"] is None and paperless.dokumente[904]["correspondent"] == 4
