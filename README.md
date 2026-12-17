@@ -157,6 +157,13 @@ German user interface.*
   der Auswertung einer Gruppe (Fahrzeug, Haus …) und Kategorie zu (Feld `kosten`, Regeln in `kosten_anleitung`, Gruppen
   in `kosten_gruppen` von `offene_dokumente`). Der Chip am Dokument zeigt die Zuordnung und springt in die
   Kostenaufstellung; Unklares steht unter „Zu entscheiden“ › „Kosten zuordnen“ (Auswahlfelder für Gruppe und Kategorie).
+- **Für wen** (ab 1.47.0): Im aufgeklappten Dokument steht unter den Eckdaten die Box „Für“ – die Person, die Claude
+  erkannt hat (Feld `fuer`: Patient, versicherte Person, für wen gekauft, sonst Empfänger), per Tipp auf einen Namen
+  änderbar (Personen in Home Assistant), „niemand Bestimmtes“ oder zurück auf „automatisch“ (Dienst `person`, gemerkt
+  in `fuer_hand`, bleibt beim neuen Auswerten). `kosten_belege` gibt sie als `person`/`person_von` an peBs
+  Kostenaufstellung (ab 1.3.0) – dort hat jede Person eine Gruppe (Arzt, Zahnarzt, Kleidung, Mittagessen …). Die Box
+  zeigt daneben die Zuordnung in der Kostenaufstellung; Claude kann Belege direkt der Gruppe einer Person zuordnen
+  (`kosten_anleitung`).
 - **Zu entscheiden** (im Reiter „Zu tun“): Einträge aller peBs-Integrationen, die die Dienste `assistent_offen` und
   `assistent_entscheiden` anbieten – derzeit das Fahrtenbuch mit Tankbelegen ohne Tankung und Tankzahlungen laut
   peBs Kontoauszüge ohne Eintrag: eintragen (fehlende Werte wie km-Stand oder Liter), verwerfen, wiederherstellen.
@@ -455,7 +462,8 @@ als 5 Einträgen sind zugeklappt (Kopf antippen); offen/zu merkt sich der Browse
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`) und das E-Mail-Postfach ändern |
 | `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
-| `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben – ab `ab` (nur lesen) |
+| `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben, ab 1.47.0 `person` und `person_von` (hand, claude) – ab `ab` (nur lesen) |
+| `pebs_assistent.person` | für wen ein Dokument ist (ab 1.47.0): `id`, `person` (Name, leer = niemand Bestimmtes) oder `automatisch: true` (wieder Claudes Person) |
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |

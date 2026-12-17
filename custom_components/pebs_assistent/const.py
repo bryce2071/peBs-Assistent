@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.46.0"
+VERSION = "1.47.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -301,6 +301,7 @@ DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus,
 DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes Paperless-Dokument doch übernehmen
 DIENST_REZEPT = "rezept"  # Karte: Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen, entfernen
 DIENST_KOSTEN_BELEGE = "kosten_belege"  # peBs Kostenaufstellung: Belege mit Betrag bzw. Zuordnung (ab 1.45.0)
+DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wählen oder zurück auf automatisch (ab 1.47.0)
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag

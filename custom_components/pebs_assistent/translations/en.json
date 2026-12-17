@@ -870,6 +870,24 @@
         }
       }
     },
+    "person": {
+      "name": "Person of a document",
+      "description": "Choose by hand who a document is for (changes the assignment in peBs Kostenaufstellung) – or go back to the person from the evaluation.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Id d…"
+        },
+        "person": {
+          "name": "Person",
+          "description": "Household member; empty = nobody in particular"
+        },
+        "automatisch": {
+          "name": "Automatic",
+          "description": "Back to the person from the evaluation (recognised by Claude)"
+        }
+      }
+    },
     "mails_abrufen": {
       "name": "Fetch mails",
       "description": "Check the mailbox now: new mails into the list, Dexcom mails straight to peBs Dexcom.",

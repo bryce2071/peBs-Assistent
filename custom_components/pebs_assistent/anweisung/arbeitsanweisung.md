@@ -25,7 +25,7 @@ a) **art** – Dokumentart in Worten, z. B. Rechnung, Mahnung, Bescheid, Vertrag
 
 b) **titel** – kurz und sprechend, höchstens 80 Zeichen, z. B. „Stromrechnung Dezember 2026“. Tankbelege „Tankquittung <Tankstelle> <Datum>“ nennen – nie „Tankbeleg …“ (so heißen die Uploads des Fahrtenbuchs).
 
-c) **absender** ohne Rechtsform („Stadtwerke Musterstadt“, nicht „… GmbH“); **datum** des Schreibens (JJJJ-MM-TT); **fuer**: ein Name aus haushalt, wenn das Dokument eine bestimmte Person betrifft (Empfänger, versicherte Person, Patient) – sonst leer.
+c) **absender** ohne Rechtsform („Stadtwerke Musterstadt“, nicht „… GmbH“); **datum** des Schreibens (JJJJ-MM-TT); **fuer**: ein Name aus haushalt, wenn das Dokument eine bestimmte Person betrifft (Patient, versicherte Person, für wen gekauft, sonst Empfänger) – sonst leer.
 
 d) **zusammenfassung** – 2–4 Sätze in einfachem Deutsch: worum es geht, die wichtigsten Zahlen (Beträge, Zeiträume, Änderungen gegenüber vorher) und was passiert, wenn man nichts tut.
 

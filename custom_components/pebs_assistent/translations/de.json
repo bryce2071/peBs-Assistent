@@ -870,6 +870,24 @@
         }
       }
     },
+    "person": {
+      "name": "Person eines Dokuments",
+      "description": "Für wen ein Dokument ist, von Hand wählen (ändert die Zuordnung in peBs Kostenaufstellung) – oder zurück zur Person aus der Auswertung.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "person": {
+          "name": "Person",
+          "description": "Name aus dem Haushalt; leer = niemand Bestimmtes"
+        },
+        "automatisch": {
+          "name": "Automatisch",
+          "description": "Wieder die Person aus der Auswertung (von Claude erkannt)"
+        }
+      }
+    },
     "mails_abrufen": {
       "name": "Mails abrufen",
       "description": "Postfach jetzt ansehen: neue Mails in die Liste, Dexcom-Mails gleich an peBs Dexcom.",

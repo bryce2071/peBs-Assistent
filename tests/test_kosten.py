@@ -79,3 +79,46 @@ async def test_gruppen_fuer_claude_und_kosten_belege(hass, paperless, webdav):
     assert b["id"] == erg["id"] and b["kosten"] == {"gruppe": "Haus", "kategorie": "handwerker"}
     assert b["betrag"] == 123.45 and b["titel"] == "Stromrechnung Dezember 2026"
     assert (await dienst(hass, "kosten_belege", ab="2027-01-01"))["anzahl"] == 0
+
+
+# ---------------------------------------------------------------- Person eines Dokuments (ab 1.47.0)
+
+def test_person_von_und_im_kostenbeleg():
+    dok = {"id": "dp1", "auswertung": {"art": "Rechnung", "titel": "Zahnarztrechnung", "fuer": "Anna",
+                                       "zahlung": {"betrag": 89.59, "art": "ueberweisung"}}}
+    assert logik.person_von(dok) == {"name": "Anna", "von": "claude"}
+    assert logik.kosten_beleg(dok, None)["person"] == "Anna"
+    assert logik.kosten_beleg(dok, None)["person_von"] == "claude"
+    dok["fuer_hand"] = "Ben"
+    assert logik.person_von(dok) == {"name": "Ben", "von": "hand"}
+    dok["fuer_hand"] = ""  # niemand Bestimmtes
+    b = logik.kosten_beleg(dok, None)
+    assert (b["person"], b["person_von"]) == ("", "hand")
+    assert logik.person_von({"id": "dp2", "auswertung": {"titel": "Info"}}) == {"name": "", "von": ""}
+    # Claude kennt die Gruppen der Personen
+    assert "Art Person" in logik.KOSTEN_ANLEITUNG and "nicht bloß Empfänger" in logik.KOSTEN_ANLEITUNG
+
+
+@pytest.mark.asyncio
+async def test_person_von_hand(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Anna")
+    await fertig(kern)
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=dict(AUSWERTUNG, fuer="Anna"))
+    assert antwort["ok"], antwort
+    assert kern.ergebnis()["dokumente"][0]["person"] == {"name": "Anna", "von": "claude"}
+    r = await dienst(hass, "person", id=erg["id"], person="Ben")
+    assert r["ok"] and r["person"] == {"name": "Ben", "von": "hand"} and r["text"] == "Für Ben."
+    # bleibt beim neuen Auswerten
+    antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=dict(AUSWERTUNG, fuer="Anna"))
+    assert antwort["ok"], antwort
+    belege = await dienst(hass, "kosten_belege")
+    assert (belege["dokumente"][0]["person"], belege["dokumente"][0]["person_von"]) == ("Ben", "hand")
+    r = await dienst(hass, "person", id=erg["id"], person="")
+    assert r["ok"] and r["person"] == {"name": "", "von": "hand"} and r["text"] == "Für niemand Bestimmtes."
+    r = await dienst(hass, "person", id=erg["id"], automatisch=True)
+    assert r["ok"] and r["person"] == {"name": "Anna", "von": "claude"}
+    assert "fuer_hand" not in kern._dok(erg["id"])
+    # Fehler
+    assert not (await dienst(hass, "person", id="dgibtsnicht", person="Ben"))["ok"]
+    assert not (await dienst(hass, "person", id=erg["id"]))["ok"]

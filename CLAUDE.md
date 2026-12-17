@@ -273,3 +273,10 @@
   Dokumente; die Karte holt je Dokument die Zuordnung über `pebs_kostenaufstellung.zuordnungen` (Chip `_kostenChip`, Sprung
   `window.pebsKosten.oeffnen`). „Zu entscheiden“ kennt dafür das Feld `typ: "auswahl"` (`optionen` [{wert, name}]).
   Ändern sich Felder, Dienste oder Antworten, in der Kostenaufstellung (`quellen.py`, `logik.posten_bauen`) mitziehen.
+- Person eines Dokuments ab 1.47.0: `logik.person_von(dok)` – `dok["fuer_hand"]` (Text, „“ = niemand Bestimmtes; von
+  Hand über den Dienst `person` mit `id` und `person` bzw. `automatisch`, `kern._person_setzen`) vor `auswertung.fuer`.
+  `ergebnis()` liefert je Dokument `person` ({name, von}), `kosten_beleg` die Felder `person`/`person_von` für peBs
+  Kostenaufstellung (ab 1.3.0: Gruppen der Art Person; Regeln für Claude in `KOSTEN_ANLEITUNG`). Karte: Box „Für“
+  (`_personHtml`, `_personVon`, Aktionen `person`/`person-auto`) unter den Eckdaten, mit `_kostenChip`; der Chip wird
+  50 und 80 Sekunden nach einer Änderung neu geholt (die Kostenaufstellung sammelt Signale 45 Sekunden). Ändert sich
+  `person`/`person_von`, in der Kostenaufstellung (`logik.posten_bauen`, `_person_zuordnen`) mitziehen.

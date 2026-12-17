@@ -114,6 +114,7 @@ from .const import (
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PAPERLESS_TITEL,
     DIENST_PAPERLESS_UEBERNEHMEN,
+    DIENST_PERSON,
     DIENST_PAPERLESS_AUFTRAG,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
@@ -1183,6 +1184,8 @@ class Dokumentenimport:
             return self._rezept_dienst(daten)
         if name == DIENST_KOSTEN_BELEGE:
             return self._kosten_belege(daten)
+        if name == DIENST_PERSON:
+            return self._person_setzen(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     def _kosten_belege(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -2695,6 +2698,27 @@ class Dokumentenimport:
         return {"ok": True, **({"hinweise": hinweise} if hinweise else {})}
 
     @callback
+    def _person_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für wen ein Dokument ist, von Hand (ab 1.47.0): person = Name (aus dem Haushalt), „“ = niemand Bestimmtes;
+        automatisch = wieder die Person aus der Auswertung. Bleibt beim neuen Auswerten erhalten; peBs Kostenaufstellung
+        liest danach neu (Signal beim Speichern)."""
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        if wahr(daten.get("automatisch")):
+            dok.pop("fuer_hand", None)
+        elif "person" in daten:
+            dok["fuer_hand"] = txt(daten.get("person"), 60)
+        else:
+            return {"ok": False, "fehler": "„person“ fehlt (Name, leer = niemand Bestimmtes) – oder „automatisch“."}
+        self._speichern(dok)
+        person = logik.person_von(dok)
+        if person["von"] == "hand":
+            text = f"Für {person['name']}." if person["name"] else "Für niemand Bestimmtes."
+        else:
+            text = f"Wieder automatisch: {person['name']}." if person["name"] else "Wieder automatisch (keine Person)."
+        return {"ok": True, "person": person, "text": text}
+
     def _vergleich_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Vergleich vorher → nachher eines Dokuments (oder einer Mail) von Hand setzen; eine leere Liste entfernt
         ihn."""
@@ -4017,6 +4041,7 @@ class Dokumentenimport:
                 paperless_ok=bool((s.get("paperless") or {}).get("ok")),
                 im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
                 rechnung=self.zahlung_status(dok, heute, bis),
+                person=logik.person_von(dok),
             )
             eintrag.pop("zahlung_abgelehnt", None)
             doks.append(eintrag)

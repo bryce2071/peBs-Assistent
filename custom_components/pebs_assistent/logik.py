@@ -252,14 +252,19 @@ KOSTEN_ANLEITUNG = (
     "Schreiben mit Betrag zu einer Gruppe aus kosten_gruppen.gruppen (ein Fahrzeug, das Haus, ein Rechtsstreit …), setz "
     "kosten = {gruppe, kategorie}: gruppe = id oder Name aus der Liste, kategorie = id aus kosten_gruppen.kategorien, "
     "die zur Art der Gruppe passt. Erkennbar an Fahrzeug, Kennzeichen oder Modell im Text, an stichwoerter und notiz "
-    "der Gruppe, am Absender (Werkstatt, Reifenhändler, Autohaus, Handwerker am Haus). Dazu, wenn sicher: was (kurz, "
+    "der Gruppe, am Absender (Werkstatt, Reifenhändler, Autohaus, Handwerker am Haus). Gruppen der Art Person (Feld "
+    "person = Name aus haushalt) sammeln, was für diese Person ausgegeben wurde: Arzt, Zahnarzt, Apotheke, Brille, "
+    "Kleidung, Friseur, Kurs, Schule, Sport, Handy, eigene Einkäufe, Mittagessen. Gilt die Ausgabe einer solchen Person "
+    "(Patient, Teilnehmer, für sie gekauft – nicht bloß Empfänger des Schreibens), nimm ihre Gruppe und eine Kategorie "
+    "für Personen; fuer ist dann dieselbe Person. Haushaltsrechnungen (Strom, Gas, Versicherung des Hauses, Handwerker, "
+    "Abos der Familie) gehören zu keiner Person, auch wenn sie an sie adressiert sind. Dazu, wenn sicher: was (kurz, "
     "was gemacht wurde, z. B. „Radwechsel mit Wuchten“), km_stand (Zahl, nur wenn er dasteht), zeitraum {von, bis} "
     "(JJJJ-MM-TT), wenn die Zahlung für einen Zeitraum gilt (Versicherungsjahr, Steuerjahr), und betrag, wenn nur ein "
     "Teil zur Gruppe gehört. Ein Schreiben zu einem Vertrag, dessen Zahlungen ohnehin als Abbuchungen kommen "
     "(Beitragsrechnung oder -anpassung mit Lastschrift, Kfz-Steuerbescheid mit Einzug, Leasingvertrag), bekommt "
-    "nur_info: true – sonst zählte es doppelt. Gehört es eindeutig zu keiner Gruppe (Einkauf, Arzt, Abo …): "
-    "kosten = {keine: true}. Unsicher: kosten weglassen – dann entscheidet der Nutzer. Nie bei Tankbelegen (die zählt "
-    "das Fahrtenbuch) und nie bei Kontoauszügen."
+    "nur_info: true – sonst zählte es doppelt. Gehört es eindeutig zu keiner Gruppe und keiner Person (Steuer, Gehalt, "
+    "Abo der Familie …): kosten = {keine: true}. Unsicher: kosten weglassen – dann entscheidet der Nutzer. Nie bei "
+    "Tankbelegen (die zählt das Fahrtenbuch) und nie bei Kontoauszügen."
 )
 
 
@@ -309,6 +314,15 @@ def kosten_pruefen(roh: Any, heute: date) -> tuple[dict[str, Any] | None, list[s
 _FAHRZEUG_NAME = re.compile(r"fahrzeug|kennzeichen|\bkfz\b|\bauto\b|modell|pkw", re.IGNORECASE)
 
 
+def person_von(dok: dict[str, Any]) -> dict[str, str]:
+    """Für wen ein Dokument ist (ab 1.47.0): von Hand gewählt (dok["fuer_hand"], „“ = niemand Bestimmtes) vor der
+    Auswertung (Feld fuer). von: hand, claude oder „“ (keine Person)."""
+    if isinstance(dok.get("fuer_hand"), str):
+        return {"name": txt(dok["fuer_hand"], 60), "von": "hand"}
+    name = txt((dok.get("auswertung") or {}).get("fuer"), 60)
+    return {"name": name, "von": "claude" if name else ""}
+
+
 def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str, Any] | None:
     """Ein Dokument für peBs Kostenaufstellung: Betrag, Zahlung, Zuordnung durch Claude, erledigte Aufgaben – None,
     wenn es um kein Geld geht und Claude nichts zugeordnet hat."""
@@ -326,8 +340,10 @@ def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str
     aufgaben = [{"text": txt(a.get("text"), 200), "erledigt": str(a.get("erledigt") or "")[:10]}
                 for a in dok.get("aufgaben") or []
                 if isinstance(a, dict) and not a.get("geloescht") and not a.get("ausgeblendet") and a.get("erledigt")]
+    person = person_von(dok)
     return {
         "id": dok["id"], "titel": txt(aus_.get("titel"), 120), "art": txt(aus_.get("art"), 60),
+        "person": person["name"], "person_von": person["von"],
         "absender": txt(aus_.get("absender"), 100), "datum": aus_.get("datum") or str(dok.get("hochgeladen") or "")[:10],
         "betrag": r.get("betrag") if r else None, "richtung": r.get("richtung") if r else "aus",
         "zahlart": r.get("art") if r else "", "status": (status or {}).get("stand") or "",

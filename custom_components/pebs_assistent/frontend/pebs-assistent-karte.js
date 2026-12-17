@@ -50,7 +50,7 @@
  *   Ab 1.46: Bereiche mit mehr als ENT_ZU_AB Einträgen sind zugeklappt (Kopf antippen; Wahl je Bereich gemerkt), und
  *   ein Eintrag kann details mitbringen (Zeilen mit Datum, Text, Betrag, Angaben, Link, Knöpfen je Zeile).
  */
-const VERSION = "1.46.0";
+const VERSION = "1.47.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -2542,7 +2542,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (this._filter === "import" && !d.im_import) return false;
       if (!s) return true;
       const a = d.auswertung || {};
-      return norm([d.name, a.titel, a.absender, a.art, a.zusammenfassung, a.fuer, d.titel_eingabe, ...(d.aufgaben || []).map((x) => x.text)].join(" ")).includes(s);
+      return norm([d.name, a.titel, a.absender, a.art, a.zusammenfassung, a.fuer, d.person?.name, d.titel_eingabe, ...(d.aufgaben || []).map((x) => x.text)].join(" ")).includes(s);
     });
   }
 
@@ -2853,7 +2853,8 @@ class PebsAssistentKarte extends HTMLElement {
     const a = d.auswertung || {};
     const auf = einbettung ? true : this._offen === d.id;
     const klick = einbettung ? `data-aktion="aufgabe-auf" data-key="${esc(einbettung)}" data-dok="${esc(d.id)}"` : `data-aktion="dok" data-dok="${esc(d.id)}"`;
-    const zeile2 = [a.absender, a.datum ? datum(a.datum) : "", a.art, a.fuer ? `für ${a.fuer}` : ""].filter(Boolean).map(esc).join(" · ") || `${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}`;
+    const fuer = this._personVon(d).name;
+    const zeile2 = [a.absender, a.datum ? datum(a.datum) : "", a.art, fuer ? `für ${fuer}` : ""].filter(Boolean).map(esc).join(" · ") || `${esc(d.name)} · hochgeladen ${esc(zeit(d.hochgeladen))}`;
     const vorschau = d.paperless_ok ? this._signiert.get(`v:${d.id}`)?.pfad : "";
     const neu = this._neueAntworten(d).length > 0;
     const laeuft = (d.auftraege || []).some((x) => ["geplant", "faellig", "laeuft"].includes(x.status));
@@ -2891,6 +2892,41 @@ class PebsAssistentKarte extends HTMLElement {
     } finally {
       this._kostenLaeuft = false;
     }
+  }
+
+  /* Für wen ein Dokument ist (ab 1.47.0): von Hand gewählt (fuer_hand) vor dem, was Claude erkannt hat (fuer). */
+  _personVon(d) {
+    if (d.person && typeof d.person === "object") return d.person;
+    if (typeof d.fuer_hand === "string") return { name: d.fuer_hand, von: "hand" };
+    const fuer = d.auswertung?.fuer || "";
+    return { name: fuer, von: fuer ? "claude" : "" };
+  }
+
+  /* Box „Für“: Person per Tipp wählen (Personen aus Home Assistant, „niemand Bestimmtes“), zurück auf automatisch,
+     dazu Gruppe und Kategorie in peBs Kostenaufstellung – die richtet sich nach der Person. */
+  _personHtml(d) {
+    const p = this._personVon(d);
+    const claude = d.auswertung?.fuer || "";
+    const haushalt = this._d?.einstellungen?.haushalt || [];
+    const namen = [...new Set([...haushalt, ...(p.name ? [p.name] : []), ...(claude ? [claude] : [])])];
+    const chip = (wert, text, an) => `<button class="pchip ${an ? "an" : ""}" data-aktion="person" data-dok="${esc(d.id)}" data-wert="${esc(wert)}">${esc(text)}</button>`;
+    const chips = namen.map((n) => chip(n, n, p.name === n)).join("") + chip("", "niemand Bestimmtes", p.von === "hand" && !p.name);
+    const herkunft = p.von === "hand"
+      ? `von dir gewählt · <button class="link" data-aktion="person-auto" data-dok="${esc(d.id)}">automatisch${claude ? ` (Claude: ${esc(claude)})` : ""}</button>`
+      : p.von === "claude" ? "von Claude erkannt – tippen zum Ändern" : "Claude hat keine bestimmte Person erkannt";
+    const kosten = this._kostenChip(d);
+    const kostenDa = !!this._hass?.services?.pebs_kostenaufstellung;
+    const k = this._kosten?.[d.id];
+    const kostenZeile = kosten ? `<div class="person-kosten"><span class="klein">Kostenaufstellung</span>${kosten}</div>`
+      : kostenDa && this._kosten && (!k || k.status === "aus") ? `<div class="klein">Zählt in keiner Gruppe der Kostenaufstellung${p.name ? ` – bei ${esc(p.name)} nur Ausgaben wie Arzt, Kleidung oder Mittagessen` : ""}.</div>` : "";
+    const hilfe = this._hilfe("person", "Für – so geht's", [
+      `Claude trägt bei der Auswertung ein, für wen das Dokument ist – den Patienten, die versicherte Person oder für wen etwas gekauft wurde, sonst den Empfänger. Zur Auswahl stehen die Personen in Home Assistant.`,
+      `Ein Tipp auf einen Namen ändert es, <b>niemand Bestimmtes</b> nimmt die Person weg. Deine Wahl bleibt auch beim „Neu auswerten“; <b>automatisch</b> holt wieder Claudes Person.`,
+      kostenDa && `<b>Kostenaufstellung</b> (peBs Kostenaufstellung ab 1.3): Jede Person hat dort eine eigene Gruppe. Ausgaben wie Arzt, Zahnarzt, Apotheke, Kleidung, Friseur, Mittagessen oder eigene Einkäufe zählen bei der Person, für die das Dokument ist – an sie adressierte Haushaltsrechnungen (Strom, Versicherung des Hauses) nicht. Von Hand gewählt zählt es immer bei ihr. Die Kostenaufstellung zieht nach einer Änderung in etwa einer Minute nach; der Knopf bei „Kostenaufstellung“ springt hinein.`,
+    ]);
+    return `<div class="person-box" data-anker="person:${esc(d.id)}">
+      <div class="person-kopf"><ha-icon icon="mdi:account-outline"></ha-icon><b>Für</b><span class="klein">${herkunft}</span></div>
+      <div class="pchips">${chips}</div>${kostenZeile}${hilfe}</div>`;
   }
 
   _kostenChip(d) {
@@ -3192,7 +3228,8 @@ class PebsAssistentKarte extends HTMLElement {
     const a = d.auswertung || {};
     const h = a.handlung || {};
     const titel = this._titelVon(d);
-    const kopf = [a.absender, a.datum ? datum(a.datum) : "", a.art, a.fuer ? `für ${a.fuer}` : ""].filter(Boolean).join(" · ");
+    const fuer = this._personVon(d).name;
+    const kopf = [a.absender, a.datum ? datum(a.datum) : "", a.art, fuer ? `für ${fuer}` : ""].filter(Boolean).join(" · ");
     const stufe = { muss: "Du musst etwas tun", sollte: "Du solltest etwas tun", nein: "Nichts zu tun" }[h.stufe] || "";
     const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.stufe ? ` (${x.stufe}${x.bis ? `, bis ${datum(x.bis)}` : ""})` : x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? " – erledigt" : ""}${x.notiz ? ` – ${x.notiz}` : ""}`);
     const eck = (a.eckdaten || []).map((x) => `• ${x.name}: ${x.wert}`);
@@ -3274,6 +3311,7 @@ class PebsAssistentKarte extends HTMLElement {
       if ((a.eckdaten || []).length) html += `<table class="eck" data-anker="eck:${esc(d.id)}">${a.eckdaten.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
       if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
+      html += this._personHtml(d);
       html += this._zahlungHtml(d);
       html += this._auswertungWg(d);
       html += this._rueckfrageHtml(d, neue);
@@ -4751,6 +4789,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Alle hochgeladenen und importierten Dokumente – auch solche, die direkt in Paperless ankamen („von Paperless“) –, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen. Abgeschlossene stehen unter dem Filter <b>Abgeschlossen</b> – die Suche findet sie auch dann.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `<b>Für</b> (neu in 1.47): unter den Eckdaten, für wen das Dokument ist – von Claude erkannt, per Tipp auf einen Namen änderbar („niemand Bestimmtes“, „automatisch“). Danach richtet sich peBs Kostenaufstellung: Ausgaben wie Arzt, Zahnarzt, Kleidung oder Mittagessen zählen dort bei dieser Person; der Knopf daneben zeigt Gruppe und Kategorie.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
       `<b>Vorher → nachher</b> bei Beitrags- oder Preisanpassung, neuem Abschlag, neuer Miete oder Rente: ganz oben im Dokument alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – <b class="rot">rot</b> = teurer bzw. weniger Einnahme, <b class="gruen">grün</b> = günstiger bzw. mehr Einnahme, mit Prozent und aufs Jahr gerechnet. Dasselbe farbige Kästchen steht in der Liste und bei den Aufgaben, die Zeile auch beim Kopieren, Teilen, in der To-do-Liste und in der Notiz in Paperless.`,
       `Steht der alte Betrag nicht im Schreiben, sucht Claude ihn bei der Auswertung gleich selbst: zuerst in früheren Schreiben zum selben Vertrag in Paperless (über Vertrags- oder Kundennummer, „vorher: … (Paperless 426)“), sonst die letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“). Zahlt der Arbeitgeber – etwa bei einer Direktversicherung –, gibt es keine Abbuchung; dann sieht Claude nur in Paperless nach, auch in der letzten Gehaltsabrechnung. Findet Claude nichts Sicheres, bleibt der Vergleich weg und unter „Hinweis“ steht, wo gesucht wurde. Stimmt etwas nicht, per Rückfrage nachhaken – die Antwort trägt den Vergleich oben ein. Ältere Dokumente bekommen ihn mit „Neu auswerten“.`,
@@ -5093,6 +5132,26 @@ class PebsAssistentKarte extends HTMLElement {
         } else this._meldung("Diese Mail steht im Persönlichen Assistenten unter „E-Mails“.");
         return;
       }
+    }
+    if ((a === "person" || a === "person-auto") && dok) { // „Für“: Person wählen bzw. zurück auf automatisch (ab 1.47.0)
+      const daten = a === "person-auto" ? { id: dok, automatisch: true } : { id: dok, person: el.dataset.wert || "" };
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("person", daten);
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        const d = this._dokumente().find((x) => x.id === dok);
+        if (d) {
+          d.person = r.person;
+          if (a === "person-auto") delete d.fuer_hand; else d.fuer_hand = daten.person;
+        }
+        if (this._hass?.services?.pebs_kostenaufstellung) {
+          // die Kostenaufstellung rechnet nach dem Signal neu (sammelt etwa 45 Sekunden) – Chip danach neu holen
+          this._meldung(`${r.text || "Gespeichert."} Die Kostenaufstellung zieht in etwa einer Minute nach.`);
+          for (const ms of [50000, 80000]) setTimeout(() => { this._kostenZeit = 0; this._kostenLaden(); }, ms);
+        }
+        this._renderSchonend();
+        return true;
+      }, a === "person-auto" ? { ok: "✓ Automatisch" } : {});
+      return;
     }
     if (a === "kosten-oeffnen" && dok) {
       const ok = await window.pebsKosten?.oeffnen?.(this._hass, { dokument: dok });
@@ -6586,6 +6645,9 @@ class PebsAssistentKarte extends HTMLElement {
       .ordner-info { display: flex; flex-direction: column; gap: 4px; margin: 3px 0 4px; } .ordner-info:empty { display: none; }
       .ordner-treffer { display: flex; flex-wrap: wrap; gap: 4px; }
       .chip.kosten-chip { cursor: pointer; background: transparent; font: inherit; font-size: 11px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); }
+      .person-box { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 8px 0; }
+      .person-kopf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; } .person-kopf ha-icon { --mdc-icon-size: 18px; color: var(--ink2); }
+      .person-box .pchips { margin: 6px 0 2px; } .person-kosten { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
       .chip.kosten-chip.offen { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
       .chip.ordner-chip { cursor: pointer; background: transparent; font: inherit; font-size: 12px; padding: 2px 9px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); white-space: normal; text-align: left; }
       .klein.orange { color: var(--orange); } .klein.gruen { color: var(--gruen); }
