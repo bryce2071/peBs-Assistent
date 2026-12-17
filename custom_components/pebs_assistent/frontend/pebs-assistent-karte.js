@@ -13,7 +13,10 @@
  * „Zu tun“ ist die zentrale Liste: Aufgaben (je Aufgabe eine Zeile, Schlüssel <Eintrag>:<Aufgabe>) und „Rückfragen an
  * Claude“ (je Dokument, Mail oder Frage aus einer anderen Karte eine Zeile, Schlüssel <Eintrag>:rueckfrage). Aufgeklappt
  * steht darunter der ganze Eintrag – derselbe wie in „Dokumente“ bzw. „E-Mails“, keine Kopie. Erledigte Aufgaben und
- * beantwortete Rückfragen der letzten 30 Tage stehen zugeklappt darunter.
+ * beantwortete Rückfragen der letzten 30 Tage stehen zugeklappt darunter. Ab 1.43.0: Ansicht „Nach Frist“ oder
+ * „Neueste zuerst“ (nach dem Eingang erstellt der Aufgabe), Standardansicht und „zuletzt angesehen“ je Benutzer über den
+ * Websocket-Befehl pebs_assistent/anzeige (pebs_assistent/daten liefert sie als anzeige); „neu“ an allem, was seit dem
+ * letzten Blick auf die Liste kam (_besuchBeginnen/_besuchEnde, nach NEU_GESEHEN_S Sekunden _gesehenMerken).
  * E-Mails (Reiter „E-Mails“): alle eingehenden Mails des Postfachs (IMAP-Integration), ausgewertet von derselben
  * Claude-Aufgabe – zuordnen (peBs Dexcom direkt, sonst als Dokument mit Ziel), als Dokument übernehmen, in Gmail ablegen
  * (Label beim Tippen aus den vorhandenen wählen). Oben in jeder aufgeklappten Mail: Erledigt, Im Postfach löschen,
@@ -45,7 +48,7 @@
  * - „Zu entscheiden“ (im Reiter Zu tun): Einträge jeder Integration mit den Diensten assistent_offen und
  *   assistent_entscheiden (z. B. Fahrtenbuch: Tankbelege ohne Tankung, Tankzahlungen laut Konto ohne Eintrag).
  */
-const VERSION = "1.42.1";
+const VERSION = "1.43.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "peBs Assistent";
 const TABS = [
@@ -161,6 +164,17 @@ const zahlLesen = (t, ganz = false) => {
 };
 const MAX_BYTES = 15 * 1024 * 1024;
 const GLEITEN_STOPP = ["wheel", "touchstart", "pointerdown", "keydown"]; // beenden das sanfte Gleiten nach oben
+// „Zu tun“ (ab 1.43.0): Ansicht nach Frist oder neueste zuerst (Standard je Benutzer) und Markierung „neu“ – was seit
+// dem letzten Blick auf die Liste dazukam (je Benutzer, auf allen Geräten; Eingang = Feld erstellt der Aufgabe)
+const ZU_TUN_ANSICHTEN = [
+  ["frist", "Nach Frist", "mdi:calendar-clock", "Überfällig, nächste 7 Tage, später, ohne Frist"],
+  ["eingang", "Neueste zuerst", "mdi:sort-clock-descending-outline", "Was zuletzt dazukam, steht oben – nach Tagen"],
+];
+const EINGANG_GRUPPEN = [["Heute", 0], ["Gestern", 1], ["Letzte 7 Tage", 6], ["Älter", Infinity]]; // Tage zurück
+const NEU_ERSTMALS_H = 24; // noch nie angesehen: neu ist, was in den letzten 24 Stunden kam
+const NEU_GESEHEN_S = 4; // so lange muss die Liste zu sehen sein, damit sie als angesehen gilt
+const NEU_LADEN_S = 60; // zurück zur Liste: ältere Daten erst neu holen (Stand der anderen Geräte)
+const NEU_TITEL = "Seit deinem letzten Blick auf diese Liste dazugekommen";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const datum = (iso) => {
@@ -179,6 +193,17 @@ const zeit = (iso) => {
   const gestern = new Date(heute); gestern.setDate(heute.getDate() - 1);
   if (d.toDateString() === gestern.toDateString()) return `gestern ${uhr}`;
   return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })} ${uhr}`;
+};
+/* Beginn des Tages vor „tage“ Tagen (0 = heute) in Millisekunden – für die Gruppen von „Neueste zuerst“. */
+const tagBeginn = (tage = 0) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - tage); return d.getTime(); };
+/* Eingang einer Aufgabe kurz (unter den Überschriften Heute, Gestern …): heute und gestern die Uhrzeit, sonst Wochentag
+   und Tag, aus einem anderen Jahr mit Jahr. */
+const eingangText = (ms) => {
+  if (!ms) return "";
+  const d = new Date(ms);
+  if (ms >= tagBeginn(1)) return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  const jahr = d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {};
+  return d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", ...jahr });
 };
 const heuteIso = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const tageBis = (iso) => (iso ? Math.round((new Date(String(iso).slice(0, 10)) - new Date(heuteIso())) / 86400000) : null);
@@ -2050,6 +2075,11 @@ class PebsAssistentKarte extends HTMLElement {
     this._rezeptEntfernen = null; // Rezept, bei dem „Entfernen“ noch bestätigt werden muss
     this._rezepteFertigAuf = false; // „Eingelöst“ im Reiter Rezepte aufgeklappt
     this._zAuf = new Set(); // aufgeklappte Gruppen im Reiter Zahlungen (Lastschriften, Bezahlt & archiviert)
+    this._zuTunAnsicht = null; // „frist“ | „eingang“, eben umgeschaltet – sonst die Standardansicht des Benutzers
+    this._neuSeit = null; // Blick auf „Zu tun“: Grenze für „neu“ (ms), fest, bis der Blick endet
+    this._neuUhr = null; // nach NEU_GESEHEN_S Sekunden Liste: als angesehen merken
+    this._standardBis = 0; // „Als Standard“ bleibt nach dem Speichern kurz stehen (Rückmeldung am Knopf)
+    this._geladenUm = 0;
   }
 
   static getStubConfig() { return {}; }
@@ -2081,10 +2111,16 @@ class PebsAssistentKarte extends HTMLElement {
     // Wer selbst wischt, tippt oder eine Taste drückt, während ein Element nach oben gleitet, hat Vorrang
     if (!this._gleitenStopp) this._gleitenStopp = (e) => { if (e.isTrusted && this._ziel && Date.now() - this._ziel.seit > 50) this._ziel = null; };
     for (const art of GLEITEN_STOPP) window.addEventListener(art, this._gleitenStopp, { capture: true, passive: true });
+    // „Zu tun“: App im Hintergrund beendet den Blick auf die Liste, zurück beginnt ein neuer (Markierung „neu“)
+    if (!this._sichtbar) this._sichtbar = () => { if (document.visibilityState === "hidden") this._besuchEnde(); else this._zuTunWieder(); };
+    document.addEventListener("visibilitychange", this._sichtbar);
     this._kontextLesen();
+    this._zuTunWieder();
   }
 
   disconnectedCallback() {
+    this._besuchEnde();
+    if (this._sichtbar) document.removeEventListener("visibilitychange", this._sichtbar);
     if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
     if (this._ortHoerer) {
       window.removeEventListener("location-changed", this._ortHoerer);
@@ -2149,6 +2185,7 @@ class PebsAssistentKarte extends HTMLElement {
     try {
       this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
       this._fehler = null;
+      this._geladenUm = Date.now();
     } catch (err) {
       this._fehler = err?.message || String(err);
     }
@@ -2387,6 +2424,68 @@ class PebsAssistentKarte extends HTMLElement {
     return aus.sort((x, y) => String(y.a.erledigt).localeCompare(String(x.a.erledigt)));
   }
 
+  // ------------------------------------------------------------------ „Zu tun“: Ansicht und „neu“ (ab 1.43.0)
+
+  /* Gezeigte Ansicht: eben umgeschaltet, sonst die Standardansicht des Benutzers (Einstellungen bzw. „Als Standard“). */
+  _ansicht() { return this._zuTunAnsicht || this._standardAnsicht(); }
+
+  _standardAnsicht() { return this._d?.anzeige?.zu_tun === "eingang" ? "eingang" : "frist"; }
+
+  /* Eingang einer Aufgabe – seit wann sie hier steht – in Millisekunden; 0 = unbekannt. */
+  _eingang(a) { const t = Date.parse(a?.erstellt || ""); return Number.isFinite(t) ? t : 0; }
+
+  /* Ab wann eine Aufgabe als neu gilt: während des Blicks auf die Liste fest, sonst bis wohin der Benutzer sie zuletzt
+     angesehen hat (auf irgendeinem Gerät) – noch nie: die letzten 24 Stunden. */
+  _neuGrenze() {
+    if (this._neuSeit !== null) return this._neuSeit;
+    const g = Date.parse(this._d?.anzeige?.gesehen || "");
+    return Number.isFinite(g) ? g : Date.now() - NEU_ERSTMALS_H * 3600000;
+  }
+
+  _istNeu(a, grenze = this._neuGrenze()) { return !a.erledigt && !a.geloescht && this._eingang(a) > grenze; }
+
+  /* Der Blick auf die Liste beginnt (sie wird gezeigt, die Seite ist zu sehen): Grenze für „neu“ festhalten – die
+     Markierungen bleiben, bis der Blick endet – und nach ein paar Sekunden merken, dass alles bis zum neuesten Eingang
+     angesehen ist. */
+  _besuchBeginnen() {
+    this._neuSeit = this._neuGrenze();
+    clearTimeout(this._neuUhr);
+    this._neuUhr = setTimeout(() => this._gesehenMerken(), NEU_GESEHEN_S * 1000);
+  }
+
+  /* Anderer Reiter, Seite verlassen, App im Hintergrund: beim nächsten Blick gilt der neue Stand. */
+  _besuchEnde() {
+    clearTimeout(this._neuUhr);
+    this._neuUhr = null;
+    this._neuSeit = null;
+  }
+
+  /* Zurück auf der Seite bzw. in der App: Steht „Zu tun“ offen, beginnt ein neuer Blick – mit dem Stand der anderen
+     Geräte, wenn die Daten älter als eine Minute sind. */
+  _zuTunWieder() {
+    if (!this._hass || !this._d || this._tab !== "zu_tun" || document.visibilityState === "hidden") return;
+    this._besuchEnde();
+    if (Date.now() - this._geladenUm > NEU_LADEN_S * 1000) this._laden(); else this._renderSchonend();
+  }
+
+  /* Die Liste war ein paar Sekunden zu sehen: bis zum neuesten Eingang als angesehen merken (je Benutzer, für alle
+     Geräte). Was danach kommt, ist beim nächsten Blick neu; die Markierungen dieses Blicks bleiben stehen. */
+  async _gesehenMerken() {
+    this._neuUhr = null;
+    if (this._tab !== "zu_tun" || this._neuSeit === null || !this.isConnected || document.visibilityState === "hidden" || !this._d || !this._hass) return;
+    let bis = Date.parse(this._d.anzeige?.gesehen || "") || 0;
+    let neuester = "";
+    for (const { a } of this._offeneAufgaben()) {
+      const t = this._eingang(a);
+      if (t > bis) { bis = t; neuester = a.erstellt; }
+    }
+    if (!neuester) return;
+    try {
+      const r = await this._hass.callWS({ type: `${DOMAIN}/anzeige`, gesehen: neuester });
+      if (r && this._d) this._d.anzeige = r;
+    } catch (_e) { /* beim nächsten Blick wieder */ }
+  }
+
   /* Wurde die Aufgabe erledigt (oder gelöscht), unter der ein Dokument in „Zu tun“ aufgeklappt ist, und hat das
      Dokument noch offene Aufgaben, bleibt es aufgeklappt – unter seiner nächsten offenen Aufgabe statt mit nach
      „Erledigt“ zu wandern. true = verschoben. */
@@ -2434,6 +2533,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (this._mk.halten(() => this._render())) return;
     this._ruhigVorher();
     this._spaeter = false;
+    if (this._tab !== "zu_tun" && this._neuSeit !== null) this._besuchEnde(); // anderer Reiter: Blick auf „Zu tun“ vorbei
     const z = this._d?.zaehler || {};
     const nur = this._nurTab();
     const titel = this._config?.titel || (nur && this._tab === "zahlungen" ? "Zu überweisen" : "peBs Assistent");
@@ -2442,7 +2542,10 @@ class PebsAssistentKarte extends HTMLElement {
     if (this._d && nur && this._tab === "zahlungen") unter = this._zahlungenUnter();
     else if (this._d) {
       const teile = [];
-      teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen` : "nichts zu tun");
+      const grenze = this._neuGrenze();
+      const neu = offen.filter((x) => this._istNeu(x.a, grenze)).length;
+      const neuLink = neu ? ` (<button class="link kopf-link" data-aktion="neu-zeigen" title="${NEU_TITEL}">${neu} neu</button>)` : "";
+      teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen${neuLink}` : "nichts zu tun");
       const zu = this._d.zahlungen || {};
       if (zu.anzahl) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="zahlungen" title="Anzeigen">${zu.anzahl} zu überweisen</button>`);
       if (zu.buchung_fehlt) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="zahlungen" title="Anzeigen"><span class="rot">${zu.buchung_fehlt === 1 ? "1 Buchung fehlt" : `${zu.buchung_fehlt} Buchungen fehlen`}</span></button>`);
@@ -2530,23 +2633,28 @@ class PebsAssistentKarte extends HTMLElement {
       </div>`;
   }
 
-  _aufgabeHtml(a, d, mitDok = true) {
+  /* eingang: Zeile in „Neueste zuerst“ – zeigt, wann die Aufgabe kam. „neu“ (blau) steht nur in der Liste. */
+  _aufgabeHtml(a, d, mitDok = true, { eingang = false } = {}) {
     const fk = fristKlasse(a.bis);
     const st = a.status || (a.erledigt ? "erledigt" : "offen");
     const schluessel = `${d.id}:${a.id}`;
     const auf = mitDok && this._aufAufgabe === schluessel;
     // Marker nur in der Liste – im aufgeklappten Dokument steht die Antwort selbst ganz oben
     const neu = mitDok && this._neueAntworten(d).length > 0;
+    const istNeu = mitDok && this._istNeu(a);
+    const kam = eingang ? this._eingang(a) : 0;
     const wahl = AUFGABE_STATUS.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("");
     // Halt beim Neuzeichnen: offene und erledigte Zeilen getrennt, damit eine abgehakte Aufgabe nicht „mitwandert“
     const anker = `${!mitDok ? "dok-aufgabe" : a.erledigt ? "erledigt" : "aufgabe"}:${schluessel}`;
     const zeile = `
-      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${auf ? "auf" : ""}" data-anker="${esc(anker)}">
+      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${auf ? "auf" : ""} ${istNeu ? "ist-neu" : ""}" data-anker="${esc(anker)}">
         <button class="haken ${a.erledigt ? "an" : ""}" data-aktion="haken" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${a.erledigt ? "0" : "1"}" title="${a.erledigt ? "wieder öffnen" : "erledigt"}"><ha-icon icon="${a.erledigt ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
         <div class="a-text">
           <div>${esc(a.text)}</div>
           ${a.notiz ? `<div class="a-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon><span>${esc(a.notiz)}</span></div>` : ""}
           <div class="chips">
+            ${istNeu ? `<span class="chip neu-eingang" title="${NEU_TITEL}"><ha-icon icon="mdi:creation"></ha-icon>neu</span>` : ""}
+            ${kam ? `<span class="chip eingang-chip" title="Eingegangen ${esc(zeit(a.erstellt))}"><ha-icon icon="mdi:inbox-arrow-down"></ha-icon>${esc(eingangText(kam))}</span>` : ""}
             ${neu ? `<button class="chip neu-antwort" data-aktion="antwort" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="Antwort lesen"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</button>` : ""}
             <span class="chip ${a.stufe === "muss" ? "muss" : "sollte"}">${a.stufe === "muss" ? "muss" : "sollte"}</span>
             ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
@@ -2567,6 +2675,7 @@ class PebsAssistentKarte extends HTMLElement {
   _zuTunHtml() {
     const k = this._kontext;
     if (k?.art === "entscheiden" && !k.alle) return this._entsHtml(k);
+    if (this._neuSeit === null && document.visibilityState !== "hidden") this._besuchBeginnen(); // Markierung „neu“
     const offen = this._offeneAufgaben();
     const erledigt = this._erledigteAufgaben();
     const wartend = this._dokumente().filter((d) => ["neu", "drive", "paperless", "wartet"].includes(d.status));
@@ -2583,7 +2692,9 @@ class PebsAssistentKarte extends HTMLElement {
     const rezepte = this._rezepteZuTun();
     if (rezepte.length) html += `<h4 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon> Rezepte einlösen</h4>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
     if (!offen.length) html += rf.oben.length || rezepte.length ? `<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    else if (this._ansicht() === "eingang") html += this._sortierungHtml(offen) + this._nachEingangHtml(offen);
     else {
+      html += this._sortierungHtml(offen);
       const gruppen = [["Überfällig", (a) => tageBis(a.bis) !== null && tageBis(a.bis) < 0], ["Nächste 7 Tage", (a) => tageBis(a.bis) !== null && tageBis(a.bis) <= 7], ["Später", (a) => a.bis], ["Ohne Frist", () => true]];
       const vergeben = new Set();
       for (const [name, pruef] of gruppen) {
@@ -2599,6 +2710,35 @@ class PebsAssistentKarte extends HTMLElement {
     if (rf.unten.length) {
       html += `<button class="aufklapp" data-aktion="rueckfragen-auf" data-anker="aufklapp:rueckfragen"><ha-icon icon="${this._rfAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Beantwortete Rückfragen der letzten 30 Tage (${rf.unten.length})</button>`;
       if (this._rfAuf) html += rf.unten.map((e) => this._rfZeileHtml(e, true)).join("");
+    }
+    return html;
+  }
+
+  /* Über den Aufgaben: Ansicht wählen (nach Frist | neueste zuerst), wie viele neu sind und „Als Standard“, wenn die
+     gezeigte Ansicht nicht die gespeicherte ist – nach dem Speichern bleibt es kurz mit „✓ Gespeichert“ stehen. */
+  _sortierungHtml(offen) {
+    const ansicht = this._ansicht();
+    const grenze = this._neuGrenze();
+    const neu = offen.filter((x) => this._istNeu(x.a, grenze)).length;
+    const wahl = ZU_TUN_ANSICHTEN.map(([k, n, i]) => `<button class="pchip ${ansicht === k ? "an" : ""}" data-aktion="zu-tun-ansicht" data-wert="${k}" aria-pressed="${ansicht === k}"><ha-icon icon="${i}"></ha-icon>${n}</button>`).join("");
+    const standard = ansicht !== this._standardAnsicht() || Date.now() < this._standardBis
+      ? `<button class="link" data-aktion="zu-tun-standard" data-wert="${ansicht}" title="Beim Öffnen immer so zeigen (für dich, auf allen Geräten)"><ha-icon icon="mdi:pin-outline"></ha-icon>Als Standard</button>` : "";
+    return `<div class="sortierung" data-anker="sortierung"><div class="pchips">${wahl}</div>${neu ? `<span class="chip neu-eingang" title="${NEU_TITEL}"><ha-icon icon="mdi:creation"></ha-icon>${neu} neu</span>` : ""}${standard}</div>`;
+  }
+
+  /* „Neueste zuerst“: nach Eingang, neueste oben – Heute, Gestern, letzte 7 Tage, älter; die Aufgaben eines Eintrags
+     bleiben beieinander (nach Frist, „muss“ vor „sollte“). Jede Zeile zeigt, wann sie kam. */
+  _nachEingangHtml(offen) {
+    const stufe = (x) => (x.a.stufe === "muss" ? 0 : 1);
+    const liste = [...offen].sort((x, y) => this._eingang(y.a) - this._eingang(x.a) || String(x.d.id).localeCompare(String(y.d.id))
+      || String(x.a.bis || "9999").localeCompare(String(y.a.bis || "9999")) || stufe(x) - stufe(y));
+    let html = "";
+    const vergeben = new Set();
+    for (const [name, tage] of EINGANG_GRUPPEN) {
+      const ab = Number.isFinite(tage) ? tagBeginn(tage) : -Infinity;
+      const teil = liste.filter((x) => !vergeben.has(x) && this._eingang(x.a) >= ab);
+      teil.forEach((x) => vergeben.add(x));
+      if (teil.length) html += `<h4 data-anker="eingang:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d, true, { eingang: true })).join("")}`;
     }
     return html;
   }
@@ -3610,7 +3750,14 @@ class PebsAssistentKarte extends HTMLElement {
     const l = this._d.lauf || {};
     const p = this._pruefung;
     const modus = EINSORTIEREN.map(([k, n, t]) => `<button class="wahl ${e.einsortieren === k ? "an" : ""}" data-aktion="einsortieren" data-wert="${k}"><b>${n}</b><small>${t}</small></button>`).join("");
+    const std = this._standardAnsicht();
+    const ansichten = ZU_TUN_ANSICHTEN.map(([k, n, , t]) => `<button class="wahl ${std === k ? "an" : ""}" data-aktion="zu-tun-standard" data-wert="${k}" aria-pressed="${std === k}"><b>${n}</b><small>${t}</small></button>`).join("");
+    const wer = this._hass?.user?.name;
     return `
+      <h4 data-anker="e:zu-tun"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon> Liste „Zu tun“ – Standardansicht</h4>
+      <div class="wahlen">${ansichten}</div>
+      <div class="klein">So zeigt „Zu tun“ die Aufgaben beim Öffnen – gilt für dich${wer ? ` (${esc(wer)})` : ""} auf allen Geräten. Umschalten geht jederzeit über der Liste. <b>neu</b> (blau) steht an allem, was seit deinem letzten Blick auf die Liste dazukam.</div>
+
       <h4 data-anker="e:einsortieren"><ha-icon icon="mdi:folder-move-outline"></ha-icon> Einsortieren in Synology Drive</h4>
       <div class="wahlen">${modus}</div>
       <label class="schalter"><input type="checkbox" name="umbenennen" ${e.umbenennen ? "checked" : ""}><span>Beim Einsortieren umbenennen (JJJJ-MM-TT Absender – Inhalt)</span></label>
@@ -4444,6 +4591,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
+      `<b>Neues unter „Zu tun“ finden (neu in 1.43):</b> Über der Liste schaltest du zwischen „Nach Frist“ und „Neueste zuerst“ um; welche beim Öffnen kommt, legst du mit „Als Standard“ oder unter Einstellungen fest. Was seit deinem letzten Blick auf die Liste dazukam, trägt ein blaues <b>neu</b> – wie viele, steht auch oben („12 Aufgaben offen (3 neu)“). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       `<b>Zahlungen (neu in 1.42):</b> Der Reiter „Zahlungen“ zeigt alles, was zu überweisen ist – aus Dokumenten und E-Mails, mit Summe, Fälligkeit und Verwendungszweck zum Kopieren. „Bezahlt“ hakt ab und archiviert (Dokument abgeschlossen, Mail erledigt, in Paperless „${esc(e.bezahlt_tag || "Bezahlt")}“); der Abgleich mit peBs Kontoauszüge sucht die Überweisung trotzdem und meldet, wenn sie eine Woche später nicht da ist. Findet er eine Zahlung selbst, ist sie ohne dein Zutun bezahlt und archiviert – Bezahltes von vorher wurde beim Update einmal so abgelegt. Im Dashboard Finanzen steht derselbe Reiter als „Zu überweisen“ (Karte „peBs Zahlungen“). Einzelheiten im Reiter unter „So funktioniert's“.`,
       `<b>E-Rezepte (neu in 1.38):</b> Der Reiter „Rezepte“ ist deine Rezeptliste mit dem Tag, bis zu dem jedes Rezept gilt. Screenshots der E-Rezept-App und Rezeptausdrucke erkennt Claude bei der Auswertung; aus der E-Rezept-App kannst du Rezepte auch über „Teilen“ → Home Assistant schicken (ohne Zugangscode) oder sie von Hand eintragen. Fehlt das Ablaufdatum, rechnet der Assistent (Kassenrezept 28 Tage, Privatrezept 3 Monate). Eingelöst im Reiter oder die Aufgabe „Rezept einlösen“ abgehakt – das andere zieht mit. Einzelheiten im Reiter Rezepte unter „So funktioniert's“.`,
       `<b>Beitragsdifferenz gleich mit (neu in 1.37):</b> Ändert ein Schreiben einen Beitrag, Preis oder Abschlag und nennt den alten Betrag nicht, sucht Claude ihn schon bei der Auswertung selbst – zuerst in früheren Schreiben zum selben Vertrag in Paperless, sonst in den Kontoauszügen (bei Beiträgen über den Arbeitgeber auch in der letzten Gehaltsabrechnung). Vorher → nachher steht dann gleich oben im Dokument, ohne Rückfrage. Findet Claude nichts Sicheres, steht unter „Hinweis“, wo gesucht wurde.`,
@@ -4485,7 +4633,10 @@ class PebsAssistentKarte extends HTMLElement {
       this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
-      `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen), nach Fälligkeit geordnet – überfällig, nächste 7 Tage, später, ohne Frist –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
+      `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
+      `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
+      `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben in der Kopfzeile („12 Aufgaben offen (3 neu)“) steht, wie viele; ein Tipp oben zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
+      `<b>Eingang</b> heißt: seit wann die Aufgabe hier steht – meist die Auswertung durch Claude. Neu auswerten lässt gleiche Aufgaben, wo sie sind; übernimmt ein Dokument die Aufgaben seiner Mail, behalten gleich lautende den Eingang der Mail. Aufgaben von vor 1.43 haben den Zeitpunkt der Auswertung ihres Dokuments bzw. ihrer Mail.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
@@ -4533,6 +4684,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Sensor <b>„Rezepte offen“</b> (sensor.pebs_assistent_rezepte) zählt die offenen Rezepte und nennt den nächsten Ablauf – für eine Kachel oder eine eigene Erinnerung. Die Medikamente stehen nicht im Verlauf der Datenbank. In Paperless steht in der Notiz des Dokuments, welche Rezepte darin erkannt wurden.`,
     ]);
     if (tab === "einstellungen") return this._hilfe("einstellungen", "So funktioniert's", [
+      `<b>Liste „Zu tun“</b> (neu in 1.43): wie die Aufgaben beim Öffnen stehen – „Nach Frist“ (überfällig, nächste 7 Tage, später, ohne Frist) oder „Neueste zuerst“ (was zuletzt dazukam, oben, nach Tagen). Das gilt für deinen Home-Assistant-Benutzer auf allen Geräten; über der Liste lässt sich jederzeit umschalten, und „Als Standard“ dort merkt die gerade gezeigte.`,
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
       `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein (Titel, Absender, Typ, Datum, Tags, Notiz). Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
@@ -4896,6 +5048,35 @@ class PebsAssistentKarte extends HTMLElement {
       const text = (this._anw || {})[el.dataset.wert] || "";
       const ok = text && await PebsWeitergeben.kopieren(text);
       this._meldung(ok ? "Kopiert – jetzt in die Claude-Aufgabe einfügen." : "Kopieren ging nicht – Text lange antippen und markieren.", !ok);
+      return;
+    }
+    // ---------------------------------------------------------------- „Zu tun“: Ansicht, Standard, neu (ab 1.43.0)
+    if (a === "zu-tun-ansicht") {
+      if (el.dataset.wert === this._ansicht()) return;
+      this._zuTunAnsicht = el.dataset.wert === "eingang" ? "eingang" : "frist";
+      this._render();
+      return;
+    }
+    if (a === "neu-zeigen") { // „3 neu“ oben: Liste mit dem Neuesten zuerst
+      this._tab = "zu_tun";
+      this._zuTunAnsicht = "eingang";
+      this._zielSetzen('[data-anker="sortierung"]');
+      this._render();
+      return;
+    }
+    if (a === "zu-tun-standard") { // „Als Standard“ über der Liste bzw. Einstellungen › Liste „Zu tun“
+      const wert = el.dataset.wert === "eingang" ? "eingang" : "frist";
+      const ausEinstellungen = this._tab === "einstellungen";
+      if (ausEinstellungen && wert === this._standardAnsicht()) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._hass.callWS({ type: `${DOMAIN}/anzeige`, zu_tun: wert });
+        if (this._d && r) this._d.anzeige = r;
+        if (ausEinstellungen) this._zuTunAnsicht = null; // die Liste folgt dem neuen Standard
+        this._standardBis = Date.now() + 3000; // „✓ Gespeichert“ bleibt am Knopf stehen
+        this._renderSchonend();
+        return true;
+      });
+      setTimeout(() => this._renderSchonend(), 3100);
       return;
     }
     if (a === "tab") {
@@ -6087,6 +6268,9 @@ class PebsAssistentKarte extends HTMLElement {
       .st-wahl.st-wartet { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .st-wahl.st-erledigt { color: var(--gruen); }
       .chip.neu-antwort { background: var(--gruen); color: var(--auf-gruen); border-color: var(--gruen); font-weight: 600; }
+      .sortierung { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; } .sortierung .pchips { margin: 0; }
+      .chip.neu-eingang { background: var(--akzent); color: var(--text-primary-color, #fff); border-color: var(--akzent); font-weight: 600; }
+      .aufgabe.ist-neu .a-text > div:first-child { font-weight: 600; }
       .chip.warten { color: var(--gelb); border-color: color-mix(in srgb, var(--gelb) 55%, transparent); }
       .rf-symbol { flex: none; display: flex; color: var(--ink2); } .rf-symbol ha-icon { --mdc-icon-size: 24px; }
       .rf-symbol.gut { color: var(--gruen); } .rf-symbol.fehler { color: var(--rot); } .rf-symbol.warten { color: var(--gelb); }

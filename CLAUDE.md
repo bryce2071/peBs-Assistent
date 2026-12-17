@@ -57,6 +57,22 @@
   Aufgeklappt zeigen beide denselben Eintrag wie „Dokumente“ bzw. „E-Mails“ (`_dokHtml`/`_mailHtml` mit einbettung) –
   keine Kopie. Eine Rückfrage ist erledigt, sobald ihre Antwort (oder „nicht beantwortet“) gelesen ist (`auftrag` mit
   `gelesen`); dann steht sie zugeklappt unter „Beantwortete Rückfragen“ (30 Tage).
+- „Zu tun“ ab 1.43.0 – Eingang und „neu“: Jede Aufgabe trägt `erstellt` (seit wann sie unter „Zu tun“ steht).
+  `logik.aufgaben_zusammenfuehren(…, jetzt=, frueher=)` lässt ihn gleichen Aufgaben, gibt neuen jetzt und gleich
+  lautenden aus `logik.aufgaben_eingang` den früheren (Dokument aus einer Mail: `_auswertung_speichern` nimmt die
+  Aufgaben von `aus_mail`); die Fahrtenbuch-Aufgabe (`posteingang._aufgabe_dazu`) bekommt jetzt. Ältere ergänzt
+  `logik.erstellt_nachtragen` beim Laden (Dokumente in `kern.async_laden`, Mails in `Mailkorb.async_laden`: Zeit der
+  Auswertung, sonst Hochladen bzw. Abruf). Neue Stellen, die Aufgaben anlegen, müssen `erstellt` setzen. Je
+  Home-Assistant-Benutzer in `daten["anzeige"][user_id]`: `zu_tun` (`const.ZU_TUN_ANSICHTEN` frist | eingang) und
+  `gesehen` (bis zu welchem Eingang die Liste angesehen ist; rückt nur vor, nie über jetzt) – `kern.anzeige_fuer`/
+  `anzeige_setzen`, Websocket `pebs_assistent/anzeige` (zu_tun, gesehen; ohne Signal an die Karten, nur gespeichert),
+  `pebs_assistent/daten` liefert `anzeige` für den Benutzer der Verbindung. Karte: `_ansicht`/`_standardAnsicht`,
+  `_sortierungHtml` (Umschalter, „N neu“, „Als Standard“ mit `_sp`), `_nachEingangHtml` (`EINGANG_GRUPPEN`),
+  `_aufgabeHtml(…, {eingang})`; „neu“ = `erstellt` > `_neuGrenze()`. Ein Blick auf die Liste (`_besuchBeginnen` in
+  `_zuTunHtml`, nur wenn die Seite zu sehen ist) hält die Grenze fest und meldet nach `NEU_GESEHEN_S` Sekunden den
+  neuesten Eingang (`_gesehenMerken`); er endet mit anderem Reiter (`_render`), `disconnectedCallback` und
+  `visibilitychange` (hidden) – zurück beginnt `_zuTunWieder` einen neuen (Daten älter als `NEU_LADEN_S`: neu laden).
+  Noch nie angesehen: neu ist, was in den letzten `NEU_ERSTMALS_H` Stunden kam. Kopfzeile „(N neu)“ → `neu-zeigen`.
 - Zwei Ablagen ab 1.29.0: `ablage_bereiche()` holt die weiteren Drive-Bereiche aus `pebs_ordnerstruktur.ablageorte`
   (gemerkt `ABLAGEORTE_S`; ohne die eigene Ablage und ohne Überschneidungen). Zielordner dort stehen als vollständiger
   Pfad mit „/“ vorne (`logik.ablage_ordner_sauber`, nie die Wurzel selbst), sonst relativ zur Ablage-Wurzel wie bisher

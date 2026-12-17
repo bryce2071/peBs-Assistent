@@ -117,6 +117,31 @@ def test_aufgaben_zusammenfuehren():
     assert logik.tage_bis("2026-12-10", HEUTE) == 3
 
 
+def test_aufgaben_eingang_erstellt():
+    """Ab 1.43.0: seit wann eine Aufgabe unter „Zu tun“ steht – gleiche behalten ihn, neue bekommen jetzt, gleich
+    lautende aus einer Mail ihren früheren Eingang; alte Aufgaben bekommen einmal die Zeit der Auswertung."""
+    alt = [{"id": "a1", "text": "Zählerstand melden", "erstellt": "2026-12-01T06:40:00+01:00"}]
+    neu = [{"text": "Zählerstand melden", "stufe": "sollte"}, {"text": "Rechnung überweisen", "stufe": "muss"},
+           {"text": "Neu dazu", "stufe": "sollte"}]
+    frueher = logik.aufgaben_eingang([
+        {"text": "Rechnung überweisen!", "erstellt": "2026-12-05T10:10:00+01:00"},
+        {"text": "Neu dazu", "erstellt": "2026-12-05T10:10:00+01:00", "geloescht": True},  # ausgeblendet: zählt nicht
+        {"text": "Erledigtes", "erstellt": "2026-12-04T08:00:00+01:00", "erledigt": "2026-12-04T09:00:00+01:00"}])
+    assert frueher == {"rechnung überweisen": "2026-12-05T10:10:00+01:00"}
+    aus = logik.aufgaben_zusammenfuehren(alt, neu, jetzt="2026-12-07T19:35:00+01:00", frueher=frueher)
+    assert [a["erstellt"] for a in aus] == ["2026-12-01T06:40:00+01:00", "2026-12-05T10:10:00+01:00",
+                                            "2026-12-07T19:35:00+01:00"]
+    assert logik.aufgaben_zusammenfuehren([], neu[:1])[0]["erstellt"] is None  # ohne jetzt: unbekannt
+
+    dok = {"hochgeladen": "2026-11-30T09:00:00+01:00", "auswertung": {"stand": "2026-11-30T19:34:00+01:00"},
+           "aufgaben": [{"id": "a1", "text": "x"}, {"id": "a2", "text": "y", "erstellt": "2026-12-02T06:35:00+01:00"}]}
+    assert logik.erstellt_nachtragen(dok) == 1 and logik.erstellt_nachtragen(dok) == 0
+    assert [a["erstellt"] for a in dok["aufgaben"]] == ["2026-11-30T19:34:00+01:00", "2026-12-02T06:35:00+01:00"]
+    mail = {"geholt": "2026-12-03T08:00:00+01:00", "auswertung": None, "aufgaben": [{"id": "a3", "text": "z"}]}
+    assert logik.erstellt_nachtragen(mail) == 1 and mail["aufgaben"][0]["erstellt"] == "2026-12-03T08:00:00+01:00"
+    assert logik.erstellt_nachtragen({"aufgaben": [{"id": "a4"}]}) == 0  # nichts bekannt: bleibt leer
+
+
 def test_paperless_hilfen():
     assert logik.duplikat_id("Not consuming x.pdf: It is a duplicate of Rechnung (#123).") == 123
     assert logik.ist_duplikat("It is a duplicate of …") and not logik.ist_duplikat("kaputt")

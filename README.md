@@ -212,6 +212,16 @@ German user interface.*
   die **Rückfragen an Claude** (siehe unten). Unter „Erledigt“ (letzte 30 Tage) steht ein Dokument erst, wenn alle
   seine Aufgaben erledigt sind; hakt man im aufgeklappten Dokument eine Aufgabe ab, bleibt es unter der nächsten
   offenen aufgeklappt.
+- **Neues unter „Zu tun“ finden** (ab 1.43.0): Über der Liste schalten „Nach Frist“ und **„Neueste zuerst“** um – dann
+  steht oben, was zuletzt dazukam (Heute, Gestern, Letzte 7 Tage, Älter; je Aufgabe Uhrzeit bzw. Tag des Eingangs).
+  Die **Standardansicht** beim Öffnen merkt „Als Standard“ über der Liste oder Einstellungen › Liste „Zu tun“. Was seit
+  dem letzten Blick auf die Liste dazukam, trägt ein blaues **neu** (Aufgabe fett); wie viele, steht auch in der
+  Kopfzeile („12 Aufgaben offen (3 neu)“ – ein Tipp zeigt das Neueste zuerst). Angesehen ist die Liste, wenn sie 4
+  Sekunden zu sehen war; die Markierungen bleiben, bis man den Reiter wechselt, die Seite verlässt oder die App in den
+  Hintergrund geht. Beim ersten Mal gilt als neu, was in den letzten 24 Stunden kam. Eingang ist das Feld `erstellt`
+  jeder Aufgabe (seit wann sie unter „Zu tun“ steht; Aufgaben von vor 1.43.0 bekamen die Zeit der Auswertung).
+  Standardansicht und „zuletzt angesehen“ merkt sich der Assistent je Home-Assistant-Benutzer (nur dessen Kennung) in
+  `.storage/pebs_assistent.daten` – gleich auf allen Geräten.
 - **Rückfrage an Claude**: zu jedem Dokument und jeder Mail eine Frage oder einen Auftrag stellen – sofort, in 1–12
   Stunden, heute Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf (steht in der Karte). Claude
   sucht dafür bei Bedarf in peBs Kontoauszüge und in Paperless (nur lesen), antwortet beim Dokument und schlägt

@@ -1349,3 +1349,73 @@ async def test_anweisung_abholen_und_lauf(hass, paperless, webdav):
     ha_attrappe.UHR.vor(hours=3)  # später ein Lauf ohne neuen Abruf
     await dienst(hass, "lauf", text="fertig")
     assert kern.daten["lauf"]["anweisung"] is None
+
+
+# ---------------------------------------------------------------- 1.43.0: Eingang je Aufgabe, Ansicht je Benutzer
+
+
+class Verbindung:
+    """Websocket-Verbindung eines Benutzers (nur, was die Befehle nutzen)."""
+
+    def __init__(self, kennung, admin=True):
+        import types  # noqa: PLC0415
+
+        self.user = types.SimpleNamespace(id=kennung, name=kennung, is_admin=admin)
+        self.ergebnisse = []
+        self.fehler = []
+
+    def send_result(self, nummer, daten=None):
+        self.ergebnisse.append(daten)
+
+    def send_error(self, nummer, code, text):
+        self.fehler.append((code, text))
+
+
+@pytest.mark.asyncio
+async def test_zu_tun_eingang_und_ansicht_je_benutzer(hass, paperless, webdav):
+    """Jede Aufgabe trägt ihren Eingang (erstellt) – alte bekommen beim Laden die Zeit der Auswertung. Standardansicht
+    und „bis wann angesehen“ (Markierung „neu“) merkt sich der Assistent je Benutzer: Websocket daten und anzeige."""
+    from custom_components import pebs_assistent as paket  # noqa: PLC0415
+
+    hass.speicher["pebs_assistent.daten"] = {"dokumente": {"dalt": {
+        "id": "dalt", "name": "Alt.pdf", "hochgeladen": "2026-11-30T09:00:00+01:00", "status": "ausgewertet",
+        "auswertung": {"titel": "Alt", "stand": "2026-11-30T19:34:00+01:00"},
+        "aufgaben": [{"id": "a1", "text": "Alte Aufgabe", "bis": None, "stufe": "sollte", "erledigt": None,
+                      "geloescht": False}]}}}
+    kern = await einrichten(hass, paperless, webdav)
+    assert kern.daten["dokumente"]["dalt"]["aufgaben"][0]["erstellt"] == "2026-11-30T19:34:00+01:00"
+
+    d = dok(kern, await hochladen(kern))
+    ha_attrappe.UHR.vor(hours=1)
+    assert (await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG))["ok"]
+    eingang = ha_attrappe.UHR.now().isoformat(timespec="seconds")
+    assert [a["erstellt"] for a in d["aufgaben"]] == [eingang, eingang]
+    ha_attrappe.UHR.vor(hours=2)  # neu ausgewertet: gleiche Aufgaben behalten ihren Eingang, neue bekommen jetzt
+    neu = {**AUSWERTUNG, "aufgaben": [*AUSWERTUNG["aufgaben"], {"text": "Abschlag anpassen", "stufe": "sollte"}]}
+    assert (await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=neu))["ok"]
+    spaeter = ha_attrappe.UHR.now().isoformat(timespec="seconds")
+    assert [a["erstellt"] for a in d["aufgaben"]] == [eingang, eingang, spaeter]
+    karte = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])
+    assert karte["aufgaben"][2]["erstellt"] == spaeter  # die Karte bekommt den Eingang
+
+    peter, petra, kind = Verbindung("u-peter"), Verbindung("u-petra"), Verbindung("u-kind", admin=False)
+    paket.ws_daten(hass, peter, {"id": 1, "type": "pebs_assistent/daten"})
+    assert peter.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
+    assert len(peter.ergebnisse[-1]["dokumente"]) == 2
+    paket.ws_anzeige(hass, peter, {"id": 2, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
+    assert peter.ergebnisse[-1] == {"zu_tun": "eingang", "gesehen": None}
+    paket.ws_anzeige(hass, peter, {"id": 3, "type": "pebs_assistent/anzeige", "gesehen": eingang})
+    assert peter.ergebnisse[-1] == {"zu_tun": "eingang", "gesehen": eingang}
+    paket.ws_anzeige(hass, peter, {"id": 4, "type": "pebs_assistent/anzeige", "gesehen": "2026-12-01T08:00:00+01:00"})
+    assert peter.ergebnisse[-1]["gesehen"] == eingang  # rückt nur vor
+    paket.ws_anzeige(hass, peter, {"id": 5, "type": "pebs_assistent/anzeige", "gesehen": "2027-03-01T08:00:00Z"})
+    assert peter.ergebnisse[-1]["gesehen"] == spaeter  # nie über jetzt hinaus (und in Ortszeit)
+    paket.ws_anzeige(hass, peter, {"id": 6, "type": "pebs_assistent/anzeige", "zu_tun": "alphabetisch"})
+    paket.ws_anzeige(hass, peter, {"id": 7, "type": "pebs_assistent/anzeige", "gesehen": "gestern"})
+    assert [f[0] for f in peter.fehler] == ["ungueltig", "ungueltig"]
+    assert hass.speicher["pebs_assistent.daten"]["anzeige"]["u-peter"] == {"zu_tun": "eingang", "gesehen": spaeter}
+
+    paket.ws_daten(hass, petra, {"id": 8, "type": "pebs_assistent/daten"})  # jeder Benutzer für sich
+    assert petra.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
+    paket.ws_anzeige(hass, kind, {"id": 9, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
+    assert kind.fehler and kind.fehler[0][0] == "unauthorized" and "u-kind" not in kern.daten["anzeige"]

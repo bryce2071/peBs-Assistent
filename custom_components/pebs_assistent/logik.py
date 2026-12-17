@@ -715,9 +715,12 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", " ", str(s or "").lower()).strip()
 
 
-def aufgaben_zusammenfuehren(alt: list[dict[str, Any]], neu: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def aufgaben_zusammenfuehren(alt: list[dict[str, Any]], neu: list[dict[str, Any]], *, jetzt: str = "",
+                             frueher: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Neue Aufgaben einer Auswertung übernehmen; erledigte/gelöschte und eigene Änderungen gleicher Aufgaben
-    bleiben erhalten."""
+    bleiben erhalten. erstellt (ab 1.43.0): seit wann die Aufgabe unter „Zu tun“ steht – gleiche Aufgaben behalten
+    ihn, neue bekommen jetzt; frueher (aus aufgaben_eingang) gibt gleich lautenden Aufgaben einen früheren Eingang
+    mit, etwa denen der Mail, aus der das Dokument kam."""
     alte = {_norm(a.get("text_original") or a.get("text")): a for a in alt or []}
     aus = []
     for a in neu:
@@ -729,6 +732,7 @@ def aufgaben_zusammenfuehren(alt: list[dict[str, Any]], neu: list[dict[str, Any]
             "stufe": a.get("stufe") or "sollte",
             "erledigt": None,
             "geloescht": False,
+            "erstellt": (vorher or {}).get("erstellt") or (frueher or {}).get(_norm(a["text"])) or jetzt or None,
         }
         if vorher:
             eintrag["erledigt"] = vorher.get("erledigt")
@@ -744,6 +748,31 @@ def aufgaben_zusammenfuehren(alt: list[dict[str, Any]], neu: list[dict[str, Any]
                 eintrag["bis_geaendert"] = True
         aus.append(eintrag)
     return aus
+
+
+def aufgaben_eingang(aufgaben: list[dict[str, Any]]) -> dict[str, str]:
+    """Eingang (erstellt) der offenen Aufgaben nach ihrem Text – für aufgaben_zusammenfuehren(frueher=…)."""
+    aus: dict[str, str] = {}
+    for a in aufgaben or []:
+        if isinstance(a, dict) and a.get("erstellt") and not a.get("erledigt") and not a.get("geloescht"):
+            for text in {a.get("text"), a.get("text_original")} - {None, ""}:
+                aus.setdefault(_norm(text), str(a["erstellt"]))
+    return aus
+
+
+def erstellt_nachtragen(eintrag: dict[str, Any]) -> int:
+    """Aufgaben von vor 1.43.0 haben keinen Eingang (erstellt): Sie bekommen einmal die Zeit der Auswertung ihres
+    Dokuments bzw. ihrer Mail – sonst Hochladen bzw. Abruf. Gibt die Zahl der nachgetragenen zurück."""
+    ersatz = str((eintrag.get("auswertung") or {}).get("stand") or eintrag.get("hochgeladen")
+                 or eintrag.get("geholt") or eintrag.get("datum") or "")
+    if not ersatz:
+        return 0
+    anzahl = 0
+    for a in eintrag.get("aufgaben") or []:
+        if isinstance(a, dict) and not a.get("erstellt"):
+            a["erstellt"] = ersatz
+            anzahl += 1
+    return anzahl
 
 
 def offene_aufgaben(dok: dict[str, Any]) -> list[dict[str, Any]]:

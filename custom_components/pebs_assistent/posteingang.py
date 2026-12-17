@@ -599,7 +599,7 @@ class Posteingang:
         if any(a.get("system") == "fahrtenbuch" or a.get("text") == text for a in aufgaben):
             return
         aufgaben.append({"id": logik.neue_id("a"), "text": text, "bis": None, "stufe": "sollte", "erledigt": None,
-                         "geloescht": False, "system": "fahrtenbuch"})
+                         "geloescht": False, "system": "fahrtenbuch", "erstellt": _iso()})
         self.k._tags_abgleichen_planen(dok["id"])
 
     def _aufgabe_weg(self, dok: dict[str, Any]) -> None:

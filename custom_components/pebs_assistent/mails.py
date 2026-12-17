@@ -137,6 +137,8 @@ class Mailkorb:
             for schluessel, standard in list(self.daten.items()):
                 if isinstance(gespeichert.get(schluessel), type(standard)):
                     self.daten[schluessel] = gespeichert[schluessel]
+        for m in self.daten["mails"].values():  # Aufgaben von vor 1.43.0: Eingang = Auswertung der Mail
+            logik.erstellt_nachtragen(m)
 
     @callback
     def starten(self) -> None:
@@ -682,7 +684,7 @@ class Mailkorb:
         bisher = m.get("auswertung") or {}
         if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
             aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
-        m["aufgaben"] = logik.aufgaben_zusammenfuehren(m.get("aufgaben") or [], aus.pop("aufgaben"))
+        m["aufgaben"] = logik.aufgaben_zusammenfuehren(m.get("aufgaben") or [], aus.pop("aufgaben"), jetzt=_iso())
         if m.get("erledigt"):  # als erledigt markiert, bevor Claude dran war: neue Aufgaben gleich mit abhaken
             for x in offene_aufgaben(m):
                 x.update(erledigt=m["erledigt"], status="erledigt", mit_mail=True)

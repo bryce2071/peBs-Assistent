@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.42.1"
+VERSION = "1.43.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -24,6 +24,8 @@ WS_MAILS = f"{DOMAIN}/mails"  # Reiter E-Mails: Liste mit Filter, Suche und Seit
 WS_MAIL_TEXT = f"{DOMAIN}/mail_text"  # ganzer Text einer Mail
 WS_AEHNLICHE = f"{DOMAIN}/aehnliche"  # ähnliche Mails (gleicher Absender, gleicher Betreff) – Liste vor der Aktion
 WS_ANWEISUNG = f"{DOMAIN}/anweisung"  # Einstellungen: kurzer Text für die Claude-Aufgaben, Arbeitsanweisung
+WS_ANZEIGE = f"{DOMAIN}/anzeige"  # je Benutzer: Standardansicht von „Zu tun“, bis wann die Liste angesehen ist
+ZU_TUN_ANSICHTEN = ("frist", "eingang")  # „Zu tun“: nach Frist (Standard) oder neueste zuerst
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
 SIGNAL_NEU = f"{DOMAIN}_neu"

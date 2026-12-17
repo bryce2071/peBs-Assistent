@@ -113,6 +113,7 @@ from .const import (
     WS_AEHNLICHE,
     WS_MAIL_TEXT,
     WS_ANWEISUNG,
+    WS_ANZEIGE,
     WS_MAILS,
     WS_ORT,
 )
@@ -175,6 +176,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_mail_text)
     websocket_api.async_register_command(hass, ws_aehnliche)
     websocket_api.async_register_command(hass, ws_anweisung)
+    websocket_api.async_register_command(hass, ws_anzeige)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -195,7 +197,32 @@ def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED,
                               "Dokumente – in den Einstellungen nur für Administratoren freigegeben.")
         return
-    connection.send_result(msg["id"], kern.ergebnis())
+    # Ansicht je Benutzer: Standard von „Zu tun“ und bis wann er die Liste angesehen hat (Markierung „neu“)
+    connection.send_result(msg["id"], {**kern.ergebnis(), "anzeige": kern.anzeige_fuer(_benutzer_id(connection))})
+
+
+def _benutzer_id(connection: Any) -> str:
+    return str(getattr(getattr(connection, "user", None), "id", "") or "")
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_ANZEIGE, vol.Optional("zu_tun"): str,
+                                  vol.Optional("gesehen"): str})
+@callback
+def ws_anzeige(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Je Benutzer: Standardansicht von „Zu tun“ (zu_tun: frist | eingang) merken bzw. die Liste bis zu diesem Eingang
+    als angesehen merken (gesehen, ISO-Zeitpunkt). Antwort: die Ansicht danach."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
+        return
+    erg = kern.anzeige_setzen(_benutzer_id(connection), zu_tun=msg.get("zu_tun"), gesehen=msg.get("gesehen"))
+    if not erg.get("ok"):
+        connection.send_error(msg["id"], "ungueltig", erg.get("fehler") or "Ungültige Angabe.")
+        return
+    connection.send_result(msg["id"], {k: v for k, v in erg.items() if k != "ok"})
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_ABO})

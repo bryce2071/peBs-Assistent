@@ -553,6 +553,9 @@ async def test_aufgaben_gehen_mit_dem_dokument(hass, paperless, webdav, fach):
     assert eintrag["aus_mail"]["betreff"] == "Ihre Rechnung 4711"
     assert eintrag["aus_mail"]["aufgaben"][0]["text"].startswith("123,45 €")
     assert kern.zaehler()["muss"] == 1  # vor der Auswertung des Dokuments steht die Aufgabe noch an der Mail
+    eingang_mail = m["aufgaben"][0]["erstellt"]
+    assert eingang_mail == ha_attrappe.UHR.now().isoformat(timespec="seconds")
+    ha_attrappe.UHR.vor(hours=3)
 
     antwort = await dienst(hass, "auswertung_speichern", id=dok_id, auswertung={
         "art": "Rechnung", "titel": "Stromrechnung Dezember 2026", "zusammenfassung": "Rechnung über 123,45 €.",
@@ -560,6 +563,8 @@ async def test_aufgaben_gehen_mit_dem_dokument(hass, paperless, webdav, fach):
         "aufgaben": [{"text": "123,45 € an Stadtwerke Musterstadt überweisen (Rechnung 4711)", "bis": "2026-12-20",
                       "stufe": "muss"}]})
     assert antwort["ok"] and antwort["mail_aufgaben_uebergeben"] == 1
+    # gleich lautende Aufgabe: behält den Eingang der Mail (war schon „neu“), steht also nicht noch einmal oben
+    assert kern.daten["dokumente"][dok_id]["aufgaben"][0]["erstellt"] == eingang_mail
     assert m["uebergeben"]["dok"] == dok_id and m["uebergeben"]["titel"] == "Stromrechnung Dezember 2026"
     assert all(a["geloescht"] for a in m["aufgaben"])
     z = kern.zaehler()

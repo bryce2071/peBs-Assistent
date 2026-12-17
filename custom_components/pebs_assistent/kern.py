@@ -191,6 +191,7 @@ from .const import (
     WEITERGABE_WIEDERHOLEN_S,
     ZIELE_AUSWERTUNG,
     ZIELE_SOFORT,
+    ZU_TUN_ANSICHTEN,
 )
 from .logik import (
     ERLAUBTE_ENDUNGEN,
@@ -311,9 +312,11 @@ class Dokumentenimport:
         # import: {bisher (zuletzt benutzter Import-Ordner), umzug (letzter Umzug nach einem Wechsel)}
         # rezepte: Rezeptliste (Kennung r… → Rezept), rezepte_stand: {geteilt: zuletzt Geteiltes zum Nachsehen}
         # zahlungen: Stand des Reiters Zahlungen (archiv_v: schon Bezahltes einmal archiviert, ab 1.42.0)
+        # anzeige: je Home-Assistant-Benutzer {zu_tun: Standardansicht, gesehen: bis wann „Zu tun“ angesehen} (1.43.0)
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
-                                      "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {}}
+                                      "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
+                                      "anzeige": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
@@ -347,6 +350,8 @@ class Dokumentenimport:
                     self.daten[schluessel] = gespeichert[schluessel]
         self._alte_zeitueberschreitungen()
         self._direkte_umstellen()
+        for dok in self.daten["dokumente"].values():  # Aufgaben von vor 1.43.0: Eingang = Auswertung des Dokuments
+            logik.erstellt_nachtragen(dok)
         for rezept in self.daten["rezepte"].values():
             rezept.setdefault("med_status", rezept.get("status") or "offen")
         await self.mail.async_laden()
@@ -1445,7 +1450,11 @@ class Dokumentenimport:
         if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
             # Vergleich aus einer Rückfrage oder von Hand bleibt, wenn die neue Auswertung keinen hat
             aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
-        dok["aufgaben"] = logik.aufgaben_zusammenfuehren(dok.get("aufgaben") or [], aus.pop("aufgaben"))
+        # Kam das Dokument aus einer Mail, behalten gleich lautende Aufgaben deren Eingang (sie waren schon „neu“)
+        aus_mail = self.mail.mail((dok.get("aus_mail") or {}).get("id"))
+        dok["aufgaben"] = logik.aufgaben_zusammenfuehren(
+            dok.get("aufgaben") or [], aus.pop("aufgaben"), jetzt=_iso(),
+            frueher=logik.aufgaben_eingang((aus_mail or {}).get("aufgaben") or []))
         dok["auswertung"] = aus
         dok["warte_auf_neu"] = False
         dok["fehler"] = ""
@@ -3899,6 +3908,39 @@ class Dokumentenimport:
                             "dok_zusammenfassung": a_dok.get("zusammenfassung") or "",
                             "dok_vergleich": vergleich})
         return aus
+
+    # ------------------------------------------------------------ Ansicht je Benutzer (Karte, ab 1.43.0)
+
+    def anzeige_fuer(self, benutzer: str | None) -> dict[str, Any]:
+        """Wie „Zu tun“ für diesen Benutzer aussieht: Standardansicht (frist | eingang) und bis zu welchem Eingang er
+        die Liste zuletzt angesehen hat (gesehen; leer = noch nie – die Karte nimmt dann die letzten 24 Stunden)."""
+        a = self.daten["anzeige"].get(str(benutzer or "")) or {}
+        return {"zu_tun": a.get("zu_tun") if a.get("zu_tun") in ZU_TUN_ANSICHTEN else ZU_TUN_ANSICHTEN[0],
+                "gesehen": a.get("gesehen") or None}
+
+    @callback
+    def anzeige_setzen(self, benutzer: str | None, *, zu_tun: Any = None, gesehen: Any = None) -> dict[str, Any]:
+        """Standardansicht merken bzw. „Zu tun“ bis zu diesem Eingang als angesehen merken. gesehen rückt nur vor und
+        nie über jetzt hinaus. Ohne Benachrichtigung der Karten (keine neuen Daten) – nur gespeichert."""
+        schluessel = str(benutzer or "")
+        a = dict(self.daten["anzeige"].get(schluessel) or {})
+        if zu_tun is not None:
+            if zu_tun not in ZU_TUN_ANSICHTEN:
+                return {"ok": False, "fehler": f"Ansicht: {' oder '.join(ZU_TUN_ANSICHTEN)}."}
+            a["zu_tun"] = zu_tun
+        if gesehen is not None:
+            t = _zeit(gesehen)
+            if t is None:
+                return {"ok": False, "fehler": "gesehen: Zeitpunkt im ISO-Format."}
+            jetzt = dt_util.now()
+            t = min(t, jetzt).astimezone(jetzt.tzinfo)
+            bisher = _zeit(a.get("gesehen"))
+            if bisher is None or t > bisher:
+                a["gesehen"] = _iso(t)
+        if a != (self.daten["anzeige"].get(schluessel) or {}):
+            self.daten["anzeige"][schluessel] = a
+            self._store.async_delay_save(lambda: self.daten, 2)
+        return {"ok": True, **self.anzeige_fuer(schluessel)}
 
     def ergebnis(self) -> dict[str, Any]:
         """Alles für die Karte."""
