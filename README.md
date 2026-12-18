@@ -477,6 +477,14 @@ Bank oder Karte ab, ist der Empfänger das PayPal-Konto (Feld `empfaenger`/`payp
 1.27.0, sonst am Text erkannt); Umbuchungen kommen nie als Vorschlag. Die Frage nennt Rechnungsdatum, Fälligkeit und
 Empfänger der Rechnung; die Eckdaten einer Rechnung beginnen mit dem Rechnungsdatum.
 
+**Beleg suchen** (ab 1.53.0): Zahlungen ohne Datei unter „Zu entscheiden“ (Zeilen der Details, sonst Einträge ohne
+Details – mit `betrag` und `datum`) bekommen den Knopf „Beleg suchen“ (nur Administratoren). Er ruft den Dienst
+`beleg_suchen` (`betrag`, `datum`, `text` – Empfänger und Verwendungszweck): Paperless-Dokumente mit dem Betrag in allen
+Schreibweisen (`logik.beleg_betraege`, ab 5 €) oder einer Nummer aus dem Text (`logik.beleg_nummern` – ohne IBAN, Datum,
+Betrag) im Inhalt, von 400 Tagen vor bis 60 Tage nach der Zahlung; Betrag und Nummer zuerst, dann der nächste Tag.
+Antwort `treffer` (paperless_id, titel, datum, korrespondent, dokumenttyp, warum, auszug, dokument), `gesucht`, `mehr`,
+`hinweis`. Nur lesen.
+
 **Werte lesen lassen** (ab 1.48.0): Konnte die Texterkennung die Zahlen eines Scans nicht lesen, gibt eine
 Integration das Dokument mit `pebs_assistent.werte_lesen` an Claude (nur Administratoren, mit `return_response`):
 

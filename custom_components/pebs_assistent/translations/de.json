@@ -1277,6 +1277,24 @@
           "description": "lauf (mit dem nächsten geplanten Lauf) oder sofort."
         }
       }
+    },
+    "beleg_suchen": {
+      "name": "Beleg suchen",
+      "description": "Zu einer Zahlung passende Dokumente in Paperless suchen – Betrag oder Nummer aus dem Buchungstext im Text, rund um das Datum der Zahlung (nur lesen, nur Administratoren).",
+      "fields": {
+        "betrag": {
+          "name": "Betrag",
+          "description": "Betrag der Zahlung (Vorzeichen egal)."
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "Tag der Zahlung."
+        },
+        "text": {
+          "name": "Buchungstext",
+          "description": "Empfänger und Verwendungszweck – Nummern daraus werden mitgesucht."
+        }
+      }
     }
   }
 }

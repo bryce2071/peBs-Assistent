@@ -274,6 +274,12 @@
   Knöpfen). Mögliche Zahlungen: `logik.zahlung_angaben` (statt der kurzen Felder) und `_zVorschlagHtml` an beiden
   Stellen (Dokument, Zeile in Zu tun/Zahlungen); `rechnung_status` liefert `datum` (Rechnungsdatum). Ändern
   peBs Kontoauszüge `empfaenger`/`paypal_fuer`/`paar`, hier mitziehen.
+- Ab 1.53.0: Dienst `beleg_suchen` (`kern._beleg_suchen`, NUR_ADMIN, nur Antwort; Begriffe `logik.beleg_betraege`/
+  `beleg_nummern`, Fenster `BELEG_SUCHE_TAGE_VOR`/`_NACH`, Paperless `suchen` mit `content__icontains`) und in der Karte
+  „Beleg suchen“ (`_belegSucheMoeglich`, `_belegSucheTeile`, Zustand `_belegSuche` je Eintrag/Zeile, Treffer mit
+  eigener Anzeige `<Schlüssel>¶<Paperless-Kennung>`). Kopfzeile nur noch Dringendes (Frist, neue Antworten, fehlende
+  Buchungen, Rezepte, Verarbeitung, nächster Lauf) – Zahlen an den Reitern (Titel mit Aufteilung), oben im Reiter
+  „Zu tun“ `_zuTunUebersicht`/`_zuTunTeile`. Ablage: `.ab-zeile` mit „Von:“ (jetziger Ort), „Nach:“ (Ordner), „Name:“.
 - Werte lesen ab 1.48.0 (`werte_lesen.py` als `kern.lesen`, Bilder `seiten.py` – blockierend, Executor –, Regeln
   `logik.WERTE_ANLEITUNG`/`werte_felder_sauber`/`werte_pruefen`, Bild-Entitäten `image.py`): Dienst `werte_lesen`
   (neu, stand, abbrechen; `NUR_ADMIN`) legt je herkunft+schluessel eine Frage mit Auftrag `lesen` (paperless_id,

@@ -973,3 +973,18 @@ einkauf_nachholen:
           options:
             - "lauf"
             - "sofort"
+beleg_suchen:
+  fields:
+    betrag:
+      example: 547.82
+      selector:
+        number:
+          mode: box
+          step: 0.01
+    datum:
+      selector:
+        date:
+    text:
+      example: "Finanzamt Musterstadt Erstatt.12345/67890 Eink.st 2025"
+      selector:
+        text:

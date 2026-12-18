@@ -624,6 +624,30 @@ async def test_paperless_suchen(hass, paperless, webdav):
     assert not (await dienst(hass, "paperless_suchen"))["ok"]
 
 
+@pytest.mark.asyncio
+async def test_beleg_suchen(hass, paperless, webdav):
+    """Ab 1.53.0: Beleg zu einer Zahlung ohne Datei – Betrag (alle Schreibweisen) oder Nummer aus dem Buchungstext im
+    Text, rund um das Datum der Zahlung; mit Betrag und Nummer zuerst (erfundene Dokumente)."""
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.namen_daten["correspondents"]["Finanzamt Musterstadt"] = 4
+    paperless.dokumente[701] = {"id": 701, "title": "Steuerbescheid 2025", "correspondent": 4, "created": "2026-11-20",
+                                "content": "Steuernummer 12345/67890 ... Erstattung 1.234,56 EUR"}
+    paperless.dokumente[702] = {"id": 702, "title": "Anderes Schreiben", "created": "2026-10-02",
+                                "content": "Betrag 1234,56 an jemand anderen"}
+    paperless.dokumente[703] = {"id": 703, "title": "Zu alt", "created": "2023-01-01",
+                                "content": "Steuernummer 12345/67890"}
+    erg = await dienst(hass, "beleg_suchen", betrag=-1234.56, datum="2026-12-11",
+                       text="Finanzamt Musterstadt Erstatt.12345/67890 Eink.st 2025 1.234,56 Eur")
+    assert erg["ok"] and erg["gesucht"] == ["1.234,56", "12345/67890"], erg
+    assert [x["paperless_id"] for x in erg["treffer"]] == [701, 702]
+    erster = erg["treffer"][0]
+    assert erster["korrespondent"] == "Finanzamt Musterstadt" and "Betrag 1.234,56" in erster["warum"]
+    assert "Nummer 12345/67890" in erster["warum"] and "1.234,56" in erster["auszug"] and erster["dokument"] == ""
+    assert paperless.suchen_aufrufe[-1]["filter"]["created__date__gte"] == "2025-11-06"
+    leer = await dienst(hass, "beleg_suchen", betrag=2.5, datum="2026-12-11", text="Parkhaus")
+    assert leer["ok"] and leer["treffer"] == [] and leer["gesucht"] == []
+
+
 def _aufraeum_dokumente(paperless) -> None:
     paperless.namen_daten["correspondents"].update({"Versicherung Muster AG": 4, "Volksbank Musterstadt eG": 5})
     paperless.namen_daten["document_types"]["Brief"] = 9

@@ -53,10 +53,12 @@
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
  * - Ab 1.51: Kassenbons mit Positionen (Feld einkauf) tragen den Chip „N Artikel“ – er springt mit
  *   window.pebsEinkaeufe.oeffnen in die Karte von peBs Einkäufe.
+ * - Ab 1.53: „Beleg suchen“ an Zahlungen ohne Datei (Dienst beleg_suchen), oben nur Dringendes (Zahlen an den Reitern,
+ *   Aufteilung oben im Reiter Zu tun), Ablage mit „Von:“/„Nach:“/„Name:“ kompakt.
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
  *   der details; Sprachnachrichten (audio/*) spielen im Eintrag; „Ansehen“ im Dokument zeigt die Seiten im Eintrag.
  */
-const VERSION = "1.52.0";
+const VERSION = "1.53.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -2422,6 +2424,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._entAnsicht = this._entAnsichtLesen(); // je Bereich: {auf, details} – im Browser gemerkt
     this._entDokAuf = new Set(); // Einträge mit „Dokument anzeigen“ (mit offenem Formular immer)
     this._entDoks = new Map(); // Adresse des Dokuments → {el, pdf, zoom, seiten, bis, …} (bleibt beim Neuzeichnen)
+    this._belegSuche = new Map(); // ab 1.53: „Beleg suchen“ je Eintrag bzw. Zeile → {laedt} | {treffer, gesucht, hinweis, mehr} | {fehler}
     this._hochZiel = null; // Upload für einen Eintrag (z. B. Beleg zu einer Tankzahlung): {ziel, titel}
     this._abschlussFrage = null; // offene Aufgaben beim Abschließen: {dok, art: "abschliessen" | "einsortieren-abschliessen"}
     this._anderOrdner = null; // Dokument, bei dem „Anderer Ordner / Name“ aufgeklappt ist
@@ -2918,21 +2921,13 @@ class PebsAssistentKarte extends HTMLElement {
     let unter = "";
     if (this._d && nur && this._tab === "zahlungen") unter = this._zahlungenUnter();
     else if (this._d) {
+      // ab 1.53: oben nur noch, was dringend ist oder in keinem Reiter steht – die Zahlen stehen an den Reitern
+      // (Zu tun, Zahlungen, E-Mails …), die Aufteilung von „Zu tun“ oben in dessen Reiter (_zuTunUebersicht)
       const teile = [];
-      const grenze = this._neuGrenze();
-      const neu = offen.filter((x) => this._istNeu(x.a, grenze)).length;
-      const neuLink = neu ? ` (<button class="link kopf-link" data-aktion="neu-zeigen" title="${NEU_TITEL}">${neu} neu</button>)` : "";
-      teile.push(offen.length ? `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"} offen${neuLink}` : "nichts zu tun");
       const zu = this._d.zahlungen || {};
-      if (zu.anzahl) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="zahlungen" title="Anzeigen">${zu.anzahl} zu überweisen</button>`);
       if (zu.buchung_fehlt) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="zahlungen" title="Anzeigen"><span class="rot">${zu.buchung_fehlt === 1 ? "1 Buchung fehlt" : `${zu.buchung_fehlt} Buchungen fehlen`}</span></button>`);
-      const ne = this._entsOffen().length;
-      if (ne) teile.push(`<button class="link kopf-link" data-aktion="ents-zeigen" title="Anzeigen">${ne} ${ne === 1 ? "Entscheidung" : "Entscheidungen"} offen</button>`);
-      if (z.naechste_frist) teile.push(`nächste Frist ${datum(z.naechste_frist)}`);
+      if (z.naechste_frist) teile.push(`<span class="${(tageBis(z.naechste_frist) ?? 1) < 0 ? "rot" : ""}">nächste Frist ${datum(z.naechste_frist)}</span>`);
       if (z.antworten_neu) teile.push(`<button class="link gruen kopf-link" data-aktion="antworten" title="Anzeigen">${z.antworten_neu} ${z.antworten_neu === 1 ? "neue Antwort" : "neue Antworten"} von Claude</button>`);
-      if (z.rueckfragen) teile.push(`<button class="link kopf-link" data-aktion="rueckfragen-zeigen" title="Anzeigen">${z.rueckfragen} ${z.rueckfragen === 1 ? "Rückfrage" : "Rückfragen"} offen</button>`);
-      if (z.zahlung_vorschlaege) teile.push(`<button class="link kopf-link" data-aktion="rechnungen" data-wert="bestaetigen" title="Anzeigen">${z.zahlung_vorschlaege} ${z.zahlung_vorschlaege === 1 ? "Zahlung" : "Zahlungen"} zu bestätigen</button>`);
-      if (z.mails_neu) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="mails" title="Anzeigen">${z.mails_neu} ${z.mails_neu === 1 ? "neue Mail" : "neue Mails"}</button>`);
       if (z.rezepte_bald) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="rezepte" title="Anzeigen">${z.rezepte_bald} ${z.rezepte_bald === 1 ? "Rezept läuft" : "Rezepte laufen"} bald ab</button>`);
       if (z.rezepte_abgelaufen) teile.push(`<button class="link kopf-link" data-aktion="tab" data-wert="rezepte" title="Anzeigen"><span class="rot">${z.rezepte_abgelaufen} ${z.rezepte_abgelaufen === 1 ? "Rezept" : "Rezepte"} abgelaufen</span></button>`);
       if (this._d.einstellungen?.naechster_lauf) teile.push(`nächster Lauf ${zeit(this._d.einstellungen.naechster_lauf)}`);
@@ -2941,7 +2936,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (z.bei_paperless) teile.push(`${z.bei_paperless} bei Paperless`);
       if (z.wartet) teile.push(`${z.wartet} ${z.wartet === 1 ? "wartet" : "warten"} auf Auswertung`);
       if (z.fehler) teile.push(`<span class="rot">${z.fehler} mit Problem</span>`);
-      unter = teile.join(" · ");
+      unter = teile.join(" · ") || "Nichts Dringendes";
     }
     this.shadowRoot.innerHTML = `
       <style>${this._css()}</style>
@@ -2959,7 +2954,8 @@ class PebsAssistentKarte extends HTMLElement {
           // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
           const zu = this._d.zahlungen || {};
           const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
-          return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
+          const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
+          return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"${titelZahl ? ` title="${esc(titelZahl)}"` : ""}><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>`}
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}${nur ? ` · <button class="link" data-aktion="assistent-oeffnen">Persönlichen Assistenten öffnen</button>` : ""}</div>
@@ -3057,7 +3053,7 @@ class PebsAssistentKarte extends HTMLElement {
     const erledigt = this._erledigteAufgaben();
     const wartend = this._dokumente().filter((d) => ["neu", "drive", "paperless", "wartet"].includes(d.status));
     const rf = this._rueckfragen();
-    let html = this._entsHtml(null);
+    let html = this._zuTunUebersicht(offen) + this._entsHtml(null);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     const zuBestaetigen = this._eintraege().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
@@ -3093,6 +3089,26 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Über den Aufgaben: Ansicht wählen (nach Frist | neueste zuerst), wie viele neu sind und „Als Standard“, wenn die
      gezeigte Ansicht nicht die gespeicherte ist – nach dem Speichern bleibt es kurz mit „✓ Gespeichert“ stehen. */
+  /* Ab 1.53: woraus die Zahl am Reiter „Zu tun“ besteht – zum Springen oben im Reiter und als Hinweis am Reiter. */
+  _zuTunTeile(offen) {
+    const ne = this._entsOffen().length;
+    const rf = this._rueckfragen().oben.length;
+    const rz = this._rezepteZuTun().length;
+    const neu = offen.filter((x) => this._istNeu(x.a, this._neuGrenze())).length;
+    return [
+      ne && { aktion: "ents-zeigen", text: `${ne} zu entscheiden` },
+      rf && { aktion: "rueckfragen-zeigen", text: `${rf} ${rf === 1 ? "Rückfrage" : "Rückfragen"} an Claude` },
+      rz && { aktion: "rezepte-zeigen", text: `${rz} ${rz === 1 ? "Rezept" : "Rezepte"} einlösen` },
+      offen.length && { aktion: "aufgaben-zeigen", text: `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"}`, neu },
+    ].filter(Boolean);
+  }
+
+  _zuTunUebersicht(offen) {
+    const teile = this._zuTunTeile(offen);
+    if (teile.length < 2) return "";
+    return `<div class="zu-tun-uebersicht" data-anker="zu-tun-uebersicht"><span class="klein">Hier:</span> ${teile.map((t) => `<button class="link kopf-link" data-aktion="${t.aktion}">${esc(t.text)}</button>${t.neu ? ` <button class="link kopf-link akzent-text" data-aktion="neu-zeigen" title="${NEU_TITEL}">(${t.neu} neu)</button>` : ""}`).join(" · ")}</div>`;
+  }
+
   _sortierungHtml(offen) {
     const ansicht = this._ansicht();
     const grenze = this._neuGrenze();
@@ -3871,10 +3887,12 @@ class PebsAssistentKarte extends HTMLElement {
     const ab = d.ablage || {};
     const id = esc(d.id);
     let html = `<div class="ablage-bereich" data-anker="ablage:${id}"><h4><ha-icon icon="mdi:folder-arrow-right-outline"></ha-icon> Ablage &amp; Abschluss</h4>${this._ablaufHtml(d)}`;
-    if (d.drive_pfad || d.drive_aus === false) html += `<div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div>`;
+    const kannAblegen = !IN_ARBEIT.includes(d.status) && e.einsortieren !== "aus" && !!d.auswertung && d.drive_ok &&
+      !!d.drive_pfad && e.webdav !== false;
+    // ab 1.53: „Von:“ (wo die Datei jetzt liegt) und unten „Nach:“ (Ordner) – kompakt in einer Zeile je Angabe
+    if (d.drive_pfad || d.drive_aus === false) html += `<div class="ab-zeile"><span class="ab-label">${kannAblegen && !ab.erledigt ? "Von:" : "Liegt in:"}</span><div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div></div>`;
     html += this._textebeneZeile(d);
     if (IN_ARBEIT.includes(d.status)) return `${html}</div>`; // erst, wenn Drive, Paperless und Auswertung durch sind
-    const kannAblegen = e.einsortieren !== "aus" && !!d.auswertung && d.drive_ok && !!d.drive_pfad && e.webdav !== false;
     const w = this._form[`ablage:${d.id}`] || {};
     let knoepfe = "";
     if (ab.erledigt) {
@@ -3905,6 +3923,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (this._abschlussFrage?.dok === d.id) html += this._abschlussFrageHtml(d);
     html += this._hilfe("ablage", "Ablage &amp; Abschluss – so geht's", [
       `Die <b>Leiste</b> zeigt, wo das Dokument steht: hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Der nächste Schritt ist blau umrandet, offene Aufgaben rot (muss) oder orange (sollte).`,
+      kannAblegen && `<b>Von / Nach</b> (neu in 1.53): „Von:“ ist, wo die Datei jetzt liegt (meist der Import-Ordner), „Nach:“ der Ordner, in den sie kommt, „Name:“ ihr neuer Dateiname.`,
       kannAblegen && `<b>Ordner</b>: Claudes Vorschlag steht schon drin. Beim Tippen erscheinen passende vorhandene Ordner zum Antippen; steht der Ordner schon fest, siehst du seine Unterordner. „Neuer Ordner“ heißt: Er wird beim Einsortieren angelegt.`,
       kannAblegen && `<b>Dateiname</b>: Änderst du ihn, bekommt die Datei diesen Namen – auch wenn „Umbenennen“ in den Einstellungen aus ist. „Vorschlag übernehmen“ setzt einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ ein (aus Datum, Absender und Titel der Auswertung); die Endung bleibt.`,
       `<b>Einsortieren &amp; abschließen</b> verschiebt die Datei und nimmt das Dokument aus der Liste. <b>Nur einsortieren</b> lässt es in der Liste, <b>Nur abschließen</b> lässt die Datei, wo sie ist. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden – sonst bleiben sie unter „Zu tun“.`,
@@ -3926,11 +3945,13 @@ class PebsAssistentKarte extends HTMLElement {
     const nv = verschieben ? "" : this._nameVorschlag(d);
     const vorschlag = nv && nv !== name ? nv : "";
     return `<div class="ablage-felder">
-      <label class="ab-feld"><span>Ordner</span><input class="feld" name="ordner-${id}" data-key="${key}" data-feld="ordner" data-ordner-feld="${id}" value="${esc(ordner)}" placeholder="z. B. Versicherungen/Auto" autocomplete="off" spellcheck="false"></label>
-      <div class="ordner-info" data-ordner-info="${id}">${this._ordnerInfo(ordner, d.id)}</div>
-      ${!verschieben && ab.grund ? `<div class="klein">Vorschlag von Claude: ${esc(ab.grund)}</div>` : ""}
-      <label class="ab-feld"><span>Dateiname</span><input class="feld" name="name-${id}" data-key="${key}" data-feld="name" value="${esc(name)}" autocomplete="off" spellcheck="false"></label>
-      ${vorschlag ? `<button class="link name-vorschlag" data-aktion="name-vorschlag" data-dok="${id}"><ha-icon icon="mdi:auto-fix"></ha-icon>Vorschlag übernehmen: „${esc(vorschlag)}“</button>` : ""}
+      <label class="ab-zeile ab-feld"><span class="ab-label">Nach:</span><input class="feld" name="ordner-${id}" data-key="${key}" data-feld="ordner" data-ordner-feld="${id}" value="${esc(ordner)}" placeholder="Ordner, z. B. Versicherungen/Auto" aria-label="Ordner" autocomplete="off" spellcheck="false"></label>
+      <div class="ab-einzug">
+        <div class="ordner-info" data-ordner-info="${id}">${this._ordnerInfo(ordner, d.id)}</div>
+        ${!verschieben && ab.grund ? `<div class="klein">Vorschlag von Claude: ${esc(ab.grund)}</div>` : ""}
+      </div>
+      <label class="ab-zeile ab-feld"><span class="ab-label">Name:</span><input class="feld" name="name-${id}" data-key="${key}" data-feld="name" value="${esc(name)}" aria-label="Dateiname" autocomplete="off" spellcheck="false"></label>
+      ${vorschlag ? `<div class="ab-einzug"><button class="link name-vorschlag" data-aktion="name-vorschlag" data-dok="${id}"><ha-icon icon="mdi:auto-fix"></ha-icon>Vorschlag übernehmen: „${esc(vorschlag)}“</button></div>` : ""}
     </div>`;
   }
 
@@ -5084,13 +5105,15 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
+      `<b>Oben und unten (neu in 1.53):</b> Die Zeile unter „peBs Assistent“ nennt nur noch, was dringend ist oder in keinem Reiter steht – nächste Frist, neue Antworten von Claude, fehlende Buchungen, Rezepte, was gerade verarbeitet wird, nächster Lauf. Wie viel es wo zu tun gibt, steht als Zahl an den <b>Reitern</b> darunter (mit der Maus darüber die Aufteilung); oben im Reiter „Zu tun“ steht, woraus die Zahl besteht – zu entscheiden, Rückfragen, Aufgaben (neu) – zum Hinspringen.`,
+      this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Zahlungen ohne Datei unter „Zu entscheiden“ (z. B. bei „Kosten zuordnen“) haben den Knopf „Beleg suchen“: Der Assistent sucht in Paperless nach dem Betrag und Nummern aus dem Buchungstext und zeigt die Treffer zum Ansehen.`,
       this._anbieter().length && `<b>Datei beim Entscheiden (neu in 1.52):</b> Gehört zu einem Eintrag unter „Zu entscheiden“ eine Datei – Kassenzettel, Gehaltsabrechnung, Tankbeleg, Sprachnachricht –, zeigt „Dokument anzeigen“ sie gleich im Eintrag (mit offenem Formular steht sie über den Feldern). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       this._anbieter().length && `<b>„Zu entscheiden“ übersichtlicher (neu in 1.46):</b> Bereiche mit mehr als ${ENT_ZU_AB} Einträgen sind zugeklappt (Kopf antippen), und jeder Eintrag zeigt seine Details – etwa die einzelnen Zahlungen mit Betrag und Verwendungszweck, mit Knöpfen je Zahlung. Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       e.textebene !== false && `<b>Scans ohne Text (neu in 1.49):</b> Hat ein PDF Seiten ohne Text – etwa ein Scan, den die Scan-App verschickt hat, bevor ihre Texterkennung fertig war, oder Fotos, die zu einem PDF zusammengefügt wurden –, ersetzt der Assistent die Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung. Dann kannst du auch in Drive darin suchen und Text markieren; das Original bleibt in Paperless. Am Dokument steht unter „Ablage &amp; Abschluss“, was daraus wurde. Für Claudes Auswertung braucht es das nicht – die liest ohnehin den Text aus Paperless.`,
       `<b>Werte lesen (neu in 1.48):</b> Konnte die Texterkennung in Paperless die Zahlen eines Scans nicht lesen – etwa bei Gehaltsabrechnungen –, gibt die betroffene peBs-Integration das Dokument hierher. Die Claude-Aufgabe sieht sich die Seiten dann als Bilder an (ausgeblendete Entitäten „Seite zum Lesen 1–6“, belegt nur, solange sie liest) und gibt die Werte als Vorschlag zurück – bestätigen oder ändern tust du sie in der Integration bzw. unter „Zu entscheiden“. Diese Aufträge stehen nicht unter „Rückfragen an Claude“.`,
       this._hass?.services?.pebs_kostenaufstellung && `<b>Kostenaufstellung (neu in 1.45):</b> Claude ordnet Rechnungen und Belege mit Betrag bei der Auswertung einer Gruppe der peBs Kostenaufstellung zu (z. B. „Kombi · Reifen &amp; Radwechsel“) – der Chip am Dokument zeigt das und springt dorthin. Was unklar bleibt, etwa Leasing oder Kfz-Versicherung bei zwei Autos, steht unter „Zu entscheiden“ › „Kosten zuordnen“: Vorschlag antippen, „Andere Gruppe …“ oder „Zählt nicht mit“ – Zahlungen eines Vertrags stehen zusammen, die Wahl gilt für alle.`,
       `<b>Ablage &amp; Abschluss</b> unten in jedem Dokument zeigt den Ablauf bis zum Schluss: einsortieren (Ordner und Name), abschließen – dann steht es nur noch unter „Abgeschlossen“, mit Auswertung und Antworten – oder rückgängig machen. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
-      `<b>Neues unter „Zu tun“ finden (neu in 1.43):</b> Über der Liste schaltest du zwischen „Nach Frist“ und „Neueste zuerst“ um; welche beim Öffnen kommt, legst du mit „Als Standard“ oder unter Einstellungen fest. Was seit deinem letzten Blick auf die Liste dazukam, trägt ein blaues <b>neu</b> – wie viele, steht auch oben („12 Aufgaben offen (3 neu)“). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
+      `<b>Neues unter „Zu tun“ finden (neu in 1.43):</b> Über der Liste schaltest du zwischen „Nach Frist“ und „Neueste zuerst“ um; welche beim Öffnen kommt, legst du mit „Als Standard“ oder unter Einstellungen fest. Was seit deinem letzten Blick auf die Liste dazukam, trägt ein blaues <b>neu</b> – wie viele, steht auch oben im Reiter („12 Aufgaben (3 neu)“). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       `<b>Zahlungen (neu in 1.42):</b> Der Reiter „Zahlungen“ zeigt alles, was zu überweisen ist – aus Dokumenten und E-Mails, mit Summe, Fälligkeit und Verwendungszweck zum Kopieren. „Als bezahlt markieren“ hakt ab und archiviert (Dokument abgeschlossen, Mail erledigt, in Paperless „${esc(e.bezahlt_tag || "Bezahlt")}“); der Abgleich mit peBs Kontoauszüge sucht die Überweisung trotzdem und meldet, wenn sie eine Woche später nicht da ist. Findet er eine Zahlung selbst, ist sie ohne dein Zutun bezahlt und archiviert – Bezahltes von vorher wurde beim Update einmal so abgelegt. Im Dashboard Finanzen steht derselbe Reiter als „Zu überweisen“ (Karte „peBs Zahlungen“). Einzelheiten im Reiter unter „So funktioniert's“.`,
       `<b>E-Rezepte (neu in 1.38):</b> Der Reiter „Rezepte“ ist deine Rezeptliste mit dem Tag, bis zu dem jedes Rezept gilt. Screenshots der E-Rezept-App und Rezeptausdrucke erkennt Claude bei der Auswertung; aus der E-Rezept-App kannst du Rezepte auch über „Teilen“ → Home Assistant schicken (ohne Zugangscode) oder sie von Hand eintragen. Fehlt das Ablaufdatum, rechnet der Assistent (Kassenrezept 28 Tage, Privatrezept 3 Monate). Eingelöst im Reiter oder die Aufgabe „Rezept einlösen“ abgehakt – das andere zieht mit. Einzelheiten im Reiter Rezepte unter „So funktioniert's“.`,
       `<b>Beitragsdifferenz gleich mit (neu in 1.37):</b> Ändert ein Schreiben einen Beitrag, Preis oder Abschlag und nennt den alten Betrag nicht, sucht Claude ihn schon bei der Auswertung selbst – zuerst in früheren Schreiben zum selben Vertrag in Paperless, sonst in den Kontoauszügen (bei Beiträgen über den Arbeitgeber auch in der letzten Gehaltsabrechnung). Vorher → nachher steht dann gleich oben im Dokument, ohne Rückfrage. Findet Claude nichts Sicheres, steht unter „Hinweis“, wo gesucht wurde.`,
@@ -5135,7 +5158,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
-      `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben in der Kopfzeile („12 Aufgaben offen (3 neu)“) steht, wie viele; ein Tipp oben zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
+      `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben im Reiter („12 Aufgaben (3 neu)“) steht, wie viele; ein Tipp darauf zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
       `<b>Eingang</b> heißt: seit wann die Aufgabe hier steht – meist die Auswertung durch Claude. Neu auswerten lässt gleiche Aufgaben, wo sie sind; übernimmt ein Dokument die Aufgaben seiner Mail, behalten gleich lautende den Eingang der Mail. Aufgaben von vor 1.43 haben den Zeitpunkt der Auswertung ihres Dokuments bzw. ihrer Mail.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
@@ -5143,6 +5166,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft an den oberen Rand. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Kopf antippen klappt auf oder zu, am Ende steht „… zuklappen“. Was du wählst, merkt sich dieser Browser je Bereich.`,
+      this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
       `<b>Datei gleich hier ansehen (neu in 1.52):</b> Überall, wo etwas zu klären ist, zeigt der Eintrag seine Datei: „Dokument anzeigen“ unter „Zu entscheiden“ – etwa den Kassenzettel zu „Kategorie unklar“ oder die Gehaltsabrechnung zu einer abweichenden Gutschrift –, bei mehreren Dateien in jeder Zeile der Details (zwei gleiche Kassenzettel, zwei Abrechnungen eines Monats). Fotos und PDFs mit Zoom, Sprachnachrichten vom Anrufbeantworter spielen gleich ab („Nachricht anhören“). Öffnest du ein Formular („Übernehmen“, „Als Tankung eintragen“ …), steht die Datei schon darüber. Auch „Ansehen“ im aufgeklappten Dokument zeigt die Seiten hier statt in einem neuen Fenster; „Öffnen“ über den Seiten holt das eigene Fenster.`,
       this._anbieter().length && `<b>Details (neu in 1.46):</b> Bringt eine Integration Einzelheiten mit – bei der Kostenaufstellung jede einzelne Zahlung mit Datum, Betrag, Verwendungszweck, Konto und Kategorie –, stehen sie unter dem Eintrag. „Details immer zeigen“ je Bereich (an = aufgeklappt), einzeln über den Pfeil. Knöpfe an einer Zeile entscheiden nur diese Zahlung, die Knöpfe unter dem Eintrag („Alle → …“, „Alle zählen nicht mit“) alle; die Meldung danach nennt die Zahlung und wie viele offen bleiben. Was du ausgeschlossen hast, steht am Ende des Bereichs unter „Verworfen“ (zuletzt Verworfenes oben) – mit „Wiederherstellen“. „In den Kontoauszügen ansehen“ springt zur Buchung.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
@@ -5980,6 +6004,12 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       return;
     }
+    if (a === "aufgaben-zeigen" || a === "rezepte-zeigen") {
+      this._tab = "zu_tun";
+      this._zielSetzen(a === "aufgaben-zeigen" ? '[data-anker="sortierung"]' : '[data-anker="rezepte-zu-tun"]');
+      this._render();
+      return;
+    }
     if (a === "rueckfragen-zeigen") {
       this._tab = "zu_tun";
       this._zielSetzen('[data-anker="rueckfragen"]');
@@ -6015,6 +6045,21 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       return;
     }
+    if (a === "beleg-suchen") {
+      const k = el.dataset.key;
+      this._belegSuche.set(k, { laedt: true });
+      this._render();
+      try {
+        const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "beleg_suchen", service_data: { betrag: Number(el.dataset.betrag), datum: el.dataset.datum, text: el.dataset.text || "" }, return_response: true });
+        const x = r?.response || {};
+        this._belegSuche.set(k, x.ok === false ? { fehler: x.fehler || "unbekannt" } : { treffer: x.treffer || [], gesucht: x.gesucht || [], hinweis: x.hinweis || "", mehr: x.mehr || 0 });
+      } catch (err) {
+        this._belegSuche.set(k, { fehler: err?.message || String(err) });
+      }
+      this._render();
+      return;
+    }
+    if (a === "beleg-suche-zu") { this._belegSuche.delete(el.dataset.key); this._render(); return; }
     if (a === "ent-details") {
       const k = el.dataset.key;
       this._entDetails.set(k, !this._entDetailsOffen(k));
@@ -6580,6 +6625,37 @@ class PebsAssistentKarte extends HTMLElement {
     return datei;
   }
 
+  /* „Beleg suchen“ (ab 1.53): für Zahlungen ohne Datei (Betrag und Tag), nur Administratoren – die Suche in Paperless
+     läuft über den Dienst beleg_suchen. */
+  _belegSucheMoeglich(x) {
+    return !!this._hass?.user?.is_admin && !!this._hass?.services?.[DOMAIN]?.beleg_suchen &&
+      x?.betrag !== null && x?.betrag !== undefined && x?.betrag !== "" && Number.isFinite(Number(x.betrag)) &&
+      Math.abs(Number(x.betrag)) >= 0.01 && /^\d{4}-\d{2}-\d{2}/.test(String(x?.datum || ""));
+  }
+
+  _belegSucheTeile(okey, x, text) {
+    const s = this._belegSuche.get(okey);
+    if (!s) return { knopf: `<button class="link" data-aktion="beleg-suchen" data-key="${esc(okey)}" data-betrag="${esc(x.betrag)}" data-datum="${esc(String(x.datum).slice(0, 10))}" data-text="${esc(String(text || "").slice(0, 600))}"><ha-icon icon="mdi:file-search-outline"></ha-icon>Beleg suchen</button>`, liste: "" };
+    if (s.laedt) return { knopf: `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> sucht in Paperless …</span>`, liste: "" };
+    const zu = `<button class="link" data-aktion="beleg-suche-zu" data-key="${esc(okey)}"><ha-icon icon="mdi:close"></ha-icon>Suche schließen</button>`;
+    if (s.fehler) return { knopf: zu, liste: `<div class="beleg-suche"><div class="klein rot">Suche nicht möglich: ${esc(s.fehler)}</div></div>` };
+    const gesucht = (s.gesucht || []).length ? `Gesucht: ${esc(s.gesucht.join(" · "))}` : "";
+    const treffer = (s.treffer || []).map((t) => {
+      const tKey = `${okey}¶${t.paperless_id}`;
+      const pfad = this._entDokPfad({ dokument: t.dokument, paperless_id: t.paperless_id });
+      const auf = !!pfad && this._entDokAuf.has(tKey);
+      return `<div class="beleg-treffer" data-anker="entd:${esc(tKey)}">
+          <div><ha-icon icon="mdi:file-document-outline"></ha-icon> <b>${esc(t.titel || "Dokument")}</b>${t.datum ? ` · ${esc(datum(t.datum))}` : ""}${t.korrespondent ? ` · ${esc(t.korrespondent)}` : ""}${t.dokumenttyp ? ` · ${esc(t.dokumenttyp)}` : ""}</div>
+          ${t.warum ? `<div class="klein">${esc(t.warum)}</div>` : ""}
+          ${t.auszug ? `<div class="klein beleg-auszug">„${esc(t.auszug)}“</div>` : ""}
+          ${pfad ? `<div class="knoepfe">${this._entDokKnopf(tKey, {}, pfad, auf)}</div>` : ""}
+          ${auf ? `<div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(tKey)}" data-anker="entdok:${esc(tKey)}"></div>` : ""}
+        </div>`;
+    }).join("");
+    const unten = treffer ? [gesucht, s.mehr ? `${s.mehr} weitere Treffer` : ""].filter(Boolean).join(" · ") : `${esc(s.hinweis || "Nichts Passendes in Paperless gefunden.")}${gesucht ? ` ${gesucht}.` : ""}`;
+    return { knopf: zu, liste: `<div class="beleg-suche">${treffer}${unten ? `<div class="klein">${unten}</div>` : ""}</div>` };
+  }
+
   /* Knopf „Dokument anzeigen“ (ab 1.52 überall, wo ein Eintrag oder eine Zeile eine Datei hat): zeigt sie im Eintrag –
      Seiten, Foto oder Sprachnachricht. Kommt die Datei von der Integration selbst, nimmt er deren Beschriftung
      (datei_text, z. B. „Nachricht anhören“). */
@@ -6813,12 +6889,15 @@ class PebsAssistentKarte extends HTMLElement {
       const rPfad = this._entDokPfad(r);
       const rAuf = !!rPfad && this._entDokAuf.has(rKey);
       const dokK = rPfad ? this._entDokKnopf(rKey, r, rPfad, rAuf) : "";
+      // ab 1.53: Zahlung ohne Datei – den Beleg in Paperless suchen (Betrag, Nummern aus dem Buchungstext)
+      const suche = !rPfad && this._belegSucheMoeglich(r) ? this._belegSucheTeile(rKey, r, `${r.titel || ""} ${r.text || ""}`) : null;
       return `<div class="ent-d-zeile"${rPfad ? ` data-anker="entd:${esc(rKey)}"` : ""}>
         <div class="ent-d-kopf">${tag ? `<b>${esc(datum(tag))}</b>` : ""}<span class="ent-d-titel">${esc(r.titel || "")}</span><span class="ent-d-betrag">${r.betrag !== null && r.betrag !== undefined && Number.isFinite(Number(r.betrag)) ? esc(euro(r.betrag)) : ""}</span></div>
         ${r.text ? `<div class="ent-d-text">${esc(r.text)}</div>` : ""}
         ${angaben.length ? `<div class="ent-d-angaben">${angaben.map(([k, v]) => `<span><i>${esc(k)}:</i> ${esc(v)}</span>`).join("")}</div>` : ""}
-        ${link || knoepfe || dokK ? `<div class="knoepfe ent-d-knoepfe">${knoepfe}${dokK}${link}</div>` : ""}
+        ${link || knoepfe || dokK || suche ? `<div class="knoepfe ent-d-knoepfe">${knoepfe}${dokK}${suche?.knopf || ""}${link}</div>` : ""}
         ${rAuf ? `<div class="ent-dok" data-ent-dok="${esc(rPfad)}" data-ent-dok-key="${esc(rKey)}" data-anker="entdok:${esc(rKey)}"></div>` : ""}
+        ${suche?.liste || ""}
       </div>`;
     }).join("");
     return `<div class="ent-details-block">${knopf}<div class="ent-details">${html}</div></div>`;
@@ -6850,6 +6929,8 @@ class PebsAssistentKarte extends HTMLElement {
     const dokPfad = verworfen ? "" : this._entDokPfad(e);
     const dokAuf = !!dokPfad && (auf || this._entDokAuf.has(key));
     const dokKnopf = dokPfad && !auf ? this._entDokKnopf(key, e, dokPfad, dokAuf) : "";
+    const suche = !verworfen && !dokPfad && !(Array.isArray(e.details) && e.details.length) && this._belegSucheMoeglich(e)
+      ? this._belegSucheTeile(key, e, `${e.titel || ""} ${e.unter || ""} ${e.hinweis || ""}`) : null;
     return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
       <div class="ent-zeile">
         ${bild ? `<img class="ent-bild" src="${esc(bild)}" alt="" loading="lazy" data-aktion="${dokPfad && !auf ? "ent-dok" : "ent-ansehen"}" data-key="${esc(key)}" title="Beleg anzeigen">` : ""}
@@ -6861,7 +6942,7 @@ class PebsAssistentKarte extends HTMLElement {
           ${e.hinweis ? `<div class="klein ent-hinweis">${esc(e.hinweis)}</div>` : ""}
           ${dok && this._tab === "zu_tun" ? `<button class="link" data-aktion="zeige" data-dok="${esc(dok.id)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(this._titelVon(dok))}</button>` : ""}
           ${e.datei && !bild && !dokPfad ? `<button class="link" data-aktion="ent-ansehen" data-key="${esc(key)}"><ha-icon icon="${esc(e.datei_icon || "mdi:file-eye-outline")}"></ha-icon>${esc(e.datei_text || "Beleg ansehen")}</button>` : ""}
-          ${dokKnopf}
+          ${dokKnopf}${suche?.knopf || ""}
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
@@ -6869,6 +6950,7 @@ class PebsAssistentKarte extends HTMLElement {
       <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
       ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
       ${dokAuf ? `<div class="ent-dok" data-ent-dok="${esc(dokPfad)}" data-ent-dok-key="${esc(praefix + key)}" data-anker="${praefix}entdok:${esc(key)}"></div>` : ""}
+      ${suche?.liste || ""}
       ${auf ? this._entFormHtml(key, e) : ""}
     </div>`;
   }
@@ -7102,9 +7184,17 @@ class PebsAssistentKarte extends HTMLElement {
       .schritt.muss { color: var(--rot); border-color: var(--rot); font-weight: 600; } .schritt.sollte { color: var(--orange); border-color: var(--orange); font-weight: 600; }
       .schritt.fehler { color: var(--rot); border-color: var(--rot); } .schritt.aus { border-style: dashed; }
       .ablauf-pfeil { --mdc-icon-size: 14px; color: var(--ink2); opacity: .6; }
-      .ablage-felder { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 2px; }
+      .ablage-felder { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 2px; }
       .ab-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ab-feld .feld { margin: 2px 0 0; color: var(--ink); }
-      .ordner-info { display: flex; flex-direction: column; gap: 4px; margin: 3px 0 4px; } .ordner-info:empty { display: none; }
+      .beleg-suche { margin: 4px 0 6px; padding: 6px 8px; border: 1px dashed var(--rand); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .beleg-treffer { font-size: 12px; } .beleg-treffer ha-icon { --mdc-icon-size: 15px; } .beleg-auszug { color: var(--ink2); font-style: italic; overflow-wrap: anywhere; }
+      .zu-tun-uebersicht { font-size: 13px; margin: 0 0 8px; line-height: 1.7; }
+      .ab-zeile { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 6px; margin: 2px 0; }
+      .ab-zeile .ab-label { font-size: 12px; color: var(--ink2); font-weight: 600; }
+      .ab-zeile.ab-feld .feld { margin: 0; padding: 5px 8px; border-radius: 8px; }
+      .ab-einzug { margin-left: 64px; } .ab-einzug:empty { display: none; }
+      @media (max-width: 420px) { .ab-zeile { grid-template-columns: 1fr; gap: 1px; } .ab-einzug { margin-left: 0; } }
+      .ordner-info { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 3px; } .ordner-info:empty { display: none; }
       .ordner-treffer { display: flex; flex-wrap: wrap; gap: 4px; }
       .chip.kosten-chip { cursor: pointer; background: transparent; font: inherit; font-size: 11px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); }
       .person-box { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 8px 0; }

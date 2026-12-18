@@ -1277,6 +1277,24 @@
           "description": "lauf (with the next scheduled run) or sofort."
         }
       }
+    },
+    "beleg_suchen": {
+      "name": "Find receipt",
+      "description": "Search Paperless for documents matching a payment – amount or a number from the booking text, around the payment date (read only, admins only).",
+      "fields": {
+        "betrag": {
+          "name": "Amount",
+          "description": "Amount of the payment (sign ignored)."
+        },
+        "datum": {
+          "name": "Date",
+          "description": "Day of the payment."
+        },
+        "text": {
+          "name": "Booking text",
+          "description": "Payee and reference – numbers in it are searched too."
+        }
+      }
     }
   }
 }

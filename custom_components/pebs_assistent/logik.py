@@ -1995,6 +1995,42 @@ def _nummer_in(n: str, b: dict[str, Any]) -> bool:
 _PAYPAL_TEXT = re.compile(r"paypal|\bpp\s?\*|\bpp\.\d", re.IGNORECASE)
 
 
+def beleg_betraege(betrag: Any, ab: float = 5.0) -> list[str]:
+    """Ab 1.53.0: Schreibweisen eines Betrags, wie er auf einem Beleg steht („1.894,91“, „1894,91“, „547,82“,
+    „547.82“). Unter ``ab`` Euro keine – solche Beträge stehen auf zu vielen Belegen."""
+    try:
+        cent = int(round(abs(float(betrag)) * 100))
+    except (TypeError, ValueError):
+        return []
+    if cent < ab * 100:
+        return []
+    ganz, rest = divmod(cent, 100)
+    aus = [f"{ganz:,}".replace(",", ".") + f",{rest:02d}"] if ganz >= 1000 else []
+    aus += [f"{ganz},{rest:02d}", f"{ganz}.{rest:02d}"]
+    return list(dict.fromkeys(aus))
+
+
+_BELEG_NUMMER = re.compile(r"(?<![\d,])(?<!\d\.)(\d{3,}(?:[/-]\d{2,})+|\d{5,14})(?![\d,]|\.\d)")
+_DATUM_ZIFFERN = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])")
+
+
+def beleg_nummern(text: Any, betraege: list[str] | None = None, maximal: int = 3) -> list[str]:
+    """Ab 1.53.0: Nummern aus einem Buchungstext, die auf dem Beleg stehen können – Steuer-, Rechnungs-, Kunden-,
+    Vertrags- oder Vorgangsnummer („36109/08525“, „4711-0815“, „123456“). Ohne IBAN, Datumsangaben, Beträge und sehr
+    lange Ziffernfolgen (Mandat, Transaktion)."""
+    t = _IBAN.sub(" ", str(text or ""))
+    betrag_ziffern = {re.sub(r"\D", "", b) for b in betraege or []}
+    aus: list[str] = []
+    for m in _BELEG_NUMMER.finditer(t):
+        n = m.group(1)
+        ziffern = re.sub(r"\D", "", n)
+        if not 5 <= len(ziffern) <= 14 or ziffern in betrag_ziffern or _DATUM_ZIFFERN.fullmatch(ziffern):
+            continue
+        if n not in aus:
+            aus.append(n)
+    return aus[:maximal]
+
+
 def zahlung_angaben(b: dict[str, Any], grund: str = "") -> dict[str, Any]:
     """Ab 1.52.0: Mögliche Zahlung für die Karte mit allen Angaben der Buchung – Empfänger (bucht PayPal bei Bank oder
     Karte ab, ist es das PayPal-Konto: Feld empfaenger von peBs Kontoauszüge ab 1.27.0, sonst am Text erkannt), ganzer

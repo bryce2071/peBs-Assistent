@@ -158,6 +158,14 @@ class FakePaperless:
             typ = (filter or {}).get("document_type__id")
             if typ is not None and d.get("document_type") != typ:
                 continue
+            teil = (filter or {}).get("content__icontains")
+            if teil and str(teil).lower() not in inhalt:
+                continue
+            erstellt = str(d.get("created") or "2026-09-30")[:10]
+            if (filter or {}).get("created__date__gte") and erstellt < filter["created__date__gte"]:
+                continue
+            if (filter or {}).get("created__date__lte") and erstellt > filter["created__date__lte"]:
+                continue
             aus.append({"id": nr, "title": d.get("title"), "created": d.get("created") or "2026-09-30",
                         "document_type": d.get("document_type"), "correspondent": d.get("correspondent"),
                         "tags": d.get("tags") or [], "content": d.get("content") or "", "page_count": 1})

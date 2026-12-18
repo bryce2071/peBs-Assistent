@@ -177,6 +177,11 @@ from .const import (
     PAPERLESS_LISTE_MAX,
     PAPERLESS_OHNE,
     PAPERLESS_SUCHE_MAX,
+    BELEG_SUCHE_AB_EURO,
+    BELEG_SUCHE_MAX,
+    BELEG_SUCHE_TAGE_NACH,
+    BELEG_SUCHE_TAGE_VOR,
+    DIENST_BELEG_SUCHEN,
     PAPERLESS_TEXT_MAX,
     PAPERLESS_WARTEN_S,
     QUELLE_PAPERLESS,
@@ -1288,6 +1293,8 @@ class Dokumentenimport:
             return await self.lesen.dienst(daten)
         if name == DIENST_PAPERLESS_SUCHEN:
             return await self._paperless_suchen(daten)
+        if name == DIENST_BELEG_SUCHEN:
+            return await self._beleg_suchen(daten)
         if name == DIENST_PAPERLESS_LISTE:
             return await self._paperless_liste(daten)
         if name == DIENST_PAPERLESS_AENDERN:
@@ -3049,6 +3056,66 @@ class Dokumentenimport:
             "tags": [rueck["tags"][t] for t in d.get("tags") or [] if t in rueck["tags"]],
             "seiten": d.get("page_count"),
         }
+
+    async def _beleg_suchen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Ab 1.53.0 (Karte, „Beleg suchen“ unter „Zu entscheiden“): Zu einer Zahlung ohne Datei passende Dokumente in
+        Paperless – mit dem Betrag (alle Schreibweisen) oder einer Nummer aus dem Buchungstext im Text, aus der Zeit
+        von BELEG_SUCHE_TAGE_VOR Tagen vor bis BELEG_SUCHE_TAGE_NACH Tage nach der Zahlung. Nur lesen."""
+        pl = self._paperless()
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        heute = dt_util.now().date()
+        tag = datum_sauber(daten.get("datum"), heute)
+        betraege = logik.beleg_betraege(daten.get("betrag"), BELEG_SUCHE_AB_EURO)
+        text = txt(daten.get("text"), 800)
+        nummern = logik.beleg_nummern(text, betraege)
+        gesucht = betraege[:1] + nummern
+        if not gesucht:
+            return {"ok": True, "treffer": [], "gesucht": [],
+                    "hinweis": "Kein Betrag ab 5 € und keine Nummer im Buchungstext – danach lässt sich nicht suchen."}
+        filter_: dict[str, Any] = {}
+        if tag:
+            t = date.fromisoformat(tag)
+            von = (t - timedelta(days=BELEG_SUCHE_TAGE_VOR)).isoformat()
+            bis = (t + timedelta(days=BELEG_SUCHE_TAGE_NACH)).isoformat()
+            filter_.update(created__gte=von, created__date__gte=von, created__date__lte=bis,
+                           created__lt=(date.fromisoformat(bis) + timedelta(days=1)).isoformat())
+        try:
+            namen = {art: await self._namen(art, pl) for art in ("correspondents", "document_types", "tags")}
+            gefunden: dict[int, dict[str, Any]] = {}
+            for wert, art in [(x, "betrag") for x in betraege] + [(x, "nummer") for x in nummern]:
+                for d in await pl.suchen(filter={**filter_, "content__icontains": wert}, anzahl=8):
+                    e = gefunden.setdefault(int(d["id"]), {"d": d, "betrag": "", "nummern": []})
+                    if art == "betrag":
+                        e["betrag"] = e["betrag"] or wert
+                    elif wert not in e["nummern"]:
+                        e["nummern"].append(wert)
+        except QuellenFehler as err:
+            return {"ok": False, "fehler": str(err)}
+        rueck = {art: {nr: n for n, nr in liste.items()} for art, liste in namen.items()}
+        woerter = {w for w in logik.suchbegriffe(text) if len(w) >= 4 and not any(z.isdigit() for z in w)}
+        doks = {int(d["paperless_id"]): d["id"] for d in self.daten["dokumente"].values()
+                if str(d.get("paperless_id") or "").isdigit()}
+
+        def wertung(e: dict[str, Any]) -> tuple[int, int]:
+            x = self._treffer(e["d"], rueck)
+            name = f"{x['korrespondent']} {x['titel']}".lower()
+            punkte = 3 * bool(e["betrag"]) + 2 * len(e["nummern"]) + int(any(w.lower() in name for w in woerter))
+            abstand = abs((date.fromisoformat(x["datum"]) - date.fromisoformat(tag)).days) \
+                if tag and len(x["datum"]) == 10 else 9999
+            return -punkte, abstand
+
+        treffer = []
+        for e in sorted(gefunden.values(), key=wertung)[:BELEG_SUCHE_MAX]:
+            x = self._treffer(e["d"], rueck)
+            x["warum"] = " · ".join(([f"Betrag {e['betrag']}"] if e["betrag"] else []) +
+                                    [f"Nummer {n}" for n in e["nummern"]])
+            x["auszug"] = (logik.auszuege(e["d"].get("content"), [e["betrag"], *e["nummern"]] if e["betrag"] else
+                                          e["nummern"], breite=70, maximal=1) or [""])[0]
+            x["dokument"] = doks.get(x["paperless_id"], "")
+            treffer.append(x)
+        return {"ok": True, "treffer": treffer, "gesucht": gesucht, "mehr": max(0, len(gefunden) - len(treffer)),
+                "hinweis": "" if treffer else "Nichts Passendes in Paperless gefunden."}
 
     async def _paperless_liste(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Zum Aufräumen: Dokumente in Paperless ohne Korrespondent, Dokumenttyp oder Tags (oder bestimmte Kennungen)

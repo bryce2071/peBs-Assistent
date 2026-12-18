@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.52.0"
+VERSION = "1.53.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -314,6 +314,7 @@ DIENST_KOSTEN_BELEGE = "kosten_belege"  # peBs Kostenaufstellung: Belege mit Bet
 DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wählen oder zurück auf automatisch (ab 1.47.0)
 DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Positionen (Feld „einkauf“, ab 1.51.0)
 DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
+DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Paperless suchen (Karte, nur lesen)
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag
@@ -326,11 +327,11 @@ LESEN_TEXT_MAX = 6000  # Zeichen Texterkennung, die Claude zu den Bildern bekomm
 LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rückfragen gelten eine Stunde als in Arbeit)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
-             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN)  # nur Administratoren
+             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
-               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE)
+               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_BELEG_SUCHEN)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 
 # peBs Kontoauszüge (eigene Integration): Buchungen suchen, Rechnung an eine Buchung hängen (Dienst belege, ab 1.11.0;
@@ -357,6 +358,11 @@ MAX_KONTEXT = 4000  # Zeichen vom Text des Eintrags, den Claude dazu bekommt
 # Rückfragen anderer peBs-Integrationen (z. B. peBs Versicherungen & Verträge): dieselbe Claude-Aufgabe beantwortet sie
 FREMD_HALTEN_S = 2 * 3600  # so lange wartet eine Start-Bitte höchstens (danach übernimmt der geplante Lauf)
 PAPERLESS_SUCHE_MAX = 10  # Treffer je Suche
+# „Beleg suchen“ (ab 1.53.0): Dokumente von so vielen Tagen vor bis nach der Zahlung (Bescheide kommen lange vorher)
+BELEG_SUCHE_TAGE_VOR = 400
+BELEG_SUCHE_TAGE_NACH = 60
+BELEG_SUCHE_MAX = 4  # Treffer, die die Karte zeigt
+BELEG_SUCHE_AB_EURO = 5.0  # kleinere Beträge stehen auf zu vielen Belegen – dann nur nach Nummern suchen
 PAPERLESS_LISTE_MAX = 100  # Dokumente je Seite beim Aufräumen (paperless_liste)
 PAPERLESS_TEXT_MAX = 2000  # Zeichen vom Textanfang je Dokument in paperless_liste
 PAPERLESS_AENDERN_MAX = 100  # Dokumente je Aufruf von paperless_aendern

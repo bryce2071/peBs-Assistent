@@ -767,3 +767,15 @@ def test_zahlung_angaben_mit_empfaenger_und_paypal():
           "gegenpartei": "Stadtwerke Musterstadt", "zweck": "Abschlag DE89370400440532013000"}
     v = L.zahlung_angaben(L.buchung_vorbereiten(ue), "")
     assert v["empfaenger"] == "Stadtwerke Musterstadt" and v["paypal"] == "" and "[IBAN]" in v["zweck"]
+
+
+def test_beleg_suchbegriffe():
+    """Ab 1.53.0: Schreibweisen des Betrags und Nummern aus dem Buchungstext für „Beleg suchen“ (erfundene Texte)."""
+    from custom_components.pebs_assistent import logik as L
+    assert L.beleg_betraege(-547.82) == ["547,82", "547.82"]
+    assert L.beleg_betraege(1894.91) == ["1.894,91", "1894,91", "1894.91"]
+    assert L.beleg_betraege(2.5) == [] and L.beleg_betraege("x") == []
+    assert L.beleg_nummern("Erstatt.12345/67890 Eink.st 2025 547,82 Eur", L.beleg_betraege(547.82)) == ["12345/67890"]
+    assert L.beleg_nummern("Rechnung 4711-0815 vom 20251209 Kd-Nr 123456 DE89370400440532013000") == [
+        "4711-0815", "123456"]
+    assert L.beleg_nummern("Summe 1.894,91 EUR", L.beleg_betraege(1894.91)) == []
