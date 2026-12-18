@@ -597,6 +597,45 @@ async def test_aufgaben_zustaende(hass, paperless, webdav):
 
 
 @pytest.mark.asyncio
+async def test_aufgaben_ohne_tun_abschliessen(hass, paperless, webdav):
+    """Ab 1.59.0: hat sich erledigt, nein – mache ich nicht, ignoriert – abgeschlossen wie erledigt (aus „Zu tun“,
+    in der To-do-Liste abgehakt), aber mit eigenem Zustand: bleibt beim Umbenennen und neu Auswerten."""
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)
+    a1, a2 = d["aufgaben"]
+    erg = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="ignorieren")
+    assert erg["ok"] and erg["status"] == "ignoriert" and a2["status"] == "ignoriert" and a2["erledigt"]
+    assert erg["handlung"] == "muss" and hass.states.get("sensor.pebs_assistent_zu_tun").state == "1"
+    zeit = a2["erledigt"]
+    liste = hass.entitaeten["todo.pebs_assistent_zu_tun"]
+    item = next(i for i in liste.todo_items if i.uid.endswith(a2["id"]))
+    assert item.status == ha_attrappe.TodoItemStatus.COMPLETED and "ignoriert" in item.description
+    item.summary = "Zählerstand irgendwann melden"
+    await liste.async_update_todo_item(item)  # schickt den Haken mit – der Abschluss bleibt, wie er ist
+    assert a2["status"] == "ignoriert" and a2["erledigt"] == zeit and a2["text"] == "Zählerstand irgendwann melden"
+    ha_attrappe.UHR.vor(minutes=5)
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="hat sich erledigt")
+    assert a2["status"] == "hat_sich_erledigt" and a2["erledigt"] == zeit  # Wechsel behält den Zeitpunkt
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="erledigt")
+    assert a2["status"] == "erledigt" and a2["erledigt"] > zeit  # jetzt getan
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="abgelehnt")
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], erledigt=False)  # Kreis links: wieder offen
+    assert a2["status"] == "offen" and not a2["erledigt"]
+    fehler = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="vielleicht")
+    assert not fehler["ok"] and "ignoriert" in fehler["fehler"]
+
+    # alle ohne Tun abgeschlossen: „Nichts mehr zu tun“ statt „erledigt“; neu auswerten behält den Abschluss
+    for a in (a1, a2):
+        assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="Nein, nicht erledigt"))["ok"]
+    karte = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])
+    assert karte["handlung"] == "nein" and [x["status"] for x in karte["aufgaben"]] == ["abgelehnt", "abgelehnt"]
+    assert hass.states.get("sensor.pebs_assistent_zu_tun").state == "0"
+    await dienst(hass, "neu_auswerten", id=d["id"])
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG)
+    assert [(a["status"], bool(a["erledigt"])) for a in d["aufgaben"]] == [("abgelehnt", True)] * 2
+
+
+@pytest.mark.asyncio
 async def test_paperless_suchen(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     paperless.namen_daten["document_types"]["Kontoauszug"] = 9
@@ -1130,6 +1169,49 @@ async def test_bezahlt_rueckgaengig_fehlende_buchung_und_keine_zahlung(hass, pap
     assert st["stand"] == "keine" and kern.zahlungen_uebersicht()["anzahl"] == 0 and d["abgeschlossen"]
     assert paperless.namen_daten["tags"]["Bezahlt"] not in paperless.dokumente[d["paperless_id"]]["tags"]
     assert not (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="irgendwie"))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_zahlungsaufgabe_ohne_tun_heisst_keine_zahlung(hass, paperless, webdav):
+    """Ab 1.59.0: Zahlungsaufgabe mit „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ abgeschlossen –
+    keine Zahlung: keine Suche nach der Buchung, kein „Buchung fehlt“, keine unsicheren Vorschläge. Auch nach „Als
+    bezahlt markieren“: umentschieden heißt keine Zahlung nötig."""
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    a = d["aufgaben"][0]
+    d["zahlung_vorschlaege"] = [{"buchung": "fg:1", "grund": "gleicher Empfänger"}]  # unsicher
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="hat_sich_erledigt"))["ok"]
+    assert "zahlung_vorschlaege" not in d
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "keine" and st["text"] == \
+        "Keine Zahlung – Zahlungsaufgabe am 07.12.2026 als „hat sich erledigt“ abgeschlossen"
+    assert kern.zahlungen_uebersicht()["anzahl"] == 0
+    # eine Woche später reichen die Kontoauszüge weiter: kein Hinweis, keine neuen Vorschläge
+    ha_attrappe.UHR.vor(days=8)
+    ka.buchungen.append(buchung(3, "2026-12-14", -9.99, "Musterladen", "Kartenzahlung"))
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "keine" and "zahlung_vorschlaege" not in d
+    assert kern.zahlungen_uebersicht()["buchung_fehlt"] == 0
+    # doch erledigt: jetzt abgehakt – die Buchung wird ab heute gesucht
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="erledigt")
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "markiert" and st["markiert"] == "2026-12-15"
+
+    # „Als bezahlt markieren“, dann umentschieden auf „ignoriert“: keine Zahlung nötig, abgelegt bleibt es
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], erledigt=False)
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"]))["ok"]
+    assert a["mit_zahlung"] and d["zahlung_hand"]["art"] == "ueberwiesen" and d["abgeschlossen"]
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="ignoriert"))["ok"]
+    assert d["zahlung_hand"]["art"] == "keine" and d["abgeschlossen"]
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
+    assert st["stand"] == "keine" and st["text"] == "Keine Zahlung nötig – von dir am 15.12.2026 markiert"
+    await hass.spaeter_ausloesen()
+    tags = paperless.namen_daten["tags"]  # „Bezahlt“ nicht am Dokument (angelegt wird der Tag dafür gar nicht erst)
+    assert "Bezahlt" not in tags or tags["Bezahlt"] not in paperless.dokumente[d["paperless_id"]]["tags"]
 
 
 @pytest.mark.asyncio

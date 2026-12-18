@@ -72,6 +72,20 @@
   Aufgeklappt zeigen beide denselben Eintrag wie „Dokumente“ bzw. „E-Mails“ (`_dokHtml`/`_mailHtml` mit einbettung) –
   keine Kopie. Eine Rückfrage ist erledigt, sobald ihre Antwort (oder „nicht beantwortet“) gelesen ist (`auftrag` mit
   `gelesen`); dann steht sie zugeklappt unter „Beantwortete Rückfragen“ (30 Tage).
+- Aufgaben-Zustände ab 1.59.0 (`logik.AUFGABE_STATUS`, Texte `AUFGABE_STATUS_TEXT`): offen, zu_pruefen, zu_klaeren,
+  wartet – abgeschlossen (`AUFGABE_ABSCHLUSS`): erledigt und ohne Tun (`AUFGABE_NICHT_GEMACHT`) hat_sich_erledigt,
+  abgelehnt („nein – mache ich nicht“), ignoriert. Abgeschlossen ist eine Aufgabe weiter allein am Zeitpunkt in
+  `a["erledigt"]` – alle Stellen, die „offen“ prüfen, bleiben so richtig. Wo es darauf ankommt, ob etwas getan wurde,
+  `logik.aufgabe_gemacht`: Zahlungen (`markierung` → art „keine“ mit `wie`, `rechnung_status` „keine“, im Kern
+  `_keine_zahlung` – keine unsicheren Vorschläge; nach „Als bezahlt markieren“ umentschieden: `zahlung_hand.art`
+  „keine“), Rezepte (`_rezepte_nach_aufgabe` löst nicht ein; `rezepte_anzeige` `aufgabe_zu` → nicht unter „Zu tun“),
+  `kosten_beleg`, `handlung_gesamt` („nein“, wenn nichts getan). `aufgabe_aendern`: Wechsel zwischen Abschlüssen behält
+  den Zeitpunkt, „erledigt“ nach einem Abschluss ohne Tun bekommt jetzt; `erledigt=True` (To-do-Liste beim Umbenennen)
+  lässt einen Abschluss ohne Tun stehen. Claude darf nur `AUFGABE_STATUS_CLAUDE` vorschlagen (Arbeitsanweisung
+  unverändert – dort ist kein Platz). Karte: `statusWahl` (Gruppen „noch zu tun“/„abschließen“), `STATUS_OHNE_TUN`
+  (Symbol), Meldung mit „Rückgängig“ (`status-zurueck`, `_statusZurueck`); Meldungen nach einem Tipp
+  (`.meldung.fluechtig`) bleiben beim Rollen unter der Kopfleiste stehen. Neue Zustände: hier, in `services.yaml` und
+  beiden Übersetzungen ergänzen.
 - „Zu tun“ ab 1.43.0 – Eingang und „neu“: Jede Aufgabe trägt `erstellt` (seit wann sie unter „Zu tun“ steht).
   `logik.aufgaben_zusammenfuehren(…, jetzt=, frueher=)` lässt ihn gleichen Aufgaben, gibt neuen jetzt und gleich
   lautenden aus `logik.aufgaben_eingang` den früheren (Dokument aus einer Mail: `_auswertung_speichern` nimmt die

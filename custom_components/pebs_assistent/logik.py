@@ -337,9 +337,10 @@ def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str
     buchungen = [str(x) for x in z.get("buchungen") or [] if x] or ([str(z["buchung"])] if z.get("buchung") else [])
     fahrzeug = next((txt(e.get("wert"), 60) for e in aus_.get("eckdaten") or []
                      if isinstance(e, dict) and _FAHRZEUG_NAME.search(str(e.get("name") or ""))), "")
+    # nur, was getan ist – nicht „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ (ab 1.59.0)
     aufgaben = [{"text": txt(a.get("text"), 200), "erledigt": str(a.get("erledigt") or "")[:10]}
                 for a in dok.get("aufgaben") or []
-                if isinstance(a, dict) and not a.get("geloescht") and not a.get("ausgeblendet") and a.get("erledigt")]
+                if isinstance(a, dict) and not a.get("geloescht") and not a.get("ausgeblendet") and aufgabe_gemacht(a)]
     person = person_von(dok)
     return {
         "id": dok["id"], "titel": txt(aus_.get("titel"), 120), "art": txt(aus_.get("art"), 60),
@@ -1034,14 +1035,15 @@ def offene_aufgaben(dok: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def handlung_gesamt(dok: dict[str, Any]) -> str:
-    """muss | sollte | erledigt | nein | "" (noch nicht ausgewertet)."""
+    """muss | sollte | erledigt | nein | "" (noch nicht ausgewertet). Alle Aufgaben ohne Tun abgeschlossen (hat sich
+    erledigt, nein – mache ich nicht, ignoriert; ab 1.59.0): nein – „Nichts mehr zu tun“ statt „Erledigt“."""
     if not dok.get("auswertung"):
         return ""
     alle = [a for a in dok.get("aufgaben") or [] if not a.get("geloescht")]
     offen = [a for a in alle if not a.get("erledigt")]
     if offen:
         return stufe_max([a.get("stufe") or "sollte" for a in offen])
-    return "erledigt" if alle else "nein"
+    return "erledigt" if any(aufgabe_gemacht(a) for a in alle) else "nein"
 
 
 def naechste_frist(dok: dict[str, Any]) -> str | None:
@@ -1478,27 +1480,48 @@ def fremd_zeile(quelle: str, ids: list[str]) -> str:
 
 # ---------------------------------------------------------------- Aufgaben-Zustände
 
-AUFGABE_STATUS = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt")
+# Ab 1.59.0 gibt es neben „erledigt“ drei Abschlüsse, bei denen nichts getan wurde: „hat sich erledigt“, „nein – mache
+# ich nicht“ (abgelehnt) und „ignoriert“. Abgeschlossen ist eine Aufgabe weiter am Zeitpunkt in „erledigt“ – so gelten
+# alle Abschlüsse überall gleich (nicht mehr offen, nicht unter „Zu tun“, Mail und Dokument lassen sich ablegen). Wo es
+# darauf ankommt, ob wirklich etwas getan wurde (Zahlung, Rezept eingelöst, Kostenaufstellung): aufgabe_gemacht.
+AUFGABE_STATUS = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt", "hat_sich_erledigt", "abgelehnt",
+                  "ignoriert")
 AUFGABE_STATUS_TEXT = {"offen": "offen", "zu_pruefen": "zu prüfen", "zu_klaeren": "zu klären",
-                       "wartet": "wartet auf Antwort", "erledigt": "erledigt"}
+                       "wartet": "wartet auf Antwort", "erledigt": "erledigt", "hat_sich_erledigt": "hat sich erledigt",
+                       "abgelehnt": "nein – mache ich nicht", "ignoriert": "ignoriert"}
+AUFGABE_ABSCHLUSS = ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert")  # schließen die Aufgabe ab
+AUFGABE_NICHT_GEMACHT = ("hat_sich_erledigt", "abgelehnt", "ignoriert")  # abgeschlossen, ohne dass etwas getan wurde
+# Was die Claude-Aufgabe vorschlagen darf (Arbeitsanweisung) – abschließen ohne Tun entscheidet nur der Nutzer
+AUFGABE_STATUS_CLAUDE = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt")
 _STATUS_ALIAS = {"wartet_auf_antwort": "wartet", "warten": "wartet", "klaeren": "zu_klaeren",
-                 "pruefen": "zu_pruefen", "done": "erledigt", "open": "offen"}
+                 "pruefen": "zu_pruefen", "done": "erledigt", "open": "offen",
+                 "nicht_noetig": "hat_sich_erledigt", "nicht_mehr_noetig": "hat_sich_erledigt",
+                 "unnoetig": "hat_sich_erledigt", "erledigt_sich": "hat_sich_erledigt",
+                 "nein": "abgelehnt", "nein_mache_ich_nicht": "abgelehnt", "mache_ich_nicht": "abgelehnt",
+                 "nein_nicht_erledigt": "abgelehnt", "wird_nicht_gemacht": "abgelehnt", "ablehnen": "abgelehnt",
+                 "ignorieren": "ignoriert", "ignore": "ignoriert", "ignored": "ignoriert"}
 
 
 def status_sauber(wert: Any) -> str | None:
-    """Aufgaben-Zustand aus „zu prüfen“, „zu_pruefen“, „Erledigt“ …; None bei Unbekanntem."""
+    """Aufgaben-Zustand aus „zu prüfen“, „zu_pruefen“, „Erledigt“, „nein – mache ich nicht“ …; None bei Unbekanntem."""
     s = str(wert or "").strip().lower().replace("ü", "ue").replace("ä", "ae").replace("ö", "oe")
-    s = re.sub(r"[\s\-]+", "_", s)
+    s = re.sub(r"[\s\-–—,.;:!]+", "_", s).strip("_")
     s = _STATUS_ALIAS.get(s, s)
     return s if s in AUFGABE_STATUS else None
 
 
 def aufgabe_status(aufgabe: dict[str, Any]) -> str:
-    """Zustand einer Aufgabe; „erledigt“ ergibt sich aus dem Zeitpunkt des Abhakens."""
-    if aufgabe.get("erledigt"):
-        return "erledigt"
+    """Zustand einer Aufgabe. Abgeschlossen ist sie am Zeitpunkt in „erledigt“: dann „erledigt“ – oder der Abschluss
+    ohne Tun, den sie trägt (hat_sich_erledigt, abgelehnt, ignoriert). Ohne Zeitpunkt ist sie nie abgeschlossen."""
     status = status_sauber(aufgabe.get("status"))
-    return status if status and status != "erledigt" else "offen"
+    if aufgabe.get("erledigt"):
+        return status if status in AUFGABE_NICHT_GEMACHT else "erledigt"
+    return status if status and status not in AUFGABE_ABSCHLUSS else "offen"
+
+
+def aufgabe_gemacht(aufgabe: dict[str, Any]) -> bool:
+    """Abgeschlossen, weil es getan ist – nicht „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“."""
+    return bool(aufgabe.get("erledigt")) and aufgabe_status(aufgabe) == "erledigt"
 
 
 # ---------------------------------------------------------------- Rückfragen an Claude
@@ -1566,7 +1589,7 @@ def auftrag_antwort_pruefen(roh: Any, aufgaben: dict[str, str]) -> tuple[dict[st
         if aufgabe not in aufgaben:
             fehler.append(f"vorschlaege: unbekannte Aufgabe „{aufgabe}“ – nur Kennungen aus dokument.aufgaben nehmen.")
             continue
-        if status is None:
+        if status not in AUFGABE_STATUS_CLAUDE:  # unbekannt – oder ein Abschluss ohne Tun, den nur der Nutzer wählt
             fehler.append(f"vorschlaege: unbekannter status „{v.get('status')}“ – erledigt, zu_pruefen, zu_klaeren, "
                           "wartet oder offen.")
             continue
@@ -2293,16 +2316,22 @@ def verwendungszweck(dok: dict[str, Any]) -> tuple[str, str]:
 
 
 def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
-    """Von Hand als bezahlt markiert? {datum, art, bestaetigt, hand} – hand: Knopf „Als bezahlt markieren“
-    (zahlung_hand); sonst alle Zahlungsaufgaben abgehakt (Datum des letzten Hakens). None, wenn nicht."""
+    """Von Hand als bezahlt markiert? {datum, art, bestaetigt, hand, wie} – hand: Knopf „Als bezahlt markieren“
+    (zahlung_hand); sonst alle Zahlungsaufgaben abgeschlossen (Datum des letzten Abschlusses). Ab 1.59.0: Ist keine
+    davon erledigt, sondern alle ohne Tun abgeschlossen (hat sich erledigt, nein – mache ich nicht, ignoriert), ist art
+    „keine“ – es wird keine Buchung erwartet; wie = der Zustand dazu als Text (gleich bei allen, sonst leer). None, wenn
+    nicht."""
     h = dok.get("zahlung_hand") if isinstance(dok.get("zahlung_hand"), dict) else None
     if h:
         return {"datum": str(h.get("datum") or h.get("zeit") or "")[:10], "art": h.get("art") or "ueberwiesen",
-                "bestaetigt": str(h.get("bestaetigt") or "")[:10], "hand": True}
+                "bestaetigt": str(h.get("bestaetigt") or "")[:10], "hand": True, "wie": ""}
     alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
     if alle and all(a.get("erledigt") for a in alle):
-        return {"datum": max(str(a["erledigt"])[:10] for a in alle), "art": "ueberwiesen", "bestaetigt": "",
-                "hand": False}
+        zustaende = {aufgabe_status(a) for a in alle}
+        keine = "erledigt" not in zustaende
+        return {"datum": max(str(a["erledigt"])[:10] for a in alle), "art": "keine" if keine else "ueberwiesen",
+                "bestaetigt": "", "hand": False,
+                "wie": AUFGABE_STATUS_TEXT[next(iter(zustaende))] if keine and len(zustaende) == 1 else ""}
     return None
 
 
@@ -2349,8 +2378,14 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     if dok.get("zahlung_vorschlaege"):
         status.update(stand="vorschlag", text="Mögliche Zahlung gefunden – bitte bestätigen")
         return status
-    if mark and mark["hand"] and mark["art"] == "keine":
-        status.update(stand="keine", text=f"Keine Zahlung nötig – von dir am {datum_de(mark['datum'])} markiert")
+    if mark and mark["art"] == "keine":
+        if mark["hand"]:
+            text = f"Keine Zahlung nötig – von dir am {datum_de(mark['datum'])} markiert"
+        else:  # ab 1.59.0: alle Zahlungsaufgaben ohne Tun abgeschlossen – keine Buchung erwartet, kein Hinweis
+            wer = "Zahlungsaufgabe" if len(r.get("zahlungsaufgaben") or []) == 1 else "Zahlungsaufgaben"
+            wie = f"als „{mark['wie']}“ abgeschlossen" if mark.get("wie") else "ohne Zahlung abgeschlossen"
+            text = f"Keine Zahlung – {wer} am {datum_de(mark['datum'])} {wie}"
+        status.update(stand="keine", text=text)
         return status
     if mark and mark["hand"]:
         return _markiert_status(status, mark, heute, bis)

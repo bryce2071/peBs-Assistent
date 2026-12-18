@@ -44,7 +44,10 @@ def test_kosten_beleg():
                           "kosten": {"gruppe": "Benziner", "kategorie": "reifen"}},
            "zahlung": {"buchung": "fg:1", "buchungen": ["fg:1"], "datum": "2026-12-02"},
            "aufgaben": [{"id": "a1", "text": "Radmuttern nachziehen", "erledigt": "2026-12-03T08:00:00"},
-                        {"id": "a2", "text": "offen", "erledigt": None}]}
+                        {"id": "a2", "text": "offen", "erledigt": None},
+                        # ab 1.59.0: ohne Tun abgeschlossen – keine erledigte Aufgabe
+                        {"id": "a3", "text": "Reifen einlagern", "erledigt": "2026-12-03T09:00:00",
+                         "status": "abgelehnt"}]}
     b = logik.kosten_beleg(dok, {"stand": "bezahlt"})
     assert b["betrag"] == 48.9 and b["buchungen"] == ["fg:1"] and b["bezahlt_am"] == "2026-12-02"
     assert b["fahrzeug"] == "Benziner" and b["kosten"]["gruppe"] == "Benziner" and b["status"] == "bezahlt"

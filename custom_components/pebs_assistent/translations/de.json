@@ -151,7 +151,10 @@
         "zu_pruefen": "zu prüfen",
         "zu_klaeren": "zu klären",
         "wartet": "wartet auf Antwort",
-        "erledigt": "erledigt"
+        "erledigt": "erledigt",
+        "hat_sich_erledigt": "hat sich erledigt",
+        "abgelehnt": "nein – mache ich nicht",
+        "ignoriert": "ignoriert"
       }
     },
     "auftrag_wann": {
@@ -364,7 +367,7 @@
         },
         "status": {
           "name": "Zustand",
-          "description": "offen, zu prüfen, zu klären, wartet auf Antwort oder erledigt."
+          "description": "offen, zu prüfen, zu klären, wartet auf Antwort – abgeschlossen: erledigt, hat sich erledigt, nein – mache ich nicht oder ignoriert."
         },
         "notiz": {
           "name": "Notiz",

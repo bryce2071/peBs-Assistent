@@ -270,6 +270,15 @@ German user interface.*
   die **Rückfragen an Claude** (siehe unten). Unter „Erledigt“ (letzte 30 Tage) steht ein Dokument erst, wenn alle
   seine Aufgaben erledigt sind; hakt man im aufgeklappten Dokument eine Aufgabe ab, bleibt es unter der nächsten
   offenen aufgeklappt.
+- **Abschließen, ohne es zu tun** (ab 1.59.0): In der Auswahl jeder Aufgabe stehen unter „abschließen“ neben
+  „erledigt“ **hat sich erledigt**, **nein – mache ich nicht** und **ignoriert** (Dienst `aufgabe` mit `status`
+  `hat_sich_erledigt`, `abgelehnt`, `ignoriert`). Die Aufgabe ist abgeschlossen wie eine erledigte – nicht mehr unter
+  „Zu tun“, in der To-do-Liste abgehakt (Zustand in der Beschreibung) –, trägt aber ihren Zustand mit grauem Symbol.
+  Nach dem Wechsel steht oben eine Meldung mit „Rückgängig“, die beim Rollen unter der Kopfleiste bleibt. Was sonst
+  folgt: Zahlungsaufgaben so abgeschlossen heißen „keine Zahlung“ (keine Suche nach der Buchung, kein „Buchung fehlt“,
+  keine unsicheren Vorschläge); „Rezept einlösen“ löst dabei kein Rezept ein – es bleibt offen, steht aber nicht mehr
+  unter „Zu tun“; sind alle Aufgaben eines Dokuments so abgeschlossen, steht dort „Nichts mehr zu tun“. Neu auswerten
+  behält den Abschluss. Vorschlagen kann Claude diese Zustände nicht – das entscheidest nur du.
 - **Neues unter „Zu tun“ finden** (ab 1.43.0): Über der Liste schalten „Nach Frist“ und **„Neueste zuerst“** um – dann
   steht oben, was zuletzt dazukam (Heute, Gestern, Letzte 7 Tage, Älter; je Aufgabe Uhrzeit bzw. Tag des Eingangs).
   Die **Standardansicht** beim Öffnen merkt „Als Standard“ über der Liste oder Einstellungen › Liste „Zu tun“. Was seit
@@ -575,7 +584,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.offene_dokumente` | für die Claude-Aufgabe: wartende Dokumente mit Text und Rahmendaten |
 | `pebs_assistent.auswertung_speichern` | Ergebnis speichern, Paperless und Ablage aktualisieren |
 | `pebs_assistent.lauf` | Rückmeldung der Aufgabe nach jedem Lauf |
-| `pebs_assistent.aufgabe` | Aufgabe abhaken, Frist/Text ändern, ausblenden |
+| `pebs_assistent.aufgabe` | Aufgabe abhaken, Zustand (ab 1.59.0 auch abschließen ohne Tun: `hat_sich_erledigt`, `abgelehnt`, `ignoriert`), Frist/Text ändern, ausblenden |
 | `pebs_assistent.neu_auswerten` | Dokument(e) erneut auswerten lassen (`alle_im_import`, `nur_ohne_vorschlag`) |
 | `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner (oder, mit „/“ vorne, in einem weiteren Bereich aus peBs Ordnerstruktur) verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
 | `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück |

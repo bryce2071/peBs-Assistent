@@ -62,6 +62,9 @@ aufgabe:
             - "zu_klaeren"
             - "wartet"
             - "erledigt"
+            - "hat_sich_erledigt"
+            - "abgelehnt"
+            - "ignoriert"
           translation_key: aufgabe_status
     notiz:
       selector:

@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SIGNAL_NEU
-from .logik import AUFGABE_STATUS_TEXT
+from .logik import AUFGABE_NICHT_GEMACHT, AUFGABE_STATUS_TEXT
 from .sensor import geraet
 
 ERLEDIGTE_TAGE = 30  # so lange bleiben abgehakte Aufgaben in der Liste sichtbar
@@ -59,7 +59,8 @@ class ZuTunListe(TodoListEntity):
                 continue
             beschreibung = a["dok_titel"] + (f" – {a['dok_absender']}" if a.get("dok_absender") else "")
             beschreibung += " · " + ("muss" if a.get("stufe") == "muss" else "sollte")
-            if a.get("status") in ("zu_pruefen", "zu_klaeren", "wartet"):
+            # ab 1.59.0 auch die Abschlüsse ohne Tun: abgehakt, aber mit „ignoriert“ usw. dahinter
+            if a.get("status") in ("zu_pruefen", "zu_klaeren", "wartet", *AUFGABE_NICHT_GEMACHT):
                 beschreibung += " · " + AUFGABE_STATUS_TEXT[a["status"]]
             if a.get("dok_vergleich"):  # Beitrag, Preis, Abschlag: vorher → nachher
                 beschreibung += f"\n{a['dok_vergleich']}"

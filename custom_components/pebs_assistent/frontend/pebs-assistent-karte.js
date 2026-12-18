@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.58.2";
+const VERSION = "1.59.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -129,8 +129,15 @@ const WEITER_KLASSE = { ok: "gut", fehler: "fehler", hinweis: "sollte" };
 const WEITER_ICON = { ok: "mdi:share-circle", fehler: "mdi:alert-circle-outline", hinweis: "mdi:alert-outline", laeuft: "mdi:progress-clock", geplant: "mdi:timer-sand" };
 const ordnerName = (pfad) => String(pfad || "").split("/").filter(Boolean).pop() || "";
 const statusIcon = (d) => (d.status === "paperless" && d.paperless_stand === "wartet" ? "mdi:tray-full" : STATUS_ICON[d.status] || "mdi:circle-small");
-const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"]];
+// Zustände einer Aufgabe. Ab 1.59.0 drei Abschlüsse, bei denen nichts getan wurde: abgeschlossen ist eine Aufgabe an
+// a.erledigt (Zeitpunkt), a.status sagt, wie – erledigt, hat sich erledigt, nein – mache ich nicht, ignoriert.
+const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"], ["hat_sich_erledigt", "hat sich erledigt"], ["abgelehnt", "nein – mache ich nicht"], ["ignoriert", "ignoriert"]];
 const STATUS_NAME = Object.fromEntries(AUFGABE_STATUS);
+const STATUS_ABSCHLUSS = ["erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert"];
+const STATUS_OHNE_TUN = { hat_sich_erledigt: "mdi:minus-circle-outline", abgelehnt: "mdi:close-circle-outline", ignoriert: "mdi:cancel" }; // Symbol im Kreis links
+// Auswahl in jeder Aufgabe: was noch zu tun ist, darunter die Abschlüsse
+const statusWahl = (st) => [["noch zu tun", AUFGABE_STATUS.filter(([k]) => !STATUS_ABSCHLUSS.includes(k))], ["abschließen", AUFGABE_STATUS.filter(([k]) => STATUS_ABSCHLUSS.includes(k))]]
+  .map(([titel, liste]) => `<optgroup label="${titel}">${liste.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("")}</optgroup>`).join("");
 // „Zu tun“ › Rückfragen an Claude: aufgeklappte Zeile „<Eintrag>:rueckfrage“; Stände, in denen Claude noch dran ist
 const RF = "rueckfrage";
 const RF_OFFEN = ["geplant", "faellig", "laeuft"];
@@ -2959,7 +2966,7 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         ${this._kontextHtml()}
         ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
-        ${this._hinweis ? `<div class="meldung ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}${this._hinweis.aktion ? ` <button class="link meldung-knopf" data-aktion="${esc(this._hinweis.aktion.name)}" data-dok="${esc(this._hinweis.aktion.dok)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${esc(this._hinweis.aktion.text)}</button>` : ""}</div>` : ""}
+        ${this._hinweis ? `<div class="meldung fluechtig ${this._hinweis.fehler ? "fehler" : ""}">${esc(this._hinweis.text)}${this._hinweis.aktion ? ` <button class="link meldung-knopf" data-aktion="${esc(this._hinweis.aktion.name)}" data-dok="${esc(this._hinweis.aktion.dok)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${esc(this._hinweis.aktion.text)}</button>` : ""}</div>` : ""}
         ${this._d && !nur ? this._hilfeAllgemein() : ""}
         ${this._d && !nur && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `${nur ? "" : `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
@@ -3028,12 +3035,13 @@ class PebsAssistentKarte extends HTMLElement {
     const neu = mitDok && this._neueAntworten(d).length > 0;
     const istNeu = mitDok && this._istNeu(a);
     const kam = eingang ? this._eingang(a) : 0;
-    const wahl = AUFGABE_STATUS.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("");
+    // Ab 1.59.0: ohne Tun abgeschlossen (hat sich erledigt, nein – mache ich nicht, ignoriert) – eigenes Symbol, grau
+    const ohneTun = a.erledigt ? STATUS_OHNE_TUN[st] || "" : "";
     // Halt beim Neuzeichnen: offene und erledigte Zeilen getrennt, damit eine abgehakte Aufgabe nicht „mitwandert“
     const anker = `${!mitDok ? "dok-aufgabe" : a.erledigt ? "erledigt" : "aufgabe"}:${schluessel}`;
     const zeile = `
-      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${auf ? "auf" : ""} ${istNeu ? "ist-neu" : ""}" data-anker="${esc(anker)}">
-        <button class="haken ${a.erledigt ? "an" : ""}" data-aktion="haken" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${a.erledigt ? "0" : "1"}" title="${a.erledigt ? "wieder öffnen" : "erledigt"}"><ha-icon icon="${a.erledigt ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
+      <div class="aufgabe ${a.erledigt ? "erledigt" : ""} ${ohneTun ? "ohne-tun" : ""} ${auf ? "auf" : ""} ${istNeu ? "ist-neu" : ""}" data-anker="${esc(anker)}">
+        <button class="haken ${a.erledigt ? "an" : ""} ${ohneTun ? "ohne-tun" : ""}" data-aktion="haken" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${a.erledigt ? "0" : "1"}" title="${a.erledigt ? `wieder öffnen (${esc(STATUS_NAME[st] || "erledigt")})` : "erledigt"}"><ha-icon icon="${a.erledigt ? ohneTun || "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
         <div class="a-text">
           <div>${esc(a.text)}</div>
           ${a.notiz ? `<div class="a-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon><span>${esc(a.notiz)}</span></div>` : ""}
@@ -3043,10 +3051,10 @@ class PebsAssistentKarte extends HTMLElement {
             ${neu ? `<button class="chip neu-antwort" data-aktion="antwort" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="Antwort lesen"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</button>` : ""}
             <span class="chip ${a.stufe === "muss" ? "muss" : "sollte"}">${a.stufe === "muss" ? "muss" : "sollte"}</span>
             ${a.bis ? `<span class="chip frist ${a.erledigt ? "" : fk}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${a.erledigt ? datum(a.bis) : esc(fristText(a.bis))}</span>` : ""}
-            ${a.erledigt ? `<span class="chip">erledigt ${esc(zeit(a.erledigt))}</span>` : ""}
+            ${a.erledigt ? `<span class="chip">${ohneTun ? esc(STATUS_NAME[st]) : "erledigt"} ${esc(zeit(a.erledigt))}</span>` : ""}
             ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="${d.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon>${esc(this._titelVon(d))}</button>${this._vergleichChip(d)}` : ""}
             ${mitDok && d.herkunft?.pfad ? `<button class="chip herkunft" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}" title="Zurück, wo hochgeladen wurde"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(d.herkunft.text)}</button>` : ""}
-            <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" title="Zustand ändern">${wahl}</select>
+            <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-vorher="${esc(st)}" title="Zustand ändern">${statusWahl(st)}</select>
           </div>
         </div>
         ${mitDok ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
@@ -3658,7 +3666,7 @@ class PebsAssistentKarte extends HTMLElement {
     const fuer = this._personVon(d).name;
     const kopf = [a.absender, a.datum ? datum(a.datum) : "", a.art, fuer ? `für ${fuer}` : ""].filter(Boolean).join(" · ");
     const stufe = { muss: "Du musst etwas tun", sollte: "Du solltest etwas tun", nein: "Nichts zu tun" }[h.stufe] || "";
-    const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.stufe ? ` (${x.stufe}${x.bis ? `, bis ${datum(x.bis)}` : ""})` : x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? " – erledigt" : ""}${x.notiz ? ` – ${x.notiz}` : ""}`);
+    const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.stufe ? ` (${x.stufe}${x.bis ? `, bis ${datum(x.bis)}` : ""})` : x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? ` – ${STATUS_OHNE_TUN[x.status] ? STATUS_NAME[x.status] : "erledigt"}` : ""}${x.notiz ? ` – ${x.notiz}` : ""}`);
     const eck = (a.eckdaten || []).map((x) => `• ${x.name}: ${x.wert}`);
     const vergleich = (d.vergleich || []).map((v) => `• ${v.zeile}`);
     const text = [
@@ -3872,7 +3880,7 @@ class PebsAssistentKarte extends HTMLElement {
       else schritte.push(["offen", "mdi:robot-outline", d.status === "wartet" ? "wird ausgewertet" : "Auswertung"]);
       if (d.auswertung) {
         if (offen.length) schritte.push([offen.some((x) => x.stufe === "muss") ? "muss" : "sollte", "mdi:clipboard-text-outline", offen.length === 1 ? "1 Aufgabe offen" : `${offen.length} Aufgaben offen`]);
-        else schritte.push(["fertig", "mdi:clipboard-check-outline", alle.length ? "Aufgaben erledigt" : "nichts zu tun"]);
+        else schritte.push(["fertig", "mdi:clipboard-check-outline", !alle.length ? "nichts zu tun" : alle.some((x) => !STATUS_OHNE_TUN[x.status]) ? "Aufgaben erledigt" : "Aufgaben abgeschlossen"]);
       }
       if (ab.erledigt) schritte.push(["fertig", "mdi:folder-check-outline", "Einsortiert"]);
       else if (e.einsortieren === "aus" || !d.drive_ok) schritte.push(["aus", "mdi:folder-outline", d.drive_ok ? "bleibt im Import-Ordner" : "nicht in Drive"]);
@@ -4540,7 +4548,9 @@ class PebsAssistentKarte extends HTMLElement {
   _rezepte() { return this._d?.rezepte || []; }
 
   /* Offene Rezepte, zu denen keine offene Aufgabe „Rezept einlösen“ unter „Zu tun“ steht (geteilt, von Hand …). */
-  _rezepteZuTun() { return this._rezepte().filter((r) => r.status !== "eingeloest" && !r.aufgabe_offen); }
+  /* Offene Rezepte für „Zu tun“ – ohne die, die dort schon als offene Aufgabe stehen, und ab 1.59.0 ohne die, deren
+     Aufgabe ohne Tun abgeschlossen ist (aufgabe_zu: „ignoriert“ …). Im Reiter „Rezepte“ bleiben sie offen. */
+  _rezepteZuTun() { return this._rezepte().filter((r) => r.status !== "eingeloest" && !r.aufgabe_offen && !r.aufgabe_zu); }
 
   /* Ablauf als Chip: orange in höchstens 7 Tagen, rot abgelaufen, grün eingelöst; „(berechnet)“, wenn der Assistent
      ihn aus Ausstellung und Art gerechnet hat. */
@@ -4585,6 +4595,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (r.praxis) chips.push(`<span class="chip"><ha-icon icon="mdi:stethoscope"></ha-icon>${esc(r.praxis)}</span>`);
     chips.push(this._rezeptHerkunft(r));
     if (r.aufgabe_offen && !fertig) chips.push(`<span class="chip">als Aufgabe unter „Zu tun“</span>`);
+    else if (r.aufgabe_zu && !fertig) chips.push(`<span class="chip">Aufgabe „${esc(r.aufgabe_zu)}“ – nicht unter „Zu tun“</span>`);
     const knoepfe = this._rezeptEntfernen === r.id
       ? `<span class="klein">Aus der Rezeptliste nehmen?</span><button class="knopf klein rot-voll" data-aktion="rezept-entfernen-ja" data-rezept="${esc(r.id)}">Ja, entfernen</button><button class="knopf klein flach" data-aktion="rezept-entfernen-nein">Nein</button>`
       : `${fertig ? `<button class="knopf klein flach" data-aktion="rezept-offen" data-rezept="${esc(r.id)}"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`
@@ -5241,7 +5252,7 @@ class PebsAssistentKarte extends HTMLElement {
     const h = a.handlung || {};
     const titel = this._titelVon(m);
     const stufe = { muss: "Du musst etwas tun", sollte: "Du solltest etwas tun", nein: "Nichts zu tun" }[h.stufe] || "";
-    const aufgaben = (m.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? " – erledigt" : ""}`);
+    const aufgaben = (m.aufgaben || []).filter((x) => !x.geloescht).map((x) => `• ${x.text}${x.bis ? ` (bis ${datum(x.bis)})` : ""}${x.erledigt ? ` – ${STATUS_OHNE_TUN[x.status] ? STATUS_NAME[x.status] : "erledigt"}` : ""}`);
     const text = [
       `E-Mail von ${m.von_name ? `${m.von_name} <${m.von}>` : m.von} · ${zeit(m.datum)}\nBetreff: ${m.betreff}`,
       (m.vergleich || []).length ? `Vorher → nachher:\n${m.vergleich.map((v) => `• ${v.zeile}`).join("\n")}` : "",
@@ -5361,7 +5372,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b class="rot">Buchung fehlt</b> (ganz oben): Reichen die Kontoauszüge eine Woche über den Tag hinaus, an dem du „Als bezahlt markieren“ gedrückt hast, und die Überweisung ist nicht dabei, ist sie vielleicht nicht rausgegangen. „Ist bezahlt“ (bar, PayPal, von einem anderen Konto …) nimmt den Hinweis weg; „Wieder offen“ holt sie zurück unter „Zu überweisen“, „Suchen“ öffnet die Kontoauszüge mit Empfänger und Betrag. Für Markierungen, die älter als 60 Tage sind, kommt kein Hinweis mehr.`,
       `<b>Automatisch bezahlt:</b> Findet der Abgleich die Zahlung selbst – Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer im Verwendungszweck; mit Rechnungsnummer auch mit Mahngebühr, Skonto oder in Raten –, ist sie ohne dein Zutun bezahlt, abgehakt und archiviert. Ist er sich nicht sicher, steht sie unter „Zahlung gefunden? Bitte bestätigen“: „Ja, das ist die Zahlung“ oder „Nein“. Rechnungen, die nur in einer Mail stehen, prüft er genauso.`,
       `<b>Keine Zahlung nötig</b> – etwa storniert, mit einer Gutschrift verrechnet oder schon anders erledigt: abgehakt und archiviert, ohne dass eine Buchung erwartet wird.`,
-      `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung.`,
+      `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung. Schließt du sie dort mit „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ ab (neu in 1.59), steht sie unter „Bezahlt &amp; archiviert“ als „keine Zahlung“ – ohne Suche nach einer Buchung.`,
       `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, steht dabei „bis … nicht in den Kontoauszügen“.`,
       `<b>Bezahlt &amp; archiviert</b> (zugeklappt): alles der letzten ${ARCHIV_TAGE} Tage, neueste zuerst. Der Pfeil rechts klappt jeden Eintrag ganz auf – Dokument bzw. Mail mit Auswertung, Aufgaben, „Ansehen“ und „In den Kontoauszügen ansehen“.`,
       `Ein Dokument, das du selbst abgeschlossen hast und an dem keine Zahlungsaufgabe mehr offen ist, gilt als erledigt („Abgeschlossen am … – keine Buchung gefunden“) und steht nicht unter „Zu überweisen“.`,
@@ -5375,7 +5386,8 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
       `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben im Reiter („12 Aufgaben (3 neu)“) steht, wie viele; ein Tipp darauf zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
       `<b>Eingang</b> heißt: seit wann die Aufgabe hier steht – meist die Auswertung durch Claude. Neu auswerten lässt gleiche Aufgaben, wo sie sind; übernimmt ein Dokument die Aufgaben seiner Mail, behalten gleich lautende den Eingang der Mail. Aufgaben von vor 1.43 haben den Zeitpunkt der Auswertung ihres Dokuments bzw. ihrer Mail.`,
-      `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
+      `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort) siehst du, woran eine Aufgabe gerade hängt.`,
+      `<b>Abschließen, ohne es zu tun (neu in 1.59):</b> In der Auswahl an jeder Aufgabe stehen unter „abschließen“ neben „erledigt“ drei Antworten für das, was du nicht machst: <b>hat sich erledigt</b> (nicht mehr nötig, etwa schon anders geregelt), <b>nein – mache ich nicht</b> (du hast dich dagegen entschieden – z. B. die Lohnsteuerbescheinigung nicht für die Steuer vormerken) und <b>ignoriert</b> (betrifft dich nicht). Die Aufgabe geht aus der Liste wie eine erledigte und steht mit ihrem Zustand unter „Erledigt in den letzten 30 Tagen“ – mit grauem Symbol statt grünem Haken (− hat sich erledigt, ✕ nein, ⊘ ignoriert). Gleich danach steht oben „Rückgängig“; später holen der Kreis links oder die Auswahl sie zurück. Eine so abgeschlossene Zahlungsaufgabe gilt im Reiter „Zahlungen“ als „keine Zahlung“ – keine Suche nach der Buchung, kein „Buchung fehlt“. „Rezept einlösen“ markiert dabei kein Rezept als eingelöst; es bleibt im Reiter „Rezepte“ offen, steht aber nicht mehr unter „Zu tun“. Sind alle Aufgaben eines Dokuments so abgeschlossen, steht dort „Nichts mehr zu tun“ statt „Erledigt“. In der To-do-Liste sind sie abgehakt, der Zustand steht in der Beschreibung.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
@@ -5388,7 +5400,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
-      `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
+      `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst – „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ nicht. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Als bezahlt markieren“ auch gleich Dokument und Mail.`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
       `<b>Beantwortete Rückfragen</b> der letzten 30 Tage stehen darunter, ebenfalls zum Aufklappen: Eine Rückfrage wandert dorthin, sobald du ihre Antwort aufgeklappt und wieder zugeklappt hast – abgebrochene und nicht beantwortete ebenso. Fragst du zum selben Eintrag noch einmal, steht er wieder oben.`,
@@ -5515,9 +5527,18 @@ class PebsAssistentKarte extends HTMLElement {
       if (this._rezeptForm) this._rezeptForm.werte[el.dataset.rezeptFeld] = el.value;
     }));
     r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
-      const r2 = await this._dienst("aufgabe", { id: el.dataset.dok, aufgabe: el.dataset.aufgabe, status: el.value });
-      if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      const ziel = { id: el.dataset.dok, aufgabe: el.dataset.aufgabe };
+      const vorher = el.dataset.vorher || "offen";
+      const neu = el.value;
       el.blur();
+      const r2 = await this._dienst("aufgabe", { ...ziel, status: neu });
+      if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      else if (r2 && neu !== vorher) {
+        // Ab 1.59.0 mit Meldung: Ein Abschluss nimmt die Aufgabe aus der Liste – „Rückgängig“ holt den alten Zustand
+        this._statusZurueck = { ...ziel, status: vorher };
+        const text = STATUS_ABSCHLUSS.includes(neu) ? `Abgeschlossen: „${STATUS_NAME[neu]}“.` : `Zustand: „${STATUS_NAME[neu] || neu}“.`;
+        this._meldung(text, false, { name: "status-zurueck", dok: ziel.id, text: "Rückgängig" });
+      }
       this._ladenBald();
     }));
     const mSuche = r.querySelector("input[name=mail-suche]");
@@ -6568,6 +6589,17 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
+    if (a === "status-zurueck") { // „Rückgängig“ nach einem Wechsel in der Auswahl einer Aufgabe (ab 1.59.0)
+      const z = this._statusZurueck;
+      this._statusZurueck = null;
+      this._hinweis = null;
+      if (!z) { this._renderSchonend(); return; }
+      const r2 = await this._dienst("aufgabe", z);
+      if (r2?.ok) this._meldung(`Wieder „${STATUS_NAME[z.status] || z.status}“.`);
+      else if (r2) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      this._ladenBald();
+      return;
+    }
     if (a === "neu") {
       // Animierter Knopf: ⟳ dreht sich, bis die neue Auswertung angefordert ist, danach ✓ bzw. Grund
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
@@ -7485,6 +7517,11 @@ class PebsAssistentKarte extends HTMLElement {
       @media (hover: hover) { h4.ent-kopf:hover, .aufklapp.bereich:hover { background: var(--balken-hover); } .aufklapp.bereich.grau:hover { background: color-mix(in srgb, var(--ink) ${dunkel ? 15 : 10}%, transparent); } }
       .meldung { background: color-mix(in srgb, var(--akzent) 12%, transparent); padding: 6px 10px; border-radius: 8px; margin: 6px 0; font-size: 13px; }
       .meldung.fehler { background: color-mix(in srgb, var(--rot) 14%, transparent); }
+      /* Ab 1.59.0: Meldungen nach einem Tipp (mit „Rückgängig“) bleiben beim Rollen unter der Kopfleiste stehen –
+         auch wer weiter unten in „Zu tun“ den Zustand einer Aufgabe ändert, sieht sie. Daher nicht durchsichtig. */
+      .meldung.fluechtig { position: sticky; top: calc(var(--header-height, 56px) + var(--safe-area-inset-top, 0px) + 6px); z-index: 5;
+        background: color-mix(in srgb, var(--akzent) 14%, var(--card-background-color, var(--ha-card-background, #fff))); box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
+      .meldung.fluechtig.fehler { background: color-mix(in srgb, var(--rot) 16%, var(--card-background-color, var(--ha-card-background, #fff))); }
       .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 10px; font-size: 13px; }
       .klein:not(.knopf), small { font-size: 12px; color: var(--ink2); } .klein-wert { font-size: 15px !important; }
       .hinweis { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--ink2); background: var(--wash); border-radius: 8px; padding: 6px 10px; margin: 6px 0; } .hinweis ha-icon { --mdc-icon-size: 16px; flex: none; }
@@ -7496,7 +7533,7 @@ class PebsAssistentKarte extends HTMLElement {
       [data-anker], .ent-gruppe { scroll-margin-top: calc(var(--header-height, 56px) + var(--safe-area-inset-top, 0px) + 10px); }
       .aufgabe { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--rand); }
       .aufgabe.erledigt .a-text > div:first-child { text-decoration: line-through; color: var(--ink2); }
-      .haken { border: 0; background: none; cursor: pointer; padding: 0; color: var(--ink2); } .haken ha-icon { --mdc-icon-size: 24px; } .haken.an { color: var(--gruen); }
+      .haken { border: 0; background: none; cursor: pointer; padding: 0; color: var(--ink2); } .haken ha-icon { --mdc-icon-size: 24px; } .haken.an { color: var(--gruen); } .haken.an.ohne-tun { color: var(--ink2); }
       .a-text { flex: 1; min-width: 0; font-size: 14px; }
       .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; align-items: center; }
       .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; } .chip ha-icon { --mdc-icon-size: 13px; }
@@ -7616,6 +7653,7 @@ class PebsAssistentKarte extends HTMLElement {
       .st-wahl.st-zu_klaeren { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 60%, transparent); font-weight: 600; }
       .st-wahl.st-wartet { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .st-wahl.st-erledigt { color: var(--gruen); }
+      .st-wahl.st-hat_sich_erledigt, .st-wahl.st-abgelehnt, .st-wahl.st-ignoriert { color: var(--ink2); font-style: italic; }
       .chip.neu-antwort { background: var(--gruen); color: var(--auf-gruen); border-color: var(--gruen); font-weight: 600; }
       .sortierung { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; } .sortierung .pchips { margin: 0; }
       .chip.neu-eingang { background: var(--akzent); color: var(--text-primary-color, #fff); border-color: var(--akzent); font-weight: 600; }

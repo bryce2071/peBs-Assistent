@@ -230,6 +230,23 @@ def test_aufgaben_zustaende_und_zeitpunkte():
     assert logik.aufgabe_status({"status": "wartet"}) == "wartet" and logik.aufgabe_status({}) == "offen"
     assert logik.aufgabe_status({"status": "erledigt"}) == "offen"  # ohne Zeitpunkt nicht erledigt
 
+    # ab 1.59.0: abschließen, ohne es zu tun – auch so, wie man es sagt
+    assert logik.status_sauber("nein – mache ich nicht") == logik.status_sauber("Nein, nicht erledigt") == "abgelehnt"
+    assert logik.status_sauber("ignorieren") == logik.status_sauber("Ignoriert.") == "ignoriert"
+    assert logik.status_sauber("hat sich erledigt") == logik.status_sauber("nicht nötig") == "hat_sich_erledigt"
+    assert logik.status_sauber("nicht erledigt") is None  # offen oder nein? – nicht raten
+    zu = {"erledigt": "2026-12-18T23:30:00+01:00", "status": "ignoriert"}
+    assert logik.aufgabe_status(zu) == "ignoriert" and not logik.aufgabe_gemacht(zu)
+    assert logik.aufgabe_status({"status": "abgelehnt"}) == "offen"  # ohne Zeitpunkt nicht abgeschlossen
+    assert logik.aufgabe_gemacht({"erledigt": "2026-12-07", "status": "erledigt"})
+    assert logik.aufgabe_gemacht({"erledigt": "2026-12-07"}) and not logik.aufgabe_gemacht({"status": "erledigt"})
+    assert set(logik.AUFGABE_STATUS) == set(logik.AUFGABE_STATUS_TEXT)
+    dok = {"auswertung": {"x": 1}, "aufgaben": [{**zu, "id": "a1"}, {"id": "a2", "erledigt": "x", "status": "abgelehnt"}]}
+    assert logik.handlung_gesamt(dok) == "nein"  # „Nichts mehr zu tun“ statt „Erledigt“
+    dok["aufgaben"].append({"id": "a3", "erledigt": "x", "status": "erledigt"})
+    assert logik.handlung_gesamt(dok) == "erledigt"
+    assert logik.offene_aufgaben(dok) == []
+
     tz = timezone(timedelta(hours=1))
     jetzt = datetime(2026, 12, 7, 17, 30, tzinfo=tz)
     assert logik.naechster_lauf("06:33, 19:33", jetzt) == datetime(2026, 12, 7, 19, 33, tzinfo=tz)
@@ -263,6 +280,10 @@ def test_antwort_auf_rueckfrage_pruefen():
     _aus, fehler = logik.auftrag_antwort_pruefen({"vorschlaege": [{"aufgabe": "a9", "status": "erledigt"},
                                                                   {"aufgabe": "a1", "status": "egal"}]}, aufgaben)
     assert len(fehler) == 3 and fehler[0] == "antwort fehlt."
+    # Abschließen ohne Tun (ab 1.59.0) entscheidet nur der Nutzer – nicht als Vorschlag der Claude-Aufgabe
+    aus, fehler = logik.auftrag_antwort_pruefen({"antwort": "…", "vorschlaege": [{"aufgabe": "a1",
+                                                                                 "status": "ignoriert"}]}, aufgaben)
+    assert aus["vorschlaege"] == [] and "unbekannter status „ignoriert“" in fehler[0]
 
 
 def test_suchbegriffe_und_auszuege():
@@ -580,6 +601,40 @@ def test_zahlung_von_hand_und_ohne_betrag():
     assert logik.hand_datum("2026-12-20", heute) == "2026-12-16"
     assert logik.hand_datum("2020-01-01", heute) == "2026-12-16"
     assert logik.hand_datum("", heute) == logik.hand_datum("Quatsch", heute) == "2026-12-16"
+
+
+def test_zahlungsaufgabe_ohne_tun_abgeschlossen():
+    """Ab 1.59.0: alle Zahlungsaufgaben mit „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“
+    abgeschlossen – keine Zahlung: keine Buchung erwartet, kein „fehlt“, nicht zu überweisen. Gefundenes geht vor."""
+    heute = date(2026, 12, 9)
+    dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "03.10.2026"}],
+                   aufgaben=[{"id": "a1", "text": "42,50 € überweisen", "erledigt": "2026-12-01T10:00:00+01:00",
+                              "status": "ignoriert"}])
+    r = logik.rechnung_aus_dokument(dok)
+    mark = logik.markierung(dok, r)
+    assert mark["art"] == "keine" and not mark["hand"] and mark["wie"] == "ignoriert"
+    st = logik.rechnung_status(dok, r, heute, "2026-12-30")
+    assert st["stand"] == "keine" and not logik.zu_ueberweisen(st)
+    assert st["text"] == "Keine Zahlung – Zahlungsaufgabe am 01.12.2026 als „ignoriert“ abgeschlossen"
+    # zwei Zahlungsaufgaben, verschieden ohne Tun abgeschlossen
+    zwei = {**dok, "aufgaben": [*dok["aufgaben"], {"id": "a2", "text": "Prüfen, ob die Rechnung bezahlt ist",
+                                                   "erledigt": "2026-12-02T10:00:00+01:00", "status": "abgelehnt"}]}
+    st = logik.rechnung_status(zwei, logik.rechnung_aus_dokument(zwei), heute)
+    assert st["text"] == "Keine Zahlung – Zahlungsaufgaben am 02.12.2026 ohne Zahlung abgeschlossen"
+    # eine davon erledigt: abgehakt wie bisher – die Buchung wird gesucht
+    mit_erledigt = {**zwei, "aufgaben": [zwei["aufgaben"][0], {**zwei["aufgaben"][1], "status": "erledigt"}]}
+    st = logik.rechnung_status(mit_erledigt, logik.rechnung_aus_dokument(mit_erledigt), heute, "2026-12-30")
+    assert st["stand"] == "fehlt"
+    # auch eine Lastschrift wird dann nicht mehr erwartet; eine gefundene Zahlung geht vor
+    lastschrift = rechnung(art="Beitragsrechnung", eckdaten=[{"name": "Beitrag", "wert": "19,87 €"},
+                                                             {"name": "Fälligkeit", "wert": "11.12.2026 (Lastschrift)"}],
+                           aufgaben=[{"id": "a1", "text": "Lastschrift über 19,87 € prüfen, ob abgebucht",
+                                      "erledigt": "2026-12-08", "status": "hat_sich_erledigt"}])
+    r_l = logik.rechnung_aus_dokument(lastschrift)
+    assert r_l["zahlungsaufgaben"] == ["a1"]
+    assert logik.rechnung_status(lastschrift, r_l, heute, "2026-12-07")["stand"] == "keine"
+    assert logik.rechnung_status({**dok, "zahlung": {"datum": "2026-10-22", "betrag": 42.5}}, r, heute)["stand"] == \
+        "bezahlt"
 
 
 def test_auswertung_mit_zahlung():

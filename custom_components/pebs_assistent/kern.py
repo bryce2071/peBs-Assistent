@@ -2092,31 +2092,44 @@ class Dokumentenimport:
 
     @callback
     def aufgabe_aendern(self, daten: dict[str, Any]) -> dict[str, Any]:
-        """Aufgabe abhaken, wieder öffnen, umbenennen, Frist ändern oder ausblenden (Karte und To-do-Liste)."""
+        """Aufgabe abhaken, wieder öffnen, umbenennen, Frist ändern oder ausblenden (Karte und To-do-Liste). Ab 1.59.0
+        schließt status auch ohne Tun ab: hat_sich_erledigt, abgelehnt („nein – mache ich nicht“), ignoriert."""
         dok = self._eintrag(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
         aufgabe = next((a for a in dok.get("aufgaben") or [] if a.get("id") == daten.get("aufgabe")), None)
         if aufgabe is None:
             return {"ok": False, "fehler": "Unbekannte Aufgabe."}
+        status = None
+        if "status" in daten:  # offen, zu_pruefen, zu_klaeren, wartet – abgeschlossen: erledigt und ab 1.59.0
+            status = logik.status_sauber(daten.get("status"))  # hat_sich_erledigt, abgelehnt, ignoriert
+            if status is None:
+                return {"ok": False, "fehler": "Unbekannter Zustand (offen, zu_pruefen, zu_klaeren, wartet, erledigt, "
+                                              "hat_sich_erledigt, abgelehnt, ignoriert)."}
         war_mit_zahlung = bool(aufgabe.get("mit_zahlung")) and bool(aufgabe.get("erledigt"))
         if "status" in daten or "erledigt" in daten:
             aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
             aufgabe.pop("mit_zahlung", None)  # ebenso „Wieder offen“ im Reiter Zahlungen
             if not self._rezept_sync:  # ebenso ein wieder offenes Rezept
                 aufgabe.pop("mit_rezept", None)
-        if "status" in daten:  # offen, zu_pruefen, zu_klaeren, wartet, erledigt
-            status = logik.status_sauber(daten.get("status"))
-            if status is None:
-                return {"ok": False, "fehler": "Unbekannter Zustand (offen, zu_pruefen, zu_klaeren, wartet, erledigt)."}
+        if status is not None:
+            war = logik.aufgabe_status(aufgabe)
             aufgabe["status"] = status
-            aufgabe["erledigt"] = (aufgabe.get("erledigt") or _iso()) if status == "erledigt" else None
+            # Abgeschlossen – mit oder ohne Tun – ist sie am Zeitpunkt in „erledigt“. Ein Wechsel zwischen den
+            # Abschlüssen behält ihn; nur „erledigt“ nach „ignoriert“ usw. heißt: jetzt getan (zählt etwa als Tag der
+            # Zahlung, ab dem die Buchung gesucht wird)
+            if status not in logik.AUFGABE_ABSCHLUSS:
+                aufgabe["erledigt"] = None
+            elif not aufgabe.get("erledigt") or (status == "erledigt" and war != "erledigt"):
+                aufgabe["erledigt"] = _iso()
         elif "erledigt" in daten:  # Haken (Karte, To-do-Liste): andere Zustände bleiben beim Öffnen erhalten
             if wahr(daten.get("erledigt")):
-                aufgabe.update(erledigt=aufgabe.get("erledigt") or _iso(), status="erledigt")
+                # Schon ohne Tun abgeschlossen (die To-do-Liste schickt den Haken z. B. beim Umbenennen mit): bleibt so
+                if logik.aufgabe_status(aufgabe) not in logik.AUFGABE_NICHT_GEMACHT:
+                    aufgabe.update(erledigt=aufgabe.get("erledigt") or _iso(), status="erledigt")
             else:
                 aufgabe["erledigt"] = None
-                if aufgabe.get("status") == "erledigt":
+                if aufgabe.get("status") in logik.AUFGABE_ABSCHLUSS:
                     aufgabe["status"] = "offen"
         if "notiz" in daten:
             aufgabe["notiz"] = maskieren(txt(daten.get("notiz"), 300))
@@ -2130,11 +2143,16 @@ class Dokumentenimport:
             aufgabe["bis_geaendert"] = True
         if ("status" in daten or "erledigt" in daten) and not self._rezept_sync and not dok.get("mail"):
             self._rezepte_nach_aufgabe(dok, aufgabe)  # „Rezept einlösen“ abgehakt: Rezepte als eingelöst markieren
-        if war_mit_zahlung and not aufgabe.get("erledigt") and isinstance(dok.get("zahlung_hand"), dict) \
-                and not self._vollstaendig(dok):
-            # Die Aufgabe, die „Als bezahlt markieren“ abgehakt hat, ist wieder offen: dann ist es auch nicht bezahlt
-            dok.pop("zahlung_hand", None)
-            self._archiv_loesen(dok)
+        if war_mit_zahlung and isinstance(dok.get("zahlung_hand"), dict) and not self._vollstaendig(dok):
+            if not aufgabe.get("erledigt"):
+                # Die Aufgabe, die „Als bezahlt markieren“ abgehakt hat, ist wieder offen: dann ist es auch nicht bezahlt
+                dok.pop("zahlung_hand", None)
+                self._archiv_loesen(dok)
+            elif not any(logik.aufgabe_gemacht(a) for a in logik.zahlungsaufgaben(dok)):
+                # … oder jetzt ohne Tun abgeschlossen (ab 1.59.0): keine Zahlung nötig – es wird keine Buchung gesucht
+                dok["zahlung_hand"]["art"] = "keine"
+        if ("status" in daten or "erledigt" in daten) and self._keine_zahlung(dok):
+            dok.pop("zahlung_vorschlaege", None)  # nichts zu zahlen – unsichere Vorschläge braucht es nicht mehr
         self._speichern(dok)
         if not dok.get("mail"):
             self._tags_abgleichen_planen(dok["id"])
@@ -2181,16 +2199,18 @@ class Dokumentenimport:
 
     def _rezepte_nach_aufgabe(self, dok: dict[str, Any], aufgabe: dict[str, Any]) -> None:
         """Aufgabe „Rezept einlösen“ von Hand abgehakt (Karte, To-do-Liste): ihre offenen Rezepte gelten als eingelöst
-        (Marke mit_aufgabe); wieder geöffnet, sind die so markierten wieder offen."""
+        (Marke mit_aufgabe); wieder geöffnet – oder ab 1.59.0 ohne Tun abgeschlossen (hat sich erledigt, nein – mache
+        ich nicht, ignoriert; dann ist nichts eingelöst) –, sind die so markierten wieder offen."""
         if not RL.rezept_aufgabe(aufgabe.get("text")):
             return
         rezepte = [r for r in self.daten["rezepte"].values() if r.get("dokument") == dok["id"]]
         jetzt = _iso()
+        gemacht = logik.aufgabe_gemacht(aufgabe)
         for r in RL.aufgabe_betrifft(aufgabe.get("text"), rezepte):
-            if aufgabe.get("erledigt") and r.get("status") != "eingeloest":
+            if gemacht and r.get("status") != "eingeloest":
                 RL.rezept_status(r, True, jetzt=jetzt)
                 r["mit_aufgabe"] = True
-            elif not aufgabe.get("erledigt") and r.get("mit_aufgabe"):
+            elif not gemacht and r.get("mit_aufgabe"):
                 RL.rezept_status(r, False, jetzt=jetzt)
 
     def _rezept_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -2251,7 +2271,9 @@ class Dokumentenimport:
 
     def rezepte_anzeige(self) -> list[dict[str, Any]]:
         """Rezeptliste für Karte und Sensor: sortiert, mit Tagen bis zum Ablauf, Stand und Text, dazu Titel des
-        Dokuments und ob eine offene Aufgabe „Rezept einlösen“ es schon unter „Zu tun“ zeigt (aufgabe_offen)."""
+        Dokuments und ob eine offene Aufgabe „Rezept einlösen“ es schon unter „Zu tun“ zeigt (aufgabe_offen). Ab
+        1.59.0 aufgabe_zu: Ist ihre Aufgabe ohne Tun abgeschlossen (hat sich erledigt, nein – mache ich nicht,
+        ignoriert), der Zustand als Text – dann steht das Rezept nicht unter „Zu tun“, bleibt aber offen."""
         heute = dt_util.now().date()
         alle = list(self.daten["rezepte"].values())
         aus = []
@@ -2259,15 +2281,20 @@ class Dokumentenimport:
             e = RL.rezept_anzeige(r, heute)
             dok = self._dok(r.get("dokument"))
             e["aufgabe_offen"] = False
+            e["aufgabe_zu"] = ""
             if dok is None:
                 e["dokument"] = ""
             else:
                 e["dok_titel"] = (dok.get("auswertung") or {}).get("titel") or dok.get("titel_eingabe") or dok["name"]
                 geschwister = [x for x in alle if x.get("dokument") == dok["id"]]
-                e["aufgabe_offen"] = any(
-                    RL.rezept_aufgabe(a.get("text")) and not a.get("erledigt") and not a.get("geloescht")
-                    and any(x["id"] == r["id"] for x in RL.aufgabe_betrifft(a.get("text"), geschwister))
-                    for a in dok.get("aufgaben") or [])
+                eigene = [a for a in dok.get("aufgaben") or [] if RL.rezept_aufgabe(a.get("text"))
+                          and not a.get("geloescht")
+                          and any(x["id"] == r["id"] for x in RL.aufgabe_betrifft(a.get("text"), geschwister))]
+                e["aufgabe_offen"] = any(not a.get("erledigt") for a in eigene)
+                ohne_tun = [logik.aufgabe_status(a) for a in eigene if a.get("erledigt")
+                            and logik.aufgabe_status(a) in logik.AUFGABE_NICHT_GEMACHT]
+                if ohne_tun and not e["aufgabe_offen"]:
+                    e["aufgabe_zu"] = logik.AUFGABE_STATUS_TEXT[ohne_tun[0]]
             aus.append(e)
         return aus
 
@@ -3621,9 +3648,13 @@ class Dokumentenimport:
 
     @staticmethod
     def _keine_zahlung(dok: dict[str, Any]) -> bool:
-        """Von Hand „Keine Zahlung nötig“: sicher Gefundenes zählt trotzdem, unsichere Vorschläge nicht."""
+        """Von Hand „Keine Zahlung nötig“ – ab 1.59.0 auch alle Zahlungsaufgaben ohne Tun abgeschlossen (hat sich
+        erledigt, nein – mache ich nicht, ignoriert): sicher Gefundenes zählt trotzdem, unsichere Vorschläge nicht."""
         h = dok.get("zahlung_hand")
-        return isinstance(h, dict) and h.get("art") == "keine"
+        if isinstance(h, dict):
+            return h.get("art") == "keine"
+        mark = logik.markierung(dok, logik.rechnung_oder_aufgabe(dok) or {})
+        return bool(mark) and mark["art"] == "keine"
 
     @staticmethod
     def _vollstaendig(dok: dict[str, Any]) -> bool:

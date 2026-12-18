@@ -259,6 +259,29 @@ async def test_rezept_aus_auswertung_und_aufgabe_ziehen_mit(hass, paperless, web
 
 
 @pytest.mark.asyncio
+async def test_rezept_aufgabe_ohne_tun_abgeschlossen(hass, paperless, webdav):
+    """Ab 1.59.0: „nein – mache ich nicht“ bzw. „ignoriert“ an „Rezept einlösen“ löst kein Rezept ein – es bleibt im
+    Reiter „Rezepte“ offen, steht aber nicht mehr unter „Zu tun“ (aufgabe_zu)."""
+    kern, d = await _ausgewertet(hass, paperless, webdav)
+    (r,) = kern.daten["rezepte"].values()
+    (a,) = d["aufgaben"]
+    erg = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="nein – mache ich nicht")
+    assert erg["ok"] and erg["status"] == "abgelehnt" and a["erledigt"] and r["status"] == "offen"
+    (e,) = kern.ergebnis()["rezepte"]
+    assert not e["aufgabe_offen"] and e["aufgabe_zu"] == "nein – mache ich nicht"
+    # erst eingelöst (abgehakt), dann umentschieden: nichts eingelöst
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="erledigt")
+    assert r["status"] == "eingeloest" and r["mit_aufgabe"]
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="ignoriert")
+    assert r["status"] == "offen" and "mit_aufgabe" not in r and logik.aufgabe_status(a) == "ignoriert"
+    assert kern.ergebnis()["rezepte"][0]["aufgabe_zu"] == "ignoriert"
+    # wieder offen: steht als Aufgabe unter „Zu tun“
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="offen")
+    (e,) = kern.ergebnis()["rezepte"]
+    assert e["aufgabe_offen"] and e["aufgabe_zu"] == ""
+
+
+@pytest.mark.asyncio
 async def test_rezept_von_hand_und_entfernen_mit_dokument(hass, paperless, webdav):
     kern, d = await _ausgewertet(hass, paperless, webdav)
     assert (await dienst(hass, "rezept", aktion="anlegen", medikament=""))["ok"] is False
