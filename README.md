@@ -211,6 +211,8 @@ German user interface.*
   Knöpfen) und das Dokument direkt im Eintrag, über den Eingabefeldern.
   Ab 1.55.0: Werte zum Vergleichen stehen als kleine Tabelle direkt im Eintrag – z. B. alles, was Claude für peBs
   Gehaltsabrechnungen aus einem Scan gelesen hat (fett = wird übernommen, orange = Claude war unsicher, grau = bleibt).
+  Ab 1.58.1: Rechts im Balken jedes Bereichs (z. B. „Kosten zuordnen“) steht „zuklappen“ bzw. „aufklappen“ – der ganze
+  Balken ist der Knopf; das „… zuklappen“ am Ende und „N Einträge anzeigen“ entfallen.
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
@@ -394,14 +396,18 @@ German user interface.*
   erscheint es nicht (keine Frage an Claude).
 - **Dokument ansehen** über Home Assistant – auch unterwegs ohne VPN, obwohl Paperless nur zu Hause erreichbar ist.
 - **Ruhiges Aufklappen**: Was man aufklappt (ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu
-  entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
-  und trägt einen kräftigen Rahmen, solange es offen ist. Zuklappen lässt es stehen. Aktualisiert sich die Karte im
+  entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft so weit ins Bild, dass sein Anfang zu
+  sehen ist (ab 1.50.0), und trägt einen kräftigen Rahmen, solange es offen ist. Zuklappen lässt es stehen. Aktualisiert sich die Karte im
   Hintergrund (neue Daten, Meldung oben), bleibt stehen, was man gerade liest; der Fokus bleibt auf dem angetippten Knopf.
 - **Balken über den Bereichen** (ab 1.58.0): Jede Überschrift der Karte steht auf einem farbigen Balken. Unter „Zu tun“
   haben die vier Bereiche (Zu entscheiden, Rückfragen an Claude, Rezepte einlösen, Aufgaben) einen kräftigen Balken mit
   Streifen links, die Gruppen darin einen helleren; „Überfällig“ und „Buchung fehlt“ rot, neue Antworten grün,
   Erledigtes und Archiviertes grau. Zugeklappte Bereiche („Erledigt …“, „Bezahlt & archiviert“, „Eingelöst“) sind
   ebenso Balken mit dem Pfeil rechts. Die Farben folgen der Primärfarbe des Designs, hell wie dunkel.
+  Ab 1.58.1 tragen die Balken der vier Bereiche ihre Zahl, und die Übersicht „Hier: … zu entscheiden · … Rückfragen an
+  Claude · … Aufgaben“ (ebenso „(N neu)“ und „neue Antwort von Claude“) springt so, dass der Balken direkt unter der
+  Kopfleiste steht – vorher stand er ganz unten am Bildrand. Hinweise ohne eigenen Bereich (mögliche Zahlung gefunden,
+  Buchung fehlt, Dokumente werden noch ausgewertet) stehen über „Zu entscheiden“.
 - Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen),
   `sensor.pebs_assistent_in_arbeit` und `sensor.pebs_assistent_rezepte` (offene Rezepte; Attribute `bald`,
   `abgelaufen`, `naechster_ablauf` und die Liste – Medikamente nicht im Verlauf).

@@ -32,7 +32,8 @@
  * und seine Rezepte haken sich gegenseitig ab (in der Integration).
  * Ruhiges Aufklappen: Was aufgeklappt wird, bleibt erst stehen, gleitet dann an den oberen Rand und trägt einen
  * kräftigen Rahmen; beim Neuzeichnen bleibt stehen, was oben im Bild ist (Elemente mit data-anker, _ruhigVorher/-Nachher);
- * Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist (PebsPosition.zeigen).
+ * Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist (PebsPosition.zeigen); Sprung-Links (Übersicht
+ * „Hier:“ oben in „Zu tun“, „(N neu)“, „neue Antwort von Claude“) bringen ihr Ziel ab 1.58.1 an den oberen Rand.
  * Zahlungen (Reiter „Zahlungen“, ab 1.42.0): alles, was zu überweisen ist – Rechnungen aus Dokumenten und Mails mit
  * Zahlungsaufgabe, nach Fälligkeit; „Als bezahlt markieren“ (Dienst zahlung, aktion bezahlt) hakt ab und archiviert, der Abgleich
  * mit peBs Kontoauszüge sucht die Buchung trotzdem weiter („Buchung fehlt“ nach einer Woche ohne). Eigener Kartentyp
@@ -60,8 +61,10 @@
  * - Ab 1.58: Überschriften als Balken – h3 für die Bereiche in „Zu tun“ (Zu entscheiden, Rückfragen an Claude, Rezepte
  *   einlösen, Aufgaben; kräftig mit Streifen links), h4 für Gruppen und Abschnitte (hell; rot/grün/grau je Bedeutung),
  *   zugeklappte Bereiche über _bereichKnopf (Klasse aufklapp bereich). Farben über --balken* in _css().
+ * - Ab 1.58.1: Bereiche unter „Zu entscheiden“ mit „zuklappen“/„aufklappen“ rechts im Balken (kein Knopf mehr am Ende
+ *   bzw. darunter), Zahlen in den h3-Balken, Hinweise ohne Bereich über „Zu entscheiden“, Sprung-Links an den oberen Rand.
  */
-const VERSION = "1.58.0";
+const VERSION = "1.58.1";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -2598,8 +2601,9 @@ class PebsAssistentKarte extends HTMLElement {
   // Klappt weiter oben etwas zu oder erscheint oben eine Meldung, verrutscht sonst alles. Deshalb merkt sich _render(),
   // was gerade angetippt wurde bzw. oben im Bild steht (Elemente mit data-anker), und rückt es vor dem nächsten Bild
   // wieder an dieselbe Stelle – noch bevor etwas zu sehen ist. Ein gerade geöffnetes Element (_zielSetzen) rollt danach
-  // nur so weit ins Bild, dass sein Anfang zu sehen ist (PebsPosition.zeigen) – an den oberen Rand nur bei Sprüngen aus
-  // einer anderen Karte („oben“). Bei „Bewegung reduzieren“ (Bedienungshilfen) springt es ohne Gleiten.
+  // nur so weit ins Bild, dass sein Anfang zu sehen ist (PebsPosition.zeigen) – an den oberen Rand („oben“) nur bei
+  // Sprüngen aus einer anderen Karte und (ab 1.58.1) bei den Sprung-Links der Karte selbst (Übersicht „Hier:“ in Zu
+  // tun, „(N neu)“, „neue Antwort von Claude“). Bei „Bewegung reduzieren“ (Bedienungshilfen) springt es ohne Gleiten.
 
   /* Selektor, über den sich das Element nach dem Neuzeichnen wiederfindet: data-anker oder Aktion und Kennungen. */
   _merkmal(el) {
@@ -2700,7 +2704,8 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   /* Element nach dem nächsten Neuzeichnen ins Bild bringen: „anfang“ = nur so weit, dass sein Anfang zu sehen ist,
-     „oben“ = an den oberen Rand (nur bei Sprüngen aus einer anderen Karte). */
+     „oben“ = an den oberen Rand (nur bei Sprüngen aus einer anderen Karte und bei Sprung-Links wie „Hier: … Aufgaben“ –
+     nie beim Auf- oder Zuklappen). */
   _zielSetzen(sel, block = "anfang", dauer = 1600) {
     this._ziel = { sel, block, seit: Date.now(), bis: Date.now() + dauer, los: false };
   }
@@ -3058,21 +3063,25 @@ class PebsAssistentKarte extends HTMLElement {
     const erledigt = this._erledigteAufgaben();
     const wartend = this._dokumente().filter((d) => ["neu", "drive", "paperless", "wartet"].includes(d.status));
     const rf = this._rueckfragen();
-    let html = this._zuTunUebersicht(offen) + this._entsHtml(null);
+    // Ab 1.58.1: oben, was zu keinem Bereich gehört (Übersicht zum Hinspringen, Hinweise) – stand ein Hinweis zwischen
+    // „Zu entscheiden“ und „Rückfragen an Claude“, sah er aus wie das Ende von „Kosten zuordnen“.
+    let html = this._zuTunUebersicht(offen);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     const zuBestaetigen = this._eintraege().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
     const fehlt = this._eintraege().filter((d) => d.rechnung?.stand === "fehlt");
     if (fehlt.length) html += `<div class="hinweis zahlung fehlt"><ha-icon icon="mdi:bank-remove"></ha-icon><div>${fehlt.length === 1 ? `Für „${esc(this._titelVon(fehlt[0]))}“ fehlt die Buchung` : `Für ${fehlt.length} als bezahlt markierte Rechnungen fehlen die Buchungen`} in den Kontoauszügen – <button class="link" data-aktion="tab" data-wert="zahlungen">im Reiter Zahlungen ansehen</button></div></div>`;
+    html += this._entsHtml(null);
     // Ab 1.58: die vier Bereiche (Zu entscheiden, Rückfragen an Claude, Rezepte einlösen, Aufgaben) als h3 mit
     // kräftigem Balken, Gruppen darin als h4 mit hellem Balken, zugeklappte Bereiche als Balken-Knopf (_bereichKnopf).
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
-    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude</h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
+    // Ab 1.58.1 mit Zahl im Balken (wie „Hier:“) – so ist gleich klar, dass das die „21 Aufgaben“ sind
+    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude<span class="zahl">${rf.oben.length}</span></h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
     // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
     const rezepte = this._rezepteZuTun();
-    if (rezepte.length) html += `<h3 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon>Rezepte einlösen</h3>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
-    const aufgabenKopf = `<h3 data-anker="aufgaben"><ha-icon icon="mdi:format-list-checks"></ha-icon>Aufgaben</h3>`;
-    if (!offen.length) html += rf.oben.length || rezepte.length ? `${aufgabenKopf}<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    if (rezepte.length) html += `<h3 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon>Rezepte einlösen<span class="zahl">${rezepte.length}</span></h3>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
+    const aufgabenKopf = `<h3 data-anker="aufgaben"><ha-icon icon="mdi:format-list-checks"></ha-icon>Aufgaben${offen.length ? `<span class="zahl">${offen.length}</span>` : ""}</h3>`;
+    if (!offen.length) html += this._entsOffen().length || rf.oben.length || rezepte.length ? `${aufgabenKopf}<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
     else if (this._ansicht() === "eingang") html += aufgabenKopf + this._sortierungHtml(offen) + this._nachEingangHtml(offen);
     else {
       html += aufgabenKopf + this._sortierungHtml(offen);
@@ -5291,6 +5300,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       `<b>Tankbeleg erkannt, aber keiner? (neu in 1.57.1):</b> Das Fahrtenbuch sieht sich jedes Dokument selbst an. Hält es eines für einen Tankbeleg, das laut Claudes Auswertung keiner ist, sieht der Assistent nach der Auswertung im Fahrtenbuch nach – ist der Vorschlag dort verworfen, verschwindet „Tankbeleg erkannt“ auch am Dokument. Seit Fahrtenbuch 1.13.1 zählen Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ dort ohnehin nicht mehr als Tankbeleg.`,
       `<b>Ältere Tankbelege (neu in 1.57.2):</b> Erkennt Claude einen Tankbeleg, der nicht gerade erst nach Paperless kam – etwa beim Durchsehen des Altbestands –, gibt der Assistent genau dieses Dokument ans Fahrtenbuch. Gehört er zu einer Tankung, die dort schon steht, hängt das Fahrtenbuch ihn an (oder meldet, dass sie schon einen Beleg hat); ist er älter als 60 Tage und keine Tankung passt, schlägt es keine neue vor. „Hat den Beleg in Paperless nicht gefunden“ samt Aufgabe gibt es dafür nicht mehr.`,
+      `<b>Zuklappen oben, Sprünge an den Anfang (neu in 1.58.1):</b> In den Bereichen unter „Zu entscheiden“ (etwa „Kosten zuordnen“) steht rechts im Balken, was ein Tipp tut: „zuklappen“ bzw. „aufklappen“ – das „… zuklappen“ am Ende und „N Einträge anzeigen“ gibt es nicht mehr. „Hier: … zu entscheiden · … Rückfragen · … Aufgaben“ oben im Reiter Zu tun springt jetzt so, dass der Balken direkt unter der Kopfleiste steht (vorher stand er ganz unten am Bildrand); die Balken der Bereiche tragen ihre Zahl. Hinweise wie „mögliche Zahlung gefunden – bitte bestätigen“ stehen über „Zu entscheiden“ statt zwischen zwei Bereichen.`,
       `<b>Balken über den Bereichen (neu in 1.58):</b> Jede Überschrift steht auf einem farbigen Balken, damit du die Bereiche schneller findest. Unter „Zu tun“ haben die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben (jetzt mit eigener Überschrift) – einen kräftigen Balken mit Streifen links, die Gruppen darin (etwa „Kosten zuordnen“ oder „Nächste 7 Tage“) einen helleren. Rot hinterlegt sind „Überfällig“ und „Buchung fehlt“, grün neue Antworten von Claude, grau Erledigtes und Archiviertes. Zugeklappte Bereiche wie „Erledigt …“ oder „Bezahlt &amp; archiviert“ sind ebenfalls Balken – der Pfeil rechts klappt auf. Genauso in den Reitern Zahlungen, Rezepte und Einstellungen und im aufgeklappten Dokument bzw. in der Mail.`,
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner „${esc(ordnerName(e.import_ordner))}“ legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument. Ordner mit „_“ vorne (z. B. „_Unsortiert“) bleiben liegen.`,
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
@@ -5323,9 +5333,9 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
       `<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.`,
       `<b>Neu laden und Neu auswerten:</b> Drückst du das ⟳ oben, dreht es sich mit pulsierendem Ring, bis Dokumente und Entscheidungen neu geladen sind – danach kurz ein grünes ✓. „Neu auswerten“ an einem Dokument dreht sein ⟳ mit Lichtstreifen, bis die neue Auswertung angefordert ist („Angefordert“ mit ✓, sonst rot mit dem Grund).`,
-      `<b>Ruhiges Aufklappen:</b> Was du aufklappst – ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu entscheiden“ oder „Erledigt“ –, bleibt erst an seinem Platz und gleitet dann sanft an den oberen Rand, direkt unter die Kopfleiste. Solange es offen ist, trägt es einen kräftigen farbigen Rahmen. Zuklappen lässt es stehen, wo es ist; ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt. Wischst oder tippst du während des Gleitens, hört es auf. Ist am Gerät „Bewegung reduzieren“ an, springt es ohne Gleiten nach oben.`,
+      `<b>Ruhiges Aufklappen:</b> Was du aufklappst – ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu entscheiden“ oder „Erledigt“ –, bleibt erst an seinem Platz und gleitet dann sanft so weit, dass sein Anfang gut zu sehen ist. Solange es offen ist, trägt es einen kräftigen farbigen Rahmen. Zuklappen lässt es stehen, wo es ist; ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt. Wischst oder tippst du während des Gleitens, hört es auf. Ist am Gerät „Bewegung reduzieren“ an, springt es ohne Gleiten nach oben.`,
       `<b>Nichts verrutscht:</b> Aktualisiert sich die Karte, während du liest (neue Daten, eine Meldung oben, eine Antwort von Claude), bleibt stehen, was du gerade siehst. Der Fokus bleibt auf dem Knopf, den du angetippt hast – mit der Tastatur geht es dort weiter.`,
-      `<b>Ansicht bleibt stehen (neu in 1.50):</b> Aufgeklapptes und angesprungene Einträge rollen nur so weit ins Bild, dass ihr Anfang zu sehen ist – nicht mehr ganz nach oben. An den oberen Rand kommt ein Eintrag nur, wenn du aus einer anderen Karte hierher springst. Was du antippst oder oben im Bild steht, bleibt beim Neuzeichnen wie bisher an seiner Stelle.`,
+      `<b>Ansicht bleibt stehen (neu in 1.50):</b> Aufgeklapptes und angesprungene Einträge rollen nur so weit ins Bild, dass ihr Anfang zu sehen ist – nicht mehr ganz nach oben. An den oberen Rand kommt etwas nur, wenn du ausdrücklich dorthin springst: aus einer anderen Karte hierher oder (seit 1.58.1) über die Links „Hier: …“ oben im Reiter Zu tun, „(N neu)“ und „neue Antwort von Claude“. Was du antippst oder oben im Bild steht, bleibt beim Neuzeichnen wie bisher an seiner Stelle.`,
     ]);
   }
 
@@ -5349,16 +5359,16 @@ class PebsAssistentKarte extends HTMLElement {
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
-      `<b>Balken (neu in 1.58):</b> Die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben – stehen auf einem kräftigen Balken mit Streifen links, ihre Gruppen (z. B. „Fehlende Gehaltsabrechnungen“ oder „Nächste 7 Tage“) auf einem helleren. „Überfällig“ ist rot hinterlegt, „Erledigt …“ und „Beantwortete Rückfragen …“ grau. Ein Balken mit Pfeil rechts klappt beim Antippen auf oder zu. „Aufgaben“ oben in der Zeile „Hier:“ springt zur gleichnamigen Überschrift.`,
+      `<b>Balken (neu in 1.58):</b> Die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben – stehen auf einem kräftigen Balken mit Streifen links, ihre Gruppen (z. B. „Fehlende Gehaltsabrechnungen“ oder „Nächste 7 Tage“) auf einem helleren. „Überfällig“ ist rot hinterlegt, „Erledigt …“ und „Beantwortete Rückfragen …“ grau. Ein Balken mit Pfeil rechts klappt beim Antippen auf oder zu. „Aufgaben“ oben in der Zeile „Hier:“ springt zur gleichnamigen Überschrift – seit 1.58.1 steht sie dann direkt unter der Kopfleiste, ebenso bei „zu entscheiden“, „Rückfragen an Claude“, „(N neu)“ und „neue Antwort von Claude“. Hinweise, die zu keinem Bereich gehören (mögliche Zahlung gefunden, Buchung fehlt, Dokumente werden noch ausgewertet), stehen über „Zu entscheiden“.`,
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
       `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben im Reiter („12 Aufgaben (3 neu)“) steht, wie viele; ein Tipp darauf zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
       `<b>Eingang</b> heißt: seit wann die Aufgabe hier steht – meist die Auswertung durch Claude. Neu auswerten lässt gleiche Aufgaben, wo sie sind; übernimmt ein Dokument die Aufgaben seiner Mail, behalten gleich lautende den Eingang der Mail. Aufgaben von vor 1.43 haben den Zeitpunkt der Auswertung ihres Dokuments bzw. ihrer Mail.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort, erledigt) siehst du, woran eine Aufgabe gerade hängt.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
-      `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft an den oberen Rand. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
+      `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
-      this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Kopf antippen klappt auf oder zu, am Ende steht „… zuklappen“. Was du wählst, merkt sich dieser Browser je Bereich.`,
+      this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“ (seit 1.58.1 oben statt am Ende des Bereichs). Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
       `<b>Datei gleich hier ansehen (neu in 1.52):</b> Überall, wo etwas zu klären ist, zeigt der Eintrag seine Datei: „Dokument anzeigen“ unter „Zu entscheiden“ – etwa den Kassenzettel zu „Kategorie unklar“ oder die Gehaltsabrechnung zu einer abweichenden Gutschrift –, bei mehreren Dateien in jeder Zeile der Details (zwei gleiche Kassenzettel, zwei Abrechnungen eines Monats). Fotos und PDFs mit Zoom, Sprachnachrichten vom Anrufbeantworter spielen gleich ab („Nachricht anhören“). Öffnest du ein Formular („Ändern“, „Als Tankung eintragen“ …), steht die Datei schon darüber. Auch „Ansehen“ im aufgeklappten Dokument zeigt die Seiten hier statt in einem neuen Fenster; „Öffnen“ über den Seiten holt das eigene Fenster.`,
       this._anbieter().length && `<b>Gelesene Werte gleich im Eintrag (neu in 1.55):</b> Bringt ein Eintrag Werte zum Vergleichen mit – etwa „Von Claude gelesen“ bei peBs Gehaltsabrechnungen: alles, was Claude aus dem Scan gelesen hat –, stehen sie als kleine Tabelle direkt unter dem Hinweis, rechts daneben, was bisher galt. <b>Fett</b> heißt: neu oder anders – das speichert „Übernehmen“; <span class="orange-text">orange mit ⚠</span>: Claude war unsicher, bitte genau prüfen; grau: bleibt, wie es ist. „Dokument anzeigen“ zeigt das Dokument darunter zum Vergleichen. Stimmt etwas nicht, öffnet „Ändern“ die Felder; solange sie offen sind, speichert ihr „Speichern“ – „Übernehmen“ ist dann ausgeblendet, damit Getipptes nicht verloren geht.`,
@@ -5710,14 +5720,15 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   /* Ein Dokument mit neuer Antwort zeigen: unter der Aufgabe in „Zu tun“ (key) oder im Reiter Dokumente. */
-  _antwortZeigen(dok, key = null) {
+  _antwortZeigen(dok, key = null, block = "anfang") {
     if (!key && String(dok).startsWith("m") && this._mailFinden(dok)) { this._mailZeigen(dok); return; }
     if (key) { this._aufAufgabe = key; } else { this._tab = "dokumente"; this._offen = dok; }
     this._entfernenFrage = null;
     this._antwortenGelesen(dok);
     this._gezeigteAufraeumen();
-    // Die neue Antwort steht oben im aufgeklappten Dokument – Aufgabe bzw. Dokument gleiten an den oberen Rand
-    this._zielSetzen(key ? `[data-anker="block:${CSS.escape(key)}"]` : `[data-anker="dok:${CSS.escape(dok)}"]`);
+    // Die neue Antwort steht oben im aufgeklappten Dokument – Aufgabe bzw. Dokument gleiten ins Bild (block „oben“:
+    // an den oberen Rand, für den Sprung-Link „neue Antwort von Claude“ in der Kopfzeile, ab 1.58.1)
+    this._zielSetzen(key ? `[data-anker="block:${CSS.escape(key)}"]` : `[data-anker="dok:${CSS.escape(dok)}"]`, block);
     this._render();
   }
 
@@ -5821,7 +5832,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "neu-zeigen") { // „3 neu“ oben: Liste mit dem Neuesten zuerst
       this._tab = "zu_tun";
       this._zuTunAnsicht = "eingang";
-      this._zielSetzen('[data-anker="aufgaben"], [data-anker="sortierung"]');
+      this._zielSetzen('[data-anker="aufgaben"], [data-anker="sortierung"]', "oben"); // Sprung-Link (ab 1.58.1 oben)
       this._render();
       return;
     }
@@ -6195,21 +6206,24 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (a === "zurueck") { const z = this._kontext?.zurueck; if (z && pfadOk(z)) navigieren(z); return; }
     if (a === "kontext-alle") { if (this._kontext) this._kontext.alle = true; this._render(); return; }
+    // Sprung-Links (Übersicht „Hier:“ oben im Reiter Zu tun): Ab 1.58.1 kommt der Bereich mit seinem Balken an den
+    // oberen Rand – nur „bis der Anfang zu sehen ist“ ließ ihn ganz unten am Bildrand stehen, und man sah vor allem den
+    // Bereich davor.
     if (a === "ents-zeigen") {
       this._tab = "zu_tun";
-      this._zielSetzen('[data-anker="ents"], .ent-gruppe');
+      this._zielSetzen('[data-anker="ents"], .ent-gruppe', "oben");
       this._render();
       return;
     }
     if (a === "aufgaben-zeigen" || a === "rezepte-zeigen") {
       this._tab = "zu_tun";
-      this._zielSetzen(a === "aufgaben-zeigen" ? '[data-anker="aufgaben"], [data-anker="sortierung"]' : '[data-anker="rezepte-zu-tun"]');
+      this._zielSetzen(a === "aufgaben-zeigen" ? '[data-anker="aufgaben"], [data-anker="sortierung"]' : '[data-anker="rezepte-zu-tun"]', "oben");
       this._render();
       return;
     }
     if (a === "rueckfragen-zeigen") {
       this._tab = "zu_tun";
-      this._zielSetzen('[data-anker="rueckfragen"]');
+      this._zielSetzen('[data-anker="rueckfragen"]', "oben");
       this._render();
       return;
     }
@@ -6419,8 +6433,8 @@ class PebsAssistentKarte extends HTMLElement {
       // Neue Antworten stehen unter „Zu tun“ › Rückfragen an Claude – ist es nur eine, gleich aufgeklappt
       const neu = this._rueckfragen().oben.filter((e) => e.x.status === "beantwortet" && !e.x.gelesen);
       this._tab = "zu_tun";
-      if (neu.length === 1) { this._antwortZeigen(neu[0].d.id, `${neu[0].d.id}:${RF}`); return; }
-      this._zielSetzen('[data-anker="rueckfragen"]');
+      if (neu.length === 1) { this._antwortZeigen(neu[0].d.id, `${neu[0].d.id}:${RF}`, "oben"); return; } // Sprung-Link
+      this._zielSetzen('[data-anker="rueckfragen"]', "oben"); // Sprung-Link aus der Kopfzeile (ab 1.58.1 an den oberen Rand)
       this._render();
       return;
     }
@@ -6808,6 +6822,7 @@ class PebsAssistentKarte extends HTMLElement {
   _entsHtml(k) {
     if (this._ents === null) return this._anbieter().length ? `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Lade Entscheidungen …</div>` : "";
     let html = "";
+    let anzahl = 0;
     for (const a of this._ents) {
       if (k && k.ziel && k.ziel !== a.domain) continue;
       if (a.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>${esc(a.name)}</b><div>${esc(a.fehler)}</div></div></div>`;
@@ -6816,26 +6831,25 @@ class PebsAssistentKarte extends HTMLElement {
         const liste = g.eintraege || [];
         const weg = g.verworfen || [];
         if (!liste.length && !k) continue;
+        anzahl += liste.length;
         const gk = `${a.domain}|${g.key}`;
         // im Sprung aus einer anderen Karte immer offen, sonst zugeklappt ab ENT_ZU_AB Einträgen (Wahl gemerkt)
         const offen = !!k || this._entGruppeOffen(gk, liste.length);
         const mitDetails = liste.some((e) => Array.isArray(e.details) && e.details.length);
-        const kopf = k ? "" : `<h4 class="ent-kopf" data-aktion="ent-bereich" data-key="${esc(gk)}" title="${offen ? "Zuklappen" : "Aufklappen"}"><ha-icon icon="${esc(g.icon || "mdi:scale-balance")}"></ha-icon>${esc(g.titel)}${liste.length ? ` <span class="zahl">${liste.length}</span>` : ""}<small class="von">${esc(a.name)}</small><ha-icon class="ent-kopf-pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></h4>`;
+        // Ab 1.58.1: rechts im Balken steht, was ein Tipp tut („zuklappen“/„aufklappen“) – der ganze Balken ist der
+        // Knopf (kein eigener Knopf darin: _verdrahten hängt an jedes data-aktion einen Klick, beide würden schalten)
+        const kopf = k ? "" : `<h4 class="ent-kopf" data-aktion="ent-bereich" data-key="${esc(gk)}" aria-expanded="${offen}" title="„${esc(g.titel)}“ ${offen ? "zuklappen" : "aufklappen"}"><ha-icon icon="${esc(g.icon || "mdi:scale-balance")}"></ha-icon><span class="ek-text"><span class="ek-titel">${esc(g.titel)}</span>${liste.length ? `<span class="zahl">${liste.length}</span>` : ""}<small class="von">${esc(a.name)}</small></span><span class="ek-schalter">${offen ? "zuklappen" : "aufklappen"}<ha-icon class="ent-kopf-pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></span></h4>`;
         if (!offen) {
-          html += `<div class="ent-gruppe zu" data-anker="entgruppe:${esc(gk)}">${kopf}
-            <button class="aufklapp" data-aktion="ent-bereich" data-key="${esc(gk)}"><ha-icon icon="mdi:chevron-down"></ha-icon>${liste.length === 1 ? "1 Eintrag" : `${liste.length} Einträge`} anzeigen</button>
-          </div>`;
+          html += `<div class="ent-gruppe zu" data-anker="entgruppe:${esc(gk)}">${kopf}</div>`;
           continue;
         }
         const detailsSchalter = mitDetails && !k ? `<label class="schalter ent-details-immer"><input type="checkbox" data-aktion="ent-details-immer" data-key="${esc(gk)}" ${this._entDetailsImmer(gk) ? "checked" : ""}><span>Details immer zeigen</span></label>` : "";
-        const zuklappen = !k && liste.length > ENT_ZU_AB ? `<button class="aufklapp" data-aktion="ent-bereich" data-key="${esc(gk)}"><ha-icon icon="mdi:chevron-up"></ha-icon>„${esc(g.titel)}“ zuklappen</button>` : "";
         html += `<div class="ent-gruppe" data-anker="entgruppe:${esc(gk)}">
           ${kopf}
           ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", absaetze(g.text))}
           ${detailsSchalter}
           ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
           ${liste.map((e) => this._entHtml(a, g, e)).join("")}
-          ${zuklappen}
           ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}" data-anker="aufklapp:verworfen:${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${this._verworfenText(weg)}</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
         </div>`;
       }
@@ -6844,7 +6858,7 @@ class PebsAssistentKarte extends HTMLElement {
       const zurueck = k.zurueck && this._entGruppe(k.ziel, k.gruppe)?.eintraege?.length > 2 ? `<div class="knoepfe"><button class="knopf klein" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${esc(k.zurueckText || "Zurück")}</span></button></div>` : "";
       return html + zurueck;
     }
-    return html ? `<div class="ents" data-anker="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden</h3>${html}</div>` : "";
+    return html ? `<div class="ents" data-anker="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden${anzahl ? `<span class="zahl">${anzahl}</span>` : ""}</h3>${html}</div>` : "";
   }
 
   /* Adresse des Dokuments eines Eintrags (oder einer Zeile seiner Details): das genannte Dokument des Assistenten
@@ -7450,7 +7464,8 @@ class PebsAssistentKarte extends HTMLElement {
       .aufklapp.bereich { width: 100%; box-sizing: border-box; margin: 14px 0 6px; padding: 6px 10px; border-radius: 8px; background: var(--balken); color: var(--ink); font-size: 13px; font-weight: 700; gap: 6px; text-align: left; line-height: 1.35; }
       .aufklapp.bereich ha-icon { --mdc-icon-size: 16px; color: var(--akzent); flex: none; }
       .aufklapp.bereich .bereich-text { min-width: 0; overflow-wrap: anywhere; }
-      .aufklapp.bereich .bereich-pfeil, h4.ent-kopf .ent-kopf-pfeil { --mdc-icon-size: 20px; color: var(--ink2); }
+      .aufklapp.bereich .bereich-pfeil { --mdc-icon-size: 20px; color: var(--ink2); }
+      h3 .zahl, h4 .zahl { flex: none; }
       .aufklapp.bereich .bereich-pfeil { margin-left: auto; }
       .aufklapp.bereich.grau { background: var(--balken-grau); color: var(--ink2); } .aufklapp.bereich.grau ha-icon { color: var(--ink2); }
       @media (hover: hover) { h4.ent-kopf:hover, .aufklapp.bereich:hover { background: var(--balken-hover); } .aufklapp.bereich.grau:hover { background: color-mix(in srgb, var(--ink) ${dunkel ? 15 : 10}%, transparent); } }
@@ -7627,9 +7642,13 @@ class PebsAssistentKarte extends HTMLElement {
       .kontext .knoepfe { margin-bottom: 0; }
       .hochladen.mit-ziel { border-style: solid; border-color: var(--akzent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--akzent) 16%, transparent); }
       .h-ziel { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin: 0 2px 8px; } .h-ziel ha-icon { --mdc-icon-size: 18px; color: var(--akzent); } .h-ziel span { flex: 1; }
-      .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 { flex-wrap: wrap; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; margin-left: auto; }
-      .ent-gruppe.zu { margin-bottom: 4px; } .ent-gruppe.zu .aufklapp { padding: 0 10px 6px; }
+      .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; }
+      .ent-gruppe.zu { margin-bottom: 4px; }
+      /* Ab 1.58.1: links Titel, Zahl und Integration (umbrechend), rechts „zuklappen“/„aufklappen“ mit Pfeil */
       h4.ent-kopf { cursor: pointer; user-select: none; }
+      h4.ent-kopf .ek-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; } h4.ent-kopf .ek-titel { overflow-wrap: anywhere; }
+      h4.ent-kopf .ek-schalter { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--akzent); white-space: nowrap; }
+      h4.ent-kopf .ek-schalter .ent-kopf-pfeil { --mdc-icon-size: 18px; color: var(--akzent); }
       .ent-details-immer { font-size: 12px; margin: 2px 0 4px; }
       .ent-dok { margin: 8px 0 4px; min-height: 60px; }
       .ent-dok-inhalt { border: 1px solid var(--rand); border-radius: 10px; padding: 6px; background: var(--card-background-color, #fff); }

@@ -387,7 +387,11 @@
   eingebunden. Der gemeinsame Baustein `PebsPosition` (gleich in allen peBs-Karten, vor den übrigen Bausteinen) steht
   trotzdem in der Karte: `_hinGleiten` rollt mit `PebsPosition.zeigen` nur so weit, dass der Anfang zu sehen ist;
   `_zielSetzen(sel, "oben")` (an den oberen Rand) nur für Sprünge aus einer anderen Karte (`_kontext`, Hochladen aus einer
-  anderen Karte). Kein `scrollIntoView` mit `block: "start"`/`"center"` – nie von selbst ganz nach oben.
+  anderen Karte) und ab 1.58.1 für die Sprung-Links der Karte selbst (`ents-zeigen`, `rueckfragen-zeigen`,
+  `rezepte-zeigen`, `aufgaben-zeigen`, `neu-zeigen`, `antworten` – `_antwortZeigen(…, "oben")`): Mit „anfang“ stand das
+  Ziel ganz unten am Bildrand, und man sah nur den Bereich davor. Auf- und Zuklappen bleibt bei „anfang“. Der Kommentar
+  im gemeinsamen Baustein `PebsPosition` bleibt wie in den anderen Karten. Kein `scrollIntoView` mit `block:
+  "start"`/`"center"` – nie von selbst ganz nach oben.
 - peBs Einkäufe ab 1.51.0 (Repo peBs-ha-einkaeufe): Feld `einkauf` der Auswertung eines Kassenbons
   (`logik.einkauf_pruefen` – Zahlen mit Vorzeichen, Nummern maskiert, Summenprüfung; Regeln `logik.EINKAUF_ANLEITUNG`,
   kommen mit `offene_dokumente` als `einkauf_anleitung` zusammen mit `einkauf_kategorien`/`einkauf_konto` aus
@@ -408,3 +412,10 @@
   (Klasse `aufklapp bereich`, `grau` für Erledigtes/Archiviertes, Pfeil rechts). Farben nur über `--balken*` in `_css()`
   (hell/dunkel). Neue Überschriften so bauen – keine eigenen Hintergründe; „Aufgaben“ (`data-anker="aufgaben"`) ist
   das Sprungziel von `aufgaben-zeigen` und `neu-zeigen`.
+- Ab 1.58.1 (Karte, „Zu tun“): `_zuTunHtml` setzt Übersicht „Hier:“ und die Hinweise ohne Bereich (wartend, Zahlung
+  bestätigen, Buchung fehlt) vor `_entsHtml` – nicht zwischen zwei Bereiche. Die h3-Balken tragen ihre Zahl (`.zahl`;
+  Zu entscheiden = alle offenen Einträge). Bereiche in „Zu entscheiden“: `h4.ent-kopf` (der ganze Balken ist der Knopf,
+  `data-aktion="ent-bereich"`) mit `.ek-text` (Titel, Zahl, Integration) und rechts `.ek-schalter` („zuklappen“/
+  „aufklappen“ mit Pfeil); zugeklappt nur dieser Balken, kein „N Einträge anzeigen“ und kein „… zuklappen“ am Ende.
+  Keine Knöpfe mit `data-aktion` in den Balken schachteln – `_verdrahten` hängt an jedes Element einen eigenen Klick,
+  innerer und äußerer würden beide schalten.
