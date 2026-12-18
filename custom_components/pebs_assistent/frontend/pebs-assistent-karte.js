@@ -57,8 +57,11 @@
  *   Aufteilung oben im Reiter Zu tun), Ablage mit „Von:“/„Nach:“/„Name:“ kompakt.
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
  *   der details; Sprachnachrichten (audio/*) spielen im Eintrag; „Ansehen“ im Dokument zeigt die Seiten im Eintrag.
+ * - Ab 1.58: Überschriften als Balken – h3 für die Bereiche in „Zu tun“ (Zu entscheiden, Rückfragen an Claude, Rezepte
+ *   einlösen, Aufgaben; kräftig mit Streifen links), h4 für Gruppen und Abschnitte (hell; rot/grün/grau je Bedeutung),
+ *   zugeklappte Bereiche über _bereichKnopf (Klasse aufklapp bereich). Farben über --balken* in _css().
  */
-const VERSION = "1.57.2";
+const VERSION = "1.58.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3061,32 +3064,42 @@ class PebsAssistentKarte extends HTMLElement {
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
     const fehlt = this._eintraege().filter((d) => d.rechnung?.stand === "fehlt");
     if (fehlt.length) html += `<div class="hinweis zahlung fehlt"><ha-icon icon="mdi:bank-remove"></ha-icon><div>${fehlt.length === 1 ? `Für „${esc(this._titelVon(fehlt[0]))}“ fehlt die Buchung` : `Für ${fehlt.length} als bezahlt markierte Rechnungen fehlen die Buchungen`} in den Kontoauszügen – <button class="link" data-aktion="tab" data-wert="zahlungen">im Reiter Zahlungen ansehen</button></div></div>`;
+    // Ab 1.58: die vier Bereiche (Zu entscheiden, Rückfragen an Claude, Rezepte einlösen, Aufgaben) als h3 mit
+    // kräftigem Balken, Gruppen darin als h4 mit hellem Balken, zugeklappte Bereiche als Balken-Knopf (_bereichKnopf).
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
-    if (rf.oben.length) html += `<h4 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon> Rückfragen an Claude</h4>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
+    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude</h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
     // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
     const rezepte = this._rezepteZuTun();
-    if (rezepte.length) html += `<h4 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon> Rezepte einlösen</h4>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
-    if (!offen.length) html += rf.oben.length || rezepte.length ? `<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
-    else if (this._ansicht() === "eingang") html += this._sortierungHtml(offen) + this._nachEingangHtml(offen);
+    if (rezepte.length) html += `<h3 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon>Rezepte einlösen</h3>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
+    const aufgabenKopf = `<h3 data-anker="aufgaben"><ha-icon icon="mdi:format-list-checks"></ha-icon>Aufgaben</h3>`;
+    if (!offen.length) html += rf.oben.length || rezepte.length ? `${aufgabenKopf}<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    else if (this._ansicht() === "eingang") html += aufgabenKopf + this._sortierungHtml(offen) + this._nachEingangHtml(offen);
     else {
-      html += this._sortierungHtml(offen);
-      const gruppen = [["Überfällig", (a) => tageBis(a.bis) !== null && tageBis(a.bis) < 0], ["Nächste 7 Tage", (a) => tageBis(a.bis) !== null && tageBis(a.bis) <= 7], ["Später", (a) => a.bis], ["Ohne Frist", () => true]];
+      html += aufgabenKopf + this._sortierungHtml(offen);
+      const gruppen = [["Überfällig", (a) => tageBis(a.bis) !== null && tageBis(a.bis) < 0, "ueberfaellig"], ["Nächste 7 Tage", (a) => tageBis(a.bis) !== null && tageBis(a.bis) <= 7], ["Später", (a) => a.bis], ["Ohne Frist", () => true]];
       const vergeben = new Set();
-      for (const [name, pruef] of gruppen) {
+      for (const [name, pruef, klasse] of gruppen) {
         const teil = offen.filter((x) => !vergeben.has(x) && pruef(x.a));
         teil.forEach((x) => vergeben.add(x));
-        if (teil.length) html += `<h4 data-anker="gruppe:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
+        if (teil.length) html += `<h4 ${klasse ? `class="${klasse}" ` : ""}data-anker="gruppe:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
       }
     }
     if (erledigt.length) {
-      html += `<button class="aufklapp" data-aktion="erledigt-auf" data-anker="aufklapp:erledigt"><ha-icon icon="${this._erledigtAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Erledigt in den letzten 30 Tagen (${erledigt.length})</button>`;
+      html += this._bereichKnopf({ aktion: "erledigt-auf", anker: "aufklapp:erledigt", auf: this._erledigtAuf, icon: "mdi:check-circle-outline", text: `Erledigt in den letzten 30 Tagen (${erledigt.length})`, grau: true });
       if (this._erledigtAuf) html += erledigt.map((x) => this._aufgabeHtml(x.a, x.d)).join("");
     }
     if (rf.unten.length) {
-      html += `<button class="aufklapp" data-aktion="rueckfragen-auf" data-anker="aufklapp:rueckfragen"><ha-icon icon="${this._rfAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Beantwortete Rückfragen der letzten 30 Tage (${rf.unten.length})</button>`;
+      html += this._bereichKnopf({ aktion: "rueckfragen-auf", anker: "aufklapp:rueckfragen", auf: this._rfAuf, icon: "mdi:chat-question-outline", text: `Beantwortete Rückfragen der letzten 30 Tage (${rf.unten.length})`, grau: true });
       if (this._rfAuf) html += rf.unten.map((e) => this._rfZeileHtml(e, true)).join("");
     }
     return html;
+  }
+
+  /* Ab 1.58: Kopf eines zugeklappten Bereichs als Balken wie die Überschriften – Symbol, Text, rechts der Pfeil.
+     grau = Erledigtes bzw. Archiviertes. wert/key gehen als data-wert/data-key an den Knopf. */
+  _bereichKnopf({ aktion, anker, auf, icon, text, grau = false, wert = "", key = "" }) {
+    const daten = `${wert ? ` data-wert="${esc(wert)}"` : ""}${key ? ` data-key="${esc(key)}"` : ""}`;
+    return `<button class="aufklapp bereich${grau ? " grau" : ""}" data-aktion="${aktion}"${daten} data-anker="${esc(anker)}" aria-expanded="${auf ? "true" : "false"}" title="${auf ? "Zuklappen" : "Aufklappen"}"><ha-icon icon="${icon}"></ha-icon><span class="bereich-text">${text}</span><ha-icon class="bereich-pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>`;
   }
 
   /* Über den Aufgaben: Ansicht wählen (nach Frist | neueste zuerst), wie viele neu sind und „Als Standard“, wenn die
@@ -3454,8 +3467,8 @@ class PebsAssistentKarte extends HTMLElement {
       zahl += liste.length;
       liste.sort(ordnen[key] || ((a, b) => faellig(a).localeCompare(faellig(b))));
       const auf = !zu || this._zAuf.has(key);
-      if (zu) html += `<button class="aufklapp z-auf" data-aktion="z-gruppe" data-wert="${key}" data-anker="zg:${key}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon><ha-icon icon="${icon}"></ha-icon>${name} (${liste.length})</button>`;
-      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon> ${name} (${liste.length})</h4>`;
+      if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: `${name} (${liste.length})`, grau: key === "archiv" });
+      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name} (${liste.length})</h4>`;
       if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("");
     }
     if (!zahl) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu überweisen.</div></div>`;
@@ -4534,7 +4547,7 @@ class PebsAssistentKarte extends HTMLElement {
     html += offen.length ? `<div class="r-liste">${offen.map((r) => this._rezeptHtml(r)).join("")}</div>`
       : `<div class="leer klein"><ha-icon icon="mdi:pill"></ha-icon><div>Keine offenen Rezepte.</div></div>`;
     if (fertig.length) {
-      html += `<button class="aufklapp" data-aktion="rezepte-fertig-auf" data-anker="aufklapp:rezepte"><ha-icon icon="${this._rezepteFertigAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>Eingelöst (${fertig.length})</button>`;
+      html += this._bereichKnopf({ aktion: "rezepte-fertig-auf", anker: "aufklapp:rezepte", auf: this._rezepteFertigAuf, icon: "mdi:check-circle-outline", text: `Eingelöst (${fertig.length})`, grau: true });
       if (this._rezepteFertigAuf) html += `<div class="r-liste">${fertig.map((r) => this._rezeptHtml(r)).join("")}</div>`;
     }
     if (!e.rezepte_teilen) html += `<div class="hinweis"><ha-icon icon="mdi:share-off-outline"></ha-icon><div>E-Rezepte aus dem Teilen-Menü der Home-Assistant-App werden nicht übernommen – einschalten unter <button class="link" data-aktion="tab" data-wert="einstellungen">Einstellungen › E-Rezepte</button>.</div></div>`;
@@ -5278,6 +5291,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       `<b>Tankbeleg erkannt, aber keiner? (neu in 1.57.1):</b> Das Fahrtenbuch sieht sich jedes Dokument selbst an. Hält es eines für einen Tankbeleg, das laut Claudes Auswertung keiner ist, sieht der Assistent nach der Auswertung im Fahrtenbuch nach – ist der Vorschlag dort verworfen, verschwindet „Tankbeleg erkannt“ auch am Dokument. Seit Fahrtenbuch 1.13.1 zählen Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ dort ohnehin nicht mehr als Tankbeleg.`,
       `<b>Ältere Tankbelege (neu in 1.57.2):</b> Erkennt Claude einen Tankbeleg, der nicht gerade erst nach Paperless kam – etwa beim Durchsehen des Altbestands –, gibt der Assistent genau dieses Dokument ans Fahrtenbuch. Gehört er zu einer Tankung, die dort schon steht, hängt das Fahrtenbuch ihn an (oder meldet, dass sie schon einen Beleg hat); ist er älter als 60 Tage und keine Tankung passt, schlägt es keine neue vor. „Hat den Beleg in Paperless nicht gefunden“ samt Aufgabe gibt es dafür nicht mehr.`,
+      `<b>Balken über den Bereichen (neu in 1.58):</b> Jede Überschrift steht auf einem farbigen Balken, damit du die Bereiche schneller findest. Unter „Zu tun“ haben die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben (jetzt mit eigener Überschrift) – einen kräftigen Balken mit Streifen links, die Gruppen darin (etwa „Kosten zuordnen“ oder „Nächste 7 Tage“) einen helleren. Rot hinterlegt sind „Überfällig“ und „Buchung fehlt“, grün neue Antworten von Claude, grau Erledigtes und Archiviertes. Zugeklappte Bereiche wie „Erledigt …“ oder „Bezahlt &amp; archiviert“ sind ebenfalls Balken – der Pfeil rechts klappt auf. Genauso in den Reitern Zahlungen, Rezepte und Einstellungen und im aufgeklappten Dokument bzw. in der Mail.`,
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner „${esc(ordnerName(e.import_ordner))}“ legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument. Ordner mit „_“ vorne (z. B. „_Unsortiert“) bleiben liegen.`,
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument.`,
@@ -5335,6 +5349,7 @@ class PebsAssistentKarte extends HTMLElement {
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
+      `<b>Balken (neu in 1.58):</b> Die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben – stehen auf einem kräftigen Balken mit Streifen links, ihre Gruppen (z. B. „Fehlende Gehaltsabrechnungen“ oder „Nächste 7 Tage“) auf einem helleren. „Überfällig“ ist rot hinterlegt, „Erledigt …“ und „Beantwortete Rückfragen …“ grau. Ein Balken mit Pfeil rechts klappt beim Antippen auf oder zu. „Aufgaben“ oben in der Zeile „Hier:“ springt zur gleichnamigen Überschrift.`,
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
       `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben im Reiter („12 Aufgaben (3 neu)“) steht, wie viele; ein Tipp darauf zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
       `<b>Eingang</b> heißt: seit wann die Aufgabe hier steht – meist die Auswertung durch Claude. Neu auswerten lässt gleiche Aufgaben, wo sie sind; übernimmt ein Dokument die Aufgaben seiner Mail, behalten gleich lautende den Eingang der Mail. Aufgaben von vor 1.43 haben den Zeitpunkt der Auswertung ihres Dokuments bzw. ihrer Mail.`,
@@ -5806,7 +5821,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "neu-zeigen") { // „3 neu“ oben: Liste mit dem Neuesten zuerst
       this._tab = "zu_tun";
       this._zuTunAnsicht = "eingang";
-      this._zielSetzen('[data-anker="sortierung"]');
+      this._zielSetzen('[data-anker="aufgaben"], [data-anker="sortierung"]');
       this._render();
       return;
     }
@@ -6188,7 +6203,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (a === "aufgaben-zeigen" || a === "rezepte-zeigen") {
       this._tab = "zu_tun";
-      this._zielSetzen(a === "aufgaben-zeigen" ? '[data-anker="sortierung"]' : '[data-anker="rezepte-zu-tun"]');
+      this._zielSetzen(a === "aufgaben-zeigen" ? '[data-anker="aufgaben"], [data-anker="sortierung"]' : '[data-anker="rezepte-zu-tun"]');
       this._render();
       return;
     }
@@ -7387,7 +7402,10 @@ class PebsAssistentKarte extends HTMLElement {
       :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
         --rand: ${dunkel ? "rgba(255,255,255,.12)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --wash: ${dunkel ? "rgba(255,255,255,.05)" : "rgba(11,11,11,.03)"};
         --rot: ${dunkel ? "#eb6263" : "#c62828"}; --orange: ${dunkel ? "#f2a66f" : "#b35400"}; --gruen: ${dunkel ? "#53c556" : "#1b7f1f"}; --gelb: ${dunkel ? "#e8c34a" : "#8a6d00"};
-        --auf-gruen: ${dunkel ? "#0b1f0c" : "#ffffff"}; --auf-rot: ${dunkel ? "#2b0808" : "#ffffff"}; }
+        --auf-gruen: ${dunkel ? "#0b1f0c" : "#ffffff"}; --auf-rot: ${dunkel ? "#2b0808" : "#ffffff"};
+        --balken: color-mix(in srgb, var(--akzent) ${dunkel ? 17 : 10}%, transparent); --balken-hover: color-mix(in srgb, var(--akzent) ${dunkel ? 24 : 16}%, transparent);
+        --balken-stark: color-mix(in srgb, var(--akzent) ${dunkel ? 30 : 20}%, transparent); --balken-grau: color-mix(in srgb, var(--ink) ${dunkel ? 10 : 6}%, transparent);
+        --balken-rot: color-mix(in srgb, var(--rot) ${dunkel ? 22 : 11}%, transparent); --balken-gruen: color-mix(in srgb, var(--gruen) ${dunkel ? 20 : 11}%, transparent); }
       ha-card { padding: 12px 16px 8px; color: var(--ink); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
       .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
       .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
@@ -7423,7 +7441,19 @@ class PebsAssistentKarte extends HTMLElement {
       .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; } .tab ha-icon { --mdc-icon-size: 18px; }
       .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; }
       .inhalt { padding-top: 6px; }
-      h4 { font-size: 13px; margin: 14px 0 4px; display: flex; align-items: center; gap: 4px; } h4 ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      /* Ab 1.58: jede Überschrift ein Balken – h3 die Bereiche (kräftig, Streifen links), h4 die Gruppen darin (hell) */
+      h3 { font-size: 15px; margin: 16px 0 8px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: var(--balken-stark); border-left: 4px solid var(--akzent); line-height: 1.3; }
+      h3 ha-icon { --mdc-icon-size: 20px; color: var(--akzent); flex: none; }
+      h4 { font-size: 13px; margin: 14px 0 6px; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; background: var(--balken); line-height: 1.35; }
+      h4 ha-icon { --mdc-icon-size: 16px; color: var(--akzent); flex: none; }
+      h4.ueberfaellig { background: var(--balken-rot); color: var(--rot); }
+      .aufklapp.bereich { width: 100%; box-sizing: border-box; margin: 14px 0 6px; padding: 6px 10px; border-radius: 8px; background: var(--balken); color: var(--ink); font-size: 13px; font-weight: 700; gap: 6px; text-align: left; line-height: 1.35; }
+      .aufklapp.bereich ha-icon { --mdc-icon-size: 16px; color: var(--akzent); flex: none; }
+      .aufklapp.bereich .bereich-text { min-width: 0; overflow-wrap: anywhere; }
+      .aufklapp.bereich .bereich-pfeil, h4.ent-kopf .ent-kopf-pfeil { --mdc-icon-size: 20px; color: var(--ink2); }
+      .aufklapp.bereich .bereich-pfeil { margin-left: auto; }
+      .aufklapp.bereich.grau { background: var(--balken-grau); color: var(--ink2); } .aufklapp.bereich.grau ha-icon { color: var(--ink2); }
+      @media (hover: hover) { h4.ent-kopf:hover, .aufklapp.bereich:hover { background: var(--balken-hover); } .aufklapp.bereich.grau:hover { background: color-mix(in srgb, var(--ink) ${dunkel ? 15 : 10}%, transparent); } }
       .meldung { background: color-mix(in srgb, var(--akzent) 12%, transparent); padding: 6px 10px; border-radius: 8px; margin: 6px 0; font-size: 13px; }
       .meldung.fehler { background: color-mix(in srgb, var(--rot) 14%, transparent); }
       .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 10px; font-size: 13px; }
@@ -7569,7 +7599,7 @@ class PebsAssistentKarte extends HTMLElement {
       .link.gruen { color: var(--gruen); } .kopf-link { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
       .hinweis.antwort { color: var(--gruen); background: color-mix(in srgb, var(--gruen) 10%, transparent); } .hinweis.antwort .link { color: var(--gruen); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
       .pchip.gruen:not(.an) { color: var(--gruen); border-color: color-mix(in srgb, var(--gruen) 60%, transparent); } .pchip ha-icon { --mdc-icon-size: 14px; vertical-align: -2px; margin-right: 3px; }
-      .neue-antworten h4 { margin-top: 8px; color: var(--gruen); } .neue-antworten h4 ha-icon { color: var(--gruen); }
+      .neue-antworten h4 { margin-top: 8px; color: var(--gruen); background: var(--balken-gruen); } .neue-antworten h4 ha-icon { color: var(--gruen); }
       .frage-eintrag { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 8px 0; } .fe-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .fe-kopf ha-icon { --mdc-icon-size: 18px; color: var(--akzent); flex: none; }
       .auftrag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; margin: 6px 0; font-size: 13px; } .auftrag.neu { border-color: var(--gruen); }
       .auftrag .q, .a-antwort, .vorschlag { display: flex; gap: 8px; align-items: flex-start; }
@@ -7597,10 +7627,9 @@ class PebsAssistentKarte extends HTMLElement {
       .kontext .knoepfe { margin-bottom: 0; }
       .hochladen.mit-ziel { border-style: solid; border-color: var(--akzent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--akzent) 16%, transparent); }
       .h-ziel { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin: 0 2px 8px; } .h-ziel ha-icon { --mdc-icon-size: 18px; color: var(--akzent); } .h-ziel span { flex: 1; }
-      .ents h3 { font-size: 14px; margin: 8px 0 2px; display: flex; align-items: center; gap: 6px; } .ents h3 ha-icon { --mdc-icon-size: 18px; color: var(--akzent); }
       .ent-gruppe { margin-bottom: 10px; } .ent-gruppe h4 { flex-wrap: wrap; } .ent-gruppe h4 .von { color: var(--ink2); font-weight: 400; font-size: 11px; margin-left: auto; }
-      .ent-gruppe.zu { margin-bottom: 4px; border-bottom: 1px solid var(--rand); } .ent-gruppe.zu .aufklapp { padding: 2px 0 8px; }
-      h4.ent-kopf { cursor: pointer; user-select: none; } h4.ent-kopf .ent-kopf-pfeil { --mdc-icon-size: 20px; color: var(--ink2); }
+      .ent-gruppe.zu { margin-bottom: 4px; } .ent-gruppe.zu .aufklapp { padding: 0 10px 6px; }
+      h4.ent-kopf { cursor: pointer; user-select: none; }
       .ent-details-immer { font-size: 12px; margin: 2px 0 4px; }
       .ent-dok { margin: 8px 0 4px; min-height: 60px; }
       .ent-dok-inhalt { border: 1px solid var(--rand); border-radius: 10px; padding: 6px; background: var(--card-background-color, #fff); }
@@ -7664,8 +7693,7 @@ class PebsAssistentKarte extends HTMLElement {
       .ab-balken { height: 6px; border-radius: 3px; background: var(--divider-color, #ddd); overflow: hidden; margin: 6px 0 4px; }
       .ab-balken > div { height: 100%; background: var(--akzent, var(--primary-color)); }
       .ab-weg summary { cursor: pointer; margin-top: 4px; }
-      h4.z-gruppe.fehlt, h4.z-gruppe.fehlt ha-icon { color: var(--rot); } h4.z-gruppe.bestaetigen ha-icon { color: var(--akzent); }
-      .z-auf { font-size: 13px; color: var(--ink); } .z-auf ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      h4.z-gruppe.fehlt, h4.z-gruppe.fehlt ha-icon { color: var(--rot); } h4.z-gruppe.fehlt { background: var(--balken-rot); } h4.z-gruppe.bestaetigen ha-icon { color: var(--akzent); }
       .z-zeile { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--rand); }
       .z-zeile.auf { border-bottom-color: transparent; }
       .z-symbol { flex: none; display: flex; color: var(--ink2); padding-top: 2px; } .z-symbol ha-icon { --mdc-icon-size: 22px; }

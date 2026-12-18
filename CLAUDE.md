@@ -402,3 +402,9 @@
   „Kassenzettel“) solche Aufträge an – ohne `bekannte` und schon beauftragte. Kassenbons bleiben im Zahlungsabgleich
   ein „beleg“ wie bisher. Ändern sich Felder, Dienste oder Antworten, in peBs Einkäufe (`quellen.py`,
   `kern._belege_uebernehmen`, `kern._lesen_uebernehmen`, `logik.bon_sauber`) mitziehen.
+- Überschriften ab 1.58.0 (Karte): Jede Überschrift ist ein Balken. `h3` = die Bereiche in „Zu tun“ (Zu entscheiden,
+  Rückfragen an Claude, Rezepte einlösen, Aufgaben – kräftig, Streifen links), `h4` = Gruppen und Abschnitte (hell;
+  `h4.ueberfaellig`, `h4.z-gruppe.fehlt` rot, `.neue-antworten h4` grün). Zugeklappte Bereiche baut `_bereichKnopf`
+  (Klasse `aufklapp bereich`, `grau` für Erledigtes/Archiviertes, Pfeil rechts). Farben nur über `--balken*` in `_css()`
+  (hell/dunkel). Neue Überschriften so bauen – keine eigenen Hintergründe; „Aufgaben“ (`data-anker="aufgaben"`) ist
+  das Sprungziel von `aufgaben-zeigen` und `neu-zeigen`.

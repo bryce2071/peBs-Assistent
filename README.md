@@ -397,6 +397,11 @@ German user interface.*
   entscheiden“, „Erledigt“), bleibt erst an seinem Platz, gleitet dann sanft an den oberen Rand unter die Kopfleiste
   und trägt einen kräftigen Rahmen, solange es offen ist. Zuklappen lässt es stehen. Aktualisiert sich die Karte im
   Hintergrund (neue Daten, Meldung oben), bleibt stehen, was man gerade liest; der Fokus bleibt auf dem angetippten Knopf.
+- **Balken über den Bereichen** (ab 1.58.0): Jede Überschrift der Karte steht auf einem farbigen Balken. Unter „Zu tun“
+  haben die vier Bereiche (Zu entscheiden, Rückfragen an Claude, Rezepte einlösen, Aufgaben) einen kräftigen Balken mit
+  Streifen links, die Gruppen darin einen helleren; „Überfällig“ und „Buchung fehlt“ rot, neue Antworten grün,
+  Erledigtes und Archiviertes grau. Zugeklappte Bereiche („Erledigt …“, „Bezahlt & archiviert“, „Eingelöst“) sind
+  ebenso Balken mit dem Pfeil rechts. Die Farben folgen der Primärfarbe des Designs, hell wie dunkel.
 - Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen),
   `sensor.pebs_assistent_in_arbeit` und `sensor.pebs_assistent_rezepte` (offene Rezepte; Attribute `bald`,
   `abgelaufen`, `naechster_ablauf` und die Liste – Medikamente nicht im Verlauf).
