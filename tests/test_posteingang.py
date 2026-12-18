@@ -91,6 +91,8 @@ def test_logik_hilfen():
         "ok", "Tankbeleg erkannt – im Fahrtenbuch an die Tankung vom 05.12.2026 gehängt.")
     assert logik.fahrtenbuch_aktion("Tankung vom 05.12.2026 hat schon einen Beleg")[0] == "hinweis"
     assert logik.fahrtenbuch_aktion("kein Tankbeleg")[0] == "nein"
+    zustand, text = logik.fahrtenbuch_aktion("älter als 60 Tage (07.02.2025) – nicht als Tankung vorgeschlagen")
+    assert zustand == "hinweis" and text.startswith("Tankbeleg vom 07.02.2025 – älter als 60 Tage")
 
     zeit = logik.webdav_zeit("Mon, 07 Dec 2026 17:05:01 GMT")
     assert zeit is not None and zeit.hour == 17 and zeit.utcoffset().total_seconds() == 0
@@ -363,8 +365,8 @@ def fahrtenbuch_wechselnd(hass, aktionen):
     async def suchen(call):
         aufrufe.append(dict(call.data))
         if call.data.get("paperless_id"):
-            return {"ok": True, "ergebnis": [{"id": call.data["paperless_id"], "titel": "x",
-                                              "aktion": aktionen["einzeln"]}]}
+            aktion = aktionen.get("erzwingen") if call.data.get("erzwingen") else aktionen["einzeln"]
+            return {"ok": True, "ergebnis": [{"id": call.data["paperless_id"], "titel": "x", "aktion": aktion}]}
         if aktionen["stapel"] is None:
             return {"ok": True, "ergebnis": []}
         return {"ok": True, "ergebnis": [{"id": 101, "titel": "x", "aktion": aktionen["stapel"]}]}
@@ -439,11 +441,86 @@ async def test_fahrtenbuch_abgleich_einmal_nach_dem_update(hass, paperless, webd
     assert aufrufe == [{"tage": 3}, {"paperless_id": d["paperless_id"], "probelauf": True}]
     assert d["weitergaben"] == []
     assert b["weitergaben"][0]["status"] == "ok"  # laut Auswertung ein Tankbeleg – nicht nachgesehen
-    assert kern.daten["weitergabe"]["fahrtenbuch_abgleich"] == 1
+    from custom_components.pebs_assistent.posteingang import FAHRTENBUCH_ABGLEICH_V
+
+    assert kern.daten["weitergabe"]["fahrtenbuch_abgleich"] == FAHRTENBUCH_ABGLEICH_V
     aufrufe.clear()
     kern.post.fahrtenbuch_abgleichen()  # nur einmal
     await hass.spaeter_ausloesen()
     assert aufrufe == []
+
+
+TANK = {**AUSWERTUNG, "art": "Tankquittung", "titel": "Tankquittung Musterstadt 02.12.2026", "ziel": ["fahrtenbuch"],
+        "aufgaben": [], "handlung": {"stufe": "nein", "text": "Nichts zu tun."}}
+
+
+@pytest.mark.asyncio
+async def test_bestaetigter_tankbeleg_ausserhalb_der_letzten_tage_einzeln(hass, paperless, webdav):
+    """1.57.2: Lag der Tankbeleg nicht in den letzten 3 Tagen (Altbestand), fragt der Assistent genau dieses Dokument
+    an – kein „nicht gefunden“ mehr. Hier hat die Tankung im Fahrtenbuch schon einen Beleg: Hinweis, keine Aufgabe."""
+    aktionen = {"stapel": None, "einzeln": "Tankung vom 02.12.2026 hat schon einen Beleg"}
+    aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "tankbeleg.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    aufrufe.clear()
+    antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=TANK)
+    assert antwort["weitergabe"] == ["fahrtenbuch"]
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"paperless_id": d["paperless_id"]}]  # richtig, kein Probelauf
+    (w,) = d["weitergaben"]
+    assert w["status"] == "hinweis" and "02.12.2026 hat schon einen Beleg" in w["text"]
+    assert not [a for a in d["aufgaben"] if not a.get("erledigt")]
+
+
+@pytest.mark.asyncio
+async def test_alter_tankbeleg_aus_dem_altbestand_ohne_aufgabe(hass, paperless, webdav):
+    """Schon geprüft → erzwingen; das Fahrtenbuch (ab 1.13.2) schlägt einen alten Beleg nicht vor – Hinweis, keine
+    Aufgabe „Tankung im Fahrtenbuch eintragen“."""
+    aktionen = {"stapel": None, "einzeln": "schon geprüft",
+                "erzwingen": "älter als 60 Tage (07.02.2025) – nicht als Tankung vorgeschlagen"}
+    aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "e-receipt.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    aufrufe.clear()
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=TANK)
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"paperless_id": d["paperless_id"]},
+                       {"paperless_id": d["paperless_id"], "erzwingen": True}]
+    (w,) = d["weitergaben"]
+    assert w["status"] == "hinweis" and w["text"].startswith("Tankbeleg vom 07.02.2025 – älter als 60 Tage")
+    assert not d["aufgaben"]
+
+
+@pytest.mark.asyncio
+async def test_offene_fahrtenbuch_aufgabe_wird_nach_dem_update_neu_angeboten(hass, paperless, webdav):
+    """Bis 1.57.1: „hat den Beleg in Paperless nicht gefunden“ samt Aufgabe – nach dem Update einmal einzeln anbieten."""
+    aktionen = {"stapel": None, "einzeln": "an die Tankung vom 02.12.2026 gehängt"}
+    aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "tankbeleg.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    d["ziele"] = ["fahrtenbuch"]
+    d["weitergaben"] = [{"ziel": "fahrtenbuch", "status": "hinweis", "text": "Laut Auswertung ein Tankbeleg – das "
+                         "Fahrtenbuch hat den Beleg in Paperless nicht gefunden. Bitte die Tankung dort eintragen."}]
+    d["aufgaben"] = [{"id": "a1", "text": "Tankung im Fahrtenbuch eintragen (Beleg liegt in Paperless)", "bis": None,
+                      "stufe": "sollte", "erledigt": None, "geloescht": False, "system": "fahrtenbuch",
+                      "erstellt": "2026-12-18T20:24:40+01:00"}]
+    aufrufe.clear()
+    kern.daten["weitergabe"] = {"fahrtenbuch_abgleich": 1}  # Stand nach 1.57.1
+    kern.post.fahrtenbuch_abgleichen()
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"paperless_id": d["paperless_id"]}]
+    (w,) = d["weitergaben"]
+    assert w["status"] == "ok" and "an die Tankung vom 02.12.2026 gehängt" in w["text"]
+    assert d["aufgaben"] == []
 
 
 @pytest.mark.asyncio

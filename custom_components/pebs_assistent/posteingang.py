@@ -35,6 +35,11 @@ Weitergeben
   Tankbeleg ist, sieht der Assistent im Fahrtenbuch nach – „kein Tankbeleg“ bzw. „schon geprüft“ heißt, der Beleg steht
   dort nicht (mehr), z. B. verworfen; dann verschwindet der Hinweis am Dokument. Einmal nach dem Update auf 1.57.1 gilt
   das für alle solchen Dokumente; ältere als die letzten 3 Tage fragt er einzeln und nur als Probelauf ab.
+- Bestätigte Tankbelege (Auswertung oder Upload aus dem Fahrtenbuch), die nicht in den letzten 3 Tagen nach Paperless
+  kamen – z. B. aus dem Altbestand –, bekommt das Fahrtenbuch ab 1.57.2 einzeln (`paperless_id`): Es hängt sie an die
+  passende Tankung oder schlägt eine vor; Belege, die älter als 60 Tage sind, schlägt es ab Fahrtenbuch 1.13.2 nicht
+  mehr vor. Vorher hieß es „hat den Beleg in Paperless nicht gefunden“ mit Aufgabe – solche Dokumente bietet der
+  Assistent nach dem Update einmal neu an.
 """
 
 from __future__ import annotations
@@ -85,8 +90,9 @@ from .quellen import QuellenFehler, WebDav, ZielExistiert
 _LOGGER = logging.getLogger(__name__)
 
 AUFGABE_FAHRTENBUCH = "Tankung im Fahrtenbuch eintragen (Beleg liegt in Paperless)"
-# ab 1.57.1: „Tankbeleg erkannt“ einmal im Fahrtenbuch nachsehen lassen (Stand in daten["weitergabe"])
-FAHRTENBUCH_ABGLEICH_V = 1
+# „Tankbeleg erkannt“ (1.57.1) und offene Aufgaben „Tankung im Fahrtenbuch eintragen“ (1.57.2) einmal im Fahrtenbuch
+# nachsehen lassen (Stand in daten["weitergabe"])
+FAHRTENBUCH_ABGLEICH_V = 2
 MAX_LISTE = 10  # zuletzt importierte bzw. übersprungene Einträge im Stand des Ordners
 
 
@@ -740,17 +746,25 @@ class Posteingang:
         w = self.weitergabe(dok, ZIEL_FAHRTENBUCH)
         return bool(dok.get("paperless_id") and w and w.get("status") == "ok" and not self._tankbeleg_bestaetigt(dok))
 
+    def _fahrtenbuch_offen(self, dok: dict[str, Any]) -> bool:
+        """Laut Auswertung bzw. Upload ein Tankbeleg mit offener Aufgabe „Tankung im Fahrtenbuch eintragen“ – bis 1.57.1
+        z. B. „nicht gefunden“, weil er nicht in den letzten 3 Tagen nach Paperless kam (Altbestand)."""
+        return bool(dok.get("paperless_id") and self._tankbeleg_bestaetigt(dok) and any(
+            a.get("system") == "fahrtenbuch" and not a.get("erledigt") and not a.get("geloescht")
+            for a in dok.get("aufgaben") or []))
+
     @callback
     def fahrtenbuch_abgleichen(self, _jetzt: Any = None) -> None:
-        """Einmal nach dem Update auf 1.57.1: alle unbestätigten „Tankbeleg erkannt“ im Fahrtenbuch nachsehen – was
-        dort nicht (mehr) ist (z. B. als Lohnabrechnung verworfen), verliert den Hinweis."""
+        """Einmal nach einem Update: alle unbestätigten „Tankbeleg erkannt“ im Fahrtenbuch nachsehen – was dort nicht
+        (mehr) ist (z. B. als Lohnabrechnung verworfen), verliert den Hinweis (1.57.1). Bestätigte Tankbelege mit offener
+        Aufgabe „Tankung im Fahrtenbuch eintragen“ noch einmal einzeln anbieten (1.57.2)."""
         stand = self.k.daten.setdefault("weitergabe", {})
         if int(stand.get("fahrtenbuch_abgleich") or 0) >= FAHRTENBUCH_ABGLEICH_V or self.k._stopp:
             return
         if not self.da(ZIEL_FAHRTENBUCH):
             return  # Fahrtenbuch (noch) nicht da – beim nächsten Start wieder
         for dok in list(self.k.daten["dokumente"].values()):
-            if self._fahrtenbuch_nachsehen(dok):
+            if self._fahrtenbuch_nachsehen(dok) or self._fahrtenbuch_offen(dok):
                 self._planen(ZIEL_FAHRTENBUCH, dok["id"])
         stand["fahrtenbuch_abgleich"] = FAHRTENBUCH_ABGLEICH_V
         self.k._speichern()
@@ -824,11 +838,16 @@ class Posteingang:
         je_id = {str(e.get("id")): e for e in antwort.get("ergebnis") or [] if isinstance(e, dict)}
         for d in mit_id:
             eintrag = je_id.get(str(d["paperless_id"]))
+            bestaetigt = self._tankbeleg_bestaetigt(d)
             einzeln = eintrag is None and self._fahrtenbuch_nachsehen(d)
             if einzeln:  # lag nicht in den letzten Tagen: nur dieses Dokument nachsehen (Probelauf, ändert nichts)
                 eintrag = await self._fahrtenbuch_einzeln(d)
+            elif eintrag is None and bestaetigt:
+                # Laut Auswertung bzw. Upload ein Tankbeleg, aber nicht in den letzten 3 Tagen nach Paperless gekommen
+                # (z. B. Altbestand): genau dieses Dokument ansehen lassen – das Fahrtenbuch hängt ihn an die passende
+                # Tankung oder schlägt eine vor; alte Belege ab Fahrtenbuch 1.13.2 nur anhängen (ab 1.57.2)
+                eintrag = await self._fahrtenbuch_einzeln(d, probelauf=False)
             zustand, text = logik.fahrtenbuch_aktion((eintrag or {}).get("aktion"))
-            bestaetigt = self._tankbeleg_bestaetigt(d)
             if bestaetigt and zustand == "nein" and eintrag is not None:
                 # Laut Auswertung bzw. Upload aus dem Fahrtenbuch ein Tankbeleg, aber nicht sicher lesbar: trotzdem
                 # als Vorschlag übernehmen lassen – die Werte trägt der Nutzer beim Eintragen hier selbst ein.
@@ -854,11 +873,14 @@ class Posteingang:
                 d["weitergaben"] = [w for w in d.get("weitergaben") or [] if w.get("ziel") != ZIEL_FAHRTENBUCH or
                                     w.get("status") in bleibt]
 
-    async def _fahrtenbuch_einzeln(self, dok: dict[str, Any]) -> dict[str, Any] | None:
-        """Nur dieses Dokument im Fahrtenbuch nachsehen – als Probelauf, damit dabei nichts vorgeschlagen wird."""
+    async def _fahrtenbuch_einzeln(self, dok: dict[str, Any], *, probelauf: bool = True) -> dict[str, Any] | None:
+        """Nur dieses Dokument im Fahrtenbuch ansehen lassen – als Probelauf (nur nachsehen, nichts vorschlagen) oder
+        richtig (bestätigter Tankbeleg: anhängen bzw. vorschlagen)."""
+        daten: dict[str, Any] = {"paperless_id": dok["paperless_id"]}
+        if probelauf:
+            daten["probelauf"] = True
         try:
-            antwort = await self._dienst(ZIEL_FAHRTENBUCH, ZIELE[ZIEL_FAHRTENBUCH]["dienst"],
-                                         {"paperless_id": dok["paperless_id"], "probelauf": True},
+            antwort = await self._dienst(ZIEL_FAHRTENBUCH, ZIELE[ZIEL_FAHRTENBUCH]["dienst"], daten,
                                          antwort=True, zeit=300)
         except WeitergabeFehler as err:
             _LOGGER.debug("peBs Assistent: Fahrtenbuch nicht nachgesehen: %s", err)

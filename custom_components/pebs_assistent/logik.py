@@ -2573,6 +2573,9 @@ def ziele_raten(art: Any, titel: Any, dokumenttyp: Any = "") -> list[str]:
     return [z for z, muster in _RATEN if muster.search(text)][:2]
 
 
+_FB_ALT = re.compile(r"^älter als (\d+) Tage \(([^)]*)\)")
+
+
 def fahrtenbuch_aktion(aktion: Any) -> tuple[str, str]:
     """Ergebnis des Fahrtenbuchs zu einem Beleg (Dienst tankbelege_suchen) → (Zustand, Text).
 
@@ -2588,6 +2591,10 @@ def fahrtenbuch_aktion(aktion: Any) -> tuple[str, str]:
         return "ok", "Der Tankbeleg ist schon im Fahrtenbuch."
     if "hat schon einen Beleg" in a:
         return "hinweis", f"Tankbeleg erkannt – die {a}; nichts übernommen."
+    alt = _FB_ALT.match(a)  # ab Fahrtenbuch 1.13.2: alter Beleg ohne passende Tankung wird kein Vorschlag
+    if alt:
+        return "hinweis", (f"Tankbeleg vom {alt.group(2)} – älter als {alt.group(1)} Tage und ohne passende Tankung im "
+                           f"Fahrtenbuch, deshalb schlägt es keine neue vor. Nichts zu tun.")
     if a in ("kein Tankbeleg", "schon geprüft", "selbst hochgeladen"):
         return "nein", a
     return "", a

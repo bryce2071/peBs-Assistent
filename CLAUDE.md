@@ -43,6 +43,13 @@
   kein neuer Versuch). `fahrtenbuch_abgleichen` (150 s nach dem Start) macht das einmal für alle solchen Dokumente,
   Stand `daten["weitergabe"]["fahrtenbuch_abgleich"]` (`FAHRTENBUCH_ABGLEICH_V`). Anlass: Fahrtenbuch bis 1.13.0 hielt
   Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ für Tankbelege.
+- Bestätigte Tankbelege außerhalb der letzten 3 Tage ab 1.57.2: Liegt ein laut Auswertung/Upload bestätigter Tankbeleg
+  nicht im Ergebnis von `{"tage": 3}` (Altbestand, spät ausgewertet), fragt `_fahrtenbuch_einzeln(…, probelauf=False)`
+  genau ihn ab (`paperless_id`, ohne `probelauf`) – danach wie bisher (`schon geprüft`/`kein Tankbeleg` → erzwingen).
+  Verlässt sich darauf, dass das Fahrtenbuch ab 1.13.2 Belege älter als 60 Tage nur anhängt und nicht vorschlägt
+  (Antwort „älter als N Tage (TT.MM.JJJJ) – nicht als Tankung vorgeschlagen“ → `logik.fahrtenbuch_aktion` „hinweis“).
+  `FAHRTENBUCH_ABGLEICH_V` 2: `fahrtenbuch_abgleichen` bietet zusätzlich bestätigte Tankbelege mit offener Aufgabe
+  „Tankung im Fahrtenbuch eintragen“ (`_fahrtenbuch_offen`) einmal neu an.
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
   Verträge“ und „peBs Hausanalyse Live“ starten so die Aufgabe für ihre Rückfragen; vor dem Start fragt der Assistent
   dort `offene_auftraege` mit `nur_anzahl` ab. Ändern sich diese Dienste, ihre Felder oder ihre Antwort, in deren
