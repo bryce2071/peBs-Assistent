@@ -266,6 +266,14 @@
   `PaperlessAnsicht` `/api/pebs_assistent/paperless/<Kennung>` nur für Administratoren, sonst `datei`; `_entDoks` hält das
   gezeichnete Element über das Neuzeichnen, `_entDoksEinsetzen` in `_verdrahten`). pdf.js liegt unverändert in
   `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen.
+- Datei überall ab 1.52.0 (Karte): `_entDokPfad` – `dokument` › gleiche `paperless_id` › `datei` › Paperless (Admin);
+  `_entDokKnopf` (Beschriftung aus `datei_text`, wenn die Datei von der Integration kommt); Zeilen der Details mit
+  eigener Datei (`_entDetailsHtml`, Schlüssel `<Eintrag>§<Zeile>` in `_entDokAuf`, Anker `entd:`/`entdok:`); `_entDoks`
+  ist je Platz geschlüsselt (`data-ent-dok-key`), nicht je Adresse – dieselbe Datei darf zweimal offen sein; Audio
+  (`c.ton`, `<audio>`); „Ansehen“ im Dokument = `ent-dok` mit Schlüssel `dok:<id>` (`_detailHtml`, Platz unter den
+  Knöpfen). Mögliche Zahlungen: `logik.zahlung_angaben` (statt der kurzen Felder) und `_zVorschlagHtml` an beiden
+  Stellen (Dokument, Zeile in Zu tun/Zahlungen); `rechnung_status` liefert `datum` (Rechnungsdatum). Ändern
+  peBs Kontoauszüge `empfaenger`/`paypal_fuer`/`paar`, hier mitziehen.
 - Werte lesen ab 1.48.0 (`werte_lesen.py` als `kern.lesen`, Bilder `seiten.py` – blockierend, Executor –, Regeln
   `logik.WERTE_ANLEITUNG`/`werte_felder_sauber`/`werte_pruefen`, Bild-Entitäten `image.py`): Dienst `werte_lesen`
   (neu, stand, abbrechen; `NUR_ADMIN`) legt je herkunft+schluessel eine Frage mit Auftrag `lesen` (paperless_id,

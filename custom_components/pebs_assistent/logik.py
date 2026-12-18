@@ -1992,6 +1992,49 @@ def _nummer_in(n: str, b: dict[str, Any]) -> bool:
     return re.search(rf"(?<!\d){re.escape(n)}(?!\d)", b.get("_text") or "") is not None
 
 
+_PAYPAL_TEXT = re.compile(r"paypal|\bpp\s?\*|\bpp\.\d", re.IGNORECASE)
+
+
+def zahlung_angaben(b: dict[str, Any], grund: str = "") -> dict[str, Any]:
+    """Ab 1.52.0: Mögliche Zahlung für die Karte mit allen Angaben der Buchung – Empfänger (bucht PayPal bei Bank oder
+    Karte ab, ist es das PayPal-Konto: Feld empfaenger von peBs Kontoauszüge ab 1.27.0, sonst am Text erkannt), ganzer
+    Buchungstext, Konto, Umsatzart, Kategorie, eigener Name, Vertrag, Notiz und wie sie mit PayPal zusammenhängt. Ohne
+    IBAN und lange Nummern."""
+    paar = b.get("paar") if isinstance(b.get("paar"), dict) else {}
+    konto = txt(b.get("konto"), 60)
+    gegen = maskieren(txt(b.get("gegenpartei"), 120))
+    empf = txt(b.get("empfaenger"), 80)
+    fuer = maskieren(txt(b.get("paypal_fuer"), 80))
+    try:
+        wert = float(b.get("betrag") or 0)
+    except (TypeError, ValueError):
+        wert = 0.0
+    text = f"{b.get('gegenpartei') or ''} {b.get('zweck') or ''}"
+    if not empf and "paypal" not in konto.lower() and wert < 0 and _PAYPAL_TEXT.search(text) and \
+            not re.search(r"zettle", text, re.IGNORECASE):
+        empf, fuer = "PayPal", fuer or (gegen if "paypal" not in gegen.lower() else "")  # ältere Kontoauszüge
+    paypal = ""
+    if paar.get("rolle") == "zahlung" and paar.get("konto"):
+        paypal = (f"Bezahlt aus dem PayPal-Konto – PayPal hat das Geld am {datum_de(str(paar.get('datum') or ''))} bei "
+                  f"{txt(paar.get('konto'), 60)} abgebucht. Diese Abbuchung ist eine Umbuchung und steht hier nicht.")
+    elif empf.startswith("PayPal") and paar.get("rolle") != "abbuchung":
+        paypal = ("Lastschrift von PayPal: Das Geld ging an dein PayPal-Konto, der Empfänger bekam es von dort. Eine "
+                  "Zahlung im PayPal-Konto dazu steht nicht in den Kontoauszügen – deshalb steht diese Abbuchung für "
+                  "die Zahlung.")
+    name = txt(b.get("name_eigen"), 80)
+    return {
+        "buchung": str(b.get("id")), "datum": b.get("datum"),
+        "betrag": b.get("_betrag") or round(abs(wert), 2),
+        "empfaenger": empf or gegen, "fuer": fuer if empf.startswith("PayPal") else "",
+        "gegenpartei": gegen, "zweck": maskieren(txt(b.get("zweck"), 700)), "konto": konto,
+        "umsatzart": txt(b.get("umsatzart"), 40),
+        "kategorie": "/".join(x for x in (txt(b.get("kategorie"), 40), txt(b.get("unterkategorie"), 60)) if x),
+        "name": name if name and name != txt(b.get("gegenpartei"), 80) else "",
+        "vertrag": txt(b.get("vertrag_name"), 80), "notiz": maskieren(txt(b.get("notiz"), 200)),
+        "paypal": paypal, "grund": txt(grund, 200),
+    }
+
+
 def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeben: set[str], abgelehnt: set[str],
                    haeufig: set[str], fremde_nummern: set[str], dok_id: str = "", heute: date | None = None
                    ) -> dict[str, Any]:
@@ -2237,7 +2280,8 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     status: dict[str, Any] = {"betrag": r.get("betrag"), "richtung": r.get("richtung"), "art": r.get("art"),
                               "faellig": r.get("faellig") or "", "tage": tage_bis(r.get("faellig"), heute),
                               "empfaenger": (r.get("empfaenger") or [""])[0], "zweck": zweck, "zweck_name": zweck_name,
-                              "markiert": "", "von_hand": False}
+                              "markiert": "", "von_hand": False,
+                              "datum": r.get("datum") or ""}  # ab 1.52.0: Rechnungsdatum (bei der Entscheidung)
     ein = r.get("richtung") == "ein"
     mark = markierung(dok, r)
     if mark:

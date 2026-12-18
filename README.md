@@ -462,6 +462,21 @@ Eintrag – mit offenem Formular immer über den Feldern, sonst über „Dokumen
 des Assistenten stehen, kommen über `/api/pebs_assistent/paperless/<Kennung>` (nur Administratoren). Bereiche mit mehr
 als 5 Einträgen sind zugeklappt (Kopf antippen); offen/zu merkt sich der Browser je Bereich.
 
+Ab 1.52.0 zeigt die Karte die Datei überall, wo etwas zu klären ist: Ein Eintrag oder eine **Zeile seiner Details**
+kann `dokument` (Kennung eines Dokuments im Assistenten – geht vor), `paperless_id` oder `datei` mitbringen; jede Zeile
+mit Datei bekommt ihren eigenen Knopf „Dokument anzeigen“ (z. B. zwei gleiche Kassenzettel, zwei Abrechnungen eines
+Monats). Reihenfolge: `dokument` (wenn es in der Liste des Assistenten steht) › Dokument mit derselben `paperless_id` ›
+`datei` der Integration › Paperless direkt (nur Administratoren). Kommt die Datei von der Integration selbst, trägt der
+Knopf deren `datei_text`/`datei_icon` (z. B. „Nachricht anhören“); Sprachnachrichten (`audio/*`) spielen im Eintrag, das
+Vorschaubild (`bild`) öffnet die Datei ebenfalls im Eintrag. „Ansehen“ im aufgeklappten Dokument zeigt die Seiten im
+Dokument (mit „Öffnen“ für ein eigenes Fenster).
+
+**Mögliche Zahlungen** (Zahlungsabgleich, ab 1.52.0) zeigen alle Angaben der Buchung (`logik.zahlung_angaben`):
+Empfänger, ganzer Buchungstext (ohne IBAN), Konto, Umsatzart, Kategorie, eigener Name, Vertrag, Notiz. Bucht PayPal bei
+Bank oder Karte ab, ist der Empfänger das PayPal-Konto (Feld `empfaenger`/`paypal_fuer` von peBs Kontoauszüge ab
+1.27.0, sonst am Text erkannt); Umbuchungen kommen nie als Vorschlag. Die Frage nennt Rechnungsdatum, Fälligkeit und
+Empfänger der Rechnung; die Eckdaten einer Rechnung beginnen mit dem Rechnungsdatum.
+
 **Werte lesen lassen** (ab 1.48.0): Konnte die Texterkennung die Zahlen eines Scans nicht lesen, gibt eine
 Integration das Dokument mit `pebs_assistent.werte_lesen` an Claude (nur Administratoren, mit `return_response`):
 

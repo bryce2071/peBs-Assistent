@@ -3576,11 +3576,9 @@ class Dokumentenimport:
 
     @staticmethod
     def _vorschlag_eintrag(b: dict[str, Any], grund: str) -> dict[str, Any]:
-        """Mögliche Zahlung für die Karte – ohne IBAN und lange Nummern."""
-        return {"buchung": str(b.get("id")), "datum": b.get("datum"), "betrag": b.get("_betrag") or abs(
-            float(b.get("betrag") or 0)), "gegenpartei": maskieren(txt(b.get("gegenpartei"), 80)),
-                "zweck": maskieren(txt(b.get("zweck"), 140)), "konto": txt(b.get("konto"), 60),
-                "grund": txt(grund, 200)}
+        """Mögliche Zahlung für die Karte – ab 1.52.0 mit allen Angaben der Buchung und dem Empfänger
+        (logik.zahlung_angaben), ohne IBAN und lange Nummern."""
+        return logik.zahlung_angaben(b, grund)
 
     def _zahlung_setzen(self, dok: dict[str, Any], r: dict[str, Any], buchungen: list[dict[str, Any]], *,
                         grund: str, hinweis: str = "", vollstaendig: bool = True, manuell: bool = False

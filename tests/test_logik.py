@@ -738,3 +738,32 @@ def test_aufraeum_hilfen():
     assert logik.auswahl_sauber(["TAGS", "tags"], ("tags",)) == ["tags"] and logik.auswahl_sauber(None, ("tags",)) == []
     assert logik.textanfang("Stadtwerke   Musterstadt\n\nRechnung Nr 1 vom heute", 30) == "Stadtwerke Musterstadt …"
     assert logik.textanfang(" kurz \n", 30) == "kurz" and logik.textanfang(None, 10) == ""
+
+
+def test_zahlung_angaben_mit_empfaenger_und_paypal():
+    """Ab 1.52.0: Mögliche Zahlungen mit allen Angaben – bei Abbuchungen durch PayPal ist der Empfänger das PayPal-Konto
+    (erfundene Buchungen)."""
+    from custom_components.pebs_assistent import logik as L
+    bank = {"id": "fg:1", "datum": "2026-03-09", "konto": "Musterbank Giro", "betrag": -19.99,
+            "gegenpartei": "Musterhosting", "zweck": "1040/PP.1111.PP/. Musterhosting UG, Ihr Einkauf bei Musterhosting UG",
+            "umsatzart": "SEPA-Lastschrift", "kategorie": "Freizeit", "unterkategorie": "Software", "paar": None,
+            "empfaenger": "PayPal (PayPal Muster)", "paypal_fuer": "Musterhosting UG"}
+    v = L.zahlung_angaben(L.buchung_vorbereiten(bank), "Betrag auf den Cent")
+    assert v["empfaenger"] == "PayPal (PayPal Muster)" and v["fuer"] == "Musterhosting UG"
+    assert v["zweck"].endswith("Ihr Einkauf bei Musterhosting UG") and v["umsatzart"] == "SEPA-Lastschrift"
+    assert v["kategorie"] == "Freizeit/Software" and "Lastschrift von PayPal" in v["paypal"] and v["betrag"] == 19.99
+    # ältere peBs Kontoauszüge ohne Feld empfaenger: am Text erkannt
+    alt = {k: x for k, x in bank.items() if k not in ("empfaenger", "paypal_fuer")}
+    v = L.zahlung_angaben(L.buchung_vorbereiten(alt), "")
+    assert v["empfaenger"] == "PayPal" and v["fuer"] == "Musterhosting"
+    # die Zahlung im PayPal-Konto: Empfänger ist der Händler, die Abbuchung dazu ist eine Umbuchung
+    pp = {"id": "fg:2", "datum": "2026-03-12", "konto": "PayPal Muster", "betrag": -19.99, "gegenpartei": "Musterhosting",
+          "zweck": "", "paar": {"rolle": "zahlung", "konto": "Musterbank Giro", "datum": "2026-03-16"}}
+    v = L.zahlung_angaben(L.buchung_vorbereiten(pp), "")
+    assert v["empfaenger"] == "Musterhosting" and v["fuer"] == ""
+    assert "16.03.2026" in v["paypal"] and "Umbuchung" in v["paypal"]
+    # gewöhnliche Überweisung: Empfänger = Gegenpartei, IBAN unkenntlich
+    ue = {"id": "fg:3", "datum": "2026-03-01", "konto": "Musterbank Giro", "betrag": -50.0,
+          "gegenpartei": "Stadtwerke Musterstadt", "zweck": "Abschlag DE89370400440532013000"}
+    v = L.zahlung_angaben(L.buchung_vorbereiten(ue), "")
+    assert v["empfaenger"] == "Stadtwerke Musterstadt" and v["paypal"] == "" and "[IBAN]" in v["zweck"]
