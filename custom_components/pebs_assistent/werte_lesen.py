@@ -225,6 +225,20 @@ class WerteLesen:
             self.kern._speichern()  # noqa: SLF001
         return {"ok": True, "abgebrochen": anzahl}
 
+    @callback
+    def abbrechen_fuer(self, paperless_id: int) -> int:
+        """Ab 1.54.0: offene Aufträge zu einem Paperless-Dokument abbrechen, gleich aus welcher Integration (das Dokument
+        wurde überall gelöscht). Speichern übernimmt der Aufrufer."""
+        anzahl = 0
+        for f in self.kern._fragen():  # noqa: SLF001
+            for a in f.get("auftraege") or []:
+                lesen = a.get("lesen") or {}
+                if lesen and str(lesen.get("paperless_id")) == str(paperless_id) and a.get("status") in OFFEN:
+                    a.update(status="abgebrochen", abgebrochen=_iso())
+                    self.freigeben(a["id"])
+                    anzahl += 1
+        return anzahl
+
     # ------------------------------------------------------------ Für die Claude-Aufgabe
 
     async def kontext(self, a: dict[str, Any], pl: Paperless) -> dict[str, Any] | None:

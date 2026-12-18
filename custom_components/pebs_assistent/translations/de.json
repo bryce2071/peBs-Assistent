@@ -1278,6 +1278,24 @@
         }
       }
     },
+    "ueberall_loeschen": {
+      "name": "Dokument überall löschen",
+      "description": "Ein Dokument in Paperless löschen (Papierkorb, dort wiederherstellbar), dazu jeden Eintrag im Assistenten mit dieser Paperless-Kennung samt der Datei, die der Assistent in Synology Drive abgelegt hat, und offene Aufträge „Werte lesen“ (nur Administratoren). Für Knöpfe anderer peBs-Karten.",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless-Kennung",
+          "description": "Kennung des Dokuments in Paperless."
+        },
+        "id": {
+          "name": "Dokument im Assistenten",
+          "description": "Kennung d… – statt oder zusätzlich zur Paperless-Kennung."
+        },
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Integration, deren Knopf das Löschen ausgelöst hat (geht mit dem Ereignis mit)."
+        }
+      }
+    },
     "beleg_suchen": {
       "name": "Beleg suchen",
       "description": "Zu einer Zahlung passende Dokumente in Paperless suchen – Betrag oder Nummer aus dem Buchungstext im Text, rund um das Datum der Zahlung (nur lesen, nur Administratoren).",

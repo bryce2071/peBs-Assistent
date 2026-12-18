@@ -1278,6 +1278,24 @@
         }
       }
     },
+    "ueberall_loeschen": {
+      "name": "Delete document everywhere",
+      "description": "Delete a document in Paperless (trash, restorable there), together with every entry in the assistant with this Paperless id, the file the assistant stored in Synology Drive and open \"read values\" jobs (admins only). For buttons in other peBs cards.",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless id",
+          "description": "Id of the document in Paperless."
+        },
+        "id": {
+          "name": "Document in the assistant",
+          "description": "Id d… – instead of or in addition to the Paperless id."
+        },
+        "herkunft": {
+          "name": "Origin",
+          "description": "Integration whose button triggered the deletion (sent with the event)."
+        }
+      }
+    },
     "beleg_suchen": {
       "name": "Find receipt",
       "description": "Search Paperless for documents matching a payment – amount or a number from the booking text, around the payment date (read only, admins only).",

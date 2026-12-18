@@ -1443,3 +1443,67 @@ async def test_zu_tun_eingang_und_ansicht_je_benutzer(hass, paperless, webdav):
     assert petra.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
     paket.ws_anzeige(hass, kind, {"id": 9, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
     assert kind.fehler and kind.fehler[0][0] == "unauthorized" and "u-kind" not in kern.daten["anzeige"]
+
+
+@pytest.mark.asyncio
+async def test_ueberall_loeschen(hass, paperless, webdav):
+    """Ab 1.54.0: „Dokument überall löschen“ (Knopf in anderen peBs-Karten) – Paperless (Papierkorb), alle Einträge im
+    Assistenten mit dieser Kennung samt ihrer Datei in Drive, offene Aufträge „Werte lesen“ dazu."""
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await hochladen(kern)
+    pfad = dok(kern, erg)["drive_pfad"]
+    assert dok(kern, erg)["paperless_id"] == 101 and pfad in webdav.dateien
+    assert (await dienst(hass, "werte_lesen", herkunft="pebs_test", schluessel="d101", titel="Scan", paperless_id=101,
+                         felder=[{"key": "brutto", "name": "Brutto", "typ": "zahl"}], wann="lauf"))["ok"]
+    gemeldet = []
+    hass.bus.async_listen("pebs_assistent_paperless_geaendert", lambda e: gemeldet.append(e.data))
+
+    # ohne Kennung, mit falscher oder widersprüchlicher Kennung: nichts passiert
+    for daten in ({}, {"paperless_id": "abc"}, {"paperless_id": 101.5}, {"paperless_id": "inf"}, {"id": "dgibtsnicht"},
+                  {"id": erg["id"], "paperless_id": 555}):
+        assert not (await dienst(hass, "ueberall_loeschen", **daten))["ok"]
+    assert paperless.geloescht == [] and kern.daten["dokumente"]
+
+    antwort = await dienst(hass, "ueberall_loeschen", paperless_id=101.0, herkunft="pebs_test")
+    assert antwort["ok"] and antwort["assistent"] == 1 and antwort["drive"] == 1 and antwort["abgebrochen"] == 1
+    assert antwort["text"] == "Gelöscht in Paperless (Papierkorb), im Assistenten und in Synology Drive."
+    assert paperless.geloescht == [101] and 101 in paperless.papierkorb and pfad not in webdav.dateien
+    assert kern.daten["dokumente"] == {}
+    auftrag = next(iter(kern.daten["fragen"].values()))["auftraege"][-1]
+    assert auftrag["status"] == "abgebrochen"
+    assert gemeldet == [{"herkunft": "pebs_test", "schluessel": "", "auftrag": "", "was": "loeschen", "anzahl": 1,
+                         "paperless_id": 101}]
+
+    # nur in Paperless (nie über den Assistenten gekommen)
+    paperless.direkt(555, "Alte Abrechnung")
+    antwort = await dienst(hass, "ueberall_loeschen", paperless_id=555)
+    assert antwort["ok"] and antwort["assistent"] == 0 and antwort["text"] == "Gelöscht in Paperless (Papierkorb)."
+    assert 555 in paperless.papierkorb
+
+
+@pytest.mark.asyncio
+async def test_ueberall_loeschen_fehler_und_rechte(hass, paperless, webdav):
+    """Klappt Paperless nicht, bleibt alles; eine Datei in Drive, die sich nicht löschen lässt, nennt die Antwort.
+    Auch mit der Karte für alle nur für Administratoren."""
+    kern = await einrichten(hass, paperless, webdav, {"nur_admins": False})
+    erg = await hochladen(kern)
+    pfad = dok(kern, erg)["drive_pfad"]
+    with pytest.raises(ha_attrappe.Unauthorized):
+        await dienst(hass, "ueberall_loeschen", user_id="kind", paperless_id=101)
+    assert paperless.geloescht == [] and kern.daten["dokumente"]
+
+    echt = paperless.loeschen
+
+    async def kaputt(_nr):
+        raise paperless.quellen.QuellenFehler("Paperless antwortet nicht.")
+
+    paperless.loeschen = kaputt
+    antwort = await dienst(hass, "ueberall_loeschen", user_id="admin", id=erg["id"])
+    assert not antwort["ok"] and "nichts gelöscht" in antwort["fehler"]
+    assert kern.daten["dokumente"] and pfad in webdav.dateien
+    paperless.loeschen = echt
+
+    webdav.kaputt = True
+    antwort = await dienst(hass, "ueberall_loeschen", user_id="admin", id=erg["id"])
+    assert antwort["ok"] and antwort["drive"] == 0 and kern.daten["dokumente"] == {}
+    assert pfad in antwort["text"] and "von Hand" in antwort["text"] and paperless.geloescht == [101]

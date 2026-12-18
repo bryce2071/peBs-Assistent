@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.53.1"
+VERSION = "1.54.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -315,9 +315,13 @@ DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wähle
 DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Positionen (Feld „einkauf“, ab 1.51.0)
 DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
 DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Paperless suchen (Karte, nur lesen)
+# ab 1.54.0: ein Dokument überall löschen – Paperless (Papierkorb), Einträge im Assistenten samt der hier abgelegten
+# Datei in Synology Drive, offene Aufträge „Werte lesen“; für Knöpfe anderer peBs-Karten, nie für die Claude-Aufgabe
+DIENST_UEBERALL_LOESCHEN = "ueberall_loeschen"
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag
+# (ab 1.54.0 auch nach „überall löschen“: was „loeschen“, paperless_id)
 # Werte lesen lassen (ab 1.48.0): andere peBs-Integrationen geben Dokumente, deren Werte die Texterkennung nicht lesen
 # konnte; Claude sieht die Seiten als Bilder (image.pebs_assistent_seite_N) und liest sie
 DIENST_WERTE_LESEN = "werte_lesen"
@@ -327,7 +331,8 @@ LESEN_TEXT_MAX = 6000  # Zeichen Texterkennung, die Claude zu den Bildern bekomm
 LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rückfragen gelten eine Stunde als in Arbeit)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
-             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN)  # nur Administratoren
+             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN,
+             DIENST_UEBERALL_LOESCHEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,

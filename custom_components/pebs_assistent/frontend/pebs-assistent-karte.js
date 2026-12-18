@@ -58,7 +58,7 @@
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
  *   der details; Sprachnachrichten (audio/*) spielen im Eintrag; „Ansehen“ im Dokument zeigt die Seiten im Eintrag.
  */
-const VERSION = "1.53.1";
+const VERSION = "1.54.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -6758,8 +6758,12 @@ class PebsAssistentKarte extends HTMLElement {
       const platz = c.el.parentNode;
       await this._pdfZeichnen(c, platz);
     } catch (err) {
-      c.fehler = err?.message || String(err);
-      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
+      // ab 1.54: ein PDF mit Passwort (pdf.js meldet nur „No password given“) verständlich erklären
+      const passwort = err?.name === "PasswordException";
+      c.fehler = passwort
+        ? "Das PDF ist mit einem Passwort geschützt. Deshalb lässt es sich hier nicht zeigen, und weder Paperless noch Claude können es lesen. Im neuen Fenster fragt der Browser meist nach dem Passwort."
+        : err?.message || String(err);
+      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="${passwort ? "mdi:file-lock-outline" : "mdi:alert-outline"}"></ha-icon><div>${passwort ? esc(c.fehler) : `Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}`}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
     }
   }
 

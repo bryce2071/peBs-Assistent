@@ -973,6 +973,23 @@ einkauf_nachholen:
           options:
             - "lauf"
             - "sofort"
+ueberall_loeschen:
+  fields:
+    paperless_id:
+      example: 4711
+      selector:
+        number:
+          mode: box
+          min: 1
+          max: 999999999
+    id:
+      example: "d1a2b3c4"
+      selector:
+        text:
+    herkunft:
+      example: "pebs_gehaltsabrechnungen"
+      selector:
+        text:
 beleg_suchen:
   fields:
     betrag:

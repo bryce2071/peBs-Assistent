@@ -451,6 +451,8 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 `einheit`, `schritt`, `min`, `max`, `hinweis`) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
 `art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
 `trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
+Eine Aktion mit `frage` fragt vorher im Eintrag nach (der Knopf zum Bestätigen ist rot) – z. B. „Dokument überall löschen“ in peBs Gehaltsabrechnungen, das dafür `pebs_assistent.ueberall_loeschen` aufruft (ab 1.54.0). Ein PDF mit
+Passwort kann die Karte nicht zeigen – sie sagt das dann ausdrücklich, statt nur „No password given“.
 
 Ab 1.46.0 kann ein Eintrag `details` mitbringen – Zeilen `{id, datum, titel, text, betrag, angaben: [[Name, Wert]],
 link: {pfad, suche, text, icon}, aktionen: [{key, name, icon}]}` (z. B. die einzelnen Zahlungen eines Vertrags) und
@@ -532,6 +534,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
+| `pebs_assistent.ueberall_loeschen` | ab 1.54.0: ein Dokument überall löschen – `paperless_id` (und/oder `id`): in Paperless (Papierkorb, dort wiederherstellbar), jeden Eintrag im Assistenten mit dieser Kennung samt der Datei, die der Assistent in Synology Drive abgelegt hat, und offene Aufträge „Werte lesen“ dazu; `herkunft` geht mit dem Ereignis `pebs_assistent_paperless_geaendert` (`was: loeschen`, `paperless_id`) mit. Klappt Paperless nicht, bleibt alles, wie es war; eine Datei in Drive, die sich nicht löschen lässt, nennt die Antwort (`text`, `paperless`, `assistent`, `drive`, `abgebrochen`, `hinweise`). Für Knöpfe anderer peBs-Karten (z. B. „Dokument überall löschen“ in peBs Gehaltsabrechnungen), nur Administratoren |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`), bei Scans die Textebene nachtragen (`textebene`, ab 1.49.0) und das E-Mail-Postfach ändern |
 | `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
 | `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben, ab 1.47.0 `person` und `person_von` (hand, claude) – ab `ab` (nur lesen) |

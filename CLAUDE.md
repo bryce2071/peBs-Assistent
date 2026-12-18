@@ -279,6 +279,14 @@
   Knöpfen). Mögliche Zahlungen: `logik.zahlung_angaben` (statt der kurzen Felder) und `_zVorschlagHtml` an beiden
   Stellen (Dokument, Zeile in Zu tun/Zahlungen); `rechnung_status` liefert `datum` (Rechnungsdatum). Ändern
   peBs Kontoauszüge `empfaenger`/`paypal_fuer`/`paar`, hier mitziehen.
+- Überall löschen ab 1.54.0: Dienst `ueberall_loeschen` (`kern._ueberall_loeschen`, NUR_ADMIN, nicht in `aufgabe.md` –
+  die Claude-Aufgabe darf nie löschen): `paperless_id` und/oder `id` → erst Paperless `loeschen` (Papierkorb; Fehler →
+  nichts geändert), dann je Eintrag mit dieser Kennung die Drive-Datei (nur `_drive_eigen`; Fehler → Pfad in der
+  Antwort, der Eintrag geht trotzdem) und `_aus_liste` (dasselbe wie `entfernen`), `lesen.abbrechen_fuer`, Ereignis
+  `EREIGNIS_PAPERLESS` mit `was: loeschen`. Nutzer: peBs Gehaltsabrechnungen (Knopf „Dokument überall löschen“ bei
+  „Beträge nicht lesbar“, Aufruf mit dem Kontext des Benutzers) – ändern sich Dienst, Felder oder Antwort (`text`,
+  `paperless`, `assistent`, `drive`, `hinweise`), dort (`kern._loeschen`) mitziehen.
+  Karte: Ein PDF mit Passwort (pdf.js `PasswordException`, „No password given“) erklärt `_entDokLaden` verständlich.
 - Ab 1.53.0: Dienst `beleg_suchen` (`kern._beleg_suchen`, NUR_ADMIN, nur Antwort; Begriffe `logik.beleg_betraege`/
   `beleg_nummern`, Fenster `BELEG_SUCHE_TAGE_VOR`/`_NACH`, Paperless `suchen` mit `content__icontains`) und in der Karte
   „Beleg suchen“ (`_belegSucheMoeglich`, `_belegSucheTeile`, Zustand `_belegSuche` je Eintrag/Zeile, Treffer mit

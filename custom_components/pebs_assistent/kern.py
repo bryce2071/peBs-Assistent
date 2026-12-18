@@ -103,6 +103,7 @@ from .const import (
     DIENST_CLAUDE_STATUS,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
+    EREIGNIS_PAPERLESS,
     DIENST_IMPORTIEREN,
     DIENST_KONTOAUSZUG_SUCHEN,
     DIENST_KOSTEN_BELEGE,
@@ -182,6 +183,7 @@ from .const import (
     BELEG_SUCHE_TAGE_NACH,
     BELEG_SUCHE_TAGE_VOR,
     DIENST_BELEG_SUCHEN,
+    DIENST_UEBERALL_LOESCHEN,
     PAPERLESS_TEXT_MAX,
     PAPERLESS_WARTEN_S,
     QUELLE_PAPERLESS,
@@ -1295,6 +1297,8 @@ class Dokumentenimport:
             return await self._paperless_suchen(daten)
         if name == DIENST_BELEG_SUCHEN:
             return await self._beleg_suchen(daten)
+        if name == DIENST_UEBERALL_LOESCHEN:
+            return await self._ueberall_loeschen(daten)
         if name == DIENST_PAPERLESS_LISTE:
             return await self._paperless_liste(daten)
         if name == DIENST_PAPERLESS_AENDERN:
@@ -2483,8 +2487,7 @@ class Dokumentenimport:
                 except QuellenFehler as err:
                     return {"ok": False, "fehler": f"Paperless: {err}"}
                 hinweise.append("In Paperless gelöscht (Papierkorb).")
-        if wahr(daten.get("drive_loeschen")) and dok.get("drive_pfad") and (
-                (dok.get("schritte") or {}).get("drive") or {}).get("ok"):
+        if wahr(daten.get("drive_loeschen")) and self._drive_eigen(dok):
             wd = self._webdav()
             if wd is None:
                 return {"ok": False, "fehler": "WebDAV ist nicht eingerichtet."}
@@ -2493,6 +2496,18 @@ class Dokumentenimport:
             except QuellenFehler as err:
                 return {"ok": False, "fehler": f"Synology Drive: {err}"}
             hinweise.append("In Synology Drive gelöscht.")
+        await self._aus_liste(dok)
+        self._speichern()
+        return {"ok": True, "hinweise": hinweise}
+
+    @staticmethod
+    def _drive_eigen(dok: dict[str, Any]) -> bool:
+        """Liegt die Datei in Synology Drive, weil der Assistent sie dort abgelegt hat? (Nur die wird mit gelöscht.)"""
+        return bool(dok.get("drive_pfad") and ((dok.get("schritte") or {}).get("drive") or {}).get("ok"))
+
+    async def _aus_liste(self, dok: dict[str, Any]) -> None:
+        """Dokument aus der Liste nehmen: laufende Verarbeitung anhalten, eigene Dateien hier löschen, Beleg von der
+        Buchung lösen, Rezepte aus seiner Auswertung mitnehmen (ohne zu speichern)."""
         if aufgabe := self._laufend.pop(dok["id"], None):
             if hasattr(aufgabe, "cancel"):
                 aufgabe.cancel()
@@ -2507,8 +2522,78 @@ class Dokumentenimport:
             else:
                 self.daten["rezepte"].pop(r["id"], None)
         self.daten["dokumente"].pop(dok["id"], None)
-        self._speichern()
-        return {"ok": True, "hinweise": hinweise}
+
+    async def _ueberall_loeschen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Ab 1.54.0: ein Dokument überall löschen – in Paperless (Papierkorb, dort wiederherstellbar), im Assistenten
+        jeden Eintrag mit dieser Paperless-Kennung samt der Datei, die der Assistent in Synology Drive abgelegt hat, und
+        offene Aufträge „Werte lesen“ dazu. Für Knöpfe anderer peBs-Karten (z. B. „Dokument überall löschen“ in peBs
+        Gehaltsabrechnungen), nur Administratoren, nie für die Claude-Aufgabe. Klappt Paperless nicht, bleibt alles,
+        wie es war; eine Datei in Drive, die sich nicht löschen lässt, nennt die Antwort (der Eintrag geht trotzdem)."""
+        dok = None
+        kennung = txt(daten.get("id"), 40)
+        if kennung:
+            dok = self._dok(kennung)
+            if dok is None:
+                return {"ok": False, "fehler": "Unbekannte Dokument-Kennung – nichts gelöscht."}
+        pid: int | None = None
+        if daten.get("paperless_id") not in (None, ""):
+            try:  # auch 4711.0 aus einem Zahlenfeld
+                zahl = float(str(daten.get("paperless_id")).strip())
+                pid = int(zahl) if zahl.is_integer() else 0
+            except (TypeError, ValueError, OverflowError):
+                pid = 0
+            if pid <= 0:
+                return {"ok": False, "fehler": "paperless_id: bitte die Kennung des Dokuments in Paperless (eine Zahl)."}
+        if dok is not None and dok.get("paperless_id"):
+            if pid is not None and pid != int(dok["paperless_id"]):
+                return {"ok": False, "fehler": "id und paperless_id gehören zu verschiedenen Dokumenten – nichts "
+                                               "gelöscht."}
+            pid = int(dok["paperless_id"])
+        if pid is None and dok is None:
+            return {"ok": False, "fehler": "Welches Dokument? paperless_id (oder id) fehlt – nichts gelöscht."}
+        doks = [d for d in self._sortiert() if pid is not None and str(d.get("paperless_id") or "") == str(pid)]
+        if dok is not None and dok not in doks:
+            doks.append(dok)
+        orte: list[str] = []
+        hinweise: list[str] = []
+        if pid is not None:
+            pl = self._paperless()
+            if pl is None:
+                return {"ok": False, "fehler": "Paperless-ngx ist nicht eingerichtet – nichts gelöscht."}
+            try:
+                await pl.loeschen(pid)
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": f"Paperless: {err} – nichts gelöscht."}
+            orte.append("in Paperless (Papierkorb)")
+        drive = 0
+        for d in doks:
+            if self._drive_eigen(d):
+                wd = self._webdav()
+                try:
+                    if wd is None:
+                        raise QuellenFehler("WebDAV ist nicht eingerichtet")
+                    await wd.loeschen(d["drive_pfad"])
+                    drive += 1
+                except QuellenFehler as err:
+                    hinweise.append(f"Die Datei in Synology Drive ließ sich nicht löschen ({err}) – bitte von Hand: "
+                                    f"{d['drive_pfad']}")
+            await self._aus_liste(d)
+        abgebrochen = self.lesen.abbrechen_fuer(pid) if pid is not None else 0
+        if doks or abgebrochen:
+            self._speichern()
+        if doks:
+            orte.append("im Assistenten" + (f" ({len(doks)} Einträge)" if len(doks) > 1 else ""))
+        if drive:
+            orte.append("in Synology Drive" + (f" ({drive} Dateien)" if drive > 1 else ""))
+        if pid is not None:
+            self.hass.bus.async_fire(EREIGNIS_PAPERLESS, {
+                "herkunft": txt(daten.get("herkunft"), 60), "schluessel": "", "auftrag": "", "was": "loeschen",
+                "anzahl": 1, "paperless_id": pid})
+        text = "Gelöscht " + (", ".join(orte[:-1]) + " und " + orte[-1] if len(orte) > 1 else orte[0]) + "."
+        _LOGGER.info("peBs Assistent: Dokument überall gelöscht (Paperless %s, %s im Assistenten, %s in Drive)", pid,
+                     len(doks), drive)
+        return {"ok": True, "text": " ".join([text, *hinweise]), "paperless": pid is not None, "assistent": len(doks),
+                "drive": drive, "abgebrochen": abgebrochen, "hinweise": hinweise}
 
     @callback
     def _einstellungen(self, daten: dict[str, Any]) -> dict[str, Any]:
