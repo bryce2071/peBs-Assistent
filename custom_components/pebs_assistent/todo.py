@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SIGNAL_NEU
-from .logik import AUFGABE_NICHT_GEMACHT, AUFGABE_STATUS_TEXT
+from .logik import AUFGABE_NICHT_GEMACHT, AUFGABE_STATUS_TEXT, aufgabe_spaeter
 from .sensor import geraet
 
 ERLEDIGTE_TAGE = 30  # so lange bleiben abgehakte Aufgaben in der Liste sichtbar
@@ -53,9 +53,12 @@ class ZuTunListe(TodoListEntity):
     @property
     def todo_items(self) -> list[TodoItem]:
         grenze = (dt_util.now() - timedelta(days=ERLEDIGTE_TAGE)).isoformat()
+        heute = dt_util.now().date()
         offen, fertig = [], []
         for a in self._kern.aufgaben_liste():
             if a.get("erledigt") and str(a["erledigt"]) < grenze:
+                continue
+            if aufgabe_spaeter(a, heute):  # zurückgestellt („später“, ab 1.61.0): erst ab ihrem Tag wieder hier
                 continue
             beschreibung = a["dok_titel"] + (f" – {a['dok_absender']}" if a.get("dok_absender") else "")
             beschreibung += " · " + ("muss" if a.get("stufe") == "muss" else "sollte")

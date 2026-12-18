@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.60.0";
+const VERSION = "1.61.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -135,9 +135,24 @@ const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_k
 const STATUS_NAME = Object.fromEntries(AUFGABE_STATUS);
 const STATUS_ABSCHLUSS = ["erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert"];
 const STATUS_OHNE_TUN = { hat_sich_erledigt: "mdi:minus-circle-outline", abgelehnt: "mdi:close-circle-outline", ignoriert: "mdi:cancel" }; // Symbol im Kreis links
-// Auswahl in jeder Aufgabe: was noch zu tun ist, darunter die Abschlüsse
-const statusWahl = (st) => [["noch zu tun", AUFGABE_STATUS.filter(([k]) => !STATUS_ABSCHLUSS.includes(k))], ["abschließen", AUFGABE_STATUS.filter(([k]) => STATUS_ABSCHLUSS.includes(k))]]
-  .map(([titel, liste]) => `<optgroup label="${titel}">${liste.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("")}</optgroup>`).join("");
+// Auswahl in jeder Aufgabe: was noch zu tun ist (ab 1.61.0 mit „später …“), darunter die Abschlüsse
+const statusWahl = (st, a = null) => [
+  ["noch zu tun", [...AUFGABE_STATUS.filter(([k]) => !STATUS_ABSCHLUSS.includes(k)), ["spaeter", st === "spaeter" && a?.spaeter ? `später – ab ${kurzDatum(a.spaeter)}` : "später …"]]],
+  ["abschließen", AUFGABE_STATUS.filter(([k]) => STATUS_ABSCHLUSS.includes(k))],
+].map(([titel, liste]) => `<optgroup label="${titel}">${liste.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("")}</optgroup>`).join("");
+// Ab 1.61.0: „später“ – zurückgestellt bis zu einem Tag (a.spaeter, JJJJ-MM-TT). Bis dahin steht die Aufgabe nur unter
+// „Zurückgestellt“; ab dem Tag ist sie wieder da und „neu“ (der Assistent setzt ihren Eingang auf den Beginn des Tages).
+const spaeterAktiv = (a) => !!(a && !a.erledigt && !a.geloescht && a.spaeter && tageBis(a.spaeter) > 0);
+const tagIso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const tagPlus = (tage) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + tage); return tagIso(d); };
+const monatPlus = (n) => {
+  const d = new Date(); d.setHours(12, 0, 0, 0);
+  const t = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(t, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return tagIso(d);
+};
+const tagText = (iso) => new Date(`${String(iso).slice(0, 10)}T12:00:00`).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
+const SPAETER_WAHL = [["Morgen", () => tagPlus(1)], ["In 3 Tagen", () => tagPlus(3)], ["In 1 Woche", () => tagPlus(7)], ["In 2 Wochen", () => tagPlus(14)], ["In 1 Monat", () => monatPlus(1)]];
 // „Zu tun“ › Rückfragen an Claude: aufgeklappte Zeile „<Eintrag>:rueckfrage“; Stände, in denen Claude noch dran ist
 const RF = "rueckfrage";
 const RF_OFFEN = ["geplant", "faellig", "laeuft"];
@@ -2422,6 +2437,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._fortschritt = [];
     this._signiert = new Map();
     this._erledigtAuf = false;
+    this._spaeterAuf = false; // ab 1.61.0: Bereich „Zurückgestellt“ unter „Zu tun“
+    this._spaeterForm = null; // ab 1.61.0: offene Tag-Auswahl für „später …“ ({key, tag, zurueck})
+    this._statusZurueck = null; // ab 1.59.0: was „Rückgängig“ in der Meldung zurücksetzt ({daten, text})
     this._rfAuf = false; // „Beantwortete Rückfragen“ in „Zu tun“ aufgeklappt
     this._aufAufgabe = null; // in „Zu tun“ aufgeklappte Zeile (Eintrag:Aufgabe bzw. Eintrag:rueckfrage)
     this._entwurf = {}; // angefangene Rückfragen je Dokument {text, wann}
@@ -2806,8 +2824,16 @@ class PebsAssistentKarte extends HTMLElement {
 
   _offeneAufgaben() {
     const aus = [];
-    for (const d of this._eintraege()) for (const a of d.aufgaben || []) if (!a.erledigt && !a.geloescht) aus.push({ a, d });
+    // ohne zurückgestellte („später“, ab 1.61.0) – die stehen unter „Zurückgestellt“ (_spaeterAufgaben)
+    for (const d of this._eintraege()) for (const a of d.aufgaben || []) if (!a.erledigt && !a.geloescht && !spaeterAktiv(a)) aus.push({ a, d });
     return aus.sort((x, y) => String(x.a.bis || "9999").localeCompare(String(y.a.bis || "9999")) || (x.a.stufe === "muss" ? -1 : 1));
+  }
+
+  /* Ab 1.61.0: zurückgestellte Aufgaben – nach dem Tag, an dem sie wiederkommen. */
+  _spaeterAufgaben() {
+    const aus = [];
+    for (const d of this._eintraege()) for (const a of d.aufgaben || []) if (spaeterAktiv(a)) aus.push({ a, d });
+    return aus.sort((x, y) => String(x.a.spaeter).localeCompare(String(y.a.spaeter)));
   }
 
   /* Erledigtes der letzten 30 Tage – von einem Dokument erst, wenn keine seiner Aufgaben mehr offen ist. Bis dahin
@@ -2841,7 +2867,7 @@ class PebsAssistentKarte extends HTMLElement {
     return Number.isFinite(g) ? g : Date.now() - NEU_ERSTMALS_H * 3600000;
   }
 
-  _istNeu(a, grenze = this._neuGrenze()) { return !a.erledigt && !a.geloescht && this._eingang(a) > grenze; }
+  _istNeu(a, grenze = this._neuGrenze()) { return !a.erledigt && !a.geloescht && !spaeterAktiv(a) && this._eingang(a) > grenze; }
 
   /* Der Blick auf die Liste beginnt (sie wird gezeigt, die Seite ist zu sehen): Grenze für „neu“ festhalten – die
      Markierungen bleiben, bis der Blick endet – und nach ein paar Sekunden merken, dass alles bis zum neuesten Eingang
@@ -2894,7 +2920,7 @@ class PebsAssistentKarte extends HTMLElement {
     const d = this._eintraege().find((x) => k.startsWith(`${x.id}:`));
     if (!d) return false;
     const a = (d.aufgaben || []).find((x) => String(x.id) === k.slice(String(d.id).length + 1));
-    if (a && !a.erledigt && !a.geloescht) return false;
+    if (a && !a.erledigt && !a.geloescht && !spaeterAktiv(a)) return false; // zurückgestellt: wie erledigt weg
     const naechste = this._offeneAufgaben().find((x) => x.d.id === d.id);
     if (!naechste) return false;
     this._aufAufgabe = `${d.id}:${naechste.a.id}`;
@@ -3028,7 +3054,8 @@ class PebsAssistentKarte extends HTMLElement {
   /* eingang: Zeile in „Neueste zuerst“ – zeigt, wann die Aufgabe kam. „neu“ (blau) steht nur in der Liste. */
   _aufgabeHtml(a, d, mitDok = true, { eingang = false } = {}) {
     const fk = fristKlasse(a.bis);
-    const st = a.status || (a.erledigt ? "erledigt" : "offen");
+    const zurueck = spaeterAktiv(a); // ab 1.61.0: zurückgestellt bis a.spaeter
+    const st = zurueck ? "spaeter" : a.status || (a.erledigt ? "erledigt" : "offen");
     const schluessel = `${d.id}:${a.id}`;
     const auf = mitDok && this._aufAufgabe === schluessel;
     // Marker nur in der Liste – im aufgeklappten Dokument steht die Antwort selbst ganz oben
@@ -3054,15 +3081,36 @@ class PebsAssistentKarte extends HTMLElement {
             ${a.erledigt ? `<span class="chip">${ohneTun ? esc(STATUS_NAME[st]) : "erledigt"} ${esc(zeit(a.erledigt))}</span>` : ""}
             ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="${d.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon>${esc(this._titelVon(d))}</button>${this._vergleichChip(d)}` : ""}
             ${mitDok && d.herkunft?.pfad ? `<button class="chip herkunft" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}" title="Zurück, wo hochgeladen wurde"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(d.herkunft.text)}</button>` : ""}
-            <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-vorher="${esc(st)}" title="Zustand ändern">${statusWahl(st)}</select>
+            ${zurueck ? `<span class="chip spaeter" title="Zurückgestellt – bis dahin nicht unter „Zu tun“"><ha-icon icon="mdi:alarm-snooze"></ha-icon>kommt ${esc(tagText(a.spaeter))} wieder</span><button class="link" data-aktion="spaeter-weg" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${esc(a.spaeter)}">jetzt zurückholen</button>` : ""}
+            <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-vorher="${esc(st)}" data-spaeter="${esc(zurueck ? a.spaeter : "")}" title="Zustand ändern">${statusWahl(st, a)}</select>
           </div>
         </div>
         ${mitDok ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
-      </div>`;
+      </div>${this._spaeterForm?.key === schluessel ? this._spaeterFormHtml(a, d, schluessel) : ""}`;
     if (!auf) return zeile;
     // Aufgabe mit aufgeklapptem Dokument: beides in einem kräftigen Rahmen. Nach dem Zuklappen hält die Zeile allein.
     return `<div class="auf-block" data-anker="block:${esc(schluessel)}" data-anker-ersatz="${esc(anker)}">${zeile}
       <div class="einbettung">${d.mail ? this._mailHtml(d, schluessel) : this._dokHtml(d, schluessel)}</div></div>`;
+  }
+
+  /* Ab 1.61.0: Wann soll die Aufgabe wiederkommen? Ein Tipp auf einen Tag stellt sie zurück (mit „Wird zurückgestellt …“
+     am Knopf), ein eigener Tag mit „Übernehmen“. Liegt die Frist vor einem Tag, ist er blass und darunter steht ein
+     Hinweis – sonst wäre die Frist vorbei, bevor die Aufgabe wiederkommt. */
+  _spaeterFormHtml(a, d, schluessel) {
+    const frist = a.bis ? String(a.bis).slice(0, 10) : "";
+    const knopf = ([text, tag]) => {
+      const t = tag();
+      return `<button class="knopf klein${frist && t > frist ? " flach" : ""}" data-aktion="spaeter-setzen" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${t}">${text} <small>${esc(tagText(t))}</small></button>`;
+    };
+    const hinweis = frist ? `<div class="klein sf-frist"><ha-icon icon="mdi:calendar-alert"></ha-icon>Frist: ${esc(fristText(frist))} (${esc(datum(frist))}) – kommt die Aufgabe erst danach wieder, ist sie vorbei.</div>` : "";
+    return `<div class="spaeter-form" data-anker="spaeter:${esc(schluessel)}">
+      <div class="klein"><ha-icon icon="mdi:alarm-snooze"></ha-icon>Wann soll die Aufgabe wiederkommen? Bis dahin steht sie unter „Zurückgestellt“, ab dem Tag wieder hier – als „neu“.</div>
+      <div class="knoepfe">${SPAETER_WAHL.map(knopf).join("")}</div>
+      <div class="sf-zeile"><input class="feld" type="date" name="spaeter-datum" min="${tagPlus(1)}" max="${tagPlus(730)}" value="${esc(this._spaeterForm?.tag || "")}" aria-label="Eigener Tag">
+        <button class="knopf klein" data-aktion="spaeter-datum" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}">Übernehmen</button>
+        <button class="knopf klein flach" data-aktion="spaeter-abbrechen">Abbrechen</button></div>
+      ${hinweis}
+    </div>`;
   }
 
   _zuTunHtml() {
@@ -3102,6 +3150,12 @@ class PebsAssistentKarte extends HTMLElement {
         teil.forEach((x) => vergeben.add(x));
         if (teil.length) html += `<h4 ${klasse ? `class="${klasse}" ` : ""}data-anker="gruppe:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
       }
+    }
+    // Ab 1.61.0: zurückgestellte Aufgaben („später“) – zugeklappt, oben und unten zuklappbar
+    const zurueck = this._spaeterAufgaben();
+    if (zurueck.length) {
+      html += this._bereichKnopf({ aktion: "spaeter-auf", anker: "aufklapp:spaeter", auf: this._spaeterAuf, icon: "mdi:alarm-snooze", text: `Zurückgestellt (${zurueck.length})`, grau: true });
+      if (this._spaeterAuf) html += zurueck.map((x) => this._aufgabeHtml(x.a, x.d)).join("") + this._fussKnopf({ aktion: "spaeter-auf", text: "„Zurückgestellt“ zuklappen", grau: true });
     }
     if (erledigt.length) {
       html += this._bereichKnopf({ aktion: "erledigt-auf", anker: "aufklapp:erledigt", auf: this._erledigtAuf, icon: "mdi:check-circle-outline", text: `Erledigt in den letzten 30 Tagen (${erledigt.length})`, grau: true });
@@ -5424,6 +5478,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b class="akzent-text">neu</b> (blau, Aufgabe fett): kam seit deinem letzten Blick auf diese Liste dazu – egal, auf welchem Gerät du zuletzt geschaut hast. Über der Liste und oben im Reiter („12 Aufgaben (3 neu)“) steht, wie viele; ein Tipp darauf zeigt die Liste mit dem Neuesten zuerst. Angesehen ist die Liste, wenn sie ${NEU_GESEHEN_S} Sekunden zu sehen war – kürzer hereinschauen lässt die Markierungen stehen. Solange du hier bist, bleiben sie; beim nächsten Öffnen (nach einem anderen Reiter, einer anderen Seite oder wenn die App im Hintergrund war) trägt nur noch Neueres „neu“. Beim allerersten Mal gilt als neu, was in den letzten ${NEU_ERSTMALS_H} Stunden kam.`,
       `<b>Eingang</b> heißt: seit wann die Aufgabe hier steht – meist die Auswertung durch Claude. Neu auswerten lässt gleiche Aufgaben, wo sie sind; übernimmt ein Dokument die Aufgaben seiner Mail, behalten gleich lautende den Eingang der Mail. Aufgaben von vor 1.43 haben den Zeitpunkt der Auswertung ihres Dokuments bzw. ihrer Mail.`,
       `Kreis links antippen = erledigt. Mit dem Zustand daneben (offen, zu prüfen, zu klären, wartet auf Antwort) siehst du, woran eine Aufgabe gerade hängt.`,
+      `<b>Später (neu in 1.61):</b> In der Auswahl an jeder Aufgabe steht unter „noch zu tun“ <b>später …</b>. Danach wählst du, wann sie wiederkommen soll – morgen, in 3 Tagen, in 1 Woche, in 2 Wochen, in 1 Monat oder einen eigenen Tag („Übernehmen“). Bis dahin steht sie zugeklappt unter <b>„Zurückgestellt“</b> (unter den Aufgaben, mit „kommt … wieder“): nicht in der Liste, nicht in der Zahl am Reiter, im Sensor und in der To-do-Liste. Ab dem Tag steht sie wieder unter „Aufgaben“ und trägt „neu“. Hat sie eine Frist, steht beim Zurückstellen ein Hinweis, und Tage nach der Frist sind blass. „jetzt zurückholen“ an der Aufgabe oder ein anderer Zustand in der Auswahl holt sie sofort zurück, abhaken schließt sie wie gewohnt ab; gleich danach steht oben „Rückgängig“.`,
       `<b>Abschließen, ohne es zu tun (neu in 1.59):</b> In der Auswahl an jeder Aufgabe stehen unter „abschließen“ neben „erledigt“ drei Antworten für das, was du nicht machst: <b>hat sich erledigt</b> (nicht mehr nötig, etwa schon anders geregelt), <b>nein – mache ich nicht</b> (du hast dich dagegen entschieden – z. B. die Lohnsteuerbescheinigung nicht für die Steuer vormerken) und <b>ignoriert</b> (betrifft dich nicht). Die Aufgabe geht aus der Liste wie eine erledigte und steht mit ihrem Zustand unter „Erledigt in den letzten 30 Tagen“ – mit grauem Symbol statt grünem Haken (− hat sich erledigt, ✕ nein, ⊘ ignoriert). Gleich danach steht oben „Rückgängig“; später holen der Kreis links oder die Auswahl sie zurück. Eine so abgeschlossene Zahlungsaufgabe gilt im Reiter „Zahlungen“ als „keine Zahlung“ – keine Suche nach der Buchung, kein „Buchung fehlt“. „Rezept einlösen“ markiert dabei kein Rezept als eingelöst; es bleibt im Reiter „Rezepte“ offen, steht aber nicht mehr unter „Zu tun“. Sind alle Aufgaben eines Dokuments so abgeschlossen, steht dort „Nichts mehr zu tun“ statt „Erledigt“. In der To-do-Liste sind sie abgehakt, der Zustand steht in der Beschreibung.`,
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
@@ -5577,16 +5632,27 @@ class PebsAssistentKarte extends HTMLElement {
       const vorher = el.dataset.vorher || "offen";
       const neu = el.value;
       el.blur();
+      // Was „Rückgängig“ wiederherstellt: zurückgestellt bis …, sonst der Zustand davor
+      const zurueck = vorher === "spaeter" && el.dataset.spaeter ? { spaeter: el.dataset.spaeter } : { status: vorher };
+      if (neu === "spaeter") { // ab 1.61.0: erst den Tag wählen – ein Tipp darauf stellt zurück
+        el.value = vorher;
+        this._spaeterForm = { key: `${ziel.id}:${ziel.aufgabe}`, tag: "", zurueck: vorher === "spaeter" || STATUS_ABSCHLUSS.includes(vorher) ? zurueck : { spaeter: "" } };
+        this._zielSetzen(`[data-anker="spaeter:${CSS.escape(this._spaeterForm.key)}"]`);
+        this._render();
+        return;
+      }
       const r2 = await this._dienst("aufgabe", { ...ziel, status: neu });
       if (r2 && !r2.ok) this._meldung(r2.fehler || "Nicht gespeichert.", true);
       else if (r2 && neu !== vorher) {
         // Ab 1.59.0 mit Meldung: Ein Abschluss nimmt die Aufgabe aus der Liste – „Rückgängig“ holt den alten Zustand
-        this._statusZurueck = { ...ziel, status: vorher };
+        this._statusZurueck = { daten: { ...ziel, ...zurueck }, text: zurueck.spaeter ? `Wieder zurückgestellt – kommt ${tagText(zurueck.spaeter)} wieder.` : `Wieder „${STATUS_NAME[vorher] || vorher}“.` };
         const text = STATUS_ABSCHLUSS.includes(neu) ? `Abgeschlossen: „${STATUS_NAME[neu]}“.` : `Zustand: „${STATUS_NAME[neu] || neu}“.`;
         this._meldung(text, false, { name: "status-zurueck", dok: ziel.id, text: "Rückgängig" });
       }
       this._ladenBald();
     }));
+    // „später …“ (ab 1.61.0): eigener Tag – übersteht das Neuzeichnen
+    r.querySelectorAll('input[name="spaeter-datum"]').forEach((el) => ["input", "change"].forEach((art) => el.addEventListener(art, () => { if (this._spaeterForm) this._spaeterForm.tag = el.value; })));
     const mSuche = r.querySelector("input[name=mail-suche]");
     if (mSuche) mSuche.addEventListener("input", () => {
       this._mailSuche = mSuche.value;
@@ -6651,10 +6717,45 @@ class PebsAssistentKarte extends HTMLElement {
       this._statusZurueck = null;
       this._hinweis = null;
       if (!z) { this._renderSchonend(); return; }
-      const r2 = await this._dienst("aufgabe", z);
-      if (r2?.ok) this._meldung(`Wieder „${STATUS_NAME[z.status] || z.status}“.`);
+      const r2 = await this._dienst("aufgabe", z.daten);
+      if (r2?.ok) this._meldung(z.text);
       else if (r2) this._meldung(r2.fehler || "Nicht gespeichert.", true);
       this._ladenBald();
+      return;
+    }
+    // Ab 1.61.0: „später …“ – zurückstellen bis zu einem Tag, eigenen Tag übernehmen, abbrechen, jetzt zurückholen
+    if (a === "spaeter-setzen" || a === "spaeter-datum") {
+      const f = this._spaeterForm;
+      const tag = a === "spaeter-setzen" ? el.dataset.wert : this.shadowRoot.querySelector('input[name="spaeter-datum"]')?.value || f?.tag || "";
+      if (!tag) { this._meldung("Bitte einen Tag wählen.", true); return; }
+      const ziel = { id: dok, aufgabe: el.dataset.aufgabe };
+      await this._sp.speichern(el, async () => {
+        const r2 = await this._dienst("aufgabe", { ...ziel, spaeter: tag });
+        if (!r2?.ok) return r2?.fehler || this._letzterFehler || false;
+        const zurueck = f?.zurueck || { spaeter: "" };
+        this._spaeterForm = null;
+        this._statusZurueck = { daten: { ...ziel, ...zurueck }, text: zurueck.spaeter ? `Wieder zurückgestellt – kommt ${tagText(zurueck.spaeter)} wieder.` : zurueck.status ? `Wieder „${STATUS_NAME[zurueck.status] || zurueck.status}“.` : "Wieder unter „Zu tun“." };
+        this._meldung(`Zurückgestellt – kommt ${tagText(tag)} wieder. Bis dahin unter „Zurückgestellt“.`, false, { name: "status-zurueck", dok, text: "Rückgängig" });
+        this._ladenBald();
+        return true;
+      }, { laeuft: "Wird zurückgestellt …", ok: "✓ Zurückgestellt", fehler: "✗ Nicht zurückgestellt" });
+      return;
+    }
+    if (a === "spaeter-abbrechen") { this._spaeterForm = null; this._render(); return; }
+    if (a === "spaeter-weg") {
+      const ziel = { id: dok, aufgabe: el.dataset.aufgabe };
+      const r2 = await this._dienst("aufgabe", { ...ziel, spaeter: "" });
+      if (r2?.ok) {
+        this._statusZurueck = { daten: { ...ziel, spaeter: el.dataset.wert }, text: `Wieder zurückgestellt – kommt ${tagText(el.dataset.wert)} wieder.` };
+        this._meldung("Zurückgeholt – steht wieder unter „Aufgaben“.", false, { name: "status-zurueck", dok, text: "Rückgängig" });
+      } else if (r2) this._meldung(r2.fehler || "Nicht gespeichert.", true);
+      this._ladenBald();
+      return;
+    }
+    if (a === "spaeter-auf") {
+      this._spaeterAuf = !this._spaeterAuf;
+      this._zielSetzen('[data-anker="aufklapp:spaeter"]'); // auch beim Zuklappen (Knopf am Ende) wie bei „Erledigt“
+      this._render();
       return;
     }
     if (a === "neu") {
@@ -7711,6 +7812,14 @@ class PebsAssistentKarte extends HTMLElement {
       .st-wahl.st-wartet { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .st-wahl.st-erledigt { color: var(--gruen); }
       .st-wahl.st-hat_sich_erledigt, .st-wahl.st-abgelehnt, .st-wahl.st-ignoriert { color: var(--ink2); font-style: italic; }
+      /* ab 1.61.0: „später“ – zurückgestellt bis zu einem Tag */
+      .st-wahl.st-spaeter { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
+      .chip.spaeter { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); }
+      .spaeter-form { display: grid; gap: 6px; margin: 0 0 8px 32px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--akzent) 45%, transparent); border-radius: 10px; }
+      .spaeter-form > .klein ha-icon, .sf-frist ha-icon { --mdc-icon-size: 16px; margin-right: 4px; vertical-align: -3px; }
+      .spaeter-form .knoepfe { flex-wrap: wrap; } .spaeter-form .knopf small { color: inherit; opacity: .85; font-weight: 400; margin-left: 2px; }
+      .sf-zeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .sf-zeile .feld { width: auto; min-width: 150px; }
+      .sf-frist { color: var(--orange); }
       .chip.neu-antwort { background: var(--gruen); color: var(--auf-gruen); border-color: var(--gruen); font-weight: 600; }
       .sortierung { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; } .sortierung .pchips { margin: 0; }
       .chip.neu-eingang { background: var(--akzent); color: var(--text-primary-color, #fff); border-color: var(--akzent); font-weight: 600; }

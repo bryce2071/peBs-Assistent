@@ -86,6 +86,16 @@
   (Symbol), Meldung mit „Rückgängig“ (`status-zurueck`, `_statusZurueck`); Meldungen nach einem Tipp
   (`.meldung.fluechtig`) bleiben beim Rollen unter der Kopfleiste stehen. Neue Zustände: hier, in `services.yaml` und
   beiden Übersetzungen ergänzen.
+- „Später“ ab 1.61.0: Feld `spaeter` (JJJJ-MM-TT) an der Aufgabe – `logik.aufgabe_spaeter(a, heute)` (offen und Tag nach
+  heute) blendet sie aus „Zu tun“, Zählern (`zaehler`: `spaeter` zählt sie), Sensor und To-do-Liste aus; sonst bleibt sie
+  offen (Tags, Zahlungen, Archivieren unverändert). `aufgabe_aendern` mit `spaeter` (`logik.spaeter_sauber`: ab morgen,
+  höchstens `SPAETER_MAX_TAGE`) öffnet eine abgeschlossene wieder und setzt über `_spaeter_setzen` `erstellt` auf den
+  Beginn des Tages (alter Eingang in `erstellt_vorher`) – so ist sie beim Wiederkommen „neu“, ohne eigene Logik in der
+  Karte. Leer, ein anderer `status` oder `erledigt` → `_spaeter_weg` (vor dem Tag: `erstellt` zurück). `_spaeter_wieder`
+  im Takt meldet SIGNAL_NEU, wenn ein Tag gekommen ist. `aufgaben_zusammenfuehren` behält `spaeter`/`erstellt_vorher`.
+  Karte: `spaeterAktiv`, `_spaeterAufgaben` (Bereich „Zurückgestellt“, oben und unten zuklappbar), Option „spaeter“ in
+  `statusWahl` öffnet `_spaeterFormHtml` (`SPAETER_WAHL`, eigener Tag; Aktionen `spaeter-setzen|datum|abbrechen|weg|auf`),
+  „Rückgängig“ über `_statusZurueck` = {daten, text}.
 - „Zu tun“ ab 1.43.0 – Eingang und „neu“: Jede Aufgabe trägt `erstellt` (seit wann sie unter „Zu tun“ steht).
   `logik.aufgaben_zusammenfuehren(…, jetzt=, frueher=)` lässt ihn gleichen Aufgaben, gibt neuen jetzt und gleich
   lautenden aus `logik.aufgaben_eingang` den früheren (Dokument aus einer Mail: `_auswertung_speichern` nimmt die

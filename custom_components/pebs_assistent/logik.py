@@ -992,7 +992,8 @@ def aufgaben_zusammenfuehren(alt: list[dict[str, Any]], neu: list[dict[str, Any]
         if vorher:
             eintrag["erledigt"] = vorher.get("erledigt")
             eintrag["geloescht"] = bool(vorher.get("geloescht"))
-            for schluessel in ("status", "notiz"):  # eigene Zustände und Notizen bleiben
+            # eigene Zustände und Notizen bleiben – ab 1.61.0 auch „später“ (zurückgestellt bis …)
+            for schluessel in ("status", "notiz", "spaeter", "erstellt_vorher"):
                 if vorher.get(schluessel):
                     eintrag[schluessel] = vorher[schluessel]
             if vorher.get("text_original"):  # in der To-do-Liste umbenannt
@@ -1522,6 +1523,32 @@ def aufgabe_status(aufgabe: dict[str, Any]) -> str:
 def aufgabe_gemacht(aufgabe: dict[str, Any]) -> bool:
     """Abgeschlossen, weil es getan ist – nicht „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“."""
     return bool(aufgabe.get("erledigt")) and aufgabe_status(aufgabe) == "erledigt"
+
+
+# Ab 1.61.0: „später“ – eine offene Aufgabe bis zu einem Tag zurückstellen (Feld spaeter, JJJJ-MM-TT). Bis dahin steht
+# sie nicht unter „Zu tun“, nicht in der To-do-Liste und nicht in den Zahlen; ab dem Tag ist sie wieder da – als „neu“,
+# denn beim Zurückstellen wird ihr Eingang (erstellt) der Beginn dieses Tages (der alte steht in erstellt_vorher).
+SPAETER_MAX_TAGE = 731  # höchstens etwa zwei Jahre im Voraus
+
+
+def aufgabe_spaeter(aufgabe: dict[str, Any], heute: date) -> bool:
+    """Gerade zurückgestellt: offen und ihr Tag (spaeter) liegt nach heute."""
+    tag = str(aufgabe.get("spaeter") or "")[:10]
+    return bool(tag) and not aufgabe.get("erledigt") and not aufgabe.get("geloescht") and tag > heute.isoformat()
+
+
+def spaeter_sauber(wert: Any, heute: date) -> tuple[str, str]:
+    """Tag, an dem eine zurückgestellte Aufgabe wiederkommt: (JJJJ-MM-TT, Fehler). Leer = nicht mehr zurückgestellt."""
+    if not str(wert or "").strip():
+        return "", ""
+    tag = datum_sauber(wert, heute)
+    if not tag:
+        return "", "später: Tag als JJJJ-MM-TT oder TT.MM.JJJJ."
+    if tag <= heute.isoformat():
+        return "", "später: frühestens morgen."
+    if tag > (heute + timedelta(days=SPAETER_MAX_TAGE)).isoformat():
+        return "", "später: höchstens zwei Jahre im Voraus."
+    return tag, ""
 
 
 # ---------------------------------------------------------------- Rückfragen an Claude

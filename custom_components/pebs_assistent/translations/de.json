@@ -373,6 +373,10 @@
         "notiz": {
           "name": "Notiz",
           "description": "Kurze Notiz zur Aufgabe."
+        },
+        "spaeter": {
+          "name": "Später",
+          "description": "Bis zu diesem Tag zurückstellen – bis dahin nicht unter „Zu tun“, danach wieder da (neu). Leer: gleich wieder zeigen."
         }
       }
     },

@@ -270,6 +270,11 @@ German user interface.*
   die **Rückfragen an Claude** (siehe unten). Unter „Erledigt“ (letzte 30 Tage) steht ein Dokument erst, wenn alle
   seine Aufgaben erledigt sind; hakt man im aufgeklappten Dokument eine Aufgabe ab, bleibt es unter der nächsten
   offenen aufgeklappt.
+- **Später** (ab 1.61.0): „später …“ in der Auswahl einer Aufgabe stellt sie bis zu einem Tag zurück (morgen, in 3 Tagen,
+  in 1 bzw. 2 Wochen, in 1 Monat oder ein eigener Tag; Dienst `aufgabe` mit `spaeter`, leer = zurückholen). Bis dahin
+  steht sie zugeklappt unter „Zurückgestellt“ – nicht in der Liste, nicht in den Zahlen (Sensor: Attribut `spaeter`)
+  und nicht in der To-do-Liste; ab dem Tag ist sie wieder da und „neu“ (ihr Eingang wird der Beginn dieses Tages).
+  Ein anderer Zustand, „jetzt zurückholen“ oder abhaken holt sie früher zurück; neu auswerten behält „später“.
 - **Abschließen, ohne es zu tun** (ab 1.59.0): In der Auswahl jeder Aufgabe stehen unter „abschließen“ neben
   „erledigt“ **hat sich erledigt**, **nein – mache ich nicht** und **ignoriert** (Dienst `aufgabe` mit `status`
   `hat_sich_erledigt`, `abgelehnt`, `ignoriert`). Die Aufgabe ist abgeschlossen wie eine erledigte – nicht mehr unter
@@ -597,7 +602,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.offene_dokumente` | für die Claude-Aufgabe: wartende Dokumente mit Text und Rahmendaten |
 | `pebs_assistent.auswertung_speichern` | Ergebnis speichern, Paperless und Ablage aktualisieren |
 | `pebs_assistent.lauf` | Rückmeldung der Aufgabe nach jedem Lauf |
-| `pebs_assistent.aufgabe` | Aufgabe abhaken, Zustand (ab 1.59.0 auch abschließen ohne Tun: `hat_sich_erledigt`, `abgelehnt`, `ignoriert`), Frist/Text ändern, ausblenden |
+| `pebs_assistent.aufgabe` | Aufgabe abhaken, Zustand (ab 1.59.0 auch abschließen ohne Tun: `hat_sich_erledigt`, `abgelehnt`, `ignoriert`), ab 1.61.0 `spaeter` (zurückstellen bis zu einem Tag), Frist/Text ändern, ausblenden |
 | `pebs_assistent.neu_auswerten` | Dokument(e) erneut auswerten lassen (`alle_im_import`, `nur_ohne_vorschlag`) |
 | `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner (oder, mit „/“ vorne, in einem weiteren Bereich aus peBs Ordnerstruktur) verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
 | `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück |

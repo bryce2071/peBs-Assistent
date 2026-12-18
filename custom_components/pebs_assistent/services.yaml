@@ -78,6 +78,9 @@ aufgabe:
     bis:
       selector:
         date:
+    spaeter:
+      selector:
+        date:
 neu_auswerten:
   fields:
     id:

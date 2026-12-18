@@ -603,6 +603,26 @@ def test_zahlung_von_hand_und_ohne_betrag():
     assert logik.hand_datum("", heute) == logik.hand_datum("Quatsch", heute) == "2026-12-16"
 
 
+def test_spaeter_zurueckstellen():
+    """Ab 1.61.0: „später“ – Tag ab morgen, höchstens etwa zwei Jahre; zurückgestellt ist nur, was offen ist und dessen
+    Tag noch kommt; neu auswerten behält „später“ und den Eingang davor."""
+    heute = date(2026, 12, 19)
+    assert logik.spaeter_sauber("2026-12-20", heute) == ("2026-12-20", "")
+    assert logik.spaeter_sauber("26.12.2026", heute) == ("2026-12-26", "")
+    assert logik.spaeter_sauber("", heute) == logik.spaeter_sauber(None, heute) == ("", "")
+    assert logik.spaeter_sauber("2026-12-19", heute)[1] == "später: frühestens morgen."
+    assert logik.spaeter_sauber("2029-01-01", heute)[1] and logik.spaeter_sauber("bald", heute)[1]
+    a = {"spaeter": "2026-12-26"}
+    assert logik.aufgabe_spaeter(a, heute) and not logik.aufgabe_spaeter(a, date(2026, 12, 26))
+    assert not logik.aufgabe_spaeter({**a, "erledigt": "x"}, heute) and not logik.aufgabe_spaeter({}, heute)
+    alt = [{"id": "a1", "text": "Zählerstand melden", "spaeter": "2026-12-26", "erstellt": "2026-12-26T00:00:00+01:00",
+            "erstellt_vorher": "2026-12-01T10:00:00+01:00"}]
+    (b,) = logik.aufgaben_zusammenfuehren(alt, [{"text": "Zählerstand melden", "stufe": "sollte"}],
+                                          jetzt="2026-12-19T00:00:00+01:00")
+    assert (b["spaeter"], b["erstellt"], b["erstellt_vorher"]) == (
+        "2026-12-26", "2026-12-26T00:00:00+01:00", "2026-12-01T10:00:00+01:00")
+
+
 def test_zahlungsaufgabe_ohne_tun_abgeschlossen():
     """Ab 1.59.0: alle Zahlungsaufgaben mit „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“
     abgeschlossen – keine Zahlung: keine Buchung erwartet, kein „fehlt“, nicht zu überweisen. Gefundenes geht vor."""

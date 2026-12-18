@@ -636,6 +636,52 @@ async def test_aufgaben_ohne_tun_abschliessen(hass, paperless, webdav):
 
 
 @pytest.mark.asyncio
+async def test_aufgabe_spaeter(hass, paperless, webdav):
+    """Ab 1.61.0: „später“ – bis zu einem Tag zurückgestellt: nicht im Sensor und nicht in der To-do-Liste; am Tag wieder
+    da, mit dem Tag als Eingang („neu“). Früher zurückholen, ein anderer Zustand oder abhaken beendet es."""
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)
+    a2 = d["aufgaben"][1]
+    eingang = a2["erstellt"]
+    await kern._takt()  # noqa: SLF001 – merkt sich den Tag
+    assert hass.states.get("sensor.pebs_assistent_zu_tun").state == "2"
+    zu_frueh = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], spaeter="2026-12-07")
+    assert not zu_frueh["ok"] and "morgen" in zu_frueh["fehler"]
+    erg = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], spaeter="2026-12-10")
+    assert erg["ok"] and erg["spaeter"] == "2026-12-10" and erg["status"] == "offen"
+    assert a2["erstellt"].startswith("2026-12-10T00:00:00") and a2["erstellt_vorher"] == eingang
+    zustand = hass.states.get("sensor.pebs_assistent_zu_tun")
+    assert zustand.state == "1" and zustand.attributes["spaeter"] == 1
+    liste = hass.entitaeten["todo.pebs_assistent_zu_tun"]
+    assert not any(i.uid.endswith(a2["id"]) for i in liste.todo_items)
+    # neu auswerten behält „später“
+    await dienst(hass, "neu_auswerten", id=d["id"])
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG)
+    a2 = d["aufgaben"][1]
+    assert a2["spaeter"] == "2026-12-10" and a2["erstellt_vorher"] == eingang
+    # am Tag ist sie wieder da – der Takt meldet es, auch wenn sich sonst nichts ändert
+    ha_attrappe.UHR.vor(days=3)
+    await kern._takt()  # noqa: SLF001
+    zustand = hass.states.get("sensor.pebs_assistent_zu_tun")
+    assert zustand.state == "2" and zustand.attributes["spaeter"] == 0
+    assert any(i.uid.endswith(a2["id"]) for i in liste.todo_items)
+    # noch einmal zurückstellen und gleich zurückholen: der Eingang davor (der Tag, an dem sie wiederkam) gilt wieder
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], spaeter="20.12.2026")
+    assert a2["spaeter"] == "2026-12-20" and a2["erstellt_vorher"].startswith("2026-12-10T00:00:00")
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], spaeter="")
+    assert "spaeter" not in a2 and "erstellt_vorher" not in a2 and a2["erstellt"].startswith("2026-12-10T00:00:00")
+    # ein anderer Zustand holt zurück; eine abgeschlossene ist mit „später“ wieder offen; abhaken beendet es
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], spaeter="2026-12-20")
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="zu klären")
+    assert "spaeter" not in a2 and a2["status"] == "zu_klaeren" and a2["erstellt"].startswith("2026-12-10T00:00:00")
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], status="ignoriert")
+    erg = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], spaeter="2026-12-24")
+    assert erg["ok"] and not a2["erledigt"] and a2["status"] == "offen" and erg["spaeter"] == "2026-12-24"
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=a2["id"], erledigt=True)
+    assert a2["erledigt"] and "spaeter" not in a2 and a2["erstellt"].startswith("2026-12-10T00:00:00")
+
+
+@pytest.mark.asyncio
 async def test_paperless_suchen(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     paperless.namen_daten["document_types"]["Kontoauszug"] = 9

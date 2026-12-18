@@ -373,6 +373,10 @@
         "notiz": {
           "name": "Note",
           "description": "Short note on the task."
+        },
+        "spaeter": {
+          "name": "Later",
+          "description": "Snooze until this day – hidden from the to-do list until then, back afterwards (new). Empty: show again now."
         }
       }
     },

@@ -354,6 +354,7 @@ class Dokumentenimport:
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
                                       "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
+        self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
@@ -1198,6 +1199,7 @@ class Dokumentenimport:
         letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
         if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
             self._abgleich_planen()
+        self._spaeter_wieder(jetzt.date())
         # unvollständige Stapel verwerfen
         for kennung, st in list(self.daten["stapel"].items()):
             seit = _zeit(st.get("seit"))
@@ -2100,7 +2102,8 @@ class Dokumentenimport:
     @callback
     def aufgabe_aendern(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Aufgabe abhaken, wieder öffnen, umbenennen, Frist ändern oder ausblenden (Karte und To-do-Liste). Ab 1.59.0
-        schließt status auch ohne Tun ab: hat_sich_erledigt, abgelehnt („nein – mache ich nicht“), ignoriert."""
+        schließt status auch ohne Tun ab: hat_sich_erledigt, abgelehnt („nein – mache ich nicht“), ignoriert. Ab 1.61.0
+        stellt spaeter (Tag) sie bis zu diesem Tag zurück; leer, ein anderer Zustand oder abhaken holt sie zurück."""
         dok = self._eintrag(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
@@ -2113,6 +2116,12 @@ class Dokumentenimport:
             if status is None:
                 return {"ok": False, "fehler": "Unbekannter Zustand (offen, zu_pruefen, zu_klaeren, wartet, erledigt, "
                                               "hat_sich_erledigt, abgelehnt, ignoriert)."}
+        heute = dt_util.now().date()
+        spaeter = None
+        if "spaeter" in daten:  # ab 1.61.0: zurückstellen bis zu einem Tag („“ = gleich wieder unter „Zu tun“)
+            spaeter, fehler = logik.spaeter_sauber(daten.get("spaeter"), heute)
+            if fehler:
+                return {"ok": False, "fehler": fehler}
         war_mit_zahlung = bool(aufgabe.get("mit_zahlung")) and bool(aufgabe.get("erledigt"))
         if "status" in daten or "erledigt" in daten:
             aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
@@ -2139,6 +2148,14 @@ class Dokumentenimport:
                 aufgabe["erledigt"] = None
                 if aufgabe.get("status") in logik.AUFGABE_ABSCHLUSS:
                     aufgabe["status"] = "offen"
+        if spaeter:  # zurückstellen – eine abgeschlossene Aufgabe ist damit wieder offen, ab ihrem Tag
+            if aufgabe.get("erledigt"):
+                aufgabe["erledigt"] = None
+                if aufgabe.get("status") in logik.AUFGABE_ABSCHLUSS:
+                    aufgabe["status"] = "offen"
+            self._spaeter_setzen(aufgabe, spaeter, heute)
+        elif aufgabe.get("spaeter") and (spaeter == "" or "status" in daten or "erledigt" in daten):
+            self._spaeter_weg(aufgabe, heute)  # „jetzt zurückholen“, ein anderer Zustand oder abgehakt
         if "notiz" in daten:
             aufgabe["notiz"] = maskieren(txt(daten.get("notiz"), 300))
         if "geloescht" in daten:
@@ -2164,7 +2181,40 @@ class Dokumentenimport:
         self._speichern(dok)
         if not dok.get("mail"):
             self._tags_abgleichen_planen(dok["id"])
-        return {"ok": True, "handlung": handlung_gesamt(dok), "status": logik.aufgabe_status(aufgabe)}
+        return {"ok": True, "handlung": handlung_gesamt(dok), "status": logik.aufgabe_status(aufgabe),
+                "spaeter": aufgabe.get("spaeter") if logik.aufgabe_spaeter(aufgabe, heute) else ""}
+
+    @callback
+    def _spaeter_wieder(self, heute: date) -> None:
+        """Im Takt (ab 1.61.0): Mit einem neuen Tag kommen zurückgestellte Aufgaben wieder – Karte, Sensor und
+        To-do-Liste erfahren es, auch wenn sich sonst nichts ändert."""
+        tag, vorher = heute.isoformat(), self._spaeter_tag
+        if tag == vorher:
+            return
+        self._spaeter_tag = tag
+        if vorher and any(vorher < str(a.get("spaeter") or "")[:10] <= tag and not a.get("erledigt")
+                          for e in [*self.daten["dokumente"].values(), *self.mail.daten["mails"].values()]
+                          for a in e.get("aufgaben") or []):
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    @staticmethod
+    def _spaeter_setzen(aufgabe: dict[str, Any], tag: str, heute: date) -> None:
+        """Zurückstellen bis tag (ab 1.61.0): Eingang wird der Beginn dieses Tages – dann steht sie dort als „neu“
+        wieder unter „Zu tun“. Der Eingang davor bleibt in erstellt_vorher (beim erneuten Zurückstellen der erste)."""
+        if not logik.aufgabe_spaeter(aufgabe, heute):
+            aufgabe["erstellt_vorher"] = aufgabe.get("erstellt")
+        beginn = date.fromisoformat(tag)
+        aufgabe["spaeter"] = tag
+        aufgabe["erstellt"] = _iso(datetime(beginn.year, beginn.month, beginn.day, tzinfo=dt_util.now().tzinfo))
+
+    @staticmethod
+    def _spaeter_weg(aufgabe: dict[str, Any], heute: date) -> None:
+        """Nicht mehr zurückgestellt: vor ihrem Tag zurückgeholt (auch abgehakt), gilt der Eingang davor wieder; danach
+        (schon wieder da) bleibt der Tag, an dem sie wiederkam."""
+        if str(aufgabe.get("spaeter") or "")[:10] > heute.isoformat() and aufgabe.get("erstellt_vorher"):
+            aufgabe["erstellt"] = aufgabe["erstellt_vorher"]
+        aufgabe.pop("spaeter", None)
+        aufgabe.pop("erstellt_vorher", None)
 
     # ------------------------------------------------------------ E-Rezepte (Rezeptliste)
 
@@ -4493,7 +4543,9 @@ class Dokumentenimport:
     def zaehler(self) -> dict[str, Any]:
         doks = list(self.daten["dokumente"].values())
         mails = list(self.mail.daten["mails"].values())
-        offen = [(a, d) for d in doks + mails for a in offene_aufgaben(d)]
+        heute = dt_util.now().date()
+        alle = [(a, d) for d in doks + mails for a in offene_aufgaben(d)]
+        offen = [(a, d) for a, d in alle if not logik.aufgabe_spaeter(a, heute)]  # ohne zurückgestellte (ab 1.61.0)
         fristen = sorted(a["bis"] for a, _d in offen if a.get("bis"))
         return {
             "in_arbeit": sum(1 for d in doks if d.get("status") in ("neu", "drive", "paperless")),
@@ -4503,6 +4555,7 @@ class Dokumentenimport:
                           or (d.get("ablage") or {}).get("fehler")),
             "muss": sum(1 for a, _d in offen if a.get("stufe") == "muss"),
             "sollte": sum(1 for a, _d in offen if a.get("stufe") != "muss"),
+            "spaeter": len(alle) - len(offen),
             "naechste_frist": fristen[0] if fristen else None,
             "dokumente": len(doks),
             # „Werte lesen“ zählt nicht mit – die Karte zeigt diese Aufträge nicht (sie gehören zur Integration)

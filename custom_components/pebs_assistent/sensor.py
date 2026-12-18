@@ -10,9 +10,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, NAME, SIGNAL_NEU, VERSION
-from .logik import naechste_frist
+from .logik import aufgabe_spaeter, naechste_frist
 
 
 def geraet(entry_id: str) -> DeviceInfo:
@@ -64,10 +65,12 @@ class ZuTunSensor(_Basis):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         z = self._kern.zaehler()
-        offen = [a for a in self._kern.aufgaben_liste() if not a.get("erledigt")]
+        heute = dt_util.now().date()
+        # ohne zurückgestellte („später“, ab 1.61.0) – die zählen in „spaeter“
+        offen = [a for a in self._kern.aufgaben_liste() if not a.get("erledigt") and not aufgabe_spaeter(a, heute)]
         offen.sort(key=lambda a: (a.get("bis") or "9999-99-99", 0 if a.get("stufe") == "muss" else 1))
         return {
-            "muss": z["muss"], "sollte": z["sollte"], "naechste_frist": z["naechste_frist"],
+            "muss": z["muss"], "sollte": z["sollte"], "spaeter": z["spaeter"], "naechste_frist": z["naechste_frist"],
             "zahlungen_zu_bestaetigen": z["zahlung_vorschlaege"],
             "aufgaben": [{"text": a["text"], "bis": a.get("bis"), "stufe": a.get("stufe"), "dokument": a["dok_titel"]}
                          for a in offen[:15]],
