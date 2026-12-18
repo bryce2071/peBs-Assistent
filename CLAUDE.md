@@ -416,6 +416,12 @@
   bestätigen, Buchung fehlt) vor `_entsHtml` – nicht zwischen zwei Bereiche. Die h3-Balken tragen ihre Zahl (`.zahl`;
   Zu entscheiden = alle offenen Einträge). Bereiche in „Zu entscheiden“: `h4.ent-kopf` (der ganze Balken ist der Knopf,
   `data-aktion="ent-bereich"`) mit `.ek-text` (Titel, Zahl, Integration) und rechts `.ek-schalter` („zuklappen“/
-  „aufklappen“ mit Pfeil); zugeklappt nur dieser Balken, kein „N Einträge anzeigen“ und kein „… zuklappen“ am Ende.
+  „aufklappen“ mit Pfeil); zugeklappt nur dieser Balken, kein „N Einträge anzeigen“.
   Keine Knöpfe mit `data-aktion` in den Balken schachteln – `_verdrahten` hängt an jedes Element einen eigenen Klick,
   innerer und äußerer würden beide schalten.
+- Ab 1.58.2 (Karte): Jeder offene, zuklappbare Bereich hat „… zuklappen“ auch am Ende – `_fussKnopf({aktion, text, key,
+  wert, grau})`, rechtsbündiger heller Balken (`.aufklapp.fuss-knopf`), gleiche Aktion wie oben: „Zu entscheiden“ (nach
+  „Verworfen“, also wirklich am Ende), `erledigt-auf`, `rueckfragen-auf`, `z-gruppe` (nur Gruppen mit `zu`),
+  `rezepte-fertig-auf`. Die Handler setzen ihr Ziel (`_zielSetzen` auf den Balken oben) auch beim Zuklappen, damit der
+  zugeklappte Balken ins Bild gleitet. Erste Klasse `fuss-knopf` und kein `data-anker`, damit `_merkmal` ihn nicht mit
+  dem Balken oben verwechselt. Neue zuklappbare Bereiche ebenso mit beiden Knöpfen bauen (Wunsch des Nutzers).

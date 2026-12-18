@@ -63,8 +63,10 @@
  *   zugeklappte Bereiche über _bereichKnopf (Klasse aufklapp bereich). Farben über --balken* in _css().
  * - Ab 1.58.1: Bereiche unter „Zu entscheiden“ mit „zuklappen“/„aufklappen“ rechts im Balken (kein Knopf mehr am Ende
  *   bzw. darunter), Zahlen in den h3-Balken, Hinweise ohne Bereich über „Zu entscheiden“, Sprung-Links an den oberen Rand.
+ * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
+ *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.58.1";
+const VERSION = "1.58.2";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3095,11 +3097,11 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (erledigt.length) {
       html += this._bereichKnopf({ aktion: "erledigt-auf", anker: "aufklapp:erledigt", auf: this._erledigtAuf, icon: "mdi:check-circle-outline", text: `Erledigt in den letzten 30 Tagen (${erledigt.length})`, grau: true });
-      if (this._erledigtAuf) html += erledigt.map((x) => this._aufgabeHtml(x.a, x.d)).join("");
+      if (this._erledigtAuf) html += erledigt.map((x) => this._aufgabeHtml(x.a, x.d)).join("") + this._fussKnopf({ aktion: "erledigt-auf", text: "„Erledigt“ zuklappen", grau: true });
     }
     if (rf.unten.length) {
       html += this._bereichKnopf({ aktion: "rueckfragen-auf", anker: "aufklapp:rueckfragen", auf: this._rfAuf, icon: "mdi:chat-question-outline", text: `Beantwortete Rückfragen der letzten 30 Tage (${rf.unten.length})`, grau: true });
-      if (this._rfAuf) html += rf.unten.map((e) => this._rfZeileHtml(e, true)).join("");
+      if (this._rfAuf) html += rf.unten.map((e) => this._rfZeileHtml(e, true)).join("") + this._fussKnopf({ aktion: "rueckfragen-auf", text: "„Beantwortete Rückfragen“ zuklappen", grau: true });
     }
     return html;
   }
@@ -3109,6 +3111,15 @@ class PebsAssistentKarte extends HTMLElement {
   _bereichKnopf({ aktion, anker, auf, icon, text, grau = false, wert = "", key = "" }) {
     const daten = `${wert ? ` data-wert="${esc(wert)}"` : ""}${key ? ` data-key="${esc(key)}"` : ""}`;
     return `<button class="aufklapp bereich${grau ? " grau" : ""}" data-aktion="${aktion}"${daten} data-anker="${esc(anker)}" aria-expanded="${auf ? "true" : "false"}" title="${auf ? "Zuklappen" : "Aufklappen"}"><ha-icon icon="${icon}"></ha-icon><span class="bereich-text">${text}</span><ha-icon class="bereich-pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>`;
+  }
+
+  /* Ab 1.58.2: „… zuklappen“ zusätzlich am Ende eines offenen Bereichs – rechtsbündig, als heller Balken wie oben, damit
+     man bei langen Listen nicht zurück nach oben muss. Gleiche Aktion wie oben; danach gleitet der zugeklappte Balken ins
+     Bild (die Handler setzen dafür auch beim Zuklappen ihr Ziel), der nächste Bereich steht gleich darunter. Erste
+     Klasse „fuss-knopf“ und kein data-anker: _merkmal soll ihn nicht mit dem Balken oben verwechseln. */
+  _fussKnopf({ aktion, text, key = "", wert = "", grau = false }) {
+    const daten = `${wert ? ` data-wert="${esc(wert)}"` : ""}${key ? ` data-key="${esc(key)}"` : ""}`;
+    return `<button class="fuss-knopf aufklapp${grau ? " grau" : ""}" data-aktion="${aktion}"${daten} aria-expanded="true" title="${esc(text)}"><span>${esc(text)}</span><ha-icon icon="mdi:chevron-up"></ha-icon></button>`;
   }
 
   /* Über den Aufgaben: Ansicht wählen (nach Frist | neueste zuerst), wie viele neu sind und „Als Standard“, wenn die
@@ -3478,7 +3489,7 @@ class PebsAssistentKarte extends HTMLElement {
       const auf = !zu || this._zAuf.has(key);
       if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: `${name} (${liste.length})`, grau: key === "archiv" });
       else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name} (${liste.length})</h4>`;
-      if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("");
+      if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("") + (zu ? this._fussKnopf({ aktion: "z-gruppe", wert: key, text: `„${name}“ zuklappen`, grau: key === "archiv" }) : "");
     }
     if (!zahl) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu überweisen.</div></div>`;
     return html;
@@ -4557,7 +4568,7 @@ class PebsAssistentKarte extends HTMLElement {
       : `<div class="leer klein"><ha-icon icon="mdi:pill"></ha-icon><div>Keine offenen Rezepte.</div></div>`;
     if (fertig.length) {
       html += this._bereichKnopf({ aktion: "rezepte-fertig-auf", anker: "aufklapp:rezepte", auf: this._rezepteFertigAuf, icon: "mdi:check-circle-outline", text: `Eingelöst (${fertig.length})`, grau: true });
-      if (this._rezepteFertigAuf) html += `<div class="r-liste">${fertig.map((r) => this._rezeptHtml(r)).join("")}</div>`;
+      if (this._rezepteFertigAuf) html += `<div class="r-liste">${fertig.map((r) => this._rezeptHtml(r)).join("")}</div>${this._fussKnopf({ aktion: "rezepte-fertig-auf", text: "„Eingelöst“ zuklappen", grau: true })}`;
     }
     if (!e.rezepte_teilen) html += `<div class="hinweis"><ha-icon icon="mdi:share-off-outline"></ha-icon><div>E-Rezepte aus dem Teilen-Menü der Home-Assistant-App werden nicht übernommen – einschalten unter <button class="link" data-aktion="tab" data-wert="einstellungen">Einstellungen › E-Rezepte</button>.</div></div>`;
     return html + this._geteiltHtml();
@@ -5300,7 +5311,8 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       `<b>Tankbeleg erkannt, aber keiner? (neu in 1.57.1):</b> Das Fahrtenbuch sieht sich jedes Dokument selbst an. Hält es eines für einen Tankbeleg, das laut Claudes Auswertung keiner ist, sieht der Assistent nach der Auswertung im Fahrtenbuch nach – ist der Vorschlag dort verworfen, verschwindet „Tankbeleg erkannt“ auch am Dokument. Seit Fahrtenbuch 1.13.1 zählen Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ dort ohnehin nicht mehr als Tankbeleg.`,
       `<b>Ältere Tankbelege (neu in 1.57.2):</b> Erkennt Claude einen Tankbeleg, der nicht gerade erst nach Paperless kam – etwa beim Durchsehen des Altbestands –, gibt der Assistent genau dieses Dokument ans Fahrtenbuch. Gehört er zu einer Tankung, die dort schon steht, hängt das Fahrtenbuch ihn an (oder meldet, dass sie schon einen Beleg hat); ist er älter als 60 Tage und keine Tankung passt, schlägt es keine neue vor. „Hat den Beleg in Paperless nicht gefunden“ samt Aufgabe gibt es dafür nicht mehr.`,
-      `<b>Zuklappen oben, Sprünge an den Anfang (neu in 1.58.1):</b> In den Bereichen unter „Zu entscheiden“ (etwa „Kosten zuordnen“) steht rechts im Balken, was ein Tipp tut: „zuklappen“ bzw. „aufklappen“ – das „… zuklappen“ am Ende und „N Einträge anzeigen“ gibt es nicht mehr. „Hier: … zu entscheiden · … Rückfragen · … Aufgaben“ oben im Reiter Zu tun springt jetzt so, dass der Balken direkt unter der Kopfleiste steht (vorher stand er ganz unten am Bildrand); die Balken der Bereiche tragen ihre Zahl. Hinweise wie „mögliche Zahlung gefunden – bitte bestätigen“ stehen über „Zu entscheiden“ statt zwischen zwei Bereichen.`,
+      `<b>Zuklappen oben und unten (neu in 1.58.2):</b> Jeder offene Bereich lässt sich zweimal zuklappen – oben über den Balken und rechtsbündig am Ende des Bereichs. Bei langen Listen musst du also nicht zurück nach oben; danach steht der zugeklappte Balken oben im Bild und der nächste Bereich gleich darunter. Das gilt für die Bereiche unter „Zu entscheiden“, „Erledigt …“ und „Beantwortete Rückfragen …“ unter „Zu tun“, die zugeklappten Gruppen im Reiter Zahlungen und „Eingelöst“ bei den Rezepten.`,
+      `<b>Zuklappen oben, Sprünge an den Anfang (neu in 1.58.1):</b> In den Bereichen unter „Zu entscheiden“ (etwa „Kosten zuordnen“) steht rechts im Balken, was ein Tipp tut: „zuklappen“ bzw. „aufklappen“ – „N Einträge anzeigen“ unter einem zugeklappten Bereich gibt es nicht mehr. „Hier: … zu entscheiden · … Rückfragen · … Aufgaben“ oben im Reiter Zu tun springt jetzt so, dass der Balken direkt unter der Kopfleiste steht (vorher stand er ganz unten am Bildrand); die Balken der Bereiche tragen ihre Zahl. Hinweise wie „mögliche Zahlung gefunden – bitte bestätigen“ stehen über „Zu entscheiden“ statt zwischen zwei Bereichen.`,
       `<b>Balken über den Bereichen (neu in 1.58):</b> Jede Überschrift steht auf einem farbigen Balken, damit du die Bereiche schneller findest. Unter „Zu tun“ haben die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben (jetzt mit eigener Überschrift) – einen kräftigen Balken mit Streifen links, die Gruppen darin (etwa „Kosten zuordnen“ oder „Nächste 7 Tage“) einen helleren. Rot hinterlegt sind „Überfällig“ und „Buchung fehlt“, grün neue Antworten von Claude, grau Erledigtes und Archiviertes. Zugeklappte Bereiche wie „Erledigt …“ oder „Bezahlt &amp; archiviert“ sind ebenfalls Balken – der Pfeil rechts klappt auf. Genauso in den Reitern Zahlungen, Rezepte und Einstellungen und im aufgeklappten Dokument bzw. in der Mail.`,
       this._beob()?.an && `Dateien kannst du auch direkt in Drive in den Import-Ordner „${esc(ordnerName(e.import_ordner))}“ legen – importiert wird ${this._beob().ruhe_min || 5} Minuten nach der letzten Änderung, ein Unterordner wird <b>ein</b> Dokument. Ordner mit „_“ vorne (z. B. „_Unsortiert“) bleiben liegen.`,
       `<b>E-Mails</b> (Reiter „E-Mails“): ${this._d?.postfach?.an ? `Alle eingehenden Mails von ${esc(this._d.postfach.konto || "deinem Postfach")} stehen dort – alle 10 Minuten und bei jeder neuen Mail geholt, nur gelesen.` : "Mit einem Postfach (Einstellungen › E-Mail-Postfach) stehen dort alle eingehenden Mails."} Claude wertet jede aus (was ist es, musst oder solltest du etwas tun – die Aufgaben stehen unter „Zu tun“), schlägt ein Gmail-Label zum Ablegen vor und sagt, welche Anhänge als Dokument nach Paperless gehören und zu welcher peBs-Integration die Mail passt. Mails von Dexcom und DHL-Mails zu Dexcom-Sendungen gehen gleich an peBs Dexcom Sensorbestand – dessen Knopf „Mails holen“ fragt jetzt hier nach.`,
@@ -5368,7 +5380,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
-      this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“ (seit 1.58.1 oben statt am Ende des Bereichs). Was du wählst, merkt sich dieser Browser je Bereich.`,
+      this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“; seit 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende jedes offenen Bereichs – danach steht der zugeklappte Balken oben im Bild. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
       `<b>Datei gleich hier ansehen (neu in 1.52):</b> Überall, wo etwas zu klären ist, zeigt der Eintrag seine Datei: „Dokument anzeigen“ unter „Zu entscheiden“ – etwa den Kassenzettel zu „Kategorie unklar“ oder die Gehaltsabrechnung zu einer abweichenden Gutschrift –, bei mehreren Dateien in jeder Zeile der Details (zwei gleiche Kassenzettel, zwei Abrechnungen eines Monats). Fotos und PDFs mit Zoom, Sprachnachrichten vom Anrufbeantworter spielen gleich ab („Nachricht anhören“). Öffnest du ein Formular („Ändern“, „Als Tankung eintragen“ …), steht die Datei schon darüber. Auch „Ansehen“ im aufgeklappten Dokument zeigt die Seiten hier statt in einem neuen Fenster; „Öffnen“ über den Seiten holt das eigene Fenster.`,
       this._anbieter().length && `<b>Gelesene Werte gleich im Eintrag (neu in 1.55):</b> Bringt ein Eintrag Werte zum Vergleichen mit – etwa „Von Claude gelesen“ bei peBs Gehaltsabrechnungen: alles, was Claude aus dem Scan gelesen hat –, stehen sie als kleine Tabelle direkt unter dem Hinweis, rechts daneben, was bisher galt. <b>Fett</b> heißt: neu oder anders – das speichert „Übernehmen“; <span class="orange-text">orange mit ⚠</span>: Claude war unsicher, bitte genau prüfen; grau: bleibt, wie es ist. „Dokument anzeigen“ zeigt das Dokument darunter zum Vergleichen. Stimmt etwas nicht, öffnet „Ändern“ die Felder; solange sie offen sind, speichert ihr „Speichern“ – „Übernehmen“ ist dann ausgeblendet, damit Getipptes nicht verloren geht.`,
@@ -5933,7 +5945,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (a === "rezepte-fertig-auf") {
       this._rezepteFertigAuf = !this._rezepteFertigAuf;
-      if (this._rezepteFertigAuf) this._zielSetzen('[data-anker="aufklapp:rezepte"]');
+      this._zielSetzen('[data-anker="aufklapp:rezepte"]'); // ab 1.58.2 auch beim Zuklappen (Knopf am Ende)
       this._render();
       return;
     }
@@ -6229,7 +6241,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (a === "rueckfragen-auf") {
       this._rfAuf = !this._rfAuf;
-      if (this._rfAuf) this._zielSetzen('[data-anker="aufklapp:rueckfragen"]');
+      this._zielSetzen('[data-anker="aufklapp:rueckfragen"]'); // ab 1.58.2 auch beim Zuklappen (Knopf am Ende)
       this._render();
       return;
     }
@@ -6510,7 +6522,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "z-gruppe") {
       const k = el.dataset.wert;
       if (this._zAuf.has(k)) this._zAuf.delete(k);
-      else { this._zAuf.add(k); this._zielSetzen(`[data-anker="zg:${CSS.escape(k)}"]`); }
+      else this._zAuf.add(k);
+      this._zielSetzen(`[data-anker="zg:${CSS.escape(k)}"]`); // ab 1.58.2 auch beim Zuklappen (Knopf am Ende)
       this._render();
       return;
     }
@@ -6534,7 +6547,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "zeige") { this._filter = "alle"; this._suche = ""; this._antwortZeigen(dok); return; }
     if (a === "erledigt-auf") {
       this._erledigtAuf = !this._erledigtAuf;
-      if (this._erledigtAuf) this._zielSetzen('[data-anker="aufklapp:erledigt"]');
+      this._zielSetzen('[data-anker="aufklapp:erledigt"]'); // ab 1.58.2 auch beim Zuklappen (Knopf am Ende)
       this._render();
       return;
     }
@@ -6851,6 +6864,7 @@ class PebsAssistentKarte extends HTMLElement {
           ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
           ${liste.map((e) => this._entHtml(a, g, e)).join("")}
           ${weg.length ? `<button class="aufklapp" data-aktion="verworfen-auf" data-key="${esc(gk)}" data-anker="aufklapp:verworfen:${esc(gk)}"><ha-icon icon="${this._verworfenAuf.has(gk) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>${this._verworfenText(weg)}</button>${this._verworfenAuf.has(gk) ? weg.map((e) => this._entHtml(a, g, e, true)).join("") : ""}` : ""}
+          ${k ? "" : this._fussKnopf({ aktion: "ent-bereich", key: gk, text: `„${g.titel}“ zuklappen` })}
         </div>`;
       }
     }
@@ -7649,6 +7663,11 @@ class PebsAssistentKarte extends HTMLElement {
       h4.ent-kopf .ek-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; } h4.ent-kopf .ek-titel { overflow-wrap: anywhere; }
       h4.ent-kopf .ek-schalter { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--akzent); white-space: nowrap; }
       h4.ent-kopf .ek-schalter .ent-kopf-pfeil { --mdc-icon-size: 18px; color: var(--akzent); }
+      /* Ab 1.58.2: „… zuklappen“ am Ende eines offenen Bereichs – rechtsbündig, heller Balken wie der Kopf */
+      .aufklapp.fuss-knopf { width: 100%; box-sizing: border-box; justify-content: flex-end; gap: 2px; margin: 8px 0 14px; padding: 6px 10px; border-radius: 8px; background: var(--balken); color: var(--akzent); font-size: 12px; font-weight: 600; text-align: right; line-height: 1.35; }
+      .aufklapp.fuss-knopf span { min-width: 0; overflow-wrap: anywhere; } .aufklapp.fuss-knopf ha-icon { --mdc-icon-size: 18px; color: var(--akzent); flex: none; }
+      .aufklapp.fuss-knopf.grau { background: var(--balken-grau); color: var(--ink2); } .aufklapp.fuss-knopf.grau ha-icon { color: var(--ink2); }
+      @media (hover: hover) { .aufklapp.fuss-knopf:hover { background: var(--balken-hover); } .aufklapp.fuss-knopf.grau:hover { background: var(--balken); } }
       .ent-details-immer { font-size: 12px; margin: 2px 0 4px; }
       .ent-dok { margin: 8px 0 4px; min-height: 60px; }
       .ent-dok-inhalt { border: 1px solid var(--rand); border-radius: 10px; padding: 6px; background: var(--card-background-color, #fff); }

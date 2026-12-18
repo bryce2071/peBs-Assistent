@@ -212,7 +212,9 @@ German user interface.*
   Ab 1.55.0: Werte zum Vergleichen stehen als kleine Tabelle direkt im Eintrag – z. B. alles, was Claude für peBs
   Gehaltsabrechnungen aus einem Scan gelesen hat (fett = wird übernommen, orange = Claude war unsicher, grau = bleibt).
   Ab 1.58.1: Rechts im Balken jedes Bereichs (z. B. „Kosten zuordnen“) steht „zuklappen“ bzw. „aufklappen“ – der ganze
-  Balken ist der Knopf; das „… zuklappen“ am Ende und „N Einträge anzeigen“ entfallen.
+  Balken ist der Knopf; „N Einträge anzeigen“ entfällt. Ab 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende
+  jedes offenen Bereichs (ebenso bei „Erledigt …“, „Beantwortete Rückfragen …“, den zugeklappten Gruppen im Reiter
+  Zahlungen und „Eingelöst“ bei den Rezepten); danach steht der zugeklappte Balken oben im Bild.
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
