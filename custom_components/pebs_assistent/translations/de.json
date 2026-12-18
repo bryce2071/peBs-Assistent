@@ -173,7 +173,8 @@
         "abbrechen": "Abbrechen",
         "entfernen": "Entfernen",
         "gelesen": "Als gelesen markieren",
-        "uebernehmen": "Vorschlag übernehmen"
+        "uebernehmen": "Vorschlag übernehmen",
+        "termin_zurueck": "Terminänderung zurücknehmen"
       }
     },
     "mail_claude": {
@@ -517,6 +518,14 @@
           "name": "Textebene bei Scans nachtragen",
           "description": "Hat ein PDF Seiten ohne Text (Scan ohne Texterkennung), die Datei in Synology Drive durch die Fassung aus Paperless mit dessen Texterkennung ersetzen – das Original bleibt in Paperless."
         },
+        "termine": {
+          "name": "Termine im Kalender",
+          "description": "Claude darf bei Rückfragen in die Google-Kalender sehen und Termine auf deinen Wunsch verschieben."
+        },
+        "termine_aus": {
+          "name": "Kalender ausblenden",
+          "description": "Liste von Kalender-Entitäten, die Claude nicht sehen soll."
+        },
         "postfach": {
           "name": "E-Mail-Postfach",
           "description": "„imap:EINTRAGS-ID“ einer IMAP-Integration – leer schaltet den E-Mail-Teil ab."
@@ -609,7 +618,7 @@
         },
         "aktion": {
           "name": "Aktion",
-          "description": "neu (Standard), abbrechen, entfernen, gelesen oder uebernehmen."
+          "description": "neu (Standard), abbrechen, entfernen, gelesen, uebernehmen oder termin_zurueck."
         },
         "auftrag": {
           "name": "Rückfrage",
@@ -618,6 +627,10 @@
         "vorschlag": {
           "name": "Vorschlag",
           "description": "Nummer des Vorschlags (ab 0) beim Übernehmen."
+        },
+        "nr": {
+          "name": "Terminänderung",
+          "description": "Nummer der Terminänderung (ab 0) beim Zurücknehmen."
         }
       }
     },
@@ -628,6 +641,10 @@
         "max": {
           "name": "Höchstens",
           "description": "Rückfragen je Abruf (1–5)."
+        },
+        "termine": {
+          "name": "Termine suchen",
+          "description": "Statt Rückfragen nur Termine aus den freigegebenen Google-Kalendern suchen: text, von, bis (JJJJ-MM-TT)."
         }
       }
     },
@@ -654,6 +671,10 @@
         "vergleich": {
           "name": "Vergleich",
           "description": "Optional: klärt die Antwort alten oder neuen Betrag – Liste wie im Feld vergleich der Auswertung; ersetzt den bisherigen Vergleich des Dokuments."
+        },
+        "termine": {
+          "name": "Termine",
+          "description": "Optional: Termine verschieben, wenn die Frage darum bittet – Liste mit kalender, termin, start, ende und aufgabe."
         }
       }
     },

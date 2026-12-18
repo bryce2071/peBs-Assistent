@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.59.0"
+VERSION = "1.60.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -68,6 +68,10 @@ CONF_PAPERLESS_EINGANG = "paperless_eingang"
 CONF_REZEPTE_TEILEN = "rezepte_teilen"
 # ab 1.49.0: PDF ohne Textebene (Scan ohne Texterkennung) – die Datei in Drive durch die Fassung aus Paperless ersetzen
 CONF_TEXTEBENE = "textebene"
+# ab 1.60.0: Termine im Kalender – Claude darf bei Rückfragen in die Google-Kalender sehen und Termine auf Wunsch
+# verschieben (an/aus); Kalender, die Claude nicht sehen soll (Liste von Entitäten)
+CONF_TERMINE = "termine"
+CONF_TERMINE_AUS = "termine_aus"
 
 EINSORTIEREN_AUS = "aus"
 EINSORTIEREN_VORSCHLAG = "vorschlag"
@@ -96,6 +100,8 @@ STANDARD = {
     CONF_PAPERLESS_EINGANG: True,
     CONF_REZEPTE_TEILEN: True,
     CONF_TEXTEBENE: True,
+    CONF_TERMINE: True,
+    CONF_TERMINE_AUS: [],
 }
 MAIL_CLAUDE_ARTEN = ("sofort", "1", "3", "lauf")
 MAIL_UEBERNEHMEN_ARTEN = ("vorschlag", "automatisch")

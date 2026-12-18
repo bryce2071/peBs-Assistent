@@ -173,7 +173,8 @@
         "abbrechen": "Cancel",
         "entfernen": "Remove",
         "gelesen": "Mark as read",
-        "uebernehmen": "Apply suggestion"
+        "uebernehmen": "Apply suggestion",
+        "termin_zurueck": "Undo appointment change"
       }
     },
     "mail_claude": {
@@ -517,6 +518,14 @@
           "name": "Add the text layer to scans",
           "description": "If a PDF has pages without text (scan without OCR), replace the file in Synology Drive with the Paperless version that contains its OCR – the original stays in Paperless."
         },
+        "termine": {
+          "name": "Calendar appointments",
+          "description": "Claude may look into the Google calendars for follow-up questions and move appointments when you ask."
+        },
+        "termine_aus": {
+          "name": "Hidden calendars",
+          "description": "List of calendar entities Claude should not see."
+        },
         "postfach": {
           "name": "Mailbox",
           "description": "\"imap:ENTRY_ID\" of an IMAP integration – empty turns e-mail off."
@@ -609,7 +618,7 @@
         },
         "aktion": {
           "name": "Action",
-          "description": "neu (default), abbrechen, entfernen, gelesen or uebernehmen."
+          "description": "neu (default), abbrechen, entfernen, gelesen, uebernehmen or termin_zurueck."
         },
         "auftrag": {
           "name": "Request",
@@ -618,6 +627,10 @@
         "vorschlag": {
           "name": "Suggestion",
           "description": "Number of the suggestion (from 0) to apply."
+        },
+        "nr": {
+          "name": "Appointment change",
+          "description": "Number of the appointment change (from 0) to undo."
         }
       }
     },
@@ -628,6 +641,10 @@
         "max": {
           "name": "At most",
           "description": "Requests per call (1–5)."
+        },
+        "termine": {
+          "name": "Search appointments",
+          "description": "Instead of follow-up questions, only search appointments in the shared Google calendars: text, von, bis (YYYY-MM-DD)."
         }
       }
     },
@@ -654,6 +671,10 @@
         "vergleich": {
           "name": "Comparison",
           "description": "Optional: if the answer clarifies the old or new amount – list as in the field vergleich of the analysis; replaces the document's comparison."
+        },
+        "termine": {
+          "name": "Appointments",
+          "description": "Optional: move appointments when the question asks for it – list with kalender, termin, start, ende and aufgabe."
         }
       }
     },

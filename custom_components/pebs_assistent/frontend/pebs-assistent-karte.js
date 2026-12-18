@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.59.0";
+const VERSION = "1.60.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3649,11 +3649,32 @@ class PebsAssistentKarte extends HTMLElement {
       const plZeile = !x.paperless ? "" : pe
         ? `<div class="klein gruen">In Paperless eingetragen: ${(pe.geaendert || []).length} Dokument${(pe.geaendert || []).length === 1 ? "" : "e"} geändert${(pe.uebersprungen || []).length ? `, ${pe.uebersprungen.length} übersprungen` : ""}${(pe.fehler || []).length ? `, ${pe.fehler.length} mit Fehler` : ""} – Einzelheiten, Vorschläge und „Rückgängig“ ${d && d.pfad ? `<a href="${esc(d.pfad)}">in der Paperless-Ordnung</a>` : "in der Paperless-Ordnung"} unter dem Befund.</div>`
         : (x.paperless_stand === "laeuft" ? `<div class="klein">Wird gerade in Paperless eingetragen …</div>` : "");
-      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vg}${plZeile}${vorschlaege}</div></div>`;
+      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vg}${plZeile}${vorschlaege}${this._termineHtml(x)}</div></div>`;
       html += this._antwortWg(x, d);
     }
     html += `<div class="knoepfe"><button class="knopf klein flach ${offen ? "" : "rot"}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
     return html;
+  }
+
+  /* ab 1.60: Termine, die Claude zu dieser Rückfrage im Kalender verschoben oder geprüft hat – mit „Rückgängig“. */
+  _termineHtml(x) {
+    return (x.termine || []).map((t, i) => {
+      const titel = `„${esc(t.titel)}“${t.kalender_name ? ` <span class="klein">(${esc(t.kalender_name)})</span>` : ""}`;
+      let icon = "mdi:calendar-check";
+      let klasse = "";
+      let kopf;
+      if (t.zurueck) { icon = "mdi:calendar-refresh"; kopf = `<b>Zurückgenommen:</b> ${titel} steht wieder auf <b>${esc(t.vorher_text)}</b>`; }
+      else if (t.status === "verschoben") kopf = `<b>Termin verschoben:</b> ${titel} von ${esc(t.vorher_text)} auf <b>${esc(t.nachher_text)}</b>`;
+      else if (t.status === "schon_so") kopf = `<b>Termin geprüft:</b> ${titel} steht schon auf <b>${esc(t.nachher_text)}</b> – nichts geändert`;
+      else { icon = "mdi:calendar-alert"; klasse = "fehler"; kopf = `<b>Nicht verschoben:</b> ${titel} – ${esc(t.fehler || "Fehler")}`; }
+      const unten = [
+        t.abgehakt && !t.zurueck ? "Aufgabe dazu abgehakt" : "",
+        t.zurueck ? `zurückgenommen ${esc(zeit(t.zurueck))}` : t.status === "verschoben" ? `verschoben ${esc(zeit(t.zeit))}` : "",
+        t.link ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">In Google Kalender öffnen</a>` : "",
+      ].filter(Boolean).join(" · ");
+      const knopf = t.status === "verschoben" && !t.zurueck ? `<button class="knopf klein flach" data-aktion="termin-zurueck" data-auftrag="${esc(x.id)}" data-nr="${i}"><ha-icon icon="mdi:undo-variant"></ha-icon>Rückgängig</button>` : "";
+      return `<div class="termin ${klasse}"><ha-icon icon="${icon}"></ha-icon><div><div>${kopf}</div>${unten ? `<div class="klein">${unten}</div>` : ""}${knopf}</div></div>`;
+    }).join("");
   }
 
   // ------------------------------------------------------------------ Weitergeben: Kopieren, Teilen, Als Aufgabe
@@ -3689,10 +3710,12 @@ class PebsAssistentKarte extends HTMLElement {
     const dok = d ? (d.frage ? d.titel || "" : this._titelVon(d)) : "";
     const quellen = (x.quellen || []).map((q) => `• ${q.titel || `Paperless #${q.paperless_id}`}`);
     const vorschlaege = (x.vorschlaege || []).map((v) => `• „${v.aufgabe_text}“ → ${STATUS_NAME[v.status] || v.status}${v.notiz ? ` – ${v.notiz}` : ""}${v.uebernommen ? " (übernommen)" : ""}`);
+    const termine = (x.termine || []).map((t) => `• ${t.titel}: ${t.zurueck ? `zurückgenommen, wieder ${t.vorher_text}` : t.status === "verschoben" ? `verschoben von ${t.vorher_text} auf ${t.nachher_text}` : t.status === "schon_so" ? `steht schon auf ${t.nachher_text}` : `nicht verschoben (${t.fehler || "Fehler"})`}`);
     const text = [
       dok ? `Dokument: ${dok}` : "",
       `Frage${x.erstellt ? ` (${zeit(x.erstellt)})` : ""}:\n${x.text || ""}`,
       `Antwort von Claude${x.beantwortet ? ` (${zeit(x.beantwortet)})` : ""}:\n${x.antwort || ""}`,
+      termine.length ? `Termine:\n${termine.join("\n")}` : "",
       vorschlaege.length ? `Vorschläge:\n${vorschlaege.join("\n")}` : "",
       quellen.length ? `Quellen:\n${quellen.join("\n")}` : "",
     ].filter(Boolean).join("\n\n");
@@ -4290,6 +4313,17 @@ class PebsAssistentKarte extends HTMLElement {
     return html + `<div class="knoepfe">${k.join("")}</div>`;
   }
 
+  /* ab 1.60: Termine im Kalender – Claude darf bei Rückfragen in die Google-Kalender sehen und auf Wunsch verschieben. */
+  _termineEinstellungHtml() {
+    const t = this._d?.termine || { an: false, kalender: [] };
+    const zugriff = { owner: "änderbar", writer: "änderbar", reader: "nur lesen", freeBusyReader: "nur frei/belegt" };
+    let html = `<h4 data-anker="e:termine"><ha-icon icon="mdi:calendar-search"></ha-icon> Termine im Kalender (Rückfragen)</h4>
+      <label class="schalter"><input type="checkbox" name="termine" ${t.an ? "checked" : ""}><span>Claude darf bei Rückfragen in deine Google-Kalender sehen und Termine verschieben, wenn du darum bittest</span></label>`;
+    if (!(t.kalender || []).length) return html + `<div class="klein">Keine Google-Kalender gefunden – dafür muss die Google-Integration (Google Calendar) in Home Assistant eingerichtet sein.</div>`;
+    html += `<div class="klein">Diese Kalender darf Claude sehen (Haken weg = ausgeblendet):</div><div class="termin-kalender">${t.kalender.map((k) => `<label class="schalter"><input type="checkbox" name="termin-kalender" value="${esc(k.entity_id)}" ${k.frei ? "checked" : ""} ${t.an ? "" : "disabled"}><span>${esc(k.name)}${k.zugriff ? ` <span class="klein">· ${esc(zugriff[k.zugriff] || k.zugriff)}</span>` : ""}</span></label>`).join("")}</div>`;
+    return html + `<div class="klein">Verschoben werden nur einzelne eigene Termine ohne Gäste und nur, wenn du in der Rückfrage darum bittest – Serientermine, Einladungen anderer und Termine mit Gästen nennt Claude dir nur. Niemand bekommt eine Nachricht. Jede Änderung steht unter der Antwort und lässt sich dort zurücknehmen.</div>`;
+  }
+
   /* Scans ohne Texterkennung (ab 1.49.0): Text aus Paperless in die Datei in Drive übernehmen. */
   _textebeneHtml() {
     const e = this._d.einstellungen || {};
@@ -4504,6 +4538,8 @@ class PebsAssistentKarte extends HTMLElement {
       ${this._zieleHtml()}
 
       ${this._postfachHtml()}
+
+      ${this._termineEinstellungHtml()}
 
       <h4 data-anker="e:claude"><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
       <div class="kacheln">
@@ -5320,6 +5356,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
+      `<b>Termine im Kalender (neu in 1.60):</b> Fragst du Claude in einer Rückfrage nach einem Termin – etwa „Prüf im Kalender, ob der Termin schon verlegt ist“ oder „Verschieb den Termin auf den 23.02. um 16:30“ –, sieht Claude in deinen Google-Kalendern nach (über die Google-Integration von Home Assistant) und verschiebt den Termin, wenn du ausdrücklich darum bittest. Unter der Antwort steht dann „Termin verschoben: … von … auf …“ bzw. „Termin geprüft: steht schon auf …“ mit einem Link in Google Kalender und <b>Rückgängig</b>. Gehört eine Aufgabe dazu – etwa „Termin im Kalender verlegen“ –, hakt Claude sie gleich ab; Rückgängig öffnet sie wieder. Verschoben werden nur einzelne eigene Termine ohne Gäste, nie Serientermine oder Einladungen anderer, und niemand bekommt eine Nachricht. Angelegt oder gelöscht wird nichts. Welche Kalender Claude sehen darf, stellst du unter Einstellungen › „Termine im Kalender“ ein.`,
       `<b>Tankbeleg erkannt, aber keiner? (neu in 1.57.1):</b> Das Fahrtenbuch sieht sich jedes Dokument selbst an. Hält es eines für einen Tankbeleg, das laut Claudes Auswertung keiner ist, sieht der Assistent nach der Auswertung im Fahrtenbuch nach – ist der Vorschlag dort verworfen, verschwindet „Tankbeleg erkannt“ auch am Dokument. Seit Fahrtenbuch 1.13.1 zählen Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ dort ohnehin nicht mehr als Tankbeleg.`,
       `<b>Ältere Tankbelege (neu in 1.57.2):</b> Erkennt Claude einen Tankbeleg, der nicht gerade erst nach Paperless kam – etwa beim Durchsehen des Altbestands –, gibt der Assistent genau dieses Dokument ans Fahrtenbuch. Gehört er zu einer Tankung, die dort schon steht, hängt das Fahrtenbuch ihn an (oder meldet, dass sie schon einen Beleg hat); ist er älter als 60 Tage und keine Tankung passt, schlägt es keine neue vor. „Hat den Beleg in Paperless nicht gefunden“ samt Aufgabe gibt es dafür nicht mehr.`,
       `<b>Zuklappen oben und unten (neu in 1.58.2):</b> Jeder offene Bereich lässt sich zweimal zuklappen – oben über den Balken und rechtsbündig am Ende des Bereichs. Bei langen Listen musst du also nicht zurück nach oben; danach steht der zugeklappte Balken oben im Bild und der nächste Bereich gleich darunter. Das gilt für die Bereiche unter „Zu entscheiden“, „Erledigt …“ und „Beantwortete Rückfragen …“ unter „Zu tun“, die zugeklappten Gruppen im Reiter Zahlungen und „Eingelöst“ bei den Rezepten.`,
@@ -5350,7 +5387,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Liegt eine Datei schon in Paperless, wird das vorhandene Dokument ausgewertet – dort wird dann nichts geändert.`,
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
       `<b>Weitergeben:</b> Unter der Auswertung jedes Dokuments und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail – in der Android-App von Home Assistant erscheint „Teilen mit …“, dort „Nur einmal“ wählen) und <b>Als Aufgabe</b> (Formular „Neue Aufgabe“ von peBs Familienaufgaben, vorausgefüllt über dieser Seite, Tag #Dokumente). Einzelheiten unter „So funktioniert's“ im Reiter Dokumente.`,
-      `<b>Claude fragen</b> in den anderen peBs-Karten (unter Buchungen, Hinweisen, Fristen …): Die Frage kommt samt Text des Eintrags hierher und wird von derselben Claude-Aufgabe beantwortet – mit Token sofort, sonst beim nächsten Lauf. Claude kann dabei in peBs Kontoauszüge und Paperless nachsehen (nur lesen). Die Antwort steht dort unter dem Eintrag und hier unter „Zu tun“.`,
+      `<b>Claude fragen</b> in den anderen peBs-Karten (unter Buchungen, Hinweisen, Fristen …): Die Frage kommt samt Text des Eintrags hierher und wird von derselben Claude-Aufgabe beantwortet – mit Token sofort, sonst beim nächsten Lauf. Claude kann dabei in peBs Kontoauszüge, Paperless und deinen Google-Kalendern nachsehen (nur lesen – Termine verschiebt Claude nur, wenn du darum bittest). Die Antwort steht dort unter dem Eintrag und hier unter „Zu tun“.`,
       `<b>Neu in 1.39 – Paperless aufräumen lassen:</b> In der Karte <b>Paperless-Ordnung</b> (peBs Strom &amp; Wasser) hat jeder passende Befund einen Knopf, mit dem Claude die Arbeit erledigt – Tags vergeben, Korrespondenten oder Dokumenttypen zuordnen, sprechende Titel, Datum prüfen, Posteingang abarbeiten, mögliche Doppel prüfen. Das kommt als Auftrag hierher (je 20 Dokumente ein Teil, unter „Zu tun“ › „Rückfragen an Claude“) und wird von derselben Claude-Aufgabe erledigt. Claude entscheidet nur; eintragen tut der Assistent selbst und geprüft: nur Dokumente des Auftrags, vorhandene Namen (neue Korrespondenten mit „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs- und Sondertags nie. Neue Tags oder Dokumenttypen und das Löschen von Doppeln schlägt Claude nur vor – umgesetzt wird erst mit „Übernehmen“ in der Paperless-Ordnung (Doppel kommen in den Papierkorb von Paperless, vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument; mit Archivnummer oder vom Assistenten geführte Dokumente werden nie gelöscht). „Rückgängig“ nimmt alles zurück, was seitdem niemand von Hand geändert hat, und holt gelöschte Doppel aus dem Papierkorb.`,
       `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
@@ -5398,7 +5435,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._anbieter().length && `<b>Gelesene Werte gleich im Eintrag (neu in 1.55):</b> Bringt ein Eintrag Werte zum Vergleichen mit – etwa „Von Claude gelesen“ bei peBs Gehaltsabrechnungen: alles, was Claude aus dem Scan gelesen hat –, stehen sie als kleine Tabelle direkt unter dem Hinweis, rechts daneben, was bisher galt. <b>Fett</b> heißt: neu oder anders – das speichert „Übernehmen“; <span class="orange-text">orange mit ⚠</span>: Claude war unsicher, bitte genau prüfen; grau: bleibt, wie es ist. „Dokument anzeigen“ zeigt das Dokument darunter zum Vergleichen. Stimmt etwas nicht, öffnet „Ändern“ die Felder; solange sie offen sind, speichert ihr „Speichern“ – „Übernehmen“ ist dann ausgeblendet, damit Getipptes nicht verloren geht.`,
       this._anbieter().length && `<b>Details (neu in 1.46):</b> Bringt eine Integration Einzelheiten mit – bei der Kostenaufstellung jede einzelne Zahlung mit Datum, Betrag, Verwendungszweck, Konto und Kategorie –, stehen sie unter dem Eintrag. „Details immer zeigen“ je Bereich (an = aufgeklappt), einzeln über den Pfeil. Knöpfe an einer Zeile entscheiden nur diese Zahlung, die Knöpfe unter dem Eintrag („Alle → …“, „Alle zählen nicht mit“) alle; die Meldung danach nennt die Zahlung und wie viele offen bleiben. Was du ausgeschlossen hast, steht am Ende des Bereichs unter „Verworfen“ (zuletzt Verworfenes oben) – mit „Wiederherstellen“. „In den Kontoauszügen ansehen“ springt zur Buchung.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
-      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
+      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen. Hat Claude dabei einen Termin im Kalender verschoben oder geprüft (seit 1.60), steht das unter der Antwort – mit „Rückgängig“.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
       `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst – „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ nicht. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Als bezahlt markieren“ auch gleich Dokument und Mail.`,
@@ -5449,6 +5486,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>PDFs mit Passwort</b> (neu in 1.57): Hinterlegte Passwörter probiert der Assistent bei jedem PDF mit Passwort, das ankommt – hochgeladen, im Import-Ordner, als Mail-Anhang oder direkt in Paperless. Passt eins, bekommen Drive und Paperless die Fassung ohne Passwort; lag die Datei schon im Import-Ordner, wird sie dort ersetzt, kam sie direkt in Paperless an, kommt die alte dort in den Papierkorb. Passt keins, wartet das Dokument mit einem Hinweis, bis du das Passwort hinterlegst. Die Passwörter werden verschlüsselt übertragen, liegen nur in Home Assistant und werden nirgends angezeigt – auch Claude bekommt sie nie.`,
       `<b>E-Rezepte</b>: Ist der Schalter an, kommt in die Rezeptliste (Reiter „Rezepte“), was du in der Home-Assistant-App aus der E-Rezept-App an Home Assistant teilst – oder was eine Rezept-ID bzw. einen Rezept-Link trägt. Alles andere, was du teilst (etwa Links für eigene Automationen), bleibt unberührt; der Zugangscode wird vorher entfernt.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
+      `<b>Termine im Kalender</b> (neu in 1.60): Ist der Schalter an, darf Claude bei Rückfragen in deine Google-Kalender sehen – über die Google-Integration von Home Assistant, mit deren Anmeldung – und einen Termin verschieben, wenn du in der Frage ausdrücklich darum bittest („verschieb“, „verleg“, „änder“ … zusammen mit „Termin“ oder „Kalender“). Darunter wählst du, welche Kalender Claude sehen darf; „änderbar“ bzw. „nur lesen“ ist die Freigabe in Google. Geändert werden nur Beginn und Ende einzelner eigener Termine ohne Gäste, ohne Nachricht an andere; Serientermine, Einladungen anderer, Termine mit Gästen und Geburtstage nennt Claude dir nur. Jede Änderung steht unter der Antwort, mit Link in Google Kalender und „Rückgängig“ (nur solange niemand den Termin inzwischen anders geändert hat).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra; „Von Claude prüfen lassen“ im Reiter E-Mails startet auf Wunsch sofort. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch. Im Postfach ändert der Assistent nur etwas auf deinen Knopfdruck: Label setzen, in den Papierkorb, in den Spam-Ordner.`,
       `<b>Anweisung für Claude</b>: In den Claude-Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln (welche Dienste erlaubt sind, keine Mails, nichts bezahlen, keine persönlichen Daten ins Web). Die eigentliche Arbeitsanweisung holt Claude bei jedem Lauf mit dem Dienst „anweisung“ – sie kommt mit jedem Update der Integration, du musst nichts mehr einfügen. Verlangt sie etwas gegen die festen Regeln, tut Claude es nicht und meldet es. Hier steht sie zum Nachlesen, dazu, ob der letzte Lauf sie geholt hat. Gib den Aufgaben nur die Verbindung ha-mcp – ohne Gmail, Kalender und andere Verbindungen kann auch ein präpariertes Dokument Claude zu nichts anderem bringen.`,
       `<b>Auswertung sofort</b>: Mit Token und Startadresse der Claude-Aufgabe beginnt die Auswertung direkt nach dem Hochladen, sonst zu den geplanten Zeiten. Der Token wird verschlüsselt übertragen und nirgends angezeigt.`,
@@ -5466,7 +5504,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
       `<b>Vorher → nachher</b> bei Beitrags- oder Preisanpassung, neuem Abschlag, neuer Miete oder Rente: ganz oben im Dokument alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – <b class="rot">rot</b> = teurer bzw. weniger Einnahme, <b class="gruen">grün</b> = günstiger bzw. mehr Einnahme, mit Prozent und aufs Jahr gerechnet. Dasselbe farbige Kästchen steht in der Liste und bei den Aufgaben, die Zeile auch beim Kopieren, Teilen, in der To-do-Liste und in der Notiz in Paperless.`,
       `Steht der alte Betrag nicht im Schreiben, sucht Claude ihn bei der Auswertung gleich selbst: zuerst in früheren Schreiben zum selben Vertrag in Paperless (über Vertrags- oder Kundennummer, „vorher: … (Paperless 426)“), sonst die letzte Abbuchung in peBs Kontoauszüge („vorher: Abbuchung …“). Zahlt der Arbeitgeber – etwa bei einer Direktversicherung –, gibt es keine Abbuchung; dann sieht Claude nur in Paperless nach, auch in der letzten Gehaltsabrechnung. Findet Claude nichts Sicheres, bleibt der Vergleich weg und unter „Hinweis“ steht, wo gesucht wurde. Stimmt etwas nicht, per Rückfrage nachhaken – die Antwort trägt den Vergleich oben ein. Ältere Dokumente bekommen ihn mit „Neu auswerten“.`,
-      `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp.`,
+      `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp. <b>Termine</b> (seit 1.60): Claude sieht in deinen Google-Kalendern nach und verschiebt einen Termin, wenn du ausdrücklich darum bittest („Verschieb den Termin auf …“) – was geändert wurde, steht unter der Antwort, mit „Rückgängig“; eine dazugehörige Aufgabe hakt Claude ab.`,
       `<b>Kopieren, Teilen, Als Aufgabe</b> unter der Auswertung: mit Absender, Datum, Art, vorher → nachher, Zusammenfassung, was zu tun ist, allen Aufgaben (mit muss/sollte und Frist), Eckdaten, Hinweis und Zahlung. Als Aufgabe: Titel = Dokument und was zu tun ist, Notiz = alles davon, Tag #Dokumente.`,
       `Unter jeder <b>Antwort von Claude</b> dieselben Knöpfe: Kopieren nimmt nur die Antwort, Teilen und Als Aufgabe auch Dokument, Frage, Vorschläge und Quellen. Nach dem Anlegen steht in der Leiste „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät (die Aufgabe merkt sich in peBs Familienaufgaben ab 1.13.0, aus welchem Eintrag sie kommt; erledigt mit „erledigt“ dahinter, gelöscht ohne Hinweis; vorher angelegte nur auf dem Gerät, mit dem sie angelegt wurden).`,
       `<b>Rechnungen</b> (Filter): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen zuerst, dann überfällig, offen, Lastschrift erwartet und bezahlt; darüber „Alle · Offen · Zu bestätigen · Bezahlt“, wann zuletzt abgeglichen wurde und bis wann die Kontoauszüge reichen. Als Rechnung zählt jedes ausgewertete Dokument mit Betrag, das eine Zahlung erwartet – auch ohne Aufgabe (Lastschrift, Beitragsrechnung, Kaufbeleg, Erstattung), nicht aber Preiserhöhungen oder reine Informationen.`,
@@ -5522,6 +5560,14 @@ class PebsAssistentKarte extends HTMLElement {
     if (rzTeilen) rzTeilen.addEventListener("change", async () => { await this._dienst("einstellungen", { rezepte_teilen: rzTeilen.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const textebene = r.querySelector("input[name=textebene]");
     if (textebene) textebene.addEventListener("change", async () => { await this._dienst("einstellungen", { textebene: textebene.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    const termine = r.querySelector("input[name=termine]");
+    if (termine) termine.addEventListener("change", async () => { await this._dienst("einstellungen", { termine: termine.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    r.querySelectorAll("input[name=termin-kalender]").forEach((kb) => kb.addEventListener("change", async () => {
+      const aus = [...r.querySelectorAll("input[name=termin-kalender]")].filter((x) => !x.checked).map((x) => x.value);
+      await this._dienst("einstellungen", { termine_aus: aus }, false);
+      this._meldung("Gespeichert.");
+      setTimeout(() => this._laden(), 1500);
+    }));
     // Rezept eintragen bzw. ändern: Eingaben mitschreiben (übersteht das Neuzeichnen)
     r.querySelectorAll("[data-rezept-feld]").forEach((el) => el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", () => {
       if (this._rezeptForm) this._rezeptForm.werte[el.dataset.rezeptFeld] = el.value;
@@ -6482,6 +6528,17 @@ class PebsAssistentKarte extends HTMLElement {
       if (r?.ok) { delete this._entwurf[dok]; this._meldung(r.hinweis || "Gesendet."); }
       else if (r) this._meldung(r.fehler || "Nicht gesendet.", true);
       this._ladenBald();
+      return;
+    }
+    if (a === "termin-zurueck") {
+      if (!window.confirm("Diese Terminänderung zurücknehmen? Der Termin kommt in Google Kalender wieder auf die alte Zeit; eine dabei abgehakte Aufgabe ist wieder offen.")) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("auftrag", { auftrag: el.dataset.auftrag, aktion: "termin_zurueck", nr: Number(el.dataset.nr) });
+        this._ladenBald();
+        if (r?.ok) { this._meldung(r.text || "Zurückgenommen."); return true; }
+        if (r) { this._meldung(r.fehler || "Nicht zurückgenommen.", true); return r.fehler || false; }
+        return false;
+      });
       return;
     }
     if (["auftrag-abbrechen", "auftrag-entfernen", "uebernehmen"].includes(a)) {
@@ -7674,6 +7731,8 @@ class PebsAssistentKarte extends HTMLElement {
       .a-antwort { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--rand); } .a-antwort > ha-icon { color: var(--akzent); }
       .antwort-text { line-height: 1.45; }
       .vorschlag { margin-top: 6px; background: var(--wash); border-radius: 8px; padding: 6px 8px; } .vorschlag > ha-icon { color: var(--orange); } .vorschlag .knopf { margin-top: 4px; }
+      .termin { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; background: var(--wash); border-radius: 8px; padding: 6px 8px; } .termin > ha-icon { color: var(--gruen); } .termin.fehler > ha-icon { color: var(--rot); } .termin .knopf { margin-top: 4px; }
+      .termin-kalender { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 6px; }
       .auftrag .knoepfe { margin: 4px 0 0; }
       textarea.feld { resize: vertical; min-height: 44px; }
       .frage-zeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .frage-zeile select { flex: 1; min-width: 180px; }

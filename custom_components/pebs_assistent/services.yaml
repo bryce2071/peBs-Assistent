@@ -177,6 +177,13 @@ einstellungen:
     textebene:
       selector:
         boolean:
+    termine:
+      selector:
+        boolean:
+    termine_aus:
+      example: '["calendar.feiertage"]'
+      selector:
+        object:
     postfach:
       example: "imap:01ABCDEF"
       selector:
@@ -270,6 +277,7 @@ auftrag:
             - "entfernen"
             - "gelesen"
             - "uebernehmen"
+            - "termin_zurueck"
           translation_key: auftrag_aktion
     auftrag:
       example: "q1a2b3c4d5"
@@ -281,6 +289,12 @@ auftrag:
           min: 0
           max: 4
           mode: box
+    nr:
+      selector:
+        number:
+          min: 0
+          max: 9
+          mode: box
 offene_auftraege:
   fields:
     max:
@@ -290,6 +304,10 @@ offene_auftraege:
           min: 1
           max: 5
           mode: box
+    termine:
+      example: '{"text": "Zahnarzt", "von": "2027-02-01", "bis": "2027-02-28"}'
+      selector:
+        object:
 auftrag_speichern:
   fields:
     auftrag:
@@ -309,6 +327,9 @@ auftrag_speichern:
       selector:
         object:
     vergleich:
+      selector:
+        object:
+    termine:
       selector:
         object:
 paperless_suchen:

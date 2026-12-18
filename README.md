@@ -299,6 +299,19 @@ German user interface.*
   oben). Ist die Antwort gelesen (aufgeklappt und wieder zugeklappt), steht der Eintrag zugeklappt unter
   „Beantwortete Rückfragen“ (letzte 30 Tage). „… neue Antworten von Claude“ und „… Rückfragen offen“ oben in der Karte
   führen direkt dorthin.
+- **Termine im Kalender** (ab 1.60.0): Fragt eine Rückfrage nach einem Termin („Prüf im Kalender …“, „Verschieb den
+  Termin auf …“), sucht Claude in den Google-Kalendern – über `offene_auftraege` mit `termine` (Text, Zeitraum), aus
+  den Kalendern der Google-Integration von Home Assistant, die unter Einstellungen › „Termine im Kalender“ nicht
+  abgewählt sind. Verschieben gibt Claude mit `auftrag_speichern` im Feld `termine` zurück (Kalender, Termin, neuer
+  Beginn, optional Ende und die Aufgabe, die damit erledigt ist); eintragen tut der Assistent über die Google Calendar
+  API mit der Anmeldung der Google-Integration (Home Assistant selbst kann Google-Termine nicht verschieben). Er tut das
+  nur, wenn die Frage es verlangt (ein Wort wie „verschieb“, „verleg“, „änder“ zusammen mit „Termin“ oder
+  „Kalender“), nur bei einzelnen eigenen Terminen ohne Gäste in Kalendern mit Schreibrecht, ändert nur Beginn und Ende
+  und schickt niemandem eine Nachricht (`sendUpdates=none`); Serientermine, Einladungen anderer, Termine mit Gästen und
+  Geburtstage nennt Claude nur. Steht der Termin schon richtig, ändert sich nichts. Unter der Antwort steht, was
+  geschah, mit Link in Google Kalender und „Rückgängig“ (`auftrag` mit `aktion: termin_zurueck`, `nr`; nur solange der
+  Termin noch auf der neuen Zeit steht). Die Aufgabe dazu hakt der Assistent ab (Marke `mit_termin`), Rückgängig
+  öffnet sie wieder.
 - **Rückfragen anderer peBs-Integrationen**: Dieselbe Claude-Aufgabe beantwortet auch die Rückfragen aus
   [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht) und
   [peBs Hausanalyse Live](https://github.com/bryce2071/peBs-hausanalyse-live-ha). Diese starten die Aufgabe über
@@ -594,7 +607,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.entsperren` | ab 1.57.0: ein Dokument mit Passwort (`id` und/oder `paperless_id`) mit einem hinterlegten Passwort entsperren und neu einlesen; sobald Paperless die neue Fassung hat, übernimmt sie Titel, Absender, Typ, Tags und eigene Felder der alten (was noch leer ist), und die alte kommt überall weg wie mit `ueberall_loeschen`. Antwort `id` (das neue Dokument) und `text`; nur Administratoren, nie für die Claude-Aufgabe |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.ueberall_loeschen` | ab 1.54.0: ein Dokument überall löschen – `paperless_id` (und/oder `id`): in Paperless (Papierkorb, dort wiederherstellbar), jeden Eintrag im Assistenten mit dieser Kennung samt der Datei, die der Assistent in Synology Drive abgelegt hat, und offene Aufträge „Werte lesen“ dazu; `herkunft` geht mit dem Ereignis `pebs_assistent_paperless_geaendert` (`was: loeschen`, `paperless_id`) mit. Klappt Paperless nicht, bleibt alles, wie es war; eine Datei in Drive, die sich nicht löschen lässt, nennt die Antwort (`text`, `paperless`, `assistent`, `drive`, `abgebrochen`, `hinweise`). Für Knöpfe anderer peBs-Karten (z. B. „Dokument überall löschen“ in peBs Gehaltsabrechnungen), nur Administratoren |
-| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`), bei Scans die Textebene nachtragen (`textebene`, ab 1.49.0) und das E-Mail-Postfach ändern |
+| `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`), bei Scans die Textebene nachtragen (`textebene`, ab 1.49.0), Termine im Kalender für Rückfragen (`termine`, `termine_aus` = Kalender, die Claude nicht sehen soll; ab 1.60.0) und das E-Mail-Postfach ändern |
 | `pebs_assistent.rezept` | Rezeptliste: `aktion` `anlegen` (Felder `medikament`, `menge`, `dosierung`, `praxis`, `fuer`, `art` kasse/privat/sonstige, `ausgestellt`, `einloesbar_bis` – leer = berechnen, `rezept_id`, `notiz`), `aendern` (mit `id`), `eingeloest` (optional `am`), `offen` oder `entfernen`; Aufgaben „Rezept einlösen“ des Dokuments ziehen mit |
 | `pebs_assistent.kosten_belege` | für peBs Kostenaufstellung (ab 1.45.0): ausgewertete Dokumente mit Betrag bzw. Zuordnung durch Claude (Feld `kosten`), Zahlung laut Kontoauszügen (`buchungen`, `bezahlt_am`), erledigte Aufgaben, ab 1.47.0 `person` und `person_von` (hand, claude) – ab `ab` (nur lesen) |
 | `pebs_assistent.einkauf_belege` | für peBs Einkäufe (ab 1.51.0): alle ausgewerteten Kassenzettel mit dem Feld `einkauf` (Positionen von Claude), `person`, `stand`, `paperless_id` (nur lesen) |
@@ -604,9 +617,9 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
-| `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen |
-| `pebs_assistent.offene_auftraege` | für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument |
-| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen, Quellen und ggf. Vergleich vorher → nachher speichern |
+| `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen; ab 1.60.0 eine Terminänderung zurücknehmen (`aktion: termin_zurueck`, `auftrag`, `nr`) |
+| `pebs_assistent.offene_auftraege` | für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument (ab 1.60.0 mit `termine_anleitung` und `termine_kalender`); mit `termine` (`text`, `von`, `bis`, `kalender`) stattdessen nur Termine aus den freigegebenen Google-Kalendern suchen |
+| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen, Quellen und ggf. Vergleich vorher → nachher speichern; ab 1.60.0 mit `termine` Termine verschieben, wenn die Frage es verlangt |
 | `pebs_assistent.anweisung` | für die Claude-Aufgabe (kurzer Text): Arbeitsanweisung dieser Version holen, mit `name` und `bundesland` eingesetzt |
 | `pebs_assistent.vergleich` | Vergleich vorher → nachher eines Dokuments von Hand setzen (`id`, `vergleich`: Liste mit `name`, `alt`, `neu`, `einheit`, `ab`, `quelle`, `hinweis`, `einnahme`) oder mit leerer Liste entfernen |
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |
@@ -648,6 +661,10 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   Assistent trägt nur ein, was zum Auftrag passt (Regeln oben), und merkt sich vorher/nachher für „Rückgängig“.
   Löschen nur nach Zustimmung in der Karte, in den Papierkorb von Paperless. „Von Hand zuordnen“ (ab 1.44.0) schreibt
   nur, was du in der Karte markiert und gewählt hast – ebenfalls ohne zu überschreiben und mit „Rückgängig“.
+- Termine (ab 1.60.0): Bei einer Rückfrage bekommt Claude von den gefundenen Terminen Titel, Zeit, Ort und den Anfang
+  der Beschreibung – ohne HTML, Links und Zugangscodes, lange Nummern unkenntlich –, nur aus den Kalendern, die unter
+  Einstellungen › „Termine im Kalender“ nicht abgewählt sind; ganz aus mit dem Schalter dort. Der Assistent nutzt die
+  Anmeldung der Google-Integration nur für diese Suche, das Verschieben und „Rückgängig“.
 - E-Mails: Der Assistent liest nur (`BODY.PEEK`), ändert im Postfach nichts außer dem, was du per Knopf auslöst:
   Label setzen, in den Papierkorb, in den Spam-Ordner. Papierkorb und Spam-Ordner sieht er nur lesend an, um zu
   sagen, wo eine Mail geblieben ist.
@@ -687,6 +704,10 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 - **Nur die Verbindung ha-mcp:** Gmail-, Kalender- und andere Verbindungen braucht die Aufgabe nicht. Ohne sie kann
   auch ein präpariertes Dokument oder eine präparierte Mail Claude zu nichts anderem bringen – Texte aus Dokumenten
   und Mails sind für Claude ohnehin nur Daten.
+- **Termine (ab 1.60.0):** Auch hier braucht Claude keine Kalender-Verbindung: Claude sucht über `offene_auftraege` und
+  nennt Verschiebungen in `auftrag_speichern` – eintragen tut der Assistent selbst und geprüft, nur wenn die Frage des
+  Nutzers es verlangt, nur Beginn und Ende einzelner eigener Termine ohne Gäste, ohne Nachricht an andere und mit
+  „Rückgängig“. Anlegen, Löschen und Einladen gibt es dafür nicht. Ausschalten: Einstellungen › „Termine im Kalender“.
 - **Vertrauen:** Die Arbeitsanweisung kommt aus diesem Repository – wie der Code der Integration, der in Home Assistant
   ohnehin mit vollen Rechten läuft. Sie ändert sich nur mit einem Update, das du selbst im Marketplace anstößt, und
   steht in der Karte zum Nachlesen. Wer sie lieber selbst kontrolliert, trägt statt des kurzen Texts den ganzen Text

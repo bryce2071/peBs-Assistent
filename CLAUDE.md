@@ -248,6 +248,24 @@
   `fehler`. Ereignis wie oben. Die Karte des Assistenten blendet `hand`-Einträge in „Zu tun“ aus (`_rfEintraege`).
   Die Namen für die Auswahl holt die Karte Paperless-Ordnung über `paperless_liste` mit `namen: true`. Ändern sich
   Felder oder Antwort, in peBs Strom & Wasser (Karte, „Von Hand zuordnen“) mitziehen.
+- Termine im Kalender ab 1.60.0 (`termin_logik.py` als `TL` – ohne HA: `wunsch_erkannt`, `suche_pruefen`,
+  `aenderungen_pruefen`, `aus_google`, `aendern_grund`, `neue_zeiten`, `zeiten_text`/`zeiten_iso`, `ergebnisse_merken`,
+  `TERMINE_ANLEITUNG`; `termine.py` – Klasse `Termine` am Kern als `termine`, `GoogleKalender` für die Google Calendar
+  API): Kalender = Entitäten der Plattform `google` (über die Einträge der Google-Integration, `calendar_id` vom
+  Entitätsobjekt aus `hass.data["calendar"]`), Anfragen mit einer eigenen `OAuth2Session` auf deren Eintrag (Home
+  Assistant kann Google-Termine nur anlegen und löschen – supported_features 3 –, nicht verschieben). Freigaben
+  (accessRole) aus `users/me/calendarList`, höchstens stündlich (`status()` liest sie im Hintergrund nach, ein Versuch je
+  Stunde). Claude bekommt keinen neuen Dienst: Suche über `offene_auftraege` mit `termine` (holt keine Rückfragen ab),
+  Änderungen im Feld `termine` von `auftrag_speichern` (`_auftrag_speichern_pruefen`: erst Antwort prüfen, dann
+  `termine.aendern`, Fehler einmal an Claude zurück – schon Verschobenes bleibt in `a["termine"]` –, nach dem Speichern
+  `termine.nach_antwort`: Ergebnisse merken, Aufgabe abhaken mit Marke `mit_termin`). Regeln kommen als
+  `termine_anleitung` (+ `termine_kalender`) mit `offene_auftraege`; in der Arbeitsanweisung steht nur die Ausnahme in
+  „Für alle Rückfragen“ (sie ist an der 20.000-Zeichen-Grenze). Verschoben wird nur, wenn die Frage es verlangt
+  (`wunsch_erkannt`), nur einzelne eigene Termine ohne Gäste in Kalendern mit owner/writer (`aendern_grund`), mit
+  `sendUpdates=none`; gleiche Zeiten = „schon_so“ (nichts geändert). Rückgängig: `auftrag` mit `aktion: termin_zurueck`
+  und `nr` (nur, wenn der Termin noch auf `nachher` steht; öffnet eine mit `mit_termin` abgehakte Aufgabe wieder).
+  Optionen `termine` (an/aus) und `termine_aus` (abgewählte Kalender), Karte: `_termineHtml` unter der Antwort,
+  `_termineEinstellungHtml`. Tests: `tests/test_termine.py` mit `kalender_quelle`/`api_quelle` statt Google.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

@@ -92,6 +92,8 @@ from .const import (
     CONF_POSTFACH,
     CONF_PLAN,
     CONF_REZEPTE_TEILEN,
+    CONF_TERMINE,
+    CONF_TERMINE_AUS,
     CONF_TEXTEBENE,
     CONF_UMBENENNEN,
     CONF_WEBDAV,
@@ -251,6 +253,8 @@ from .paperless_eingang import PaperlessEingang
 from .posteingang import Posteingang
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
 from .werte_lesen import WerteLesen
+from . import termin_logik as TL
+from .termine import Termine
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -374,6 +378,7 @@ class Dokumentenimport:
         self.lesen = WerteLesen(self)  # Werte aus Seitenbildern lesen lassen (z. B. peBs Gehaltsabrechnungen)
         self.altbestand = Altbestand(self)  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (in Schüben)
         self.schutz = Entsperren(self)  # PDFs mit Passwort entsperren (ab 1.57.0)
+        self.termine = Termine(self)  # ab 1.60.0: Termine im Kalender für Rückfragen (prüfen, auf Wunsch verschieben)
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -1309,6 +1314,8 @@ class Dokumentenimport:
         if name == DIENST_IMPORTIEREN:
             return await self._importieren(daten)
         if name == DIENST_AUFTRAG:
+            if str(daten.get("aktion") or "").strip().lower() == "termin_zurueck":
+                return await self.termine.zurueck(daten)
             return self._auftrag(daten)
         if name == DIENST_FRAGE:
             return self._frage(daten)
@@ -2110,6 +2117,7 @@ class Dokumentenimport:
         if "status" in daten or "erledigt" in daten:
             aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
             aufgabe.pop("mit_zahlung", None)  # ebenso „Wieder offen“ im Reiter Zahlungen
+            aufgabe.pop("mit_termin", None)  # ebenso „Rückgängig“ einer Terminänderung (ab 1.60.0)
             if not self._rezept_sync:  # ebenso ein wieder offenes Rezept
                 aufgabe.pop("mit_rezept", None)
         if status is not None:
@@ -2680,6 +2688,13 @@ class Dokumentenimport:
             neu[CONF_REZEPTE_TEILEN] = wahr(daten["rezepte_teilen"])
         if "textebene" in daten:
             neu[CONF_TEXTEBENE] = wahr(daten["textebene"])
+        if "termine" in daten:  # ab 1.60.0: Termine im Kalender für Rückfragen
+            neu[CONF_TERMINE] = wahr(daten["termine"])
+        if "termine_aus" in daten:  # Kalender, die Claude nicht sehen soll
+            roh = daten.get("termine_aus")
+            liste = roh if isinstance(roh, list) else re.split(r"[\s,;]+", str(roh or ""))
+            neu[CONF_TERMINE_AUS] = sorted({str(x).strip() for x in liste
+                                            if re.fullmatch(r"calendar\.[a-z0-9_]+", str(x).strip())})
         if "postfach" in daten:
             wert = str(daten.get("postfach") or "").strip()
             if wert and wert not in {p["wert"] for p in self.mail.postfaecher()}:
@@ -2967,7 +2982,10 @@ class Dokumentenimport:
 
     async def _offene_auftraege(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument (Auswertung, Aufgaben, Text). Die
-        abgeholten gelten als „in Arbeit“; ohne Antwort sind sie nach einer Stunde wieder fällig."""
+        abgeholten gelten als „in Arbeit“; ohne Antwort sind sie nach einer Stunde wieder fällig. Mit „termine“ (ab
+        1.60.0) stattdessen nur Termine aus den freigegebenen Google-Kalendern suchen – holt keine Rückfragen ab."""
+        if isinstance(daten.get("termine"), dict):
+            return await self.termine.suchen(daten["termine"])
         try:
             maximal = max(1, min(5, int(daten.get("max") or MAX_JE_ABRUF)))
         except (TypeError, ValueError):
@@ -2981,6 +2999,8 @@ class Dokumentenimport:
         }
         if faellig:
             antwort["vergleich_anleitung"] = logik.VERGLEICH_ANLEITUNG
+            if kalender := self.termine.fuer_claude():  # ab 1.60.0: Termine prüfen und auf Wunsch verschieben
+                antwort.update(termine_anleitung=TL.TERMINE_ANLEITUNG, termine_kalender=kalender)
         if not faellig:
             return antwort
         pl = self._paperless()
@@ -3074,7 +3094,34 @@ class Dokumentenimport:
                 hinweise = fehler
         if a is not None and dok is not None and a.get("lesen") and a.get("status") != "abgebrochen":
             return self._werte_speichern(a, dok, daten)
+        termine: list[dict[str, Any]] | None = None
+        termin_hinweise: list[str] = []
+        if a is not None and dok is not None and a.get("status") != "abgebrochen" and \
+                daten.get("termine") not in (None, "", [], {}):
+            # ab 1.60.0: Termine im Kalender – erst die Antwort prüfen (nichts eintragen, was ohnehin abgelehnt würde) …
+            aufgaben = {x["id"]: x["text"] for x in dok.get("aufgaben") or [] if not x.get("geloescht")}
+            _sauber, fehler = logik.auftrag_antwort_pruefen(daten, aufgaben)
+            if fehler:
+                return {"ok": False, "fehler": " ".join(fehler)}
+            # … dann eintragen; Fehler einmal zurück an Claude, beim zweiten Mal wird gespeichert, was geklappt hat
+            termine, termin_fehler = await self.termine.aendern(a, dok, daten["termine"])
+            if termin_fehler:
+                a["termine_fehler"] = int(a.get("termine_fehler") or 0) + 1
+                if a["termine_fehler"] < 2:
+                    if termine:  # schon Verschobenes merken (Grundlage für „Rückgängig“)
+                        a["termine"] = TL.ergebnisse_merken(a.get("termine") or [], termine)
+                    self._speichern(dok)
+                    return {"ok": False, "fehler": " ".join(termin_fehler) + " Korrigieren und einmal neu senden (beim "
+                                                   "zweiten Mal wird mit dem gespeichert, was geklappt hat).",
+                            **({"termine": [{x: e[x] for x in ("titel", "status", "vorher_text", "nachher_text")}
+                                            for e in termine]} if termine else {})}
+                termin_hinweise = termin_fehler
         erg = self._auftrag_speichern(daten)
+        if erg.get("ok") and termine is not None and a is not None and dok is not None:
+            erg["termine"] = self.termine.nach_antwort(a, dok, termine)
+            if termin_hinweise:
+                erg["termine"]["nicht_eingetragen"] = termin_hinweise
+            self._speichern(dok)
         if not erg.get("ok") or a is None or dok is None or plan is None:
             return erg
         a.update(paperless_plan=plan, paperless_hinweise=hinweise, paperless_stand="laeuft")
@@ -4622,6 +4669,7 @@ class Dokumentenimport:
             "beobachten": self.post.status(),
             "paperless_eingang": self.pl_eingang.status(),
             "altbestand": self.altbestand.status(),
+            "termine": self.termine.status(),
             "ziele": self.post.ziele_status(),
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],
