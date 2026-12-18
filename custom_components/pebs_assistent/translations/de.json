@@ -127,6 +127,17 @@
     }
   },
   "selector": {
+    "altbestand_aktion": {
+      "options": {
+        "stand": "Stand",
+        "start": "Starten",
+        "pause": "Anhalten",
+        "weiter": "Fortsetzen",
+        "jetzt": "Nächster Schub jetzt",
+        "abbrechen": "Abbrechen",
+        "zuruecksetzen": "Angaben in Paperless zurücksetzen"
+      }
+    },
     "einsortieren": {
       "options": {
         "aus": "Aus – im Import-Ordner lassen",
@@ -1275,6 +1286,20 @@
         "wann": {
           "name": "Wann",
           "description": "lauf (mit dem nächsten geplanten Lauf) oder sofort."
+        }
+      }
+    },
+    "altbestand": {
+      "name": "Altbestand durchsehen",
+      "description": "Einmal alle Dokumente in Paperless durchsehen, die der Assistent noch nicht kennt – in Schüben, wie neu angekommene, aber ohne Kopie nach Synology Drive (nur Administratoren).",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "stand, start, pause, weiter, jetzt (nächster Schub ohne Wartezeit), abbrechen oder zuruecksetzen (Angaben in Paperless wie vorher)."
+        },
+        "paperless_id": {
+          "name": "Paperless-Kennung",
+          "description": "Nur bei zuruecksetzen: nur dieses Dokument (sonst alle)."
         }
       }
     },

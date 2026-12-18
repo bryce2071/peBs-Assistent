@@ -54,6 +54,15 @@ German user interface.*
   dem Wiedereinschalten nur, was danach kommt; gesucht wird jeweils in den letzten 7 Tagen. Höchstens 20 am Tag von
   selbst (Schutz beim Nachimportieren eines Archivs) – mehr steht in der Karte unter „Nicht übernommen“ mit „Doch
   übernehmen“. Abschaltbar in der Karte unter Einstellungen.
+- **Altbestand einmal durchsehen** (ab 1.56.0): Einstellungen › „Altbestand in Paperless einmal durchsehen“ (Dienst
+  `altbestand`) merkt sich alle Dokumente in Paperless ohne den Import-Tag, die nicht in der Liste stehen (zuletzt
+  hinzugefügte zuerst), und übernimmt sie in **Schüben zu 15** (so viele schafft ein Claude-Lauf) – der nächste
+  frühestens 3,5 Stunden später und erst, wenn Claude den vorigen ausgewertet hat; etwa 100 am Tag. Ausgewertet wird
+  wie bei einem neu angekommenen Dokument (Aufgaben, Weitergabe an Einkäufe, Versicherungen, Krankenkasse … und Titel,
+  Absender, Typ, Datum, Tags und Notiz in Paperless), nur **ohne Kopie nach Drive** und ohne Ablagevorschlag; neue
+  Dokumente kommen bei Claude immer zuerst dran, das Tageslimit von „Direkt in Paperless“ gilt dafür nicht. Die
+  bisherigen Angaben in Paperless merkt sich der Assistent (eigener Speicher) – `altbestand` mit `zuruecksetzen`
+  stellt sie wieder her. Anhalten, Fortsetzen, „Nächster Schub jetzt“ und Abbrechen in der Karte.
 - **Scans ohne Texterkennung** (ab 1.49.0): Hat ein PDF Seiten ohne Text – etwa ein Scan, den die Scan-App exportiert
   hat, bevor ihre Texterkennung fertig war, oder Fotos, die zu einem PDF zusammengefügt wurden –, ersetzt der
   Assistent die Datei in Drive durch die **archivierte Fassung aus Paperless mit dessen Texterkennung**, sobald
@@ -551,6 +560,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.einkauf_belege` | für peBs Einkäufe (ab 1.51.0): alle ausgewerteten Kassenzettel mit dem Feld `einkauf` (Positionen von Claude), `person`, `stand`, `paperless_id` (nur lesen) |
 | `pebs_assistent.einkauf_nachholen` | für peBs Einkäufe (ab 1.51.0): Kassenzettel, die schon in Paperless liegen (`dokumenttyp`, Standard „Kassenzettel“), von Claude lesen lassen – je Dokument ein Auftrag „Werte lesen“ mit `art: einkauf`, ohne `bekannte` und schon Beauftragte, höchstens `max` (1–20) auf einmal, `wann` lauf oder sofort (nur Administratoren) |
 | `pebs_assistent.person` | für wen ein Dokument ist (ab 1.47.0): `id`, `person` (Name, leer = niemand Bestimmtes) oder `automatisch: true` (wieder Claudes Person) |
+| `pebs_assistent.altbestand` | Altbestand in Paperless einmal durchsehen (ab 1.56.0): `aktion` `start`, `pause`, `weiter`, `jetzt` (nächster Schub ohne Wartezeit, sobald der vorige ausgewertet ist), `abbrechen`, `stand` oder `zuruecksetzen` (Titel, Absender, Typ, Datum und Tags in Paperless wie vor dem Übernehmen – mit `paperless_id` nur eins); Antwort mit Stand (gesamt, offen, uebernommen, uebersprungen, in_arbeit, ausgewertet, arten, ziele, naechster_schub) (nur Administratoren) |
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |

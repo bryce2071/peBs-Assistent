@@ -58,6 +58,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import dateien, logik, textebene
+from .altbestand import Altbestand
 from .aufraeumen import Aufraeumen
 from .const import (
     ABLAGEORTE_S,
@@ -184,6 +185,7 @@ from .const import (
     BELEG_SUCHE_TAGE_VOR,
     DIENST_BELEG_SUCHEN,
     DIENST_UEBERALL_LOESCHEN,
+    DIENST_ALTBESTAND,
     PAPERLESS_TEXT_MAX,
     PAPERLESS_WARTEN_S,
     QUELLE_PAPERLESS,
@@ -340,7 +342,7 @@ class Dokumentenimport:
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
-                                      "anzeige": {}}
+                                      "anzeige": {}, "altbestand": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
@@ -364,6 +366,7 @@ class Dokumentenimport:
         self.mail = Mailkorb(self)  # E-Mail-Postfach: Liste, Abruf, Auswertung, Zuordnen, Ablegen
         self.aufraeumen = Aufraeumen(self)  # Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung)
         self.lesen = WerteLesen(self)  # Werte aus Seitenbildern lesen lassen (z. B. peBs Gehaltsabrechnungen)
+        self.altbestand = Altbestand(self)  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (in Schüben)
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -375,6 +378,7 @@ class Dokumentenimport:
                     self.daten[schluessel] = gespeichert[schluessel]
         self._alte_zeitueberschreitungen()
         self._direkte_umstellen()
+        await self.altbestand.async_laden()
         for dok in self.daten["dokumente"].values():  # Aufgaben von vor 1.43.0: Eingang = Auswertung des Dokuments
             logik.erstellt_nachtragen(dok)
         for rezept in self.daten["rezepte"].values():
@@ -707,9 +711,11 @@ class Dokumentenimport:
             dok["paperless_id"] = int(paperless_id)
         if zusatz:
             dok.update({k: v for k, v in zusatz.items() if k not in dok})
+        if dok.get("altbestand"):  # ab 1.56.0: Altbestand bleibt nur in Paperless – keine Kopie nach Drive
+            dok["schritte"]["drive"] = {"aus": True, "altbestand": True, "zeit": _iso()}
         if logik.finanzguru_erkennen(name, inhalt):  # geht an peBs Kontoauszüge – nicht an Paperless und Claude
             dok.update(art_fest="finanzguru", titel_eingabe=titel or logik.finanzguru_titel(name))
-        elif endung(name) == ".pdf" and wahr(self.opt.get(CONF_TEXTEBENE, True)):
+        elif endung(name) == ".pdf" and wahr(self.opt.get(CONF_TEXTEBENE, True)) and not dok.get("altbestand"):
             dok["textebene"] = {"status": "offen"}  # ab 1.49.0: nach Paperless die Textebene prüfen (_schritt_text)
         if drive_pfad:
             dok["drive_pfad"] = drive_pfad
@@ -767,6 +773,9 @@ class Dokumentenimport:
 
     async def _schritt_drive(self, dok: dict[str, Any]) -> None:
         s = dok["schritte"].setdefault("drive", {})
+        if dok.get("altbestand"):  # ab 1.56.0: Altbestand bleibt nur in Paperless
+            s.update(aus=True, altbestand=True)
+            return
         wd = self._webdav()
         if wd is None:
             s.update(aus=True)
@@ -1163,6 +1172,10 @@ class Dokumentenimport:
                     dok["lokal"] = ""
         await self._abgelaufene_pruefen(jetzt)
         await self._paperless_nachtragen()
+        try:  # ab 1.56.0: nächster Schub aus dem Altbestand, wenn er dran ist
+            await self.altbestand.takt(jetzt)
+        except Exception:  # noqa: BLE001 – der Takt soll weiterlaufen
+            _LOGGER.exception("peBs Assistent: Altbestand – Schub fehlgeschlagen")
         letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
         if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
             self._abgleich_planen()
@@ -1299,6 +1312,8 @@ class Dokumentenimport:
             return await self._beleg_suchen(daten)
         if name == DIENST_UEBERALL_LOESCHEN:
             return await self._ueberall_loeschen(daten)
+        if name == DIENST_ALTBESTAND:
+            return await self.altbestand.dienst(daten)
         if name == DIENST_PAPERLESS_LISTE:
             return await self._paperless_liste(daten)
         if name == DIENST_PAPERLESS_AENDERN:
@@ -1458,6 +1473,7 @@ class Dokumentenimport:
         except (TypeError, ValueError):
             max_mails = MAIL_JE_CLAUDE_ABRUF
         wartend = [d for d in self._sortiert() if self._wartet(d) and (ids is None or d["id"] in ids)]
+        wartend.sort(key=lambda d: bool(d.get("altbestand")))  # ab 1.56.0: neue Dokumente vor dem Altbestand
         jetzt = dt_util.now()
         heute = jetzt.date()
         mails_wartend = self.mail.wartend()
@@ -1746,7 +1762,7 @@ class Dokumentenimport:
         dok["warte_auf_neu"] = False
         dok["fehler"] = ""
         ablage = dok.setdefault("ablage", {})
-        if aus["ablage"] and not ablage.get("erledigt"):
+        if aus["ablage"] and not ablage.get("erledigt") and not dok.get("altbestand"):  # Altbestand: nur Paperless
             ablage.update(vorschlag=aus["ablage"]["ordner"], neu=aus["ablage"]["neu"],
                           dateiname=aus["ablage"]["dateiname"], grund=aus["ablage"]["grund"], fehler="")
         dok["status"] = "abgelegt" if ablage.get("erledigt") else "ausgewertet"
@@ -1761,6 +1777,8 @@ class Dokumentenimport:
         if self.einsortieren == EINSORTIEREN_AUTO and ablage.get("vorschlag") and not ablage.get("erledigt"):
             ergebnis["ablage"] = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "",
                                                      neu_erlaubt=bool(ablage.get("neu")))
+        elif dok.get("altbestand"):
+            ergebnis["ablage"] = {"ok": True, "hinweis": "Altbestand – die Datei bleibt nur in Paperless."}
         elif self.einsortieren == EINSORTIEREN_AUS:
             ergebnis["ablage"] = {"ok": True, "hinweis": "Einsortieren ist aus – die Datei bleibt im Import-Ordner."}
         # an andere peBs-Integrationen weitergeben (Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser)
@@ -4541,6 +4559,7 @@ class Dokumentenimport:
             "mails": self.mail.fuer_zu_tun(),
             "beobachten": self.post.status(),
             "paperless_eingang": self.pl_eingang.status(),
+            "altbestand": self.altbestand.status(),
             "ziele": self.post.ziele_status(),
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],

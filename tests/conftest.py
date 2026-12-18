@@ -209,6 +209,10 @@ class FakePaperless:
             raise self.quellen.QuellenFehler(f"Dokument {dok_id} fehlt")
         return dict(self.dokumente[dok_id])
 
+    async def gibt_es(self, dok_id: int) -> bool:
+        self._pruefe()
+        return dok_id in self.dokumente
+
     async def aendern(self, dok_id: int, werte: dict[str, Any]) -> dict[str, Any]:
         self._pruefe()
         self.geaendert.append((dok_id, dict(werte)))

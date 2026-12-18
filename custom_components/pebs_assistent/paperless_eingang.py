@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 
 from . import logik
 from .const import (
+    ALTBESTAND_VON,
     CONF_IMPORT_TAG,
     CONF_PAPERLESS_EINGANG,
     MAX_DRIVE_BYTES,
@@ -189,14 +190,18 @@ class PaperlessEingang:
 
     # ------------------------------------------------------------ Übernehmen
 
-    async def uebernehmen(self, pl: Paperless, x: dict[str, Any], *, von_hand: bool = False) -> dict[str, Any]:
-        """Original laden und wie einen Upload anlegen. Antwort: {ok, id} | {uebersprungen: Grund} | {fehler}."""
+    async def uebernehmen(self, pl: Paperless, x: dict[str, Any], *, von_hand: bool = False,
+                          altbestand: bool = False) -> dict[str, Any]:
+        """Original laden und wie einen Upload anlegen. Antwort: {ok, id} | {uebersprungen: Grund} | {fehler}.
+        ``altbestand`` (ab 1.56.0): aus der einmaligen Durchsicht – ohne Kopie nach Drive, zählt nicht für das
+        Tageslimit und steht nicht im Stand des Paperless-Eingangs (den führt ``altbestand.py``)."""
         nr = int(x["id"])
         titel = txt(x.get("title"), 120)
         name = logik.paperless_dateiname(x.get("original_file_name"), titel, x.get("mime_type"))
+        merken = not altbestand
         if logik.endung(name) not in ERLAUBTE_ENDUNGEN:
             return self._ueberspringen(x, f"Dateityp „{logik.endung(name) or 'ohne Endung'}“ kennt der Assistent "
-                                          "nicht", art="typ")
+                                          "nicht", art="typ", merken=merken)
         async with self._sperre:
             if (schon := self.dok_zu(nr)) is not None:
                 return {"ok": True, "id": schon["id"], "hinweis": "Steht schon in der Liste."}
@@ -205,19 +210,24 @@ class PaperlessEingang:
             except QuellenFehler as err:
                 return {"ok": False, "fehler": str(err)[:200]}
             if not inhalt:
-                return self._ueberspringen(x, "die Datei ist leer", art="leer")
+                return self._ueberspringen(x, "die Datei ist leer", art="leer", merken=merken)
             if len(inhalt) > MAX_DRIVE_BYTES:
-                return self._ueberspringen(x, f"größer als {MAX_DRIVE_BYTES // (1024 * 1024)} MB", art="gross")
+                return self._ueberspringen(x, f"größer als {MAX_DRIVE_BYTES // (1024 * 1024)} MB", art="gross",
+                                           merken=merken)
             if (gleich := self._gleicher_inhalt(inhalt)) is not None:
                 return self._ueberspringen(x, f"steht schon in der Liste („{txt(gleich.get('name'), 80)}“)",
-                                           art="doppelt")
+                                           art="doppelt", merken=merken)
             dok = await self.k._anlegen(  # noqa: SLF001
-                inhalt, name, titel, PAPERLESS_VON, quelle=QUELLE_PAPERLESS, paperless_id=nr,
-                zusatz={"aus_paperless": {"id": nr, "titel": titel, "hinzugefuegt": str(x.get("added") or "")}})
-        self._liste("uebernommen", {"id": nr, "dok": dok["id"], "titel": titel or name, "zeit": _iso(),
-                                    **({"von_hand": True} if von_hand else {})})
+                inhalt, name, titel, ALTBESTAND_VON if altbestand else PAPERLESS_VON, quelle=QUELLE_PAPERLESS,
+                paperless_id=nr,
+                zusatz={"aus_paperless": {"id": nr, "titel": titel, "hinzugefuegt": str(x.get("added") or "")},
+                        **({"altbestand": True} if altbestand else {})})
+        if merken:
+            self._liste("uebernommen", {"id": nr, "dok": dok["id"], "titel": titel or name, "zeit": _iso(),
+                                        **({"von_hand": True} if von_hand else {})})
         self.st["uebersprungen"] = [u for u in self.st.get("uebersprungen") or [] if u.get("id") != nr]
-        _LOGGER.info("peBs Assistent: Paperless-Dokument #%s übernommen (%s)", nr, dok["id"])
+        _LOGGER.info("peBs Assistent: Paperless-Dokument #%s übernommen (%s%s)", nr, dok["id"],
+                     ", Altbestand" if altbestand else "")
         return {"ok": True, "id": dok["id"]}
 
     async def von_hand(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -248,12 +258,13 @@ class PaperlessEingang:
     def _liste(self, art: str, eintrag: dict[str, Any]) -> None:
         self.st[art] = [*(u for u in self.st.get(art) or [] if u.get("id") != eintrag.get("id")), eintrag][-MAX_LISTE:]
 
-    def _ueberspringen(self, x: dict[str, Any], grund: str, *, art: str = "") -> dict[str, Any]:
+    def _ueberspringen(self, x: dict[str, Any], grund: str, *, art: str = "", merken: bool = True) -> dict[str, Any]:
         nr = int(x["id"])
-        self._liste("uebersprungen", {"id": nr, "titel": txt(x.get("title"), 120) or f"#{nr}",
-                                      "grund": txt(grund, 200), "art": art, "zeit": _iso()})
+        if merken:  # der Altbestand führt seine eigene Liste
+            self._liste("uebersprungen", {"id": nr, "titel": txt(x.get("title"), 120) or f"#{nr}",
+                                          "grund": txt(grund, 200), "art": art, "zeit": _iso()})
         _LOGGER.info("peBs Assistent: Paperless-Dokument #%s nicht übernommen: %s", nr, grund)
-        return {"uebersprungen": grund}
+        return {"uebersprungen": grund, "art": art}
 
     def status(self) -> dict[str, Any]:
         """Stand für die Karte (Einstellungen)."""

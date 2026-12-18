@@ -127,6 +127,17 @@
     }
   },
   "selector": {
+    "altbestand_aktion": {
+      "options": {
+        "stand": "Status",
+        "start": "Start",
+        "pause": "Pause",
+        "weiter": "Continue",
+        "jetzt": "Next batch now",
+        "abbrechen": "Cancel",
+        "zuruecksetzen": "Restore Paperless metadata"
+      }
+    },
     "einsortieren": {
       "options": {
         "aus": "Off – keep in import folder",
@@ -1275,6 +1286,20 @@
         "wann": {
           "name": "When",
           "description": "lauf (with the next scheduled run) or sofort."
+        }
+      }
+    },
+    "altbestand": {
+      "name": "Review backlog",
+      "description": "Review all documents in Paperless the assistant does not know yet, once – in batches like newly arrived ones, but without a copy in Synology Drive (admins only).",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "stand, start, pause, weiter, jetzt (next batch without waiting), abbrechen or zuruecksetzen (restore the Paperless metadata)."
+        },
+        "paperless_id": {
+          "name": "Paperless id",
+          "description": "Only with zuruecksetzen: just this document (otherwise all)."
         }
       }
     },

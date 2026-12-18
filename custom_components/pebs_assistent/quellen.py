@@ -333,6 +333,12 @@ class Paperless:
             raise QuellenFehler(f"Paperless: Dokument {dok_id} nicht lesbar.")
         return daten
 
+    async def gibt_es(self, dok_id: int) -> bool:
+        """Gibt es das Dokument (noch)? False nur bei 404 – ist Paperless nicht erreichbar, kommt QuellenFehler."""
+        status, _ = await self._anfrage("GET", f"/api/documents/{int(dok_id)}/", params={"fields": "id"},
+                                        erlaubt=(404,))
+        return status != 404
+
     async def aendern(self, dok_id: int, werte: dict[str, Any]) -> dict[str, Any]:
         _status, daten = await self._anfrage("PATCH", f"/api/documents/{int(dok_id)}/", json_daten=werte)
         return daten if isinstance(daten, dict) else {}

@@ -292,6 +292,18 @@
   „Beträge nicht lesbar“, Aufruf mit dem Kontext des Benutzers) – ändern sich Dienst, Felder oder Antwort (`text`,
   `paperless`, `assistent`, `drive`, `hinweise`), dort (`kern._loeschen`) mitziehen.
   Karte: Ein PDF mit Passwort (pdf.js `PasswordException`, „No password given“) erklärt `_entDokLaden` verständlich.
+- Altbestand ab 1.56.0 (`altbestand.py`, Klasse `Altbestand` am Kern als `altbestand`, Dienst `altbestand`, NUR_ADMIN,
+  nicht in `aufgabe.md`): `start` merkt sich über `Paperless.neue_dokumente` (seit 1970, ohne Import-Tag) alle
+  Dokumente, die nicht in der Liste stehen (`daten["altbestand"]["liste"]`, zuletzt hinzugefügte zuerst); `takt`
+  (im Kern-Takt) übernimmt je Schub `ALTBESTAND_SCHUB` über `PaperlessEingang.uebernehmen(…, altbestand=True)` –
+  erst wenn `_unerledigt()` 0 ist (keine Altbestands-Dokumente in Arbeit oder wartend mit Sofort-Starts übrig; höchstens
+  zwei Schübe Stau) und `ALTBESTAND_ABSTAND_S` vorbei sind (`jetzt` ohne Abstand). Dokumente mit `altbestand`: Drive
+  `aus` (`_anlegen`, `_schritt_drive`), keine Textebene, kein Ablagevorschlag (`_auswertung_speichern`), in
+  `offene_dokumente` nach den neuen; `von` = `ALTBESTAND_VON`; zählen nicht für das Tageslimit und nicht im Stand des
+  Paperless-Eingangs (`merken`). Vorher-Angaben je Paperless-Kennung im Store `pebs_assistent.altbestand_vorher`
+  (`zuruecksetzen`). Ein Schub = höchstens so viele wie ein Lauf schafft (Arbeitsanweisung: 15) – ändert sich das
+  dort, `ALTBESTAND_SCHUB` mitziehen. Karte: `_altbestandHtml` (Einstellungen), Knöpfe `ab-start|jetzt|pause|weiter|
+  abbrechen`.
 - Ab 1.53.0: Dienst `beleg_suchen` (`kern._beleg_suchen`, NUR_ADMIN, nur Antwort; Begriffe `logik.beleg_betraege`/
   `beleg_nummern`, Fenster `BELEG_SUCHE_TAGE_VOR`/`_NACH`, Paperless `suchen` mit `content__icontains`) und in der Karte
   „Beleg suchen“ (`_belegSucheMoeglich`, `_belegSucheTeile`, Zustand `_belegSuche` je Eintrag/Zeile, Treffer mit

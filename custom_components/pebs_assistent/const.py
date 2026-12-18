@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.55.0"
+VERSION = "1.56.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -119,6 +119,11 @@ PAPERLESS_EINGANG_MAX_TAG = 20  # mehr übernimmt der Assistent nicht von selbst
 PAPERLESS_EINGANG_JE_BLICK = 5  # Dokumente je Blick (der Rest beim nächsten)
 PAPERLESS_EINGANG_VERSUCHE = 3  # so oft wird ein Dokument versucht (Laden fehlgeschlagen), dann übersprungen
 PAPERLESS_VON = "Paperless"  # „hochgeladen von …“ bei Dokumenten, die direkt in Paperless ankamen
+# Altbestand (ab 1.56.0): einmal alles durchsehen, was schon vor dem Assistenten in Paperless lag – in Schüben
+ALTBESTAND_VON = "Paperless (Altbestand)"  # „hochgeladen von …“
+ALTBESTAND_SCHUB = 15  # so viele Dokumente je Schub (so viele schafft ein Claude-Lauf, Arbeitsanweisung)
+ALTBESTAND_ABSTAND_S = 3.5 * 3600  # frühestens so lange nach dem letzten Schub der nächste (~100 am Tag)
+ALTBESTAND_VERSUCHE = 3  # so oft wird ein Dokument versucht (Laden fehlgeschlagen), dann übersprungen
 QUELLE_PAPERLESS = "paperless"
 
 # Textebene nachholen (ab 1.49.0): Scan ohne Text in Drive durch die archivierte Fassung aus Paperless ersetzen
@@ -318,6 +323,7 @@ DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Pap
 # ab 1.54.0: ein Dokument überall löschen – Paperless (Papierkorb), Einträge im Assistenten samt der hier abgelegten
 # Datei in Synology Drive, offene Aufträge „Werte lesen“; für Knöpfe anderer peBs-Karten, nie für die Claude-Aufgabe
 DIENST_UEBERALL_LOESCHEN = "ueberall_loeschen"
+DIENST_ALTBESTAND = "altbestand"  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (Karte, Einstellungen)
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag
@@ -332,7 +338,7 @@ LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rü
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
              DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN,
-             DIENST_UEBERALL_LOESCHEN)  # nur Administratoren
+             DIENST_UEBERALL_LOESCHEN, DIENST_ALTBESTAND)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,

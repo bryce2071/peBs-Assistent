@@ -973,6 +973,29 @@ einkauf_nachholen:
           options:
             - "lauf"
             - "sofort"
+altbestand:
+  fields:
+    aktion:
+      required: true
+      example: "stand"
+      selector:
+        select:
+          options:
+            - "stand"
+            - "start"
+            - "pause"
+            - "weiter"
+            - "jetzt"
+            - "abbrechen"
+            - "zuruecksetzen"
+          translation_key: altbestand_aktion
+    paperless_id:
+      example: 4711
+      selector:
+        number:
+          mode: box
+          min: 1
+          max: 999999999
 ueberall_loeschen:
   fields:
     paperless_id:
