@@ -1716,8 +1716,10 @@ class Dokumentenimport:
                 self._speichern()
                 return {"ok": False, "fehler": (
                     f"einkauf: Die Positionen ergeben {e_pruefung['positionen']:.2f}, der Bon {e_pruefung['summe']:.2f} "
-                    f"(Differenz {e_pruefung['differenz']:.2f}). Prüfe fehlende Zeilen, Mengen, Rabatte und Pfand und "
-                    "sende einmal neu – beim zweiten Mal wird übernommen, was da ist."), "hinweise": hinweise}
+                    f"(Differenz {e_pruefung['differenz']:.2f}). Prüfe fehlende Zeilen, Mengen („x 2“), Rabatte und "
+                    "Pfand und sende einmal neu – beim zweiten Mal wird übernommen, was da ist. Erfinde keine Zeile "
+                    "(auch keine „nicht lesbare“), nur damit die Summe stimmt: Findest du nichts, sende unverändert und "
+                    "schreib in hinweis, was vermutlich fehlt."), "hinweise": hinweise}
             hinweise.append("einkauf: Summe stimmt nicht – übernommen; peBs Einkäufe bietet an, den Bon neu lesen zu "
                             "lassen.")
         dok.pop("einkauf_versuche", None)

@@ -36,6 +36,14 @@ def _kategorien_anmelden(hass):
     hass.services.async_register("pebs_einkaeufe", "kategorien", kategorien)
 
 
+def test_einkauf_regeln_mengen_und_keine_erfundenen_zeilen():
+    """Ab 1.53.1: Mengenzeilen („0,99 x 3“) sind eine Position mit der Zeilensumme; fehlt Geld zur Summe, erfindet Claude
+    keine Zeile („nicht lesbar“), sondern lässt die Differenz stehen – peBs Einkäufe lässt dann mit Bildern neu lesen."""
+    regel = logik.EINKAUF_ANLEITUNG
+    assert "„0,99 x 3“" in regel and "menge 3 und preis 2.97" in regel
+    assert "Erfinde nie eine Position, damit die Summe stimmt" in regel and "lass die Differenz stehen" in regel
+
+
 def test_einkauf_pruefen():
     e, h, p = logik.einkauf_pruefen(EINKAUF, HEUTE)
     assert not h and p == {"positionen": 6.73, "summe": 6.73, "differenz": 0.0, "stimmt": True}

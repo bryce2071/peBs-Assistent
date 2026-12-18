@@ -58,7 +58,7 @@
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
  *   der details; Sprachnachrichten (audio/*) spielen im Eintrag; „Ansehen“ im Dokument zeigt die Seiten im Eintrag.
  */
-const VERSION = "1.53.0";
+const VERSION = "1.53.1";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -195,6 +195,8 @@ const NEU_LADEN_S = 60; // zurück zur Liste: ältere Daten erst neu holen (Stan
 const NEU_TITEL = "Seit deinem letzten Blick auf diese Liste dazugekommen";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// ab 1.53.1: Text einer Integration mit Zeilenumbrüchen → je Zeile ein Punkt der Hilfe (escaped)
+const absaetze = (s) => String(s ?? "").split("\n").map((t) => t.trim()).filter(Boolean).map(esc);
 const datum = (iso) => {
   if (!iso) return "–";
   const s = String(iso).slice(0, 10);
@@ -6480,7 +6482,7 @@ class PebsAssistentKarte extends HTMLElement {
     const name = this._ents?.find((a) => a.domain === k.ziel)?.name || this._zielName(k.ziel) || "";
     return `<div class="kontext ${n === 0 ? "fertig" : ""}" data-anker="kontext"><div class="k-titel"><ha-icon icon="${esc(g?.icon || "mdi:scale-balance")}"></ha-icon><b>${esc(g?.titel || "Entscheidungen")}</b>${n ? `<span class="zahl">${n}</span>` : ""}${name ? `<small>${esc(name)}</small>` : ""}</div>
       <div class="k-text"><b>Hier triffst du die Entscheidungen.</b> ${g ? this._entWieText(g) : this._ents ? "Dazu gibt es gerade nichts." : "Lade …"}</div>
-      ${g?.text ? this._hilfe(`ent-${k.ziel}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)]) : ""}
+      ${g?.text ? this._hilfe(`ent-${k.ziel}-${g.key}`, "Woher kommen die Einträge?", absaetze(g.text)) : ""}
       ${n === 0 ? `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> ${esc(g.leer || "Alles entschieden.")}</div>` : ""}
       <div class="knoepfe">${zurueck}${k.alle ? "" : `<button class="knopf klein flach" data-aktion="kontext-alle">Alle Aufgaben zeigen</button>`}</div></div>`;
   }
@@ -6592,7 +6594,7 @@ class PebsAssistentKarte extends HTMLElement {
         const zuklappen = !k && liste.length > ENT_ZU_AB ? `<button class="aufklapp" data-aktion="ent-bereich" data-key="${esc(gk)}"><ha-icon icon="mdi:chevron-up"></ha-icon>„${esc(g.titel)}“ zuklappen</button>` : "";
         html += `<div class="ent-gruppe" data-anker="entgruppe:${esc(gk)}">
           ${kopf}
-          ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", [esc(g.text)])}
+          ${k || !g.text ? "" : this._hilfe(`ent-${a.domain}-${g.key}`, "Woher kommen die Einträge?", absaetze(g.text))}
           ${detailsSchalter}
           ${g.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(g.fehler)}</div></div>` : ""}
           ${liste.map((e) => this._entHtml(a, g, e)).join("")}
@@ -7310,7 +7312,7 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-zeile { display: flex; gap: 10px; align-items: center; }
       .ent-bild { width: 40px; height: 54px; object-fit: cover; border-radius: 6px; cursor: zoom-in; flex: none; }
       .ent-datum { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; font-size: 13px; } .ent-datum span { font-size: 11px; color: var(--ink2); }
-      .ent-text { flex: 1; min-width: 0; } .ent-titel { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; } .ent-hinweis { color: var(--gruen); }
+      .ent-text { flex: 1; min-width: 0; } .ent-titel { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; } .ent-hinweis { color: var(--gruen); white-space: pre-line; }
       .ent-betrag { font-weight: 600; white-space: nowrap; font-size: 14px; }
       .ent-knoepfe { margin: 6px 0 0; } .ent-knoepfe .klein ha-icon { --mdc-icon-size: 14px; }
       .ent-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rand); align-items: start; }

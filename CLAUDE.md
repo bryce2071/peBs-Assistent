@@ -266,6 +266,11 @@
   `PaperlessAnsicht` `/api/pebs_assistent/paperless/<Kennung>` nur für Administratoren, sonst `datei`; `_entDoks` hält das
   gezeichnete Element über das Neuzeichnen, `_entDoksEinsetzen` in `_verdrahten`). pdf.js liegt unverändert in
   `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen.
+- Ab 1.53.1 (Karte): `hinweis` eines Eintrags in „Zu entscheiden“ zeigt Zeilenumbrüche (`.ent-hinweis` pre-line), der
+  Gruppentext `text` je Zeile einen eigenen Punkt der Hilfe „Woher kommen die Einträge?“ (`absaetze`). Integrationen
+  dürfen dort also „\n“ nutzen (peBs Einkäufe ab 1.4.0 erklärt so jeden Knopf). `EINKAUF_ANLEITUNG`: Mengenzeilen
+  („0,99 x 3“) sind eine Position mit der Zeilensumme; keine Position erfinden, damit die Summe stimmt – dann die
+  Differenz stehen lassen (peBs Einkäufe bietet „neu lesen“ mit Bildern an).
 - Datei überall ab 1.52.0 (Karte): `_entDokPfad` – `dokument` › gleiche `paperless_id` › `datei` › Paperless (Admin);
   `_entDokKnopf` (Beschriftung aus `datei_text`, wenn die Datei von der Integration kommt); Zeilen der Details mit
   eigener Datei (`_entDetailsHtml`, Schlüssel `<Eintrag>§<Zeile>` in `_entDokAuf`, Anker `entd:`/`entdok:`); `_entDoks`
