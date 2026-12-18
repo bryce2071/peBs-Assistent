@@ -186,6 +186,8 @@ German user interface.*
   Passt ein Eintrag zu einem Dokument (gleiches Paperless-Dokument), steht er auch dort.
   Ab 1.46.0: Bereiche mit mehr als 5 Einträgen zugeklappt, Details je Eintrag (z. B. jede Zahlung mit eigenen
   Knöpfen) und das Dokument direkt im Eintrag, über den Eingabefeldern.
+  Ab 1.55.0: Werte zum Vergleichen stehen als kleine Tabelle direkt im Eintrag – z. B. alles, was Claude für peBs
+  Gehaltsabrechnungen aus einem Scan gelesen hat (fett = wird übernommen, orange = Claude war unsicher, grau = bleibt).
 - **Auswertung** durch eine geplante Claude-Aufgabe (Vorlage: [docs/auswertung-vorlage.md](docs/auswertung-vorlage.md)):
   Art, Titel, Absender, Datum, für wen, Zusammenfassung, **muss / sollte / nichts zu tun** mit Begründung, Aufgaben
   mit Fristen (Zahlungsziele, Einspruchsfristen mit Bekanntgabe-Regel), Eckdaten (ohne Konto-, Steuer- oder
@@ -463,6 +465,14 @@ Eintrag – mit offenem Formular immer über den Feldern, sonst über „Dokumen
 (`frontend/pdfjs`, erst bei Bedarf geladen) bzw. das Bild, mit Zoom und „Öffnen“. Dokumente, die nicht in der Liste
 des Assistenten stehen, kommen über `/api/pebs_assistent/paperless/<Kennung>` (nur Administratoren). Bereiche mit mehr
 als 5 Einträgen sind zugeklappt (Kopf antippen); offen/zu merkt sich der Browser je Bereich.
+
+Ab 1.55.0 kann ein Eintrag `tabelle` mitbringen – Zeilen `{name, wert, einheit, hinweis, blass, unsicher}` (`wert` als
+Zahl oder Text; mit `einheit: "€"` als Betrag) – und `tabelle_titel`. Die Karte zeigt sie immer offen unter dem
+Hinweis: Name, Wert, rechts der `hinweis` (auf dem Handy darunter); `blass` grau (bleibt, wie es ist), `unsicher`
+orange mit ⚠ (genau prüfen). Gedacht für Werte, die man mit dem Dokument im Eintrag vergleichen soll – z. B. „Von Claude
+gelesen“ in peBs Gehaltsabrechnungen (ab 1.8.0). Ist das Formular eines Eintrags offen, blendet die Karte einen
+Hauptknopf ohne Formular (`haupt` ohne `formular`, etwa „Übernehmen“ der angezeigten Werte) aus – dann speichert das
+„Speichern“ des Formulars, und Getipptes geht nicht an ihm vorbei verloren.
 
 Ab 1.52.0 zeigt die Karte die Datei überall, wo etwas zu klären ist: Ein Eintrag oder eine **Zeile seiner Details**
 kann `dokument` (Kennung eines Dokuments im Assistenten – geht vor), `paperless_id` oder `datei` mitbringen; jede Zeile

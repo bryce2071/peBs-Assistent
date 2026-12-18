@@ -58,7 +58,7 @@
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
  *   der details; Sprachnachrichten (audio/*) spielen im Eintrag; „Ansehen“ im Dokument zeigt die Seiten im Eintrag.
  */
-const VERSION = "1.54.0";
+const VERSION = "1.55.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -5169,7 +5169,8 @@ class PebsAssistentKarte extends HTMLElement {
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Kopf antippen klappt auf oder zu, am Ende steht „… zuklappen“. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
-      `<b>Datei gleich hier ansehen (neu in 1.52):</b> Überall, wo etwas zu klären ist, zeigt der Eintrag seine Datei: „Dokument anzeigen“ unter „Zu entscheiden“ – etwa den Kassenzettel zu „Kategorie unklar“ oder die Gehaltsabrechnung zu einer abweichenden Gutschrift –, bei mehreren Dateien in jeder Zeile der Details (zwei gleiche Kassenzettel, zwei Abrechnungen eines Monats). Fotos und PDFs mit Zoom, Sprachnachrichten vom Anrufbeantworter spielen gleich ab („Nachricht anhören“). Öffnest du ein Formular („Übernehmen“, „Als Tankung eintragen“ …), steht die Datei schon darüber. Auch „Ansehen“ im aufgeklappten Dokument zeigt die Seiten hier statt in einem neuen Fenster; „Öffnen“ über den Seiten holt das eigene Fenster.`,
+      `<b>Datei gleich hier ansehen (neu in 1.52):</b> Überall, wo etwas zu klären ist, zeigt der Eintrag seine Datei: „Dokument anzeigen“ unter „Zu entscheiden“ – etwa den Kassenzettel zu „Kategorie unklar“ oder die Gehaltsabrechnung zu einer abweichenden Gutschrift –, bei mehreren Dateien in jeder Zeile der Details (zwei gleiche Kassenzettel, zwei Abrechnungen eines Monats). Fotos und PDFs mit Zoom, Sprachnachrichten vom Anrufbeantworter spielen gleich ab („Nachricht anhören“). Öffnest du ein Formular („Ändern“, „Als Tankung eintragen“ …), steht die Datei schon darüber. Auch „Ansehen“ im aufgeklappten Dokument zeigt die Seiten hier statt in einem neuen Fenster; „Öffnen“ über den Seiten holt das eigene Fenster.`,
+      this._anbieter().length && `<b>Gelesene Werte gleich im Eintrag (neu in 1.55):</b> Bringt ein Eintrag Werte zum Vergleichen mit – etwa „Von Claude gelesen“ bei peBs Gehaltsabrechnungen: alles, was Claude aus dem Scan gelesen hat –, stehen sie als kleine Tabelle direkt unter dem Hinweis, rechts daneben, was bisher galt. <b>Fett</b> heißt: neu oder anders – das speichert „Übernehmen“; <span class="orange-text">orange mit ⚠</span>: Claude war unsicher, bitte genau prüfen; grau: bleibt, wie es ist. „Dokument anzeigen“ zeigt das Dokument darunter zum Vergleichen. Stimmt etwas nicht, öffnet „Ändern“ die Felder; solange sie offen sind, speichert ihr „Speichern“ – „Übernehmen“ ist dann ausgeblendet, damit Getipptes nicht verloren geht.`,
       this._anbieter().length && `<b>Details (neu in 1.46):</b> Bringt eine Integration Einzelheiten mit – bei der Kostenaufstellung jede einzelne Zahlung mit Datum, Betrag, Verwendungszweck, Konto und Kategorie –, stehen sie unter dem Eintrag. „Details immer zeigen“ je Bereich (an = aufgeklappt), einzeln über den Pfeil. Knöpfe an einer Zeile entscheiden nur diese Zahlung, die Knöpfe unter dem Eintrag („Alle → …“, „Alle zählen nicht mit“) alle; die Meldung danach nennt die Zahlung und wie viele offen bleiben. Was du ausgeschlossen hast, steht am Ende des Bereichs unter „Verworfen“ (zuletzt Verworfenes oben) – mit „Wiederherstellen“. „In den Kontoauszügen ansehen“ springt zur Buchung.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen.`,
@@ -6924,7 +6925,9 @@ class PebsAssistentKarte extends HTMLElement {
     const dok = e.paperless_id ? this._dokumente().find((d) => Number(d.paperless_id) === Number(e.paperless_id)) : null;
     const bild = e.bild ? this._signiert.get(`e:${e.bild}`)?.pfad : "";
     const busy = this._entsBusy === key;
-    const knoepfe = (e.aktionen || []).map((x) => {
+    // ab 1.55: Mit offenem Formular ist dessen „Speichern“ der Hauptknopf – ein Hauptknopf ohne Formular (z. B.
+    // „Übernehmen“ der angezeigten Werte) verschwindet so lange, damit Getipptes nicht daran vorbei verloren geht.
+    const knoepfe = (e.aktionen || []).filter((x) => !(auf && x.haupt && !x.formular && x.art !== "hochladen")).map((x) => {
       const ak = x.art === "hochladen" ? "ent-hochladen" : x.formular ? "ent-form" : "ent-tun";
       const an = x.formular && auf;
       return `<button class="knopf klein ${x.haupt && !an ? "" : "flach"}" data-aktion="${ak}" data-key="${esc(key)}" data-ent="${esc(x.key)}" ${busy ? "disabled" : ""}><ha-icon icon="${esc(x.icon || "mdi:check")}"></ha-icon>${esc(x.name)}</button>`;
@@ -6952,6 +6955,7 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
+      ${verworfen ? "" : this._entTabelleHtml(e)}
       ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
       <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
       ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
@@ -6959,6 +6963,26 @@ class PebsAssistentKarte extends HTMLElement {
       ${suche?.liste || ""}
       ${auf ? this._entFormHtml(key, e) : ""}
     </div>`;
+  }
+
+  /* ab 1.55: Werte zum Vergleichen mit dem Dokument (Feld tabelle, z. B. was Claude aus einem Scan gelesen hat) –
+     immer offen, gleich unter dem Hinweis. Zeile: name, wert (Zahl oder Text), einheit, hinweis; blass = bleibt, wie es
+     ist (grau), unsicher = genau prüfen (orange mit ⚠). */
+  _entTabelleHtml(e) {
+    const zeilen = (Array.isArray(e.tabelle) ? e.tabelle : []).filter((r) => r && typeof r === "object" && r.name);
+    if (!zeilen.length) return "";
+    const wert = (r) => {
+      const v = r.wert;
+      const einheit = r.einheit ? ` ${r.einheit}` : "";
+      if (v === null || v === undefined || v === "") return "–";
+      if (typeof v === "number" && Number.isFinite(v)) return r.einheit === "€" ? euro(v) : `${v.toLocaleString("de-DE", { maximumFractionDigits: 3, useGrouping: false })}${einheit}`;
+      return `${String(v)}${einheit}`;
+    };
+    const html = zeilen.map((r) => {
+      const art = `${r.unsicher ? " unsicher" : ""}${r.blass ? " blass" : ""}`;
+      return `<span class="ent-tab-name${art}">${r.unsicher ? `<ha-icon icon="mdi:alert-outline" title="genau prüfen"></ha-icon>` : ""}${esc(r.name)}</span><span class="ent-tab-wert${art}">${esc(wert(r))}</span><span class="ent-tab-hinweis${art}">${esc(r.hinweis || "")}</span>`;
+    }).join("");
+    return `<div class="ent-tab">${e.tabelle_titel ? `<div class="ent-tab-titel">${esc(e.tabelle_titel)}</div>` : ""}<div class="ent-tab-gitter">${html}</div></div>`;
   }
 
   _entFormHtml(key, e) {
@@ -7318,6 +7342,15 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-datum { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; font-size: 13px; } .ent-datum span { font-size: 11px; color: var(--ink2); }
       .ent-text { flex: 1; min-width: 0; } .ent-titel { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; } .ent-hinweis { color: var(--gruen); white-space: pre-line; }
       .ent-betrag { font-weight: 600; white-space: nowrap; font-size: 14px; }
+      .ent-tab { margin: 6px 0 4px 54px; border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; background: var(--wash); }
+      .ent-tab-titel { font-size: 12px; font-weight: 600; color: var(--ink2); margin-bottom: 4px; }
+      .ent-tab-gitter { display: grid; grid-template-columns: minmax(0, max-content) max-content minmax(0, 1fr); gap: 3px 14px; font-size: 13px; align-items: baseline; }
+      .ent-tab-name { overflow-wrap: anywhere; } .ent-tab-name ha-icon { --mdc-icon-size: 14px; margin-right: 3px; vertical-align: -2px; }
+      .ent-tab-wert { text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .ent-tab-hinweis { font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
+      .ent-tab-gitter .blass { color: var(--ink2); font-weight: 400; }
+      .ent-tab-gitter .unsicher { color: var(--orange); }
+      @media (max-width: 520px) { .ent-tab { margin-left: 0; } .ent-tab-gitter { grid-template-columns: minmax(0, 1fr) max-content; } .ent-tab-hinweis { grid-column: 1 / -1; margin: -2px 0 3px; } .ent-tab-hinweis:empty { display: none; } }
       .ent-knoepfe { margin: 6px 0 0; } .ent-knoepfe .klein ha-icon { --mdc-icon-size: 14px; }
       .ent-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rand); align-items: start; }
       .ent-form .knoepfe, .ent-form .frage { grid-column: 1 / -1; }

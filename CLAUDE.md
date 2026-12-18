@@ -266,6 +266,11 @@
   `PaperlessAnsicht` `/api/pebs_assistent/paperless/<Kennung>` nur für Administratoren, sonst `datei`; `_entDoks` hält das
   gezeichnete Element über das Neuzeichnen, `_entDoksEinsetzen` in `_verdrahten`). pdf.js liegt unverändert in
   `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen.
+- Ab 1.55.0 (Karte): Feld `tabelle` eines Eintrags in „Zu entscheiden“ (`_entTabelleHtml`, Zeilen name, wert, einheit,
+  hinweis, blass, unsicher; `tabelle_titel`) – immer offen unter dem Hinweis, nicht bei Verworfenem; Raster mit drei
+  Spalten, unter 520 px der Hinweis in eigener Zeile. Mit offenem Formular (`auf`) fällt ein Hauptknopf ohne Formular
+  (`haupt` && !`formular`) weg. Nutzer: peBs Gehaltsabrechnungen („Von Claude gelesen“: „Übernehmen“ ohne Formular,
+  „Ändern“ mit) – ändern sich Feld oder Regel, dort (`logik._vorschlag_tabelle`, `_vorschlag_eintrag`) mitziehen.
 - Ab 1.53.1 (Karte): `hinweis` eines Eintrags in „Zu entscheiden“ zeigt Zeilenumbrüche (`.ent-hinweis` pre-line), der
   Gruppentext `text` je Zeile einen eigenen Punkt der Hilfe „Woher kommen die Einträge?“ (`absaetze`). Integrationen
   dürfen dort also „\n“ nutzen (peBs Einkäufe ab 1.4.0 erklärt so jeden Knopf). `EINKAUF_ANLEITUNG`: Mengenzeilen
