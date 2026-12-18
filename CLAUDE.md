@@ -35,6 +35,14 @@
   mit `art` tageslimit|doppelt|fehler). Mehr als `PAPERLESS_EINGANG_MAX_TAG` je 24 Stunden nicht von selbst; die Karte
   holt sie mit `paperless_uebernehmen`. Option `paperless_eingang` (Karte, Dienst `einstellungen`).
 - Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
+- Fahrtenbuch nachsehen ab 1.57.1 (`posteingang._fahrtenbuch_nachsehen`, `_fahrtenbuch_einzeln`,
+  `fahrtenbuch_abgleichen`): Ein „ok“ des Fahrtenbuchs, das weder Auswertung (`ziele`) noch Upload (`ziel_hinweis`)
+  bestätigen, wird nach der Auswertung neu erfragt (`nach_auswertung` plant das Fahrtenbuch); antwortet es „nein“
+  (`kein Tankbeleg`, `schon geprüft`), fällt das „ok“ weg (Hinweise bleiben). Was nicht in den letzten 3 Tagen liegt,
+  fragt `_fahrtenbuch_einzeln` mit `paperless_id` und `probelauf` ab (legt nichts an; unklare Antwort → nichts tun,
+  kein neuer Versuch). `fahrtenbuch_abgleichen` (150 s nach dem Start) macht das einmal für alle solchen Dokumente,
+  Stand `daten["weitergabe"]["fahrtenbuch_abgleich"]` (`FAHRTENBUCH_ABGLEICH_V`). Anlass: Fahrtenbuch bis 1.13.0 hielt
+  Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ für Tankbelege.
 - Start-Bitten anderer peBs-Integrationen: `claude_starten` und `claude_status` (in `kern.py`). „peBs Versicherungen &
   Verträge“ und „peBs Hausanalyse Live“ starten so die Aufgabe für ihre Rückfragen; vor dem Start fragt der Assistent
   dort `offene_auftraege` mit `nur_anzahl` ab. Ändern sich diese Dienste, ihre Felder oder ihre Antwort, in deren

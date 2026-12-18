@@ -344,10 +344,11 @@ class Dokumentenimport:
         # rezepte: Rezeptliste (Kennung r… → Rezept), rezepte_stand: {geteilt: zuletzt Geteiltes zum Nachsehen}
         # zahlungen: Stand des Reiters Zahlungen (archiv_v: schon Bezahltes einmal archiviert, ab 1.42.0)
         # anzeige: je Home-Assistant-Benutzer {zu_tun: Standardansicht, gesehen: bis wann „Zu tun“ angesehen} (1.43.0)
+        # weitergabe: {fahrtenbuch_abgleich: „Tankbeleg erkannt“ einmal im Fahrtenbuch nachgesehen (1.57.1)}
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
-                                      "anzeige": {}, "altbestand": {}, "pdf_schutz": {}}
+                                      "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
@@ -431,6 +432,8 @@ class Dokumentenimport:
         self._abmelden.append(async_track_time_interval(self.hass, self.post.pruefen,
                                                         timedelta(seconds=BEOBACHTEN_S)))
         self._abmelden.append(async_call_later(self.hass, 90, self.post.orte_laden))
+        # einmal nach dem Update auf 1.57.1: „Tankbeleg erkannt“ im Fahrtenbuch nachsehen (wenn es gestartet ist)
+        self._abmelden.append(async_call_later(self.hass, 150, self.post.fahrtenbuch_abgleichen))
         # Paperless alle 2 Minuten nach Dokumenten fragen, die ohne den Assistenten dort ankamen (erstmals nach 1 Min.)
         self._abmelden.append(async_track_time_interval(self.hass, self.pl_eingang.pruefen,
                                                         timedelta(seconds=PAPERLESS_EINGANG_S)))

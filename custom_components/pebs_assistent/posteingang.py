@@ -31,6 +31,10 @@ Weitergeben
 - Nach der Auswertung (Feld „ziel“): Fahrtenbuch, Krankenkassenleistungen, Versicherungen & Verträge und Strom &
   Wasser werden angestoßen, ihre Quellen (Paperless) neu zu lesen.
 - Je Dokument steht in „weitergaben“, was daraus wurde; die Karte zeigt es mit einem Link zur Karte der Integration.
+- „Tankbeleg erkannt“ ohne Bestätigung durch Auswertung oder Upload (ab 1.57.1): Sagt die Auswertung, dass es kein
+  Tankbeleg ist, sieht der Assistent im Fahrtenbuch nach – „kein Tankbeleg“ bzw. „schon geprüft“ heißt, der Beleg steht
+  dort nicht (mehr), z. B. verworfen; dann verschwindet der Hinweis am Dokument. Einmal nach dem Update auf 1.57.1 gilt
+  das für alle solchen Dokumente; ältere als die letzten 3 Tage fragt er einzeln und nur als Probelauf ab.
 """
 
 from __future__ import annotations
@@ -81,6 +85,8 @@ from .quellen import QuellenFehler, WebDav, ZielExistiert
 _LOGGER = logging.getLogger(__name__)
 
 AUFGABE_FAHRTENBUCH = "Tankung im Fahrtenbuch eintragen (Beleg liegt in Paperless)"
+# ab 1.57.1: „Tankbeleg erkannt“ einmal im Fahrtenbuch nachsehen lassen (Stand in daten["weitergabe"])
+FAHRTENBUCH_ABGLEICH_V = 1
 MAX_LISTE = 10  # zuletzt importierte bzw. übersprungene Einträge im Stand des Ordners
 
 
@@ -728,6 +734,27 @@ class Posteingang:
         if self.da(ZIEL_FAHRTENBUCH):
             self._planen(ZIEL_FAHRTENBUCH, dok_id)
 
+    def _fahrtenbuch_nachsehen(self, dok: dict[str, Any]) -> bool:
+        """Steht „Tankbeleg erkannt“ am Dokument, ohne dass Auswertung oder Upload es bestätigen? Dann zeigt der
+        Assistent nur, was das Fahrtenbuch damals gesagt hat – im Fahrtenbuch kann es inzwischen verworfen sein."""
+        w = self.weitergabe(dok, ZIEL_FAHRTENBUCH)
+        return bool(dok.get("paperless_id") and w and w.get("status") == "ok" and not self._tankbeleg_bestaetigt(dok))
+
+    @callback
+    def fahrtenbuch_abgleichen(self, _jetzt: Any = None) -> None:
+        """Einmal nach dem Update auf 1.57.1: alle unbestätigten „Tankbeleg erkannt“ im Fahrtenbuch nachsehen – was
+        dort nicht (mehr) ist (z. B. als Lohnabrechnung verworfen), verliert den Hinweis."""
+        stand = self.k.daten.setdefault("weitergabe", {})
+        if int(stand.get("fahrtenbuch_abgleich") or 0) >= FAHRTENBUCH_ABGLEICH_V or self.k._stopp:
+            return
+        if not self.da(ZIEL_FAHRTENBUCH):
+            return  # Fahrtenbuch (noch) nicht da – beim nächsten Start wieder
+        for dok in list(self.k.daten["dokumente"].values()):
+            if self._fahrtenbuch_nachsehen(dok):
+                self._planen(ZIEL_FAHRTENBUCH, dok["id"])
+        stand["fahrtenbuch_abgleich"] = FAHRTENBUCH_ABGLEICH_V
+        self.k._speichern()
+
     @callback
     def sofort_weitergeben(self, dok: dict[str, Any], ziel: str) -> None:
         """Upload aus der Karte einer Integration: ihr das Dokument nach der Texterkennung gleich geben."""
@@ -756,6 +783,9 @@ class Posteingang:
         dok["weitergaben"] = behalten
         if ZIEL_FAHRTENBUCH not in ziele:
             self._aufgabe_weg(dok)
+            if self._fahrtenbuch_nachsehen(dok) and self.da(ZIEL_FAHRTENBUCH):
+                # „Tankbeleg erkannt“, laut Auswertung aber keiner: nachsehen, ob er im Fahrtenbuch noch vorkommt
+                self._planen(ZIEL_FAHRTENBUCH, dok["id"])
         geplant = []
         for z in ziele:
             if not self.da(z):
@@ -794,6 +824,9 @@ class Posteingang:
         je_id = {str(e.get("id")): e for e in antwort.get("ergebnis") or [] if isinstance(e, dict)}
         for d in mit_id:
             eintrag = je_id.get(str(d["paperless_id"]))
+            einzeln = eintrag is None and self._fahrtenbuch_nachsehen(d)
+            if einzeln:  # lag nicht in den letzten Tagen: nur dieses Dokument nachsehen (Probelauf, ändert nichts)
+                eintrag = await self._fahrtenbuch_einzeln(d)
             zustand, text = logik.fahrtenbuch_aktion((eintrag or {}).get("aktion"))
             bestaetigt = self._tankbeleg_bestaetigt(d)
             if bestaetigt and zustand == "nein" and eintrag is not None:
@@ -805,7 +838,7 @@ class Posteingang:
             if zustand in ("ok", "hinweis"):
                 self._setzen(d, ZIEL_FAHRTENBUCH, zustand, text)
                 self._aufgabe_weg(d)
-            elif eintrag is not None and zustand == "" and \
+            elif eintrag is not None and zustand == "" and not einzeln and \
                     self._versuch(d, ZIEL_FAHRTENBUCH) < MAX_WEITERGABE_VERSUCHE:
                 self._planen(ZIEL_FAHRTENBUCH, d["id"], WEITERGABE_WIEDERHOLEN_S)  # z. B. Download gescheitert
             elif bestaetigt:
@@ -815,8 +848,25 @@ class Posteingang:
                                                              f"{grund}. Bitte die Tankung dort eintragen.")
                 self._aufgabe_dazu(d, AUFGABE_FAHRTENBUCH)
             else:  # kein Tankbeleg – nur angeboten, nichts vermerken
+                # Sagt das Fahrtenbuch „kein Tankbeleg“ bzw. „schon geprüft“, steht er dort nicht (mehr) – dann ist auch
+                # ein früheres „Tankbeleg erkannt“ überholt (z. B. dort verworfen; ab 1.57.1). Hinweise bleiben.
+                bleibt = ("hinweis",) if zustand == "nein" else ("ok", "hinweis")
                 d["weitergaben"] = [w for w in d.get("weitergaben") or [] if w.get("ziel") != ZIEL_FAHRTENBUCH or
-                                    w.get("status") in ("ok", "hinweis")]
+                                    w.get("status") in bleibt]
+
+    async def _fahrtenbuch_einzeln(self, dok: dict[str, Any]) -> dict[str, Any] | None:
+        """Nur dieses Dokument im Fahrtenbuch nachsehen – als Probelauf, damit dabei nichts vorgeschlagen wird."""
+        try:
+            antwort = await self._dienst(ZIEL_FAHRTENBUCH, ZIELE[ZIEL_FAHRTENBUCH]["dienst"],
+                                         {"paperless_id": dok["paperless_id"], "probelauf": True},
+                                         antwort=True, zeit=300)
+        except WeitergabeFehler as err:
+            _LOGGER.debug("peBs Assistent: Fahrtenbuch nicht nachgesehen: %s", err)
+            return None
+        if not antwort.get("ok"):
+            return None
+        return next((e for e in antwort.get("ergebnis") or [] if isinstance(e, dict) and
+                     str(e.get("id")) == str(dok["paperless_id"])), None)
 
     @staticmethod
     def _tankbeleg_bestaetigt(dok: dict[str, Any]) -> bool:

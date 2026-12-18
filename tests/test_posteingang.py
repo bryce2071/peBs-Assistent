@@ -355,6 +355,115 @@ async def test_tankbeleg_den_das_fahrtenbuch_nicht_lesen_kann(hass, paperless, w
     assert [a["text"] for a in d["aufgaben"]] == ["Tankung im Fahrtenbuch eintragen (Beleg liegt in Paperless)"]
 
 
+def fahrtenbuch_wechselnd(hass, aktionen):
+    """Fahrtenbuch, dessen Antwort sich ändern lässt: aktionen["stapel"] für die Suche der letzten Tage (None = das
+    Dokument liegt nicht darin), aktionen["einzeln"] für das Nachsehen eines einzelnen Dokuments."""
+    aufrufe = []
+
+    async def suchen(call):
+        aufrufe.append(dict(call.data))
+        if call.data.get("paperless_id"):
+            return {"ok": True, "ergebnis": [{"id": call.data["paperless_id"], "titel": "x",
+                                              "aktion": aktionen["einzeln"]}]}
+        if aktionen["stapel"] is None:
+            return {"ok": True, "ergebnis": []}
+        return {"ok": True, "ergebnis": [{"id": 101, "titel": "x", "aktion": aktionen["stapel"]}]}
+
+    hass.services.async_register("fahrtenbuch", "tankbelege_suchen", suchen)
+    return aufrufe
+
+
+LOHN = {**AUSWERTUNG, "art": "Lohnabrechnung", "titel": "Verdienstabrechnung Oktober 2026", "ziel": [],
+        "aufgaben": [], "handlung": {"stufe": "nein", "text": "Nichts zu tun."}}
+
+
+@pytest.mark.asyncio
+async def test_falscher_tankbeleg_verliert_den_hinweis_nach_der_auswertung(hass, paperless, webdav):
+    """1.57.1: Das Fahrtenbuch hielt eine Lohnabrechnung für einen Tankbeleg, dort wurde er verworfen – nach der
+    Auswertung („kein Ziel“) sieht der Assistent nach und nimmt „Tankbeleg erkannt“ weg."""
+    aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "schon geprüft"}
+    aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Lohnabrechnung.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["weitergaben"][0]["status"] == "ok"
+    aktionen["stapel"] = "schon geprüft"  # im Fahrtenbuch verworfen
+    antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=LOHN)
+    assert antwort["ok"] and antwort["weitergabe"] == []
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"tage": 3}]
+    assert d["weitergaben"] == [] and not d["aufgaben"]
+
+
+@pytest.mark.asyncio
+async def test_tankbeleg_noch_im_fahrtenbuch_bleibt_nach_der_auswertung(hass, paperless, webdav):
+    aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "schon im Fahrtenbuch"}
+    fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Beleg.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    aktionen["stapel"] = "schon im Fahrtenbuch"
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=LOHN)
+    await hass.spaeter_ausloesen()
+    (w,) = d["weitergaben"]
+    assert w["status"] == "ok" and w["text"] == "Der Tankbeleg ist schon im Fahrtenbuch."
+
+
+@pytest.mark.asyncio
+async def test_fahrtenbuch_abgleich_einmal_nach_dem_update(hass, paperless, webdav):
+    """Einmal nach dem Update: unbestätigte „Tankbeleg erkannt“ nachsehen – ältere Dokumente einzeln und nur als
+    Probelauf (dabei wird nichts vorgeschlagen); bestätigte bleiben unberührt."""
+    aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "schon geprüft"}
+    aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Lohnabrechnung.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    assert d["weitergaben"][0]["status"] == "ok"
+    bestaetigt = await kern.async_hochladen(PDF + b"2", "Tankbeleg.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    b = kern.daten["dokumente"][bestaetigt["id"]]
+    b["ziele"] = ["fahrtenbuch"]
+    b["weitergaben"] = [{"ziel": "fahrtenbuch", "status": "ok", "text": "Der Tankbeleg ist schon im Fahrtenbuch."}]
+    aufrufe.clear()
+    kern.daten["weitergabe"] = {}  # Stand vor dem Update
+    aktionen["stapel"] = None  # liegt nicht mehr in den letzten Tagen
+    kern.post.fahrtenbuch_abgleichen()
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"paperless_id": d["paperless_id"], "probelauf": True}]
+    assert d["weitergaben"] == []
+    assert b["weitergaben"][0]["status"] == "ok"  # laut Auswertung ein Tankbeleg – nicht nachgesehen
+    assert kern.daten["weitergabe"]["fahrtenbuch_abgleich"] == 1
+    aufrufe.clear()
+    kern.post.fahrtenbuch_abgleichen()  # nur einmal
+    await hass.spaeter_ausloesen()
+    assert aufrufe == []
+
+
+@pytest.mark.asyncio
+async def test_einzeln_nachsehen_schlaegt_nichts_vor_und_wiederholt_nicht(hass, paperless, webdav):
+    aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "als Tankung vorschlagen"}  # Wortlaut im Probelauf
+    aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Beleg.pdf", von="Peter")
+    await fertig(kern)
+    await hass.spaeter_ausloesen()
+    d = kern.daten["dokumente"][erg["id"]]
+    aufrufe.clear()
+    kern.daten["weitergabe"] = {}
+    aktionen["stapel"] = None
+    kern.post.fahrtenbuch_abgleichen()
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [{"tage": 3}, {"paperless_id": d["paperless_id"], "probelauf": True}]  # kein zweiter Versuch
+    assert d["weitergaben"][0]["status"] == "ok"  # unklar – bleibt, wie es war
+
+
 @pytest.mark.asyncio
 async def test_versicherung_wird_angestossen_einmal_fuer_mehrere(hass, paperless, webdav):
     aufrufe = []
