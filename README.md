@@ -73,6 +73,20 @@ German user interface.*
   (im Abstand von 15 und 30 Minuten). Am Dokument steht unter „Ablage & Abschluss“, was daraus wurde. Gilt für PDFs,
   die ankommen, während der Schalter an ist; abschaltbar in der Karte unter Einstellungen. Für die Auswertung braucht
   Claude das nicht – sie nimmt ohnehin den Text aus Paperless.
+- **PDFs mit Passwort** (ab 1.57.0): Ein PDF mit Passwort (z. B. eine Gehaltsabrechnung) kann weder Paperless noch
+  Claude lesen. In der Karte unter Einstellungen → „PDFs mit Passwort“ hinterlegst du die Passwörter (mit Bezeichnung,
+  z. B. „Gehaltsabrechnungen“). Kommt ein PDF mit Passwort an – hochgeladen, im Import-Ordner, als Mail-Anhang, als
+  Teil eines Stapels oder direkt in Paperless –, probiert der Assistent sie der Reihe nach (das zuletzt passende
+  zuerst) und schreibt eine **Fassung ohne Passwort**; nur sie bekommen Drive und Paperless. Lag die Datei schon im
+  Import-Ordner, wird sie dort ersetzt (nur, wenn sie noch genau so daliegt); kam sie direkt in Paperless an, lädt er
+  die Fassung ohne Passwort hoch und legt die alte danach in den Papierkorb von Paperless. **Passt keins**, wartet das
+  Dokument mit „Passwort fehlt“ – Drive und Paperless bekommen noch nichts; ein neu hinterlegtes Passwort versucht es
+  gleich noch einmal, „Ohne Entsperren weiter“ verarbeitet es mit Passwort wie früher. Ein PDF, das ohne Passwort
+  öffnet und nur nicht gedruckt oder geändert werden darf, bleibt, wie es ist. **Ältere PDFs mit Passwort**, die
+  schon in Paperless liegen (auch unter „Zu entscheiden“, etwa „Beträge nicht lesbar“ aus peBs Gehaltsabrechnungen),
+  zeigt die Vorschau mit „Entsperren und neu einlesen“: Die Fassung ohne Passwort kommt als neues Dokument, übernimmt
+  in Paperless Titel, Absender, Typ, Tags und eigene Felder der alten (was noch leer ist), und die alte kommt überall
+  weg – wie „Dokument überall löschen“ (Paperless-Papierkorb, die eigene Datei in Drive, der Eintrag im Assistenten).
 - **Import-Ordner wechseln** (Einstellungen der Integration): Der Inhalt des bisherigen Ordners zieht in den neuen um –
   nichts wird überschrieben (gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie `_Originale` werden
   zusammengeführt), die Dokumente behalten ihre Datei, und der bisherige Ordner wird gelöscht, wenn danach nichts mehr
@@ -463,7 +477,9 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 `art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
 `trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
 Eine Aktion mit `frage` fragt vorher im Eintrag nach (der Knopf zum Bestätigen ist rot) – z. B. „Dokument überall löschen“ in peBs Gehaltsabrechnungen, das dafür `pebs_assistent.ueberall_loeschen` aufruft (ab 1.54.0). Ein PDF mit
-Passwort kann die Karte nicht zeigen – sie sagt das dann ausdrücklich, statt nur „No password given“.
+Passwort kann die Karte nicht zeigen – sie sagt das dann ausdrücklich, statt nur „No password given“; ab 1.57.0
+bietet sie Administratoren dort „Entsperren und neu einlesen“ an (Dienst `pebs_assistent.entsperren`) bzw. „Passwort
+hinterlegen“, solange keins hinterlegt ist.
 
 Ab 1.46.0 kann ein Eintrag `details` mitbringen – Zeilen `{id, datum, titel, text, betrag, angaben: [[Name, Wert]],
 link: {pfad, suche, text, icon}, aktionen: [{key, name, icon}]}` (z. B. die einzelnen Zahlungen eines Vertrags) und
@@ -551,7 +567,9 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner (oder, mit „/“ vorne, in einem weiteren Bereich aus peBs Ordnerstruktur) verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
 | `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück |
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
-| `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen |
+| `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen; ab 1.57.0 mit `ohne_entsperren: true` ein PDF mit Passwort, zu dem kein Passwort passt, so verarbeiten, wie es ist |
+| `pebs_assistent.pdf_passwort` | ab 1.57.0: Passwort für PDFs mit Passwort hinterlegen – `aktion: neu` mit `id` und `wert` (Passwort als UTF-8 XOR Einmalschlüssel aus `schluessel_vorbereiten`, Base64, wie der Token) und `bezeichnung` – oder entfernen (`aktion: entfernen`, `kennung`). Antwort `passwoerter` (Kennung, Bezeichnung, seit, wie oft gepasst, zuletzt – nie das Passwort) und `versucht` (gesperrte Dokumente, die gleich noch einmal versucht werden); nur Administratoren |
+| `pebs_assistent.entsperren` | ab 1.57.0: ein Dokument mit Passwort (`id` und/oder `paperless_id`) mit einem hinterlegten Passwort entsperren und neu einlesen; sobald Paperless die neue Fassung hat, übernimmt sie Titel, Absender, Typ, Tags und eigene Felder der alten (was noch leer ist), und die alte kommt überall weg wie mit `ueberall_loeschen`. Antwort `id` (das neue Dokument) und `text`; nur Administratoren, nie für die Claude-Aufgabe |
 | `pebs_assistent.entfernen` | aus der Liste nehmen, optional in Paperless/Drive löschen |
 | `pebs_assistent.ueberall_loeschen` | ab 1.54.0: ein Dokument überall löschen – `paperless_id` (und/oder `id`): in Paperless (Papierkorb, dort wiederherstellbar), jeden Eintrag im Assistenten mit dieser Kennung samt der Datei, die der Assistent in Synology Drive abgelegt hat, und offene Aufträge „Werte lesen“ dazu; `herkunft` geht mit dem Ereignis `pebs_assistent_paperless_geaendert` (`was: loeschen`, `paperless_id`) mit. Klappt Paperless nicht, bleibt alles, wie es war; eine Datei in Drive, die sich nicht löschen lässt, nennt die Antwort (`text`, `paperless`, `assistent`, `drive`, `abgebrochen`, `hinweise`). Für Knöpfe anderer peBs-Karten (z. B. „Dokument überall löschen“ in peBs Gehaltsabrechnungen), nur Administratoren |
 | `pebs_assistent.einstellungen` | Einsortieren, Umbenennen, Import-Ordner beobachten (`beobachten`), direkt in Paperless angekommene Dokumente übernehmen (`paperless_eingang`), E-Rezepte aus dem Teilen-Menü übernehmen (`rezepte_teilen`), bei Scans die Textebene nachtragen (`textebene`, ab 1.49.0) und das E-Mail-Postfach ändern |
@@ -632,6 +650,11 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   im Verlauf des Sensors `sensor.pebs_assistent_rezepte`; die Diagnose enthält nur Zahlen.
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
+- Passwörter für PDFs (ab 1.57.0) liegen genauso in `<config>/pebs_assistent/pdf_passwoerter.json` (Rechte 600) –
+  nicht in den Einstellungen der Integration, nie in Dienst-Antworten, der Karte, der Diagnose, im Log oder bei
+  Claude; die Karte schickt sie mit einem Einmalschlüssel, im Protokoll von Home Assistant steht nur ein wertloser
+  Wert. Wie jede Datei im Konfigurationsordner sind sie in den Sicherungen von Home Assistant enthalten. Die entsperrten
+  Fassungen liegen ohne Passwort in Drive und Paperless – so wie alle anderen Dokumente dort.
 
 ## Sicherheit der Claude-Aufgabe
 

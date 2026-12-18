@@ -304,6 +304,27 @@
   (`zuruecksetzen`). Ein Schub = höchstens so viele wie ein Lauf schafft (Arbeitsanweisung: 15) – ändert sich das
   dort, `ALTBESTAND_SCHUB` mitziehen. Karte: `_altbestandHtml` (Einstellungen), Knöpfe `ab-start|jetzt|pause|weiter|
   abbrechen`.
+- PDFs mit Passwort ab 1.57.0 (`pdf_schutz.py` – ohne HA, blockierend, pypdf: `entsperren` mit Status offen |
+  unlesbar | entsperrt | falsch | fehler, `oeffnen` für das Zusammenfügen; `entsperren.py` – Klasse `Entsperren` am Kern
+  als `schutz`): Passwörter in `<config>/pebs_assistent/pdf_passwoerter.json` (Rechte 600, `dateien.geheim_*`), nie in
+  Optionen, Karte, Diagnose, Log oder für Claude; Stand je Passwort (anzahl, zuletzt) in `daten["pdf_schutz"]["stand"]`.
+  Dienst `pdf_passwort` (aktion neu mit `id`/`wert` aus `schluessel_vorbereiten` – UTF-8, `logik.entschluesseln(…,
+  "utf-8")` –, `bezeichnung`; entfernen mit `kennung`), danach `gesperrte_wiederholen`. `schutz.schritt` ist der erste
+  Schritt in `_verarbeiten` (False = wartet: status „fehler“, `dok["pdf_schutz"]["status"]` „gesperrt“); er fasst nur
+  Dokumente an, die weder in Paperless (ok/kennung) noch selbst nach Drive hochgeladen sind. Quelle „drive“: Datei im
+  Import-Ordner ersetzen (`_drive_ersetzen`, SHA-256 wie bei der Textebene, `post.eigene_datei`); Quelle „paperless“:
+  `paperless_id` → `pdf_schutz.ersetzt`, normal hochladen, danach `schutz.ersetzen` (nach `_schritt_paperless`, im
+  Takt `nachholen`, höchstens `ENTSPERREN_VERSUCHE`) mit `_ueberall_loeschen`. Dienst `entsperren` (id/paperless_id,
+  NUR_ADMIN, nicht in `aufgabe.md`): neues Dokument (Quelle „entsperrt“, `ersetzt` mit `angaben` →
+  `angaben_uebernehmen`), die alte Fassung kommt nach Paperless weg. `wiederholen` mit `ohne_entsperren` → Status „ohne“.
+  `pdf_schutz.sha256_vorher` zählt in Posteingang und Paperless-Eingang als schon importiert. Stapel und Unterordner:
+  `zusammenfuegen(teile, schutz.paare())`. Karte: `_pdfPasswortHtml` (Einstellungen), `_pdfSchutzHtml` (Dokument),
+  `_entDokPasswortZeigen`/`_entDokEntsperren` (Vorschau mit `PasswordException`, Ziel aus dem Pfad: `_entDokZiel`).
+  Altbestand (`dok["altbestand"]`) fasst `schritt` nicht an – er markiert nur `pdf_schutz.status` „altbestand“
+  (Hinweis am Dokument); neu einlesen nur per Knopf, die neue Fassung bleibt dann Altbestand (nur Paperless).
+  „Alle entsperren und neu einlesen“ in den Einstellungen nimmt Dokumente mit Status „altbestand“ oder „ohne“.
+  Nutzer der Vorschau-Knöpfe: „Zu entscheiden“ von peBs Gehaltsabrechnungen („Beträge nicht lesbar“) – deren Hilfetext
+  nennt den Weg; ändert sich etwas daran, dort mitziehen.
 - Ab 1.53.0: Dienst `beleg_suchen` (`kern._beleg_suchen`, NUR_ADMIN, nur Antwort; Begriffe `logik.beleg_betraege`/
   `beleg_nummern`, Fenster `BELEG_SUCHE_TAGE_VOR`/`_NACH`, Paperless `suchen` mit `content__icontains`) und in der Karte
   „Beleg suchen“ (`_belegSucheMoeglich`, `_belegSucheTeile`, Zustand `_belegSuche` je Eintrag/Zeile, Treffer mit

@@ -461,6 +461,10 @@
         "id": {
           "name": "Dokument",
           "description": "Kennung d…"
+        },
+        "ohne_entsperren": {
+          "name": "Ohne Entsperren weiter",
+          "description": "Ein PDF mit Passwort, zu dem keins der hinterlegten Passwörter passt, so verarbeiten, wie es ist (ab 1.57.0)."
         }
       }
     },
@@ -1318,6 +1322,46 @@
         "herkunft": {
           "name": "Herkunft",
           "description": "Integration, deren Knopf das Löschen ausgelöst hat (geht mit dem Ereignis mit)."
+        }
+      }
+    },
+    "pdf_passwort": {
+      "name": "Passwort für PDFs",
+      "description": "Passwort für PDFs mit Passwort hinterlegen (verschlüsselt mit dem Einmalschlüssel, wie der Token) oder entfernen – nur Administratoren. Gesperrte Dokumente werden danach gleich noch einmal versucht.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "neu oder entfernen."
+        },
+        "id": {
+          "name": "Schlüssel",
+          "description": "Kennung des Einmalschlüssels (bei neu)."
+        },
+        "wert": {
+          "name": "Wert",
+          "description": "Passwort (UTF-8) XOR Einmalschlüssel, Base64 (bei neu)."
+        },
+        "bezeichnung": {
+          "name": "Bezeichnung",
+          "description": "Wofür das Passwort ist, z. B. Gehaltsabrechnungen."
+        },
+        "kennung": {
+          "name": "Passwort",
+          "description": "Kennung des Passworts, das entfernt wird."
+        }
+      }
+    },
+    "entsperren": {
+      "name": "Entsperren und neu einlesen",
+      "description": "Ein PDF mit Passwort mit einem der hinterlegten Passwörter entsperren und als neues Dokument einlesen; sobald Paperless die neue Fassung hat, kommt die alte überall weg (Paperless-Papierkorb, eigene Datei in Drive, Eintrag im Assistenten). Nur Administratoren.",
+      "fields": {
+        "id": {
+          "name": "Dokument im Assistenten",
+          "description": "Kennung d… – statt oder zusätzlich zur Paperless-Kennung."
+        },
+        "paperless_id": {
+          "name": "Paperless-Kennung",
+          "description": "Kennung des Dokuments in Paperless."
         }
       }
     },

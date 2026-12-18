@@ -9,6 +9,8 @@ Ablauf je Dokument
    Ab 1.49.0: Hat ein PDF Seiten ohne Text (Scan ohne Texterkennung), ersetzt ``_schritt_text`` die Datei in Drive
    durch die archivierte Fassung aus Paperless mit dessen Texterkennung (Regeln in textebene.py, Stand in
    ``dok["textebene"]``; das Original bleibt in Paperless).
+   Ab 1.57.0 kommt davor ``schutz.schritt`` (entsperren.py): Ein PDF mit Passwort wird mit einem der hinterlegten
+   Passwörter entsperrt – Drive und Paperless bekommen die Fassung ohne Passwort; passt keins, wartet das Dokument.
 4. Status „wartet“: die geplante Claude-Aufgabe holt Text und Rahmendaten über ``offene_dokumente`` und schreibt das
    Ergebnis über ``auswertung_speichern`` zurück. Ist ein API-Token hinterlegt, startet die Aufgabe sofort.
 5. Ergebnis: Titel, Absender, Typ, Datum, Tags und eine Notiz in Paperless; Aufgaben (muss/sollte) in der Karte und
@@ -184,6 +186,8 @@ from .const import (
     BELEG_SUCHE_TAGE_NACH,
     BELEG_SUCHE_TAGE_VOR,
     DIENST_BELEG_SUCHEN,
+    DIENST_ENTSPERREN,
+    DIENST_PDF_PASSWORT,
     DIENST_UEBERALL_LOESCHEN,
     DIENST_ALTBESTAND,
     PAPERLESS_TEXT_MAX,
@@ -239,6 +243,7 @@ from .logik import (
 )
 from . import mail_logik as ML
 from . import rezept_logik as RL
+from .entsperren import Entsperren
 from .mails import Mailkorb
 from .nas import Nas, NasFehler
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
@@ -342,7 +347,7 @@ class Dokumentenimport:
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
-                                      "anzeige": {}, "altbestand": {}}
+                                      "anzeige": {}, "altbestand": {}, "pdf_schutz": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
         self.start = StartDaten()
@@ -367,6 +372,7 @@ class Dokumentenimport:
         self.aufraeumen = Aufraeumen(self)  # Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung)
         self.lesen = WerteLesen(self)  # Werte aus Seitenbildern lesen lassen (z. B. peBs Gehaltsabrechnungen)
         self.altbestand = Altbestand(self)  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (in Schüben)
+        self.schutz = Entsperren(self)  # PDFs mit Passwort entsperren (ab 1.57.0)
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -391,6 +397,7 @@ class Dokumentenimport:
                     a["status"] = "faellig"
         await self.mail.async_laden()
         self.start = await async_start_daten_lesen(self.hass)
+        await self.schutz.async_laden()
 
     def _direkte_umstellen(self) -> None:
         """1.35.0 führte direkt in Paperless angekommene Dokumente als Duplikat (in Paperless nichts ändern). Ab 1.36.0
@@ -673,7 +680,7 @@ class Dokumentenimport:
             pfade = await self.hass.async_add_executor_job(dateien.teile_liste, ordner)
             teile = [(os.path.basename(p)[4:], await self.hass.async_add_executor_job(dateien.lesen, p))
                      for p in pfade]
-            pdf = await self.hass.async_add_executor_job(zusammenfuegen, teile)
+            pdf = await self.hass.async_add_executor_job(zusammenfuegen, teile, self.schutz.paare())
         except ZusammenfuegenFehler as err:
             self._speichern()
             return {"ok": False, "fehler": str(err)}
@@ -746,8 +753,11 @@ class Dokumentenimport:
             if dok.get("art_fest") == "finanzguru":  # Finanzguru-Export: an peBs Kontoauszüge, nicht an Paperless
                 await self.post.kontoauszuege(dok)
                 return
+            if not await self.schutz.schritt(dok):  # ab 1.57.0: PDF mit Passwort, keins passt – wartet
+                return
             await self._schritt_drive(dok)
             await self._schritt_paperless(dok)
+            await self.schutz.ersetzen(dok)  # hat es eine alte Fassung mit Passwort ersetzt: die alte weg
             await self._schritt_text(dok)
         except asyncio.CancelledError:
             raise
@@ -1176,6 +1186,7 @@ class Dokumentenimport:
             await self.altbestand.takt(jetzt)
         except Exception:  # noqa: BLE001 – der Takt soll weiterlaufen
             _LOGGER.exception("peBs Assistent: Altbestand – Schub fehlgeschlagen")
+        await self.schutz.nachholen()  # ab 1.57.0: alte Fassung mit Passwort wegräumen, wenn es nicht gleich klappte
         letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
         if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
             self._abgleich_planen()
@@ -1314,6 +1325,10 @@ class Dokumentenimport:
             return await self._ueberall_loeschen(daten)
         if name == DIENST_ALTBESTAND:
             return await self.altbestand.dienst(daten)
+        if name == DIENST_PDF_PASSWORT:
+            return await self.schutz.dienst_passwort(daten)
+        if name == DIENST_ENTSPERREN:
+            return await self.schutz.dienst_entsperren(daten)
         if name == DIENST_PAPERLESS_LISTE:
             return await self._paperless_liste(daten)
         if name == DIENST_PAPERLESS_AENDERN:
@@ -2442,6 +2457,8 @@ class Dokumentenimport:
         dok = self._dok(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        if wahr(daten.get("ohne_entsperren")):  # ab 1.57.0: PDF mit Passwort so verarbeiten, wie es ist
+            self.schutz.ohne_entsperren(dok)
         if dok.get("art_fest") == "finanzguru":  # Finanzguru-Export: nur die Übergabe an peBs Kontoauszüge
             ka = dok.setdefault("schritte", {}).setdefault("kontoauszuege", {})
             if ka.get("ok"):
@@ -4362,6 +4379,14 @@ class Dokumentenimport:
         self._schluessel[kennung] = {"schluessel": block, "bis": jetzt + SCHLUESSEL_S}
         return {"id": kennung, "schluessel": block, "gueltig_s": SCHLUESSEL_S}
 
+    def schluessel_nehmen(self, kennung: Any) -> str | None:
+        """Einmalschlüssel (Base64) zu dieser Kennung – nur einmal und nur, solange er gilt (ab 1.57.0 auch für die
+        Passwörter von PDFs)."""
+        eintrag = self._schluessel.pop(str(kennung or ""), None)
+        if eintrag is None or eintrag["bis"] < time.time():
+            return None
+        return eintrag["schluessel"]
+
     async def _schluessel_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Token aus der Karte (Token XOR Einmalschlüssel) und/oder Adresse der Aufgabe übernehmen."""
         url = None
@@ -4527,6 +4552,8 @@ class Dokumentenimport:
                 person=logik.person_von(dok),
             )
             eintrag.pop("zahlung_abgelehnt", None)
+            if isinstance(dok.get("pdf_schutz"), dict):
+                eintrag["pdf_schutz"] = {k: v for k, v in dok["pdf_schutz"].items() if k != "sha256_vorher"}
             doks.append(eintrag)
         return {
             "version": VERSION,
@@ -4554,6 +4581,7 @@ class Dokumentenimport:
                 "haushalt": self._haushalt(),
             },
             "rezepte": self.rezepte_anzeige(),
+            "pdf_passwoerter": self.schutz.anzeige(),
             "rezepte_geteilt": list(self.daten["rezepte_stand"].get("geteilt") or []),
             "postfach": self.mail.status(),
             "mails": self.mail.fuer_zu_tun(),

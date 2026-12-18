@@ -58,7 +58,7 @@
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
  *   der details; Sprachnachrichten (audio/*) spielen im Eintrag; „Ansehen“ im Dokument zeigt die Seiten im Eintrag.
  */
-const VERSION = "1.56.0";
+const VERSION = "1.57.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3241,7 +3241,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d)}${this._einkaufChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d)}${this._einkaufChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -3692,6 +3692,7 @@ class PebsAssistentKarte extends HTMLElement {
     else if (d.ziel_hinweis === "fahrtenbuch" && !(d.weitergaben || []).some((w) => w.ziel === "fahrtenbuch" && ["ok", "hinweis", "fehler"].includes(w.status))) html += `<div class="hinweis"><ha-icon icon="mdi:gas-station"></ha-icon>Sobald Paperless den Beleg gelesen hat, schlägt das Fahrtenbuch die Tankung vor – eintragen dann gleich hier (meist 1–2 Minuten).</div>`;
     if (d.status === "fehler" || d.fehler) html +=`<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
+    html += this._pdfSchutzHtml(d);
     html += this._weiterHtml(d);
     if (!d.auswertung) {
       const reihe = d.status === "paperless" && d.paperless_stand === "wartet" ? " – Paperless liest die Dateien nacheinander." : "";
@@ -4260,6 +4261,142 @@ class PebsAssistentKarte extends HTMLElement {
     return html;
   }
 
+  /* ab 1.57: PDFs mit Passwort – hinterlegte Passwörter (nur Bezeichnung und wie oft sie gepasst haben, nie das Passwort
+     selbst), neues eintragen (verschlüsselt mit dem Einmalschlüssel wie der Token), entfernen mit Rückfrage. */
+  _pdfPasswortHtml() {
+    const liste = this._d?.pdf_passwoerter || [];
+    const admin = !!this._hass?.user?.is_admin;
+    const gesperrt = this._dokumente().filter((d) => d.pdf_schutz?.status === "gesperrt").length;
+    let html = `<h4 data-anker="e:pdf-passwort"><ha-icon icon="mdi:file-lock-open-outline"></ha-icon> PDFs mit Passwort</h4>
+      <div class="klein">Kommt ein PDF mit Passwort an – hochgeladen, im Import-Ordner, als Mail-Anhang oder direkt in Paperless –, probiert der Assistent die hier hinterlegten Passwörter. Passt eins, bekommen Drive und Paperless die Fassung ohne Passwort, und alles läuft weiter wie sonst. Passt keins, wartet das Dokument mit einem Hinweis.</div>`;
+    if (gesperrt) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:file-lock-outline"></ha-icon><div>${gesperrt === 1 ? "1 PDF wartet" : `${gesperrt} PDFs warten`} auf ein passendes Passwort – nach dem Speichern geht es von selbst weiter.</div></div>`;
+    html += liste.length ? `<ul class="klein-liste pw-liste">${liste.map((p) => this._pdfPasswortZeile(p, admin)).join("")}</ul>` : `<div class="klein">Noch kein Passwort hinterlegt.</div>`;
+    html += this._pdfAlleHtml(liste.length, admin);
+    if (admin) {
+      html += `<div class="pw-neu" data-anker="e:pdf-passwort-neu">
+        <input class="feld" name="pdf_pw_name" placeholder="Wofür, z. B. Gehaltsabrechnungen" maxlength="60" autocomplete="off">
+        <div class="pw-zeile"><input class="feld" name="pdf_pw" type="password" placeholder="Passwort des PDFs" maxlength="127" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+        <button class="mini" data-aktion="pdf-pw-zeigen" title="Passwort zeigen bzw. verbergen" aria-label="Passwort zeigen bzw. verbergen"><ha-icon icon="mdi:eye-outline"></ha-icon></button></div>
+        <div class="knoepfe"><button class="knopf klein" data-aktion="pdf-pw-speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button></div>
+      </div>`;
+    } else {
+      html += `<div class="klein">Passwörter hinterlegen können nur Administratoren.</div>`;
+    }
+    html += this._hilfe("pdf-passwort", "PDFs mit Passwort – so geht's", [
+      `<b>Hinterlegen</b>: Wofür das Passwort ist (z. B. „Gehaltsabrechnungen“) hilft nur dir beim Auseinanderhalten. Das Passwort wird verschlüsselt übertragen, liegt nur in Home Assistant in einer eigenen Datei und wird nirgends mehr angezeigt – auch nicht in der Diagnose, und Claude bekommt es nie. Zum Ändern entfernen und neu eintragen.`,
+      `<b>Wann es probiert wird</b>: bei jedem PDF mit Passwort, das ankommt – das zuletzt passende Passwort zuerst. Je Passwort steht, wie oft es gepasst hat. Ein PDF, das sich nur nicht drucken oder ändern lässt, aber ohne Passwort öffnet, bleibt, wie es ist.`,
+      `<b>Was dann passiert</b>: Drive und Paperless bekommen nur die Fassung ohne Passwort. Lag die Datei schon im Import-Ordner, wird sie dort ersetzt – nur wenn sie noch genau so daliegt. Kam sie direkt in Paperless an, lädt der Assistent die Fassung ohne Passwort hoch und legt die alte danach in den Papierkorb von Paperless.`,
+      `<b>Passt keins</b>, wartet das Dokument mit „Passwort fehlt“ – Drive und Paperless bekommen noch nichts. Speicherst du hier ein Passwort, versucht er es gleich noch einmal. „Ohne Entsperren weiter“ am Dokument verarbeitet es mit Passwort wie früher.`,
+      `<b>Ältere PDFs mit Passwort</b>, die schon in Paperless liegen (auch unter „Zu entscheiden“, etwa „Beträge nicht lesbar“ aus peBs Gehaltsabrechnungen): In der Vorschau steht „Entsperren und neu einlesen“. Die Fassung ohne Passwort kommt als neues Dokument nach Drive und Paperless, übernimmt Titel, Absender, Typ und Tags, und die alte kommt überall weg – in Paperless in den Papierkorb, dort wiederherstellbar.`,
+      `<b>Altbestand</b>: Bei der einmaligen Durchsicht von Paperless ersetzt der Assistent nichts von selbst – ein PDF mit Passwort bekommt nur einen Hinweis. „Alle entsperren und neu einlesen“ (hier, sobald solche Dokumente in der Liste stehen) erledigt sie in einem Rutsch; die neuen Fassungen bleiben wie der übrige Altbestand nur in Paperless. Dasselbe gilt für Dokumente, die mit „Ohne Entsperren weiter“ durchliefen.`,
+    ]);
+    return html;
+  }
+
+  /* Dokumente der Liste, die mit Passwort in Paperless liegen (Altbestand oder „Ohne Entsperren weiter“) – alle auf
+     einmal entsperren und neu einlesen (je Dokument der Dienst entsperren, nacheinander). */
+  _pdfAlte() { return this._dokumente().filter((d) => ["altbestand", "ohne"].includes(d.pdf_schutz?.status)); }
+
+  _pdfAlleHtml(passwoerter, admin) {
+    const alte = this._pdfAlte();
+    const l = this._pdfAlleLauf;
+    if (l?.laeuft) return `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird entsperrt und neu eingelesen … ${l.fertig} von ${l.anzahl}</div>`;
+    let html = l?.text ? `<div class="hinweis"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>${esc(l.text)}</div>` : "";
+    if (!alte.length) return html;
+    html += `<div class="klein">${alte.length === 1 ? "1 Dokument liegt" : `${alte.length} Dokumente liegen`} mit Passwort in Paperless (Altbestand oder „Ohne Entsperren weiter“) – Paperless und Claude können ${alte.length === 1 ? "es" : "sie"} nicht lesen.</div>`;
+    if (!admin || !passwoerter || !this._hass?.services?.[DOMAIN]?.entsperren) return html;
+    if (this._pdfAlleFrage) {
+      return html + `<div class="frage"><b>${alte.length === 1 ? "Dieses Dokument" : `Alle ${alte.length}`} entsperren und neu einlesen?</b><div class="klein">Mit den hinterlegten Passwörtern: Die Fassung ohne Passwort kommt als neues Dokument und übernimmt Titel, Absender, Typ und Tags aus Paperless; sobald Paperless sie hat, kommt die alte überall weg – in Paperless in den Papierkorb (dort wiederherstellbar), samt ihrem Eintrag hier mit Auswertung und Aufgaben. Wo kein Passwort passt, bleibt alles, wie es ist.</div><div class="knoepfe"><button class="knopf klein" data-aktion="pdf-alle"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>Ja, entsperren</button><button class="knopf klein flach" data-aktion="pdf-alle-nein">Abbrechen</button></div></div>`;
+    }
+    return html + `<div class="knoepfe"><button class="knopf klein flach" data-aktion="pdf-alle-frage"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>${alte.length === 1 ? "Entsperren und neu einlesen" : "Alle entsperren und neu einlesen"}</button></div>`;
+  }
+
+  async _pdfAlleEntsperren() {
+    const ids = this._pdfAlte().map((d) => d.id);
+    const l = { laeuft: true, anzahl: ids.length, fertig: 0, ok: 0, fehler: [] };
+    this._pdfAlleLauf = l;
+    this._pdfAlleFrage = false;
+    this._renderSchonend();
+    for (const id of ids) {
+      this._letzterFehler = "";
+      const r = await this._dienst("entsperren", { id }, true);
+      l.fertig += 1;
+      if (r?.ok) l.ok += 1;
+      else l.fehler.push(r?.fehler || this._letzterFehler || "nicht entsperrt");
+      this._renderSchonend();
+    }
+    l.laeuft = false;
+    const gruende = [...new Set(l.fehler)];
+    l.text = `${l.ok === 1 ? "1 Dokument wird" : `${l.ok} Dokumente werden`} ohne Passwort neu eingelesen.${l.fehler.length ? ` Nicht entsperrt: ${l.fehler.length} (${gruende.slice(0, 2).join(" · ")}).` : ""}`;
+    this._meldung(l.text, !l.ok);
+    this._ladenBald();
+  }
+
+  _pdfPasswortZeile(p, admin) {
+    const frage = this._pwWegFrage === p.id;
+    const genutzt = p.anzahl ? `${p.anzahl}× gepasst, zuletzt ${esc(zeit(p.zuletzt))}` : "noch nie gebraucht";
+    const knopf = !admin ? "" : frage
+      ? `<span class="klein">Wirklich entfernen? PDFs mit diesem Passwort warten dann wieder.</span> <button class="knopf klein rot-voll" data-aktion="pdf-pw-weg" data-wert="${esc(p.id)}">Entfernen</button> <button class="knopf klein flach" data-aktion="pdf-pw-weg-nein">Abbrechen</button>`
+      : `<button class="knopf klein flach rot" data-aktion="pdf-pw-weg-frage" data-wert="${esc(p.id)}">Entfernen</button>`;
+    return `<li data-anker="pw:${esc(p.id)}"><ha-icon icon="mdi:key-outline"></ha-icon> <b>${esc(p.name || "Passwort")}</b> · seit ${esc(datum(p.gesetzt))} · ${genutzt} ${knopf}</li>`;
+  }
+
+  /* Neues Passwort speichern – wie der Token: Passwort (UTF-8) XOR Einmalschlüssel, damit es nicht lesbar im
+     Protokoll von Home Assistant steht. Ergebnis für die Rückmeldung am Knopf: true oder der Grund. */
+  async _pdfPasswortSpeichern() {
+    const feld = this.shadowRoot.querySelector("input[name=pdf_pw]");
+    const nameFeld = this.shadowRoot.querySelector("input[name=pdf_pw_name]");
+    const passwort = feld?.value || "";
+    const nein = (text) => { this._meldung(text, true); return text; };
+    if (!passwort) return nein("Bitte das Passwort eintragen.");
+    this._letzterFehler = "";
+    const s = await this._dienst("schluessel_vorbereiten");
+    if (!s) return this._letzterFehler || false;
+    const block = Uint8Array.from(atob(s.schluessel), (c) => c.charCodeAt(0));
+    const t = new TextEncoder().encode(passwort);
+    if (t.length > block.length) return nein("Das Passwort ist zu lang.");
+    const wert = btoa(String.fromCharCode(...t.map((b, i) => b ^ block[i])));
+    const r = await this._dienst("pdf_passwort", { aktion: "neu", id: s.id, wert, bezeichnung: (nameFeld?.value || "").trim() });
+    if (!r) return this._letzterFehler || false;
+    if (!r.ok) return nein(r.fehler || "Nicht gespeichert.");
+    if (feld) feld.value = "";
+    if (nameFeld) nameFeld.value = "";
+    if (this._d) this._d.pdf_passwoerter = r.passwoerter || this._d.pdf_passwoerter;
+    const n = r.versucht || 0;
+    this._meldung(r.hinweis || (n ? `Gespeichert – ${n === 1 ? "1 PDF mit Passwort wird" : `${n} PDFs mit Passwort werden`} jetzt noch einmal versucht.` : "Gespeichert – PDFs mit diesem Passwort werden ab jetzt entsperrt."));
+    this._ladenBald();
+    return true;
+  }
+
+  /* „Passwort hinterlegen“: zu den Einstellungen, Abschnitt „PDFs mit Passwort“ (aus „Zu überweisen“: in den Assistenten). */
+  _zuPdfPasswort() {
+    if (this._nurTab()) { this._imAssistenten(); return; }
+    this._tab = "einstellungen";
+    this._zielSetzen('[data-anker="e:pdf-passwort"]', "anfang", 4000);
+    this._render();
+  }
+
+  /* ab 1.57: am Dokument – wartet (Passwort fehlt), ohne Entsperren weiter oder entsperrt (womit, was mit der alten
+     Fassung ist). */
+  _pdfSchutzHtml(d) {
+    const s = d.pdf_schutz;
+    if (!s) return "";
+    if (s.status === "gesperrt") {
+      const admin = !!this._hass?.user?.is_admin;
+      return `<div class="knoepfe">${admin ? `<button class="knopf klein" data-aktion="pdf-passwort-ort"><ha-icon icon="mdi:key-plus"></ha-icon>Passwort hinterlegen</button>` : ""}<button class="knopf klein flach" data-aktion="ohne-entsperren" data-dok="${esc(d.id)}"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Ohne Entsperren weiter</button></div>`;
+    }
+    if (s.status === "ohne") return `<div class="hinweis"><ha-icon icon="mdi:file-lock-outline"></ha-icon>PDF mit Passwort – ohne Entsperren weiterverarbeitet: In Drive und Paperless liegt es mit Passwort. Mit einem passenden hinterlegten Passwort bietet „Ansehen“ „Entsperren und neu einlesen“ an.</div>`;
+    if (s.status === "altbestand") return `<div class="hinweis"><ha-icon icon="mdi:file-lock-outline"></ha-icon>PDF mit Passwort – liegt so in Paperless, deshalb können Paperless und Claude es nicht lesen. „Ansehen“ → „Entsperren und neu einlesen“ (mit einem hinterlegten Passwort) legt eine Fassung ohne Passwort an; sie bleibt wie der übrige Altbestand nur in Paperless.</div>`;
+    if (s.status !== "entsperrt") return "";
+    const teile = [`PDF mit Passwort – entsperrt${s.name ? ` mit dem Passwort „${esc(s.name)}“` : ""}${s.zeit ? ` (${esc(zeit(s.zeit))})` : ""}. Drive und Paperless haben die Fassung ohne Passwort.`];
+    if (s.drive === "geaendert") teile.push("In Drive lag inzwischen eine geänderte Datei – sie blieb, wie sie ist.");
+    const e = s.ersetzt;
+    if (e?.erledigt) teile.push(`Die alte Fassung mit Passwort ist weg${e.text ? ` – ${esc(e.text)}` : "."}`);
+    else if (e && !e.fehler) teile.push("Die alte Fassung mit Passwort kommt weg, sobald Paperless diese hat.");
+    if (s.signiert) teile.push("Das PDF war digital signiert – in der Fassung ohne Passwort gilt die Signatur nicht mehr.");
+    return `<div class="hinweis"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>${teile.join(" ")}</div>`;
+  }
+
   /* Import-Ordner gewechselt: Stand des Umzugs (läuft noch) bzw. Ergebnis der letzten 30 Tage. */
   _umzugHtml(b) {
     const u = b?.umzug;
@@ -4318,6 +4455,8 @@ class PebsAssistentKarte extends HTMLElement {
       ${this._altbestandHtml()}
 
       ${this._textebeneHtml()}
+
+      ${this._pdfPasswortHtml()}
 
       ${this._rezepteEinstellungHtml()}
 
@@ -5256,6 +5395,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Altbestand in Paperless einmal durchsehen</b> (neu in 1.56): „Durchsicht starten“ merkt sich alle Dokumente in Paperless ohne den Tag „${esc(e.import_tag || "HA-Import")}“, die nicht in der Liste stehen – die zuletzt hinzugefügten zuerst – und übernimmt sie in Schüben zu 15, frühestens alle 3,5 Stunden, sobald Claude den vorigen Schub ausgewertet hat. Ausgewertet wird wie bei neuen Dokumenten (Aufgaben, Weitergabe, Angaben in Paperless), nur ohne Kopie nach Drive. Das Tageslimit für „direkt in Paperless“ gilt dafür nicht. Der Balken zeigt, wie weit es ist; „Weitergegeben“ und „Gefunden“ zählen, was dabei herauskam. Was nicht ging (Dateityp, leer, schon in der Liste, nicht mehr in Paperless), steht unter „Übersprungen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
       `<b>Scans ohne Texterkennung</b> (neu in 1.49): Ist der Schalter an, prüft der Assistent jedes PDF, das ankommt, auf Seiten ohne Text. Hat es welche, ersetzt er die Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung – nur wenn Paperless dort etwas erkannt hat, die Seitenzahl gleich ist und niemand die Datei in Drive seit dem Import geändert hat. Das Original bleibt in Paperless. Ältere Dokumente lässt er, wie sie sind.`,
+      `<b>PDFs mit Passwort</b> (neu in 1.57): Hinterlegte Passwörter probiert der Assistent bei jedem PDF mit Passwort, das ankommt – hochgeladen, im Import-Ordner, als Mail-Anhang oder direkt in Paperless. Passt eins, bekommen Drive und Paperless die Fassung ohne Passwort; lag die Datei schon im Import-Ordner, wird sie dort ersetzt, kam sie direkt in Paperless an, kommt die alte dort in den Papierkorb. Passt keins, wartet das Dokument mit einem Hinweis, bis du das Passwort hinterlegst. Die Passwörter werden verschlüsselt übertragen, liegen nur in Home Assistant und werden nirgends angezeigt – auch Claude bekommt sie nie.`,
       `<b>E-Rezepte</b>: Ist der Schalter an, kommt in die Rezeptliste (Reiter „Rezepte“), was du in der Home-Assistant-App aus der E-Rezept-App an Home Assistant teilst – oder was eine Rezept-ID bzw. einen Rezept-Link trägt. Alles andere, was du teilst (etwa Links für eigene Automationen), bleibt unberührt; der Zugangscode wird vorher entfernt.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra; „Von Claude prüfen lassen“ im Reiter E-Mails startet auf Wunsch sofort. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch. Im Postfach ändert der Assistent nur etwas auf deinen Knopfdruck: Label setzen, in den Papierkorb, in den Spam-Ordner.`,
@@ -5269,6 +5409,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Alle hochgeladenen und importierten Dokumente – auch solche, die direkt in Paperless ankamen („von Paperless“) –, neueste zuerst. Die Suche findet Titel, Absender und Inhalt; die Filter zeigen etwa nur neue Antworten, Dokumente mit Aufgaben oder mit Problemen. Abgeschlossene stehen unter dem Filter <b>Abgeschlossen</b> – die Suche findet sie auch dann.`,
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `<b>Textebene</b> (neu in 1.49, unter „Ablage &amp; Abschluss“ beim Ort in Drive): Hat ein PDF Seiten ohne Text, holt der Assistent den Text aus Paperless – sobald Paperless mit der Texterkennung fertig ist, ersetzt er die Datei in Drive durch dessen Fassung mit Textebene. „Text aus Paperless ergänzt“ heißt: Die Datei in Drive ist jetzt durchsuchbar. „Mit Textebene“: Sie hatte schon Text, etwa aus der Texterkennung der Scan-App. „Nicht ergänzt“ nennt den Grund – Paperless hat auf diesen Seiten auch nichts erkannt, die Seitenzahl wich ab, die Datei in Drive wurde inzwischen geändert (dann bleibt sie, wie sie ist) oder Paperless bzw. Drive waren dreimal nicht erreichbar; im letzten Fall versucht es „Erneut versuchen“ noch einmal. Das Original bleibt immer in Paperless; Name und Ort in Drive ändern sich nicht.`,
+      `<b>PDF mit Passwort</b> (neu in 1.57): Passt keins der hinterlegten Passwörter (Einstellungen → „PDFs mit Passwort“), steht das Dokument mit „Passwort fehlt“ in der Liste und wartet – Drive und Paperless bekommen noch nichts. „Passwort hinterlegen“ führt zu den Einstellungen, danach geht es von selbst weiter; „Ohne Entsperren weiter“ verarbeitet es mit Passwort wie früher. Ein entsperrtes Dokument nennt bei den Hinweisen, mit welchem Passwort. Ältere PDFs mit Passwort, die schon in Paperless liegen – auch unter „Zu entscheiden“ –, zeigt die Vorschau mit <b>Entsperren und neu einlesen</b>: Die Fassung ohne Passwort kommt als neues Dokument, übernimmt Titel, Absender, Typ und Tags aus Paperless, und die alte kommt überall weg (in Paperless in den Papierkorb).`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
       `<b>Für</b> (neu in 1.47): unter den Eckdaten, für wen das Dokument ist – von Claude erkannt, per Tipp auf einen Namen änderbar („niemand Bestimmtes“, „automatisch“). Danach richtet sich peBs Kostenaufstellung: Ausgaben wie Arzt, Zahnarzt, Kleidung oder Mittagessen zählen dort bei dieser Person; der Knopf daneben zeigt Gruppe und Kategorie.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
@@ -6400,6 +6541,35 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
+    // ab 1.57: PDFs mit Passwort
+    if (a === "pdf-pw-speichern") { await this._sp.speichern(el, () => this._pdfPasswortSpeichern()); return; }
+    if (a === "pdf-pw-zeigen") {
+      const f = this.shadowRoot.querySelector("input[name=pdf_pw]");
+      if (f) { f.type = f.type === "password" ? "text" : "password"; el.querySelector("ha-icon")?.setAttribute("icon", f.type === "password" ? "mdi:eye-outline" : "mdi:eye-off-outline"); }
+      return;
+    }
+    if (a === "pdf-pw-weg-frage") { this._pwWegFrage = el.dataset.wert; this._render(); return; }
+    if (a === "pdf-pw-weg-nein") { this._pwWegFrage = null; this._render(); return; }
+    if (a === "pdf-pw-weg") {
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("pdf_passwort", { aktion: "entfernen", kennung: el.dataset.wert });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        this._pwWegFrage = null;
+        if (this._d) this._d.pdf_passwoerter = r.passwoerter || [];
+        this._meldung("Passwort entfernt.");
+        return true;
+      }, { laeuft: "Wird entfernt …", ok: "✓ Entfernt", fehler: "✗ Nicht entfernt" });
+      return;
+    }
+    if (a === "pdf-passwort-ort") { this._zuPdfPasswort(); return; }
+    if (a === "pdf-alle-frage" || a === "pdf-alle-nein") { this._pdfAlleFrage = a === "pdf-alle-frage"; this._render(); return; }
+    if (a === "pdf-alle") { await this._pdfAlleEntsperren(); return; }
+    if (a === "ohne-entsperren" && dok) {
+      const r = await this._dienst("wiederholen", { id: dok, ohne_entsperren: true });
+      if (r?.ok) this._meldung("Wird mit Passwort weiterverarbeitet – Drive und Paperless bekommen es, wie es ist.");
+      this._ladenBald();
+      return;
+    }
     if (a === "wiederholen") {
       const r = await this._dienst("wiederholen", { id: dok });
       if (r?.ok) this._meldung("Wird erneut versucht.");
@@ -6732,6 +6902,7 @@ class PebsAssistentKarte extends HTMLElement {
         this._entDokLaden(c);
       }
       c.zeit = Date.now();
+      if (c.passwort && !c.entsperren) this._entDokPasswortZeigen(c); // ab 1.57: Passwörter können sich geändert haben
       if (c.el.parentNode !== platz) platz.appendChild(c.el);
       if (c.pdf && c.breite !== this._entDokBreite(platz)) this._pdfZeichnen(c, platz);
     }
@@ -6808,13 +6979,66 @@ class PebsAssistentKarte extends HTMLElement {
       const platz = c.el.parentNode;
       await this._pdfZeichnen(c, platz);
     } catch (err) {
-      // ab 1.54: ein PDF mit Passwort (pdf.js meldet nur „No password given“) verständlich erklären
-      const passwort = err?.name === "PasswordException";
-      c.fehler = passwort
-        ? "Das PDF ist mit einem Passwort geschützt. Deshalb lässt es sich hier nicht zeigen, und weder Paperless noch Claude können es lesen. Im neuen Fenster fragt der Browser meist nach dem Passwort."
-        : err?.message || String(err);
-      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="${passwort ? "mdi:file-lock-outline" : "mdi:alert-outline"}"></ha-icon><div>${passwort ? esc(c.fehler) : `Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}`}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
+      // ab 1.54: ein PDF mit Passwort (pdf.js meldet nur „No password given“) verständlich erklären – ab 1.57 mit
+      // „Entsperren und neu einlesen“ (hinterlegtes Passwort) bzw. „Passwort hinterlegen“
+      if (err?.name === "PasswordException") { c.passwort = true; this._entDokPasswortZeigen(c); return; }
+      c.fehler = err?.message || String(err);
+      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
     }
+  }
+
+  /* ab 1.57: Wozu gehört eine Vorschau? Dokument im Assistenten (…/datei/<id>) oder in Paperless (…/paperless/<Kennung>)
+     – für „Entsperren und neu einlesen“. Dateien anderer Integrationen: null. */
+  _entDokZiel(c) {
+    const m = String(c.pfad || "").match(new RegExp(`^/api/${DOMAIN}/(datei|paperless)/([^/?#]+)`));
+    if (!m) return null;
+    if (m[1] === "datei") return { id: decodeURIComponent(m[2]) };
+    const pid = Number(m[2]);
+    return Number.isInteger(pid) && pid > 0 ? { paperless_id: pid } : null;
+  }
+
+  _entDokPasswortZeigen(c) {
+    const ziel = this._entDokZiel(c);
+    const kann = !!this._hass?.user?.is_admin && !!this._hass?.services?.[DOMAIN]?.entsperren && !!ziel;
+    const pw = (this._d?.pdf_passwoerter || []).length;
+    let text = "Das PDF ist mit einem Passwort geschützt. Deshalb lässt es sich hier nicht zeigen, und weder Paperless noch Claude können es lesen.";
+    if (kann && pw) text += " „Entsperren und neu einlesen“ öffnet es mit einem hinterlegten Passwort und liest die Fassung ohne Passwort neu ein.";
+    else if (kann) text += " Hinterlege das Passwort unter Einstellungen → „PDFs mit Passwort“ – dann lässt es sich hier entsperren und neu einlesen.";
+    else text += " Im neuen Fenster fragt der Browser meist nach dem Passwort.";
+    c.fehler = text;
+    const oeffnen = `<button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button>`;
+    let unten;
+    if (c.entsperren === "frage") {
+      unten = `<div class="frage"><b>Entsperren und neu einlesen?</b><div class="klein">Die Fassung ohne Passwort kommt als neues Dokument nach Drive und Paperless und wird ausgewertet; Titel, Absender, Typ und Tags aus Paperless übernimmt sie. Sobald Paperless sie hat, kommt die alte mit Passwort weg: in Paperless in den Papierkorb (dort wiederherstellbar), dazu ihre Datei in Drive und ihr Eintrag hier samt Auswertung und Aufgaben.</div><div class="knoepfe"><button class="knopf klein" data-dok-aktion="entsperren"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>Ja, neu einlesen</button><button class="knopf klein flach" data-dok-aktion="entsperren-nein">Abbrechen</button></div></div>`;
+    } else if (c.entsperren === "laeuft") {
+      unten = `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird entsperrt …</div>`;
+    } else if (c.entsperren === "fertig") {
+      unten = `<div class="knoepfe">${c.neuId ? `<button class="knopf klein" data-dok-aktion="neu-zeigen"><ha-icon icon="mdi:file-document-outline"></ha-icon>Zum neuen Dokument</button>` : ""}</div>`;
+    } else {
+      unten = `<div class="knoepfe">${kann && pw ? `<button class="knopf klein" data-dok-aktion="entsperren-frage"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>Entsperren und neu einlesen</button>` : ""}${kann && !pw ? `<button class="knopf klein" data-dok-aktion="passwort-ort"><ha-icon icon="mdi:key-plus"></ha-icon>Passwort hinterlegen</button>` : ""}${oeffnen}</div>`;
+    }
+    const meldung = c.entsperrenText ? `<div class="klein${c.entsperren === "fertig" ? "" : " rot"}">${esc(c.entsperrenText)}</div>` : "";
+    c.el.innerHTML = `<div class="hinweis-box ${c.entsperren === "fertig" ? "warnung" : "fehler"}"><ha-icon icon="${c.entsperren === "fertig" ? "mdi:lock-open-variant-outline" : "mdi:file-lock-outline"}"></ha-icon><div>${c.entsperren === "fertig" ? "" : esc(text)}${meldung}${unten}</div></div>`;
+  }
+
+  async _entDokEntsperren(c) {
+    const ziel = this._entDokZiel(c);
+    if (!ziel) return;
+    c.entsperren = "laeuft";
+    c.entsperrenText = "";
+    this._entDokPasswortZeigen(c);
+    this._letzterFehler = "";
+    const r = await this._dienst("entsperren", ziel);
+    if (r?.ok) {
+      c.entsperren = "fertig";
+      c.entsperrenText = r.text || "Entsperrt – wird neu eingelesen.";
+      c.neuId = r.id || "";
+      this._ladenBald();
+    } else {
+      c.entsperren = "";
+      c.entsperrenText = r?.fehler || this._letzterFehler || "Nicht entsperrt.";
+    }
+    this._entDokPasswortZeigen(c);
   }
 
   _entDokLeiste(c) {
@@ -6884,6 +7108,23 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (aktion === "mehr") { c.bis = c.seiten; this._pdfZeichnen(c, c.el.parentNode); return; }
+    // ab 1.57: PDF mit Passwort
+    if (aktion === "entsperren-frage" || aktion === "entsperren-nein") {
+      c.entsperren = aktion === "entsperren-frage" ? "frage" : "";
+      c.entsperrenText = "";
+      this._entDokPasswortZeigen(c);
+      return;
+    }
+    if (aktion === "entsperren") { await this._entDokEntsperren(c); return; }
+    if (aktion === "passwort-ort") { this._zuPdfPasswort(); return; }
+    if (aktion === "neu-zeigen" && c.neuId) {
+      if (this._nurTab()) { this._imAssistenten(c.neuId); return; }
+      await this._laden();
+      this._filter = "alle";
+      this._suche = "";
+      this._antwortZeigen(c.neuId);
+      return;
+    }
     const i = ENT_DOK_ZOOM.indexOf(c.zoom);
     if (aktion === "groesser" && i < ENT_DOK_ZOOM.length - 1) c.zoom = ENT_DOK_ZOOM[i + 1];
     else if (aktion === "kleiner" && i > 0) c.zoom = ENT_DOK_ZOOM[i - 1];
@@ -7300,6 +7541,7 @@ class PebsAssistentKarte extends HTMLElement {
       .kachel { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; min-width: 0; }
       .k-titel { font-size: 12px; color: var(--ink2); } .k-wert { font-size: 20px; font-weight: 600; margin: 2px 0; } .k-unter { font-size: 11px; color: var(--ink2); overflow-wrap: anywhere; }
       details.token { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; margin: 8px 0; } details.token summary { cursor: pointer; font-size: 13px; }
+      .pw-zeile { display: flex; gap: 6px; align-items: center; } .pw-zeile .feld { flex: 1; } ul.pw-liste { list-style: none; padding-left: 0; } ul.pw-liste li { margin: 4px 0; } .pw-neu { margin: 6px 0; }
       ol.klein, ul.klein-liste { padding-left: 18px; margin: 6px 0; font-size: 12px; } ul.klein-liste { color: var(--ink); }
       .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }
       .aufgabe.auf { border-bottom-color: transparent; } .pfeil-a { align-self: center; }

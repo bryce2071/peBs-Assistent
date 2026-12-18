@@ -3,6 +3,7 @@
 - ``<config>/pebs_assistent/eingang/<id>/`` – hochgeladene Datei, bis Drive und Paperless sie haben.
 - ``<config>/pebs_assistent/eingang/stapel-<kennung>/`` – Seiten, die zu einem Dokument zusammengefügt werden.
 - ``<config>/pebs_assistent/sofort.json`` – Token und Adresse der geplanten Aufgabe (Rechte 600).
+- ``<config>/pebs_assistent/pdf_passwoerter.json`` – Passwörter für PDFs mit Passwort (ab 1.57.0, Rechte 600).
 - ``<config>/pebs_assistent/mails/<id>.txt`` – Text einer Mail aus dem Postfach (fällt mit der Mail aus der Liste).
 - ``anweisung/`` im Paket – kurzer Text für die Claude-Aufgaben und Arbeitsanweisung (Dienst ``anweisung``).
 """
@@ -84,6 +85,11 @@ def sofort_schreiben(pfad: str, daten: dict[str, Any] | None) -> None:
     with contextlib.suppress(OSError):
         os.chmod(tmp, 0o600)
     os.replace(tmp, pfad)
+
+
+# Geheime JSON-Dateien (Rechte 600) – genauso wie sofort.json, z. B. die Passwörter für PDFs (ab 1.57.0)
+geheim_lesen = sofort_lesen
+geheim_schreiben = sofort_schreiben
 
 
 def text_schreiben(pfad: str, text: str) -> None:

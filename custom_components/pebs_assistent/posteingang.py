@@ -463,7 +463,8 @@ class Posteingang:
         sha = hashlib.sha256(inhalt).hexdigest()
         for d in self.k.daten["dokumente"].values():
             if d.get("sha256") == sha or ((d.get("schritte") or {}).get("paperless") or {}).get("sha256") == sha or \
-                    (d.get("textebene") or {}).get("sha256") == sha:  # ab 1.49.0 auch die Fassung mit Text in Drive
+                    (d.get("textebene") or {}).get("sha256") == sha or \
+                    (d.get("pdf_schutz") or {}).get("sha256_vorher") == sha:  # 1.49: mit Text, 1.55: mit Passwort
                 return True
         return False
 
@@ -500,7 +501,7 @@ class Posteingang:
         pdf = b""
         if geladen_seiten:
             try:
-                pdf = await self.hass.async_add_executor_job(zusammenfuegen, geladen_seiten)
+                pdf = await self.hass.async_add_executor_job(zusammenfuegen, geladen_seiten, self.k.schutz.paare())
             except ZusammenfuegenFehler as err:
                 return {"uebersprungen": str(err)}
         ids: list[str] = []

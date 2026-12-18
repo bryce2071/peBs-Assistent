@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 
+from . import pdf_schutz
 from .logik import endung, ist_bild
 
 MAX_KANTE = 3500
@@ -60,7 +61,9 @@ def bilder_zu_pdf(bilder: list[tuple[str, bytes]]) -> bytes:
     return ausgabe.getvalue()
 
 
-def pdfs_zusammenfuegen(pdfs: list[bytes]) -> bytes:
+def pdfs_zusammenfuegen(pdfs: list[bytes], passwoerter: list[tuple[str, str]] | None = None) -> bytes:
+    """PDFs hintereinander. Ein Teil mit Passwort wird ab 1.57.0 mit einem der hinterlegten Passwörter geöffnet
+    (``passwoerter``: [(Kennung, Passwort)]) – das Ergebnis hat dann keins mehr."""
     try:
         from pypdf import PdfReader, PdfWriter  # noqa: PLC0415
     except ImportError as err:  # pragma: no cover
@@ -69,8 +72,10 @@ def pdfs_zusammenfuegen(pdfs: list[bytes]) -> bytes:
     for nr, daten in enumerate(pdfs, 1):
         try:
             leser = PdfReader(io.BytesIO(daten))
-            if leser.is_encrypted:
-                raise ZusammenfuegenFehler(f"Teil {nr} ist ein geschütztes PDF – bitte einzeln hochladen.")
+            if leser.is_encrypted and not pdf_schutz.oeffnen(leser, passwoerter or []):
+                raise ZusammenfuegenFehler(
+                    f"Teil {nr} ist ein PDF mit Passwort, und keins der hinterlegten passt – bitte einzeln hochladen "
+                    "oder das Passwort unter Einstellungen → „PDFs mit Passwort“ eintragen.")
             for seite in leser.pages:
                 schreiber.add_page(seite)
         except ZusammenfuegenFehler:
@@ -82,9 +87,9 @@ def pdfs_zusammenfuegen(pdfs: list[bytes]) -> bytes:
     return ausgabe.getvalue()
 
 
-def zusammenfuegen(teile: list[tuple[str, bytes]]) -> bytes:
+def zusammenfuegen(teile: list[tuple[str, bytes]], passwoerter: list[tuple[str, str]] | None = None) -> bytes:
     """Fotos und PDFs in der gegebenen Reihenfolge zu einem PDF. Aufeinanderfolgende Fotos werden gemeinsam
-    umgewandelt; sind PDFs dabei, fügt pypdf die Stücke zusammen."""
+    umgewandelt; sind PDFs dabei, fügt pypdf die Stücke zusammen (PDFs mit Passwort: siehe pdfs_zusammenfuegen)."""
     if not teile:
         raise ZusammenfuegenFehler("Keine Seiten.")
     for name, _daten in teile:
@@ -104,7 +109,7 @@ def zusammenfuegen(teile: list[tuple[str, bytes]]) -> bytes:
         stuecke.append(daten)
     if bilder:
         stuecke.append(bilder_zu_pdf(bilder))
-    return stuecke[0] if len(stuecke) == 1 else pdfs_zusammenfuegen(stuecke)
+    return stuecke[0] if len(stuecke) == 1 else pdfs_zusammenfuegen(stuecke, passwoerter)
 
 
 # ---------------------------------------------------------------- Mailtext als PDF (für Paperless)

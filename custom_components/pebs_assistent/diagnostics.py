@@ -31,6 +31,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
             "zahlung": {k: (d.get("zahlung") or {}).get(k) for k in ("automatisch", "manuell", "vollstaendig", "beleg",
                                                                      "im_kontoauszug", "grund")}
             if d.get("zahlung") else None,
+            "pdf_schutz": kern.schutz.diagnose(d),  # ab 1.57.0 – ohne Passwörter
             "zahlung_vorschlaege": len(d.get("zahlung_vorschlaege") or []),
             "zahlung_abgelehnt": len(d.get("zahlung_abgelehnt") or []),
         })
@@ -38,6 +39,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
     return {
         "version": VERSION,
         "optionen": dict(entry.options),
+        "pdf_passwoerter": kern.schutz.anzahl,  # nur wie viele – die Passwörter stehen nirgends sonst
         "sofort": kern.sofort_status(),
         "lauf": kern.daten.get("lauf"),
         "abgleich": {k: (kern.daten.get("abgleich") or {}).get(k) for k in ("zeit", "bis", "rechnungen", "vorschlaege")},

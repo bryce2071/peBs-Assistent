@@ -1431,8 +1431,9 @@ def neuer_schluessel(laenge: int) -> tuple[str, str]:
     return secrets.token_hex(8), base64.b64encode(secrets.token_bytes(laenge)).decode("ascii")
 
 
-def entschluesseln(wert: Any, schluessel: Any) -> str:
-    """Token aus Base64(Token XOR Einmalschlüssel); "" bei allem, was nicht passt."""
+def entschluesseln(wert: Any, schluessel: Any, kodierung: str = "ascii") -> str:
+    """Token aus Base64(Token XOR Einmalschlüssel); "" bei allem, was nicht passt. Ab 1.57.0 auch für Passwörter
+    von PDFs (``kodierung`` „utf-8“ – die Karte schickt UTF-8)."""
     try:
         geheim = base64.b64decode(str(wert or ""), validate=True)
         block = base64.b64decode(str(schluessel or ""), validate=True)
@@ -1441,8 +1442,8 @@ def entschluesseln(wert: Any, schluessel: Any) -> str:
     if not geheim or len(geheim) > len(block):
         return ""
     try:
-        return bytes(a ^ b for a, b in zip(geheim, block, strict=False)).decode("ascii")
-    except UnicodeDecodeError:
+        return bytes(a ^ b for a, b in zip(geheim, block, strict=False)).decode(kodierung)
+    except (UnicodeDecodeError, LookupError):
         return ""
 
 

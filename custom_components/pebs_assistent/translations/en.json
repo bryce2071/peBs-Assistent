@@ -461,6 +461,10 @@
         "id": {
           "name": "Document",
           "description": "Id d…"
+        },
+        "ohne_entsperren": {
+          "name": "Continue without unlocking",
+          "description": "Process a password-protected PDF as it is when none of the stored passwords fits (since 1.57.0)."
         }
       }
     },
@@ -1318,6 +1322,46 @@
         "herkunft": {
           "name": "Origin",
           "description": "Integration whose button triggered the deletion (sent with the event)."
+        }
+      }
+    },
+    "pdf_passwort": {
+      "name": "PDF password",
+      "description": "Store a password for password-protected PDFs (encrypted with the one-time key, like the token) or remove one – administrators only. Locked documents are retried right away.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "neu (add) or entfernen (remove)."
+        },
+        "id": {
+          "name": "Key",
+          "description": "ID of the one-time key (for neu)."
+        },
+        "wert": {
+          "name": "Value",
+          "description": "Password (UTF-8) XOR one-time key, Base64 (for neu)."
+        },
+        "bezeichnung": {
+          "name": "Label",
+          "description": "What the password is for, e.g. payslips."
+        },
+        "kennung": {
+          "name": "Password",
+          "description": "ID of the password to remove."
+        }
+      }
+    },
+    "entsperren": {
+      "name": "Unlock and re-import",
+      "description": "Unlock a password-protected PDF with one of the stored passwords and import it as a new document; once Paperless has the new version, the old one is removed everywhere (Paperless trash, own file in Drive, entry in the assistant). Administrators only.",
+      "fields": {
+        "id": {
+          "name": "Document in the assistant",
+          "description": "ID d… – instead of or in addition to the Paperless ID."
+        },
+        "paperless_id": {
+          "name": "Paperless ID",
+          "description": "ID of the document in Paperless."
         }
       }
     },

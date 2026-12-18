@@ -134,6 +134,9 @@ wiederholen:
       required: true
       selector:
         text:
+    ohne_entsperren:
+      selector:
+        boolean:
 entfernen:
   fields:
     id:
@@ -1013,6 +1016,41 @@ ueberall_loeschen:
       example: "pebs_gehaltsabrechnungen"
       selector:
         text:
+pdf_passwort:
+  fields:
+    aktion:
+      example: "neu"
+      selector:
+        select:
+          options:
+            - "neu"
+            - "entfernen"
+    id:
+      selector:
+        text:
+    wert:
+      selector:
+        text:
+    bezeichnung:
+      example: "Gehaltsabrechnungen"
+      selector:
+        text:
+    kennung:
+      selector:
+        text:
+entsperren:
+  fields:
+    id:
+      example: "d1a2b3c4"
+      selector:
+        text:
+    paperless_id:
+      example: 4711
+      selector:
+        number:
+          mode: box
+          min: 1
+          max: 999999999
 beleg_suchen:
   fields:
     betrag:
