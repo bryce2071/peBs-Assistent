@@ -349,6 +349,11 @@ German user interface.*
   (Rechnungs-, Kunden- oder Vertragsnummer) und „Kopieren“ für die Banking-App. Gruppen: Buchung fehlt, Zahlung
   gefunden? (bestätigen), Zu überweisen, Bezahlt – Buchung wird gesucht, Lastschriften & Gutschriften, Bezahlt &
   archiviert (90 Tage).
+  - **Dokument gleich darunter** (ab 1.62.0): Der Chip, der sagt, woher eine Zahlung kommt („Rechnung vom …“,
+    „E-Mail“), ist ein Knopf – er zeigt die Datei direkt unter der Zahlung (dieselbe Vorschau wie „Ansehen“: Seiten,
+    Zoom, „Öffnen“), bei einer Mail ihren gespeicherten Text mit „In Gmail öffnen“. So lässt sich eine gefundene
+    Zahlung prüfen, bevor man sie bestätigt, ohne den Eintrag aufzuklappen. Im Dokument bzw. in der Mail hat der
+    Kasten „Mögliche Zahlung gefunden – ist es diese?“ dafür „Dokument hier anzeigen“ über den Vorschlägen.
   - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“) hakt die
     Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts offen, wird das Dokument abgeschlossen und die Mail, aus
     der es kam, als erledigt markiert; in Paperless „Bezahlt“ statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.

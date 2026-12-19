@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.61.1";
+const VERSION = "1.62.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -2474,6 +2474,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._mailListe = null; // {mails, gesamt, zahlen, postfach, labels}
     this._mailAuf = null; // aufgeklappte Mail
     this._mailText = new Map(); // ganzer Text je Mail (nach „Ganzen Text anzeigen“)
+    this._zMailText = new Map(); // ab 1.62: Text je Mail für die Anzeige an der Zahlung → {laedt} | {text} | {fehler}
     this._mailWahl = {}; // Zuordnen/Ablegen je Mail: {ziel, anhaenge: Set, mail_pdf, label, archivieren}
     this._mailEntfernen = null;
     this._mailFrage = null; // Rückfrage vor Erledigt (mit offenen Aufgaben), Löschen, Spam: {id, art} – id "*" = alle in der Liste
@@ -3479,7 +3480,9 @@ class PebsAssistentKarte extends HTMLElement {
     if (r.stand === "vorschlag") {
       const vs = (d.zahlung_vorschlaege || []).map((v) => this._zVorschlagHtml(d.id, v, true)).join("");
       const vom = r.datum || d.auswertung?.datum;
-      return `<div class="hinweis-box akzent" data-anker="zahlung:${esc(d.id)}"><ha-icon icon="mdi:bank-transfer"></ha-icon><div><b>Mögliche Zahlung gefunden – ist es diese?</b><div class="klein">Rechnung${vom ? ` vom ${esc(datum(vom))}` : ""} über ${esc(euro(r.betrag))}${r.faellig ? `, fällig ${esc(datum(r.faellig))}` : ""}${r.empfaenger && typeof r.empfaenger === "string" ? ` an ${esc(r.empfaenger)}` : ""}. Nicht ganz sicher – deshalb fragt der Assistent nach. Zuordnen zur Zahlung, mit der der Empfänger das Geld bekommen hat.</div>${vs}</div></div>`;
+      // ab 1.62: das Dokument (bzw. die Mail) gleich hier über den Vorschlägen ansehen – nicht erst unten mit „Ansehen“
+      const q = this._zQuelleTeile(d, `zb:${d.id}`);
+      return `<div class="hinweis-box akzent" data-anker="zahlung:${esc(d.id)}"><ha-icon icon="mdi:bank-transfer"></ha-icon><div><b>Mögliche Zahlung gefunden – ist es diese?</b><div class="klein">Rechnung${vom ? ` vom ${esc(datum(vom))}` : ""} über ${esc(euro(r.betrag))}${r.faellig ? `, fällig ${esc(datum(r.faellig))}` : ""}${r.empfaenger && typeof r.empfaenger === "string" ? ` an ${esc(r.empfaenger)}` : ""}. Nicht ganz sicher – deshalb fragt der Assistent nach. Zuordnen zur Zahlung, mit der der Empfänger das Geld bekommen hat.</div>${q.knopf ? `<div class="z-quelle">${q.knopf}</div>` : ""}${q.ansicht}${vs}</div></div>`;
     }
     const [, klasse, icon] = RECHNUNG_STAND[r.stand] || [];
     const betrag = r.betrag ? `${r.richtung === "ein" ? "Erwartet" : "Rechnung über"} ${esc(euro(r.betrag))}` : "Betrag nicht erkannt – abgeglichen wird erst mit Betrag";
@@ -3574,7 +3577,10 @@ class PebsAssistentKarte extends HTMLElement {
     if (gruppe === "erwartet") chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-sync-outline"></ha-icon>${r.richtung === "ein" ? "Gutschrift" : "Lastschrift"}${r.faellig ? ` ${esc(datum(r.faellig))}` : ""}</span>`);
     if (rest) chips.push(`<span class="chip sollte"><ha-icon icon="mdi:circle-half-full"></ha-icon>Rest von ${esc(euro(r.betrag))}</span>`);
     if (r.zweck) chips.push(`<span class="chip" title="${esc(r.zweck_name || "Verwendungszweck")}"><ha-icon icon="mdi:pound"></ha-icon>${esc(r.zweck)}</span>`);
-    chips.push(`<span class="chip"><ha-icon icon="${e.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon>${e.mail ? "E-Mail" : esc(e.auswertung?.art || "Dokument")}${e.auswertung?.datum ? ` vom ${esc(datum(e.auswertung.datum))}` : ""}</span>`);
+    // ab 1.62: woher die Zahlung kommt, ist ein Knopf – Dokument bzw. Mail gleich hier unter den Chips ansehen (etwa bevor
+    // du eine gefundene Zahlung bestätigst oder für die IBAN), ohne den ganzen Eintrag aufzuklappen
+    const quelle = this._zQuelleTeile(e, `z:${e.id}`, { name: `${e.mail ? "E-Mail" : e.auswertung?.art || "Dokument"}${e.auswertung?.datum ? ` vom ${datum(e.auswertung.datum)}` : ""}` });
+    chips.push(quelle.knopf);
     if (["archiv", "markiert"].includes(gruppe) && (e.mail ? e.erledigt : e.abgeschlossen)) chips.push(`<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>archiviert</span>`);
     // Offene sagen ihre Fälligkeit im Chip – der Text („Offen – fällig am …“) wäre doppelt
     const text = (gruppe === "ueberweisen" && !rest) || gruppe === "bestaetigen" ? "" : r.text;
@@ -3591,6 +3597,7 @@ class PebsAssistentKarte extends HTMLElement {
           ${name !== titel ? `<div class="d-unter">${esc(titel)}</div>` : ""}
           ${text ? `<div class="z-stand ${klasse || ""}">${esc(text)}</div>` : ""}
           <div class="chips">${chips.join("")}</div>
+          ${quelle.ansicht}
           ${kopieren ? `<div class="z-kopieren"><span class="klein">Kopieren:</span> ${kopieren}</div>` : ""}
           ${!auf && gruppe === "bestaetigen" ? this._zVorschlaegeHtml(e) : ""}
           ${auf ? "" : this._zahlungKnoepfe(e, ka)}
@@ -3601,6 +3608,36 @@ class PebsAssistentKarte extends HTMLElement {
     // Aufgeklappt: Zeile und Eintrag zusammen in einem kräftigen Rahmen (wie unter „Zu tun“)
     return `<div class="auf-block" data-anker="block:${esc(key)}" data-anker-ersatz="${esc(anker)}">${zeile}
       <div class="einbettung">${e.mail ? this._mailHtml(e, key) : this._dokHtml(e, key)}</div></div>`;
+  }
+
+  /* ab 1.62: Dokument bzw. Mail einer Zahlung gleich an Ort und Stelle zeigen – im Reiter Zahlungen unter den Chips der
+     Zeile (Chip „Rechnung vom …“, Schlüssel z:<Eintrag>) und im Kasten „Mögliche Zahlung gefunden“ im Dokument bzw. in der
+     Mail (Knopf, Schlüssel zb:<Eintrag>). Eigene Schlüssel je Platz, damit „Ansehen“ unten im Dokument unabhängig bleibt.
+     Dokumente über dieselbe Vorschau wie „Ansehen“ (_entDokAuf, _entDoksEinsetzen: Seiten, Zoom, „Öffnen“), Mails mit
+     ihrem gespeicherten Text (Websocket pebs_assistent/mail_text, gemerkt in _zMailText) und „In Gmail öffnen“.
+     name: Text des Chips; ohne name ein Knopf „Dokument hier anzeigen“ bzw. „Mail hier anzeigen“. */
+  _zQuelleTeile(e, key, { name = "" } = {}) {
+    const mail = !!e.mail;
+    if (!mail && e.art_fest === "finanzguru") {
+      return { knopf: name ? `<span class="chip"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(name)}</span>` : "", ansicht: "" };
+    }
+    const auf = this._entDokAuf.has(key);
+    const anker = `entdok:${key}`;
+    const icon = auf ? "mdi:chevron-up" : mail ? "mdi:email-open-outline" : "mdi:file-eye-outline";
+    const was = mail ? "Mail" : "Dokument";
+    const daten = `data-aktion="${mail ? "z-mail" : "ent-dok"}" data-key="${esc(key)}"${mail ? ` data-mail="${esc(e.id)}"` : ""} data-anker-ziel="${esc(anker)}" aria-expanded="${auf ? "true" : "false"}"`;
+    const knopf = name
+      ? `<button class="chip dok-chip ${auf ? "an" : ""}" ${daten} title="${auf ? `${was} ausblenden` : `${was} gleich hier ${mail ? "lesen" : "ansehen"}`}"><ha-icon icon="${icon}"></ha-icon>${esc(name)}</button>`
+      : `<button class="knopf klein flach" ${daten}><ha-icon icon="${icon}"></ha-icon>${auf ? `${was} ausblenden` : `${was} hier anzeigen`}</button>`;
+    if (!auf) return { knopf, ansicht: "" };
+    if (!mail) return { knopf, ansicht: `<div class="ent-dok z-ansicht" data-ent-dok="/api/${DOMAIN}/datei/${encodeURIComponent(e.id)}" data-ent-dok-key="${esc(key)}" data-anker="${esc(anker)}"></div>` };
+    const t = this._zMailText.get(e.id);
+    const kopf = `<div class="klein z-mail-kopf"><b>${esc(e.betreff || "(ohne Betreff)")}</b> · ${esc(e.von_name || e.von || "")}${e.datum ? ` · ${esc(zeit(e.datum))}` : ""}</div>`;
+    const inhalt = !t || t.laedt ? `<div class="klein ent-dok-laedt"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird geladen …</div>`
+      : t.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Text nicht geladen: ${esc(t.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-aktion="z-mail" data-key="${esc(key)}" data-mail="${esc(e.id)}" data-wert="neu"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button></div></div></div>`
+        : `<div class="mailtext">${esc(t.text || "(kein Text)")}</div>`;
+    const gmail = this._gmailKnopf(e);
+    return { knopf, ansicht: `<div class="z-ansicht z-mail" data-anker="${esc(anker)}">${kopf}${inhalt}${gmail ? `<div class="knoepfe">${gmail}</div>` : ""}</div>` };
   }
 
   /* Mögliche Zahlungen gleich in der Zeile bestätigen oder verwerfen (dieselben Knöpfe wie im Dokument). */
@@ -5410,6 +5447,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
+      e.kontoauszuege && `<b>Rechnung an der Zahlung ansehen (neu in 1.62):</b> Im Reiter Zahlungen ist der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ein Knopf: Antippen zeigt das Dokument bzw. den Text der Mail direkt darunter – vor allem, um bei „Zahlung gefunden? Bitte bestätigen“ nachzusehen, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst. Im aufgeklappten Dokument geht das mit „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden“. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       `<b>Termine im Kalender (neu in 1.60):</b> Fragst du Claude in einer Rückfrage nach einem Termin – etwa „Prüf im Kalender, ob der Termin schon verlegt ist“ oder „Verschieb den Termin auf den 23.02. um 16:30“ –, sieht Claude in deinen Google-Kalendern nach (über die Google-Integration von Home Assistant) und verschiebt den Termin, wenn du ausdrücklich darum bittest. Unter der Antwort steht dann „Termin verschoben: … von … auf …“ bzw. „Termin geprüft: steht schon auf …“ mit einem Link in Google Kalender und <b>Rückgängig</b>. Gehört eine Aufgabe dazu – etwa „Termin im Kalender verlegen“ –, hakt Claude sie gleich ab; Rückgängig öffnet sie wieder. Verschoben werden nur einzelne eigene Termine ohne Gäste, nie Serientermine oder Einladungen anderer, und niemand bekommt eine Nachricht. Angelegt oder gelöscht wird nichts. Welche Kalender Claude sehen darf, stellst du unter Einstellungen › „Termine im Kalender“ ein.`,
       `<b>Tankbeleg erkannt, aber keiner? (neu in 1.57.1):</b> Das Fahrtenbuch sieht sich jedes Dokument selbst an. Hält es eines für einen Tankbeleg, das laut Claudes Auswertung keiner ist, sieht der Assistent nach der Auswertung im Fahrtenbuch nach – ist der Vorschlag dort verworfen, verschwindet „Tankbeleg erkannt“ auch am Dokument. Seit Fahrtenbuch 1.13.1 zählen Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ dort ohnehin nicht mehr als Tankbeleg.`,
       `<b>Ältere Tankbelege (neu in 1.57.2):</b> Erkennt Claude einen Tankbeleg, der nicht gerade erst nach Paperless kam – etwa beim Durchsehen des Altbestands –, gibt der Assistent genau dieses Dokument ans Fahrtenbuch. Gehört er zu einer Tankung, die dort schon steht, hängt das Fahrtenbuch ihn an (oder meldet, dass sie schon einen Beleg hat); ist er älter als 60 Tage und keine Tankung passt, schlägt es keine neue vor. „Hat den Beleg in Paperless nicht gefunden“ samt Aufgabe gibt es dafür nicht mehr.`,
@@ -5457,11 +5495,12 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     if (tab === "zahlungen") return this._hilfe("zahlungen", "So funktioniert's", [
       `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,
-      `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: Pfeil rechts aufklappen › „Ansehen“.`,
+      `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: den blauen Chip mit dem Dokument antippen, sie steht dann gleich darunter.`,
+      `<b>Dokument gleich darunter (neu in 1.62):</b> Der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ist ein Knopf: Antippen zeigt die Datei direkt unter der Zahlung – mit Seiten, Zoom und „Öffnen“ für ein eigenes Fenster –, bei einer E-Mail ihren Text samt „In Gmail öffnen“; nochmal antippen blendet sie aus. So siehst du bei „Zahlung gefunden? Bitte bestätigen“ die Rechnung, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst – ohne den Eintrag aufzuklappen. Im aufgeklappten Dokument steht dafür „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden – ist es diese?“.`,
       `<b>Als bezahlt markieren</b> hakt die Zahlungsaufgabe ab und <b>archiviert alles dazu</b>: Ist am Dokument sonst nichts mehr offen, wird es abgeschlossen, und die Mail, aus der es kam, wird als erledigt markiert; in Paperless trägt es „${esc(e.bezahlt_tag || "Bezahlt")}“ statt „${esc(e.erledigen_tag || "Zu erledigen")}“. Unter „Zu tun“ steht nichts mehr dazu. Andere offene Aufgaben desselben Dokuments (etwa „Zählerstand melden“) bleiben stehen.`,
       `<b>Trotzdem in den Kontoauszügen geprüft:</b> Auch nach „Als bezahlt markieren“ sucht der Assistent die Überweisung in peBs Kontoauszüge – nach jedem Import, nach jeder Auswertung und spätestens alle 6 Stunden („Jetzt abgleichen“ sofort). Bis sie da ist, steht sie unter „Bezahlt – Buchung wird gesucht“; gefunden wandert sie zu „Bezahlt &amp; archiviert“, mit Datum und Buchung, und die Rechnung hängt in den Kontoauszügen an der Buchung.`,
       `<b class="rot">Buchung fehlt</b> (ganz oben): Reichen die Kontoauszüge eine Woche über den Tag hinaus, an dem du „Als bezahlt markieren“ gedrückt hast, und die Überweisung ist nicht dabei, ist sie vielleicht nicht rausgegangen. „Ist bezahlt“ (bar, PayPal, von einem anderen Konto …) nimmt den Hinweis weg; „Wieder offen“ holt sie zurück unter „Zu überweisen“, „Suchen“ öffnet die Kontoauszüge mit Empfänger und Betrag. Für Markierungen, die älter als 60 Tage sind, kommt kein Hinweis mehr.`,
-      `<b>Automatisch bezahlt:</b> Findet der Abgleich die Zahlung selbst – Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer im Verwendungszweck; mit Rechnungsnummer auch mit Mahngebühr, Skonto oder in Raten –, ist sie ohne dein Zutun bezahlt, abgehakt und archiviert. Ist er sich nicht sicher, steht sie unter „Zahlung gefunden? Bitte bestätigen“: „Ja, das ist die Zahlung“ oder „Nein“. Rechnungen, die nur in einer Mail stehen, prüft er genauso.`,
+      `<b>Automatisch bezahlt:</b> Findet der Abgleich die Zahlung selbst – Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer im Verwendungszweck; mit Rechnungsnummer auch mit Mahngebühr, Skonto oder in Raten –, ist sie ohne dein Zutun bezahlt, abgehakt und archiviert. Ist er sich nicht sicher, steht sie unter „Zahlung gefunden? Bitte bestätigen“: „Ja, das ist die Zahlung“ oder „Nein“ – die Rechnung dazu zeigt ein Tipp auf den blauen Chip gleich darüber. Rechnungen, die nur in einer Mail stehen, prüft er genauso.`,
       `<b>Keine Zahlung nötig</b> – etwa storniert, mit einer Gutschrift verrechnet oder schon anders erledigt: abgehakt und archiviert, ohne dass eine Buchung erwartet wird.`,
       `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung. Schließt du sie dort mit „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ ab (neu in 1.59), steht sie unter „Bezahlt &amp; archiviert“ als „keine Zahlung“ – ohne Suche nach einer Buchung.`,
       `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, steht dabei „bis … nicht in den Kontoauszügen“.`,
@@ -5493,7 +5532,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen. Hat Claude dabei einen Termin im Kalender verschoben oder geprüft (seit 1.60), steht das unter der Antwort – mit „Rückgängig“.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
       `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst – „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ nicht. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
-      e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Als bezahlt markieren“ auch gleich Dokument und Mail.`,
+      e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden; „Dokument hier anzeigen“ zeigt die Rechnung gleich dabei. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Als bezahlt markieren“ auch gleich Dokument und Mail.`,
       `Erledigtes der letzten 30 Tage steht ganz unten zum Aufklappen – von einem Dokument aber erst, wenn alle seine Aufgaben erledigt sind. Bis dahin bleibt es bei der offenen Aufgabe; hakst du im aufgeklappten Dokument eine ab, bleibt es offen und rückt unter die nächste offene.`,
       `<b>Beantwortete Rückfragen</b> der letzten 30 Tage stehen darunter, ebenfalls zum Aufklappen: Eine Rückfrage wandert dorthin, sobald du ihre Antwort aufgeklappt und wieder zugeklappt hast – abgebrochene und nicht beantwortete ebenso. Fragst du zum selben Eintrag noch einmal, steht er wieder oben.`,
     ]);
@@ -5563,7 +5602,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Kopieren, Teilen, Als Aufgabe</b> unter der Auswertung: mit Absender, Datum, Art, vorher → nachher, Zusammenfassung, was zu tun ist, allen Aufgaben (mit muss/sollte und Frist), Eckdaten, Hinweis und Zahlung. Als Aufgabe: Titel = Dokument und was zu tun ist, Notiz = alles davon, Tag #Dokumente.`,
       `Unter jeder <b>Antwort von Claude</b> dieselben Knöpfe: Kopieren nimmt nur die Antwort, Teilen und Als Aufgabe auch Dokument, Frage, Vorschläge und Quellen. Nach dem Anlegen steht in der Leiste „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät (die Aufgabe merkt sich in peBs Familienaufgaben ab 1.13.0, aus welchem Eintrag sie kommt; erledigt mit „erledigt“ dahinter, gelöscht ohne Hinweis; vorher angelegte nur auf dem Gerät, mit dem sie angelegt wurden).`,
       `<b>Rechnungen</b> (Filter): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen zuerst, dann überfällig, offen, Lastschrift erwartet und bezahlt; darüber „Alle · Offen · Zu bestätigen · Bezahlt“, wann zuletzt abgeglichen wurde und bis wann die Kontoauszüge reichen. Als Rechnung zählt jedes ausgewertete Dokument mit Betrag, das eine Zahlung erwartet – auch ohne Aufgabe (Lastschrift, Beitragsrechnung, Kaufbeleg, Erstattung), nicht aber Preiserhöhungen oder reine Informationen.`,
-      `<b>Mögliche Zahlung prüfen (neu in 1.52):</b> Bei „Mögliche Zahlung gefunden – ist es diese?“ stehen das Rechnungsdatum (auch oben bei den Eckdaten), die Fälligkeit und der Empfänger der Rechnung, und jede mögliche Zahlung zeigt alles aus dem Kontoauszug: <b>Empfänger</b>, den ganzen Buchungstext, Konto, Art (z. B. SEPA-Lastschrift), Kategorie, Vertrag und Notiz. Bucht PayPal bei Bank oder Karte ab, ist der Empfänger dein PayPal-Konto („Empfänger: PayPal … (für …)“) – zuordnen gehört die Rechnung zur Zahlung, mit der der Empfänger das Geld bekommen hat, also zur Zahlung im PayPal-Konto. Deren Abbuchung bei der Bank ist eine Umbuchung und wird nie vorgeschlagen; nur wenn die Zahlung im PayPal-Konto in den Kontoauszügen fehlt, steht die Lastschrift von PayPal für sie (orange erklärt).`,
+      `<b>Mögliche Zahlung prüfen (neu in 1.52):</b> Bei „Mögliche Zahlung gefunden – ist es diese?“ stehen das Rechnungsdatum (auch oben bei den Eckdaten), die Fälligkeit und der Empfänger der Rechnung, und jede mögliche Zahlung zeigt alles aus dem Kontoauszug: <b>Empfänger</b>, den ganzen Buchungstext, Konto, Art (z. B. SEPA-Lastschrift), Kategorie, Vertrag und Notiz. Bucht PayPal bei Bank oder Karte ab, ist der Empfänger dein PayPal-Konto („Empfänger: PayPal … (für …)“) – zuordnen gehört die Rechnung zur Zahlung, mit der der Empfänger das Geld bekommen hat, also zur Zahlung im PayPal-Konto. Deren Abbuchung bei der Bank ist eine Umbuchung und wird nie vorgeschlagen; nur wenn die Zahlung im PayPal-Konto in den Kontoauszügen fehlt, steht die Lastschrift von PayPal für sie (orange erklärt). Seit 1.62 zeigt „Dokument hier anzeigen“ im Kasten die Rechnung gleich dort, über den möglichen Zahlungen – nicht erst unten mit „Ansehen“ (bei einer Mail ihren Text).`,
       `<b>Zahlung im Dokument</b>: grün „Bezahlt am …“ mit Buchung, Konto und warum sie passt – bei abweichendem Betrag auch die Differenz (z. B. 3,50 € mehr durch eine Mahngebühr), bei Teilzahlungen „Teilweise bezahlt“. „In den Kontoauszügen ansehen“ springt zur Buchung in peBs Kontoauszüge, wo die Rechnung ebenfalls steht (mit Link hierher). „Zuordnung lösen“ nimmt eine falsche Zuordnung weg: automatisch abgehakte Aufgaben werden wieder offen, und diese Buchung wird der Rechnung nicht noch einmal zugeordnet. Unsichere Treffer stehen als „Mögliche Zahlung gefunden“ mit „Ja, das ist die Zahlung“ und „Nein“ da.`,
       `<b>Ablage &amp; Abschluss</b> (unten im aufgeklappten Dokument): Die Leiste zeigt den Ablauf – hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Darunter Ordner (passende vorhandene Ordner zum Antippen) und Dateiname, dann <b>Einsortieren &amp; abschließen</b>, <b>Nur einsortieren</b> oder <b>Nur abschließen</b>. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden.`,
       `Schon einsortiert: <b>Anderer Ordner / Name</b> verschiebt oder benennt um, <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig – dafür angelegte, jetzt leere Ordner werden gelöscht. Direkt danach geht das auch mit „Rückgängig“ in der Meldung oben. Ein eben abgeschlossenes Dokument bleibt sichtbar, bis du es zuklappst.`,
@@ -6397,6 +6436,27 @@ class PebsAssistentKarte extends HTMLElement {
         this._entDokAuf.add(k);
         const anker = el.dataset.ankerZiel || el.closest("[data-anker]")?.dataset.anker || `ent:${k}`;
         this._zielSetzen(`[data-anker="${CSS.escape(anker)}"]`);
+      }
+      this._render();
+      return;
+    }
+    if (a === "z-mail") {
+      // ab 1.62: Text einer Mail gleich an der Zahlung zeigen bzw. ausblenden („Erneut versuchen“: data-wert="neu")
+      const k = el.dataset.key;
+      const id = el.dataset.mail;
+      const neu = el.dataset.wert === "neu";
+      if (!neu && this._entDokAuf.has(k)) { this._entDokAuf.delete(k); this._render(); return; }
+      this._entDokAuf.add(k);
+      this._zielSetzen(`[data-anker="${CSS.escape(`entdok:${k}`)}"]`);
+      const t = this._zMailText.get(id);
+      if (t?.laedt || (t && !t.fehler && !neu)) { this._render(); return; }
+      this._zMailText.set(id, { laedt: true });
+      this._render();
+      try {
+        const r = await this._hass.callWS({ type: `${DOMAIN}/mail_text`, mail: id });
+        this._zMailText.set(id, { text: r?.text || "" });
+      } catch (err) {
+        this._zMailText.set(id, { fehler: err?.message || String(err) });
       }
       this._render();
       return;
@@ -7949,6 +8009,14 @@ class PebsAssistentKarte extends HTMLElement {
       .z-stand { font-size: 12px; color: var(--ink2); margin-top: 2px; } .z-stand.muss { color: var(--rot); } .z-stand.gut { color: var(--gruen); }
       .z-kopieren { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
       .z-text .knoepfe { margin: 6px 0 0; }
+      /* ab 1.62: Dokument bzw. Mail gleich an der Zahlung (Chip in der Zeile, Knopf im Kasten „Mögliche Zahlung gefunden“) */
+      .chip.dok-chip { background: transparent; font-size: 11px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); font-weight: 600; }
+      .chip.dok-chip:hover { background: color-mix(in srgb, var(--akzent) 10%, transparent); }
+      .chip.dok-chip.an { background: var(--akzent); color: var(--text-primary-color, #fff); border-color: var(--akzent); }
+      .z-ansicht { margin: 8px 0 4px; }
+      .z-mail .mailtext { max-height: 60vh; margin: 4px 0 0; }
+      .z-mail-kopf { overflow-wrap: anywhere; }
+      .z-quelle { margin: 6px 0 2px; }
       .hinweis.zahlung.fehlt ha-icon { color: var(--rot); }
       .rechnungen-kopf { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0 8px; font-size: 13px; }
       .rechnungen-kopf .pchips { align-items: center; } .rechnungen-kopf .pchip b { margin-left: 2px; }

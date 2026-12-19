@@ -343,6 +343,12 @@
   Knöpfen). Mögliche Zahlungen: `logik.zahlung_angaben` (statt der kurzen Felder) und `_zVorschlagHtml` an beiden
   Stellen (Dokument, Zeile in Zu tun/Zahlungen); `rechnung_status` liefert `datum` (Rechnungsdatum). Ändern
   peBs Kontoauszüge `empfaenger`/`paypal_fuer`/`paar`, hier mitziehen.
+- Dokument an der Zahlung ab 1.62.0 (Karte): `_zQuelleTeile(e, key, {name})` – mit `name` der Chip „woher“ in der Zeile
+  des Reiters Zahlungen (`_zahlungZeileHtml`, Schlüssel `z:<Eintrag>`), ohne den Knopf „Dokument hier anzeigen“ im Kasten
+  „Mögliche Zahlung gefunden“ (`_zahlungHtml`, Schlüssel `zb:<Eintrag>`). Dokumente über dieselbe Vorschau wie „Ansehen“
+  (`ent-dok`, `_entDokAuf`, Platz `data-ent-dok-key` = Schlüssel – eigene Schlüssel je Platz, damit „Ansehen“ mit
+  `dok:<id>` unabhängig bleibt), Mails mit ihrem Text (Aktion `z-mail`, Websocket `mail_text`, Zwischenspeicher
+  `_zMailText`, nicht `_mailText` – sonst ginge der Text auch in der Mail auf). Finanzguru-Exporte haben keinen Knopf.
 - Überall löschen ab 1.54.0: Dienst `ueberall_loeschen` (`kern._ueberall_loeschen`, NUR_ADMIN, nicht in `aufgabe.md` –
   die Claude-Aufgabe darf nie löschen): `paperless_id` und/oder `id` → erst Paperless `loeschen` (Papierkorb; Fehler →
   nichts geändert), dann je Eintrag mit dieser Kennung die Drive-Datei (nur `_drive_eigen`; Fehler → Pfad in der
