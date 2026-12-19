@@ -343,6 +343,9 @@ German user interface.*
   „Zu tun“. Eine falsche Zuordnung nimmt „Zuordnung lösen“ wieder weg (auch in peBs Kontoauszüge); automatisch
   abgehakte Aufgaben werden dann wieder offen, und diese Buchung wird der Rechnung nicht noch einmal zugeordnet.
   Eine Buchung mit der Nummer einer anderen Rechnung oder schon einer anderen Rechnung zugeordnet bleibt außen vor.
+  Ab 1.62.1 zählen Datum (auch mit Uhrzeit) und Geldbetrag nie als Nummer – weder aus Eckdaten wie „Rechnungsdatum“,
+  „Bestelldatum“ oder „Rechnungsbetrag“ noch aus Aufgaben oder der Referenz der Auswertung (`logik._keine_nummer`,
+  `_REFERENZ_NICHT_NAME`); sonst passte das Datum zu jeder Kartenzahlung dieses Tages.
 - **Zahlungen** (Reiter „Zahlungen“, ab 1.42.0 – im Dashboard Finanzen als eigene Karte
   `custom:pebs-zahlungen-karte`, z. B. Ansicht „Zu überweisen“): alles, was zu überweisen ist, an einer Stelle – jede
   Rechnung aus Dokumenten und jede Mail mit Zahlungsaufgabe, nach Fälligkeit, mit Summe, Empfänger, Verwendungszweck

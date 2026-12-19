@@ -455,6 +455,34 @@ def test_zahlung_finden_teilzahlungen():
     assert erg["stand"] == "vorschlag" and "ganz anderer Betrag" in erg["vorschlaege"][0]["grund"]
 
 
+def test_datum_und_betrag_sind_keine_nummer():
+    """Ab 1.62.1: „Bestelldatum 12.03.2026“ ist keine Rechnungsnummer – sonst stand sie im Buchungstext jeder
+    Kartenzahlung dieses Tages, und die fand der Abgleich als „Rechnungsnummer im Verwendungszweck“."""
+    dok = rechnung(absender="Musterverlag GmbH", datum="2026-03-12", eckdaten=[
+        {"name": "Bestelldatum", "wert": "12.03.2026"}, {"name": "Rechnungsbetrag", "wert": "66,98 €"},
+        {"name": "Bestellnummer", "wert": "BN-55443"}, {"name": "Auftrag vom", "wert": "2026-03-12"}],
+        aufgaben=[{"id": "a1", "text": "Rechnung vom 12/03/2026 über 66,98 € bezahlen"}])
+    r = logik.rechnung_aus_dokument(dok)
+    assert r["referenzen"] == [{"wert": "bn55443", "fest": True}]
+    assert logik.verwendungszweck(dok) == ("Bestellnummer", "BN-55443")
+    # nur ein Datum: kein Verwendungszweck, keine Nummer
+    nur_datum = rechnung(absender="Musterverlag GmbH", datum="2026-03-12", eckdaten=[
+        {"name": "Bestelldatum", "wert": "12.03.2026"}, {"name": "Betrag", "wert": "66,98 €"}],
+        zahlung={"betrag": 66.98, "referenz": "12.03.2026"})
+    r2 = logik.rechnung_aus_dokument(nur_datum)
+    assert r2["referenzen"] == [] and logik.verwendungszweck(nur_datum) == ("", "")
+    # Kartenzahlung im Supermarkt am selben Tag mit anderem Betrag: kein Vorschlag mehr
+    karte = b(1, "2026-03-13", -161.48, "Supermarkt Muster",
+              "12.03.2026 08.15.02 986033 EUR 161,48 Kartenzahlung girocard")
+    assert finden(r2, [karte], heute=date(2026, 3, 25))["stand"] == "keine"
+    # … und mit einem Betrag in der Toleranz nicht als „bezahlt“ zugeordnet
+    nah = b(2, "2026-03-13", -70.00, "Supermarkt Muster", "12.03.2026 10.12.33 EUR 70,00 Kartenzahlung")
+    assert finden(r2, [nah], heute=date(2026, 3, 25))["stand"] == "keine"
+    # die Nummer einer anderen Rechnung sperrt die Kartenzahlungen dieses Tages nicht mehr
+    assert finden(r, [b(3, "2026-03-14", -66.98, "Musterverlag GmbH", "Bestellung BN-55443")],
+                  heute=date(2026, 3, 25))["stand"] == "bezahlt"
+
+
 def test_zahlung_finden_kartenzahlung_und_vorschlaege():
     praxis = logik.rechnung_aus_dokument(rechnung(absender="Zahnarztpraxis Erika Muster", datum="2026-11-24",
                                                   eckdaten=[{"name": "Betrag", "wert": "87,63 €"},

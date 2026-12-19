@@ -138,6 +138,9 @@
   „Zuordnung lösen“ `pebs_assistent.zahlung` (`loesen`) auf. „In den Kontoauszügen ansehen“ springt mit
   `?pebs_suche=` in die Karte von peBs Kontoauszüge. Ändern sich diese Dienste, Felder oder Parameter, in peBs
   Kontoauszüge mitziehen. Echte Kontoauszüge und Rechnungen nie als Testfälle ins Repo – nur erfundene.
+  Ab 1.62.1: Datum (auch mit Uhrzeit) und Geldbetrag sind nie eine Nummer (`_keine_nummer` für Werte, `_REFERENZ_NICHT_NAME`
+  für Namen wie „Rechnungsdatum“/„Rechnungsbetrag“) – in `rechnung_aus_dokument` (Eckdaten, Aufgaben, `zahlung.referenz`)
+  und `verwendungszweck`. Anlass: Kartenzahlungen tragen das Datum im Buchungstext.
 - Reiter Zahlungen ab 1.42.0: `logik.rechnung_status` kennt zusätzlich `markiert` (von Hand bezahlt bzw. alle
   Zahlungsaufgaben abgehakt – `logik.markierung`), `fehlt` (Kontoauszüge reichen `HAND_NACHFRIST_TAGE` weiter, keine
   Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` (ab 1.42.1 auch: selbst abgeschlossen ohne offene Zahlungsaufgabe →

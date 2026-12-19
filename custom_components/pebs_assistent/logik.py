@@ -1744,6 +1744,28 @@ _FAELLIG_NAMEN = re.compile(r"f(?:ä|ae)llig|zahlbar|zahlungsziel|zahlung bis|za
 _REFERENZ_NAME = re.compile(r"rechnung|kunden|vertrag|versicherung|police|aktenzeichen|mandat|referenz|beleg|"
                             r"buchungszeichen|kassenzeichen|bestell|vorgang|verwendungszweck|auftrag|mitglied|"
                             r"transaktion", re.IGNORECASE)
+# Ab 1.62.1: Datum, Uhrzeit und Geldbetrag sind keine Nummer – auch wenn der Name „Rechnung…“ oder „Bestell…“ enthält.
+# Sonst fand sich „Rechnungsdatum 12.03.2026“ im Buchungstext jeder Kartenzahlung dieses Tages („12.03.2026 08.15.02 …“)
+# und galt als Rechnungsnummer im Verwendungszweck (falsche Vorschläge, bei passendem Betrag sogar falsch zugeordnet).
+_REFERENZ_NICHT_NAME = re.compile(r"datum|date\b|zeitraum|zeitpunkt|uhrzeit|frist|f(?:ä|ae)llig|beginn|ende\b|ablauf|"
+                                  r"laufzeit|betrag|summe|preis|wert\b|gesamt", re.IGNORECASE)
+_TAG = r"(?:0?[1-9]|[12]\d|3[01])"
+_MONAT = r"(?:0?[1-9]|1[0-2])"
+_KEINE_NUMMER = re.compile(
+    rf"(?:{_TAG}\s*[./-]\s*{_MONAT}\s*[./-]\s*(?:(?:19|20)\d{{2}}|\d{{2}})"  # 12.03.2026, 1/3/26
+    rf"|(?:19|20)\d{{2}}\s*[./-]\s*{_MONAT}\s*[./-]\s*{_TAG}"  # 2026-03-12
+    rf"|{_TAG}\.?\s*(?:jan|feb|m(?:ä|ae)r|apr|mai|jun|jul|aug|sep|okt|oct|nov|dez|dec)[a-zäöü]*\.?\s*(?:19|20)\d{{2}})"
+    r"(?:\s*,?\s*(?:um\s*)?\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:uhr)?)?"  # mit Uhrzeit
+    r"|(?:€|eur|euro)?\s*-?(?:\d{1,3}(?:[.\s']\d{3})+|\d+),\d{2}\s*(?:€|eur|euro)?"  # 1.234,56 €, 66,98
+    r"|(?:€|eur|euro)\s*-?\d+(?:[.,]\d{1,2})?|-?\d+(?:[.,]\d{1,2})?\s*(?:€|eur|euro)", re.IGNORECASE)
+
+
+def _keine_nummer(wert: Any) -> bool:
+    """Ab 1.62.1: Ist der Wert ein Datum (auch mit Uhrzeit) oder ein Geldbetrag? Dann ist er keine Rechnungs-, Kunden-
+    oder Vertragsnummer."""
+    return bool(_KEINE_NUMMER.fullmatch(str(wert or "").strip()))
+
+
 # Nummern, die bei jeder Zahlung an denselben Empfänger wiederkommen (keine bestimmte Rechnung)
 _DAUER_NAME = re.compile(r"kunden|vertrag|versicherung|police|mandat|mitglied|teilnehmer|\babo|konto|z(?:ä|ae)hler|"
                          r"marktlokation|objekt", re.IGNORECASE)
@@ -1941,13 +1963,13 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
 
     def nummer(wert: Any, fest: bool) -> None:
         k = _kompakt(wert)
-        if _gueltige_nummer(k) and not any(x["wert"] == k for x in referenzen):
+        if _gueltige_nummer(k) and not _keine_nummer(wert) and not any(x["wert"] == k for x in referenzen):
             referenzen.append({"wert": k, "fest": fest and k not in dauer_werte})
 
     nummer(z.get("referenz"), True)
     for e in eckdaten:
         name = str(e.get("name") or "")
-        if _REFERENZ_NAME.search(name):
+        if _REFERENZ_NAME.search(name) and not _REFERENZ_NICHT_NAME.search(name):
             nummer(e.get("wert"), not _DAUER_NAME.search(name))
     for a in alle_aufgaben:
         for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{3,}[0-9]", str(a.get("text") or "")):
@@ -2330,14 +2352,16 @@ def verwendungszweck(dok: dict[str, Any]) -> tuple[str, str]:
     Kassen- oder Belegnummer aus den Eckdaten, sonst Kunden- bzw. Vertragsnummer – so, wie sie im Dokument steht."""
     aus = dok.get("auswertung") or {}
     z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
-    if wert := txt(z.get("referenz"), 60):
+    if (wert := txt(z.get("referenz"), 60)) and not _keine_nummer(wert):
         return "Verwendungszweck", wert
     eckdaten = [e for e in aus.get("eckdaten") or [] if isinstance(e, dict)]
     for nur_fest in (True, False):
         for e in eckdaten:
             name = str(e.get("name") or "")
-            if _REFERENZ_NAME.search(name) and (not nur_fest or not _DAUER_NAME.search(name)) \
-                    and _gueltige_nummer(_kompakt(e.get("wert"))) and not ist_geheim(name, str(e.get("wert") or "")):
+            if _REFERENZ_NAME.search(name) and not _REFERENZ_NICHT_NAME.search(name) \
+                    and (not nur_fest or not _DAUER_NAME.search(name)) \
+                    and _gueltige_nummer(_kompakt(e.get("wert"))) and not _keine_nummer(e.get("wert")) \
+                    and not ist_geheim(name, str(e.get("wert") or "")):
                 return txt(name, 40), txt(e.get("wert"), 60)
     return "", ""
 
