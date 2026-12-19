@@ -183,7 +183,8 @@ German user interface.*
     öffnen“. Mails ohne offene Aufgaben verschwinden nach 45 Tagen aus der Liste (einstellbar 14–180, Werbung nach
     14 Tagen) – im Postfach bleiben sie.
 - **Zentrale Stelle für die anderen peBs-Karten:** Ihre Hochladen-Knöpfe (Fahrtenbuch „+ Tanken“ und „Beleg
-  hochladen“, Krankenkasse) springen hierher – oben steht, wofür hochgeladen wird, dazu „Zurück zu …“; das Dokument
+  hochladen“, Krankenkasse, Versicherungen & Verträge „Dokument hochladen“ bei „Bezahlt, aber kein Vertrag“) springen
+  hierher – oben steht, wofür hochgeladen wird, dazu „Zurück zu …“; das Dokument
   behält den Link zurück. Hinweise wie „8 Tankzahlungen laut Konto ohne Eintrag“ springen in „Zu entscheiden“,
   gefiltert auf genau diese Einträge.
 - **Kostenaufstellung** (ab 1.45.0, mit peBs Kostenaufstellung): Claude ordnet Rechnungen und Belege mit Betrag bei

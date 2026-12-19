@@ -59,7 +59,9 @@
   Karte des Assistenten (Websocket `pebs_assistent/ort`, `posteingang.ort_assistent`); Upload-Felder `ziel`,
   `herkunft`, `herkunft_text`. „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden`
   (Fahrtenbuch: `assistent.py`); Aufbau der Antworten siehe README. Nutzer sind das Fahrtenbuch („+ Tanken“, Hinweise
-  im Tab Tanken, „Beleg hochladen“) und Krankenkassenleistungen („Hochladen“) – ändert sich `oeffnen`, dort mitziehen.
+  im Tab Tanken, „Beleg hochladen“), Krankenkassenleistungen („Hochladen“) und ab Versicherungen 1.24.0 dessen
+  Befund „Bezahlt, aber kein Vertrag“ („Dokument hochladen“, Ziel `versicherungen`) – ändert sich `oeffnen`, dort
+  mitziehen.
 - Fragen aus anderen peBs-Karten (Knopf „Claude fragen“ im Baustein „Weitergeben“, der in allen peBs-Karten gleich
   ist): Dienst `frage` (herkunft, schluessel, titel, kontext, text, wann, stunden, pfad) legt je Eintrag eine Frage in
   `daten["fragen"]` an (weitere Fragen zum selben Eintrag kommen dazu). `offene_auftraege` gibt sie wie ein Dokument aus
