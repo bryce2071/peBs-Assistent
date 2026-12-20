@@ -216,3 +216,15 @@ async def test_aufgabe_aus_einem_dokument_zeigt_das_dokument(hass, paperless, we
     assert "Dokument: Abschlag Stadtwerke Musterstadt" in titel
     assert "Abbuchung Stadtwerke Musterstadt" in titel
     assert konto.such_aufrufe
+
+
+
+def test_gleiche_sache_nur_zur_selben_zeit():
+    """ab 1.72.3: Zwei Beitragserhöhungen desselben Vertrags in verschiedenen Jahren sind zwei Sachen."""
+    a = {"herkunft": "a", "id": "1", "thema": "preiserhoehung", "bezuege": ["vertragsnr:4900000001"],
+         "datum": "2026-04-28"}
+    b = {"herkunft": "b", "id": "2", "thema": "preiserhoehung", "bezuege": ["vertragsnr:4900000001"],
+         "datum": "2026-04-01"}
+    assert VL.gleiche_sache(a, b)
+    assert not VL.gleiche_sache(a, {**b, "datum": "2025-04-01"})
+    assert VL.gleiche_sache(a, {**b, "datum": None})  # ohne Datum zählt es nicht

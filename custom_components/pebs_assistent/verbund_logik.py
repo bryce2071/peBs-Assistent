@@ -13,6 +13,7 @@ Claude-Fragen und Aufgaben, die aus einem Eintrag entstanden sind, hängen an se
 
 from __future__ import annotations
 
+from datetime import date
 import re
 from typing import Any
 
@@ -68,8 +69,24 @@ def gleiche_sache(a: dict[str, Any], b: dict[str, Any], links: set[frozenset[str
     if b.get("schluessel") and f"eintrag:{b['schluessel']}" in (a.get("bezuege") or []):
         return True
     thema = str(a.get("thema") or "")
-    return bool(thema) and thema == str(b.get("thema") or "") and bool(
-        stark(a.get("bezuege") or []) & stark(b.get("bezuege") or []))
+    if not thema or thema != str(b.get("thema") or ""):
+        return False
+    # ab 1.72.3: tragen beide ein Datum, liegen sie nah beieinander – zwei Beitragserhöhungen desselben Vertrags in
+    # verschiedenen Jahren sind zwei Sachen
+    ta, tb = _tag(a.get("datum")), _tag(b.get("datum"))
+    if ta and tb and abs((ta - tb).days) > GLEICH_TAGE:
+        return False
+    return bool(stark(a.get("bezuege") or []) & stark(b.get("bezuege") or []))
+
+
+GLEICH_TAGE = 120
+
+
+def _tag(t: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(t or "")[:10])
+    except ValueError:
+        return None
 
 
 def verwandt(a: dict[str, Any], b: dict[str, Any]) -> bool:

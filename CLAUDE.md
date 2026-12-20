@@ -480,6 +480,9 @@
   (`_eigene_schluessel`: `verbund_logik.wg_schluessel(NAME, "dok:<id>"/"mail:<id>")` = PebsWeitergeben.schluessel) –
   eine Aufgabe aus „Als Aufgabe“ an einem Dokument zeigt das Dokument und dessen Buchung. Test:
   `test_aufgabe_aus_einem_dokument_zeigt_das_dokument`.
+  Ab 1.72.3 zählt die Regel „gleiches Thema + starker Bezug“ nur, wenn beide Daten (`datum`) höchstens
+  `verbund_logik.GLEICH_TAGE` auseinander liegen (fehlt eins, wie bisher) – zwei Beitragserhöhungen desselben Vertrags in
+  verschiedenen Jahren sind zwei Sachen. Test: `test_gleiche_sache_nur_zur_selben_zeit`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

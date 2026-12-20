@@ -297,7 +297,7 @@ class Verbund:
             eintraege.append({"ref": str(x["ref"])[:40], "herkunft": herkunft, "id": eid,
                               "schluessel": schl or str(bekannt.get("schluessel") or "")[:40],
                               "bezuege": bez, "such": self._such_bezuege(bez), "thema": bekannt.get("thema") or "",
-                              "status": bekannt.get("status") or "offen"})
+                              "datum": bekannt.get("datum"), "status": bekannt.get("status") or "offen"})
         treffer = await self._suchen_bei_allen(eintraege)
         aufgaben = await self._aufgaben([e["schluessel"] for e in eintraege if e["schluessel"]])
         links = self._links()

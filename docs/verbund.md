@@ -80,6 +80,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Kontoauszüge | 1.32.0 | Hinweise | ja | Buchungen, Verträge |
 | peBs Familienaufgaben | 1.18.0 | Aufgaben mit Verweis | ja (Verweis) | Aufgaben |
 | peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
+| peBs Versicherungen & Verträge | 1.25.0 | Befunde (Thema = Regel, „preis“ → „preiserhoehung“) | ja | Verträge (vertragsnr, paperless) |
 | übrige | folgen | | | |
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
@@ -96,3 +97,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 - Ab 1.72.2 auch, wenn der Ursprung ein Dokument oder eine Mail des Assistenten ist: Der Schlüssel aus „Weitergeben“
   (`quelle` „peBs Assistent“, `id` „dok:<Kennung>“ bzw. „mail:<Kennung>“) wird zurückgerechnet
   (`verbund_logik.wg_schluessel`, gleich wie `PebsWeitergeben.schluessel` in den Karten).
+- „Dieselbe Sache“ über gleiches Thema und starken Bezug gilt ab 1.72.3 nur, wenn die Daten (`datum`) beider Einträge
+  höchstens 120 Tage auseinander liegen (fehlt eins, zählt es nicht). `vertragsnr:` schreiben alle Integrationen nur
+  mit Buchstaben und Ziffern, groß (peBs Kontoauszüge ab 1.35.0 aus den Buchungstexten, peBs Versicherungen & Verträge
+  ab 1.25.0 aus den Verträgen).
