@@ -76,7 +76,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 
 | Integration | ab Version | Einträge | Status | Suchen |
 |-------------|-----------|----------|--------|--------|
-| peBs Assistent (Zentrale) | 1.69.0 (Zeile unter Dokumenten/Mails ab 1.72.0) | – | – | eigene Dokumente/Mails |
+| peBs Assistent (Zentrale) | 1.69.0 (Zeile unter Dokumenten/Mails ab 1.72.0, unter „Zu entscheiden“ ab 1.73.0) | – | – | eigene Dokumente/Mails |
 | peBs Kontoauszüge | 1.32.0 (vertragsnr ab 1.35.0, Google-Bestellnummer ab 1.36.0) | Hinweise | ja | Buchungen, Verträge |
 | peBs Familienaufgaben | 1.18.0 | Aufgaben mit Verweis | ja (Verweis) | Aufgaben |
 | peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
@@ -84,6 +84,8 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Garantieablaufliste | 1.2.0 | – | – | Garantien (bestellnr, paperless, dokument) |
 | peBs Einkäufe | 1.6.0 | – | – | Kassenzettel (dokument, paperless, buchung) |
 | peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja | Abos und Käufe (bestellnr ohne „..N“) |
+| peBs Strom & Wasser | 1.20.0 | Hinweise (Thema „sw_<Bereich>“) | ja | – |
+| peBs Fahrtenbuch | 1.15.0 („Zu entscheiden“ mit `bezuege`) | – | – | Tankungen (paperless, buchung) |
 | übrige | folgen | | | |
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
@@ -104,3 +106,11 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
   höchstens 120 Tage auseinander liegen (fehlt eins, zählt es nicht). `vertragsnr:` schreiben alle Integrationen nur
   mit Buchstaben und Ziffern, groß (peBs Kontoauszüge ab 1.35.0 aus den Buchungstexten, peBs Versicherungen & Verträge
   ab 1.25.0 aus den Verträgen).
+
+## „Zu entscheiden“ (ab Assistent 1.73.0)
+
+- Unter jedem Eintrag in „Zu entscheiden“ steht „Dazu in anderen Integrationen“. Bezüge: Feld `bezuege` des Eintrags
+  (aus `assistent_offen` der Integration) und `paperless_id`/`dokument` des Eintrags. `herkunft` = Domain der
+  Integration, `id` = Kennung des Eintrags – deren eigene Treffer zeigt die Zentrale dort nicht.
+- Integrationen geben `bezuege` mit, wenn sie mehr wissen als das Dokument (Fahrtenbuch ab 1.15.0: `buchung:` der
+  Tankzahlung bzw. der zum Tankbeleg passenden Abbuchung).

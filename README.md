@@ -684,6 +684,12 @@ Knopf deren `datei_text`/`datei_icon` (z. B. „Nachricht anhören“); Sprachna
 Vorschaubild (`bild`) öffnet die Datei ebenfalls im Eintrag. „Ansehen“ im aufgeklappten Dokument zeigt die Seiten im
 Dokument (mit „Öffnen“ für ein eigenes Fenster).
 
+Ab 1.73.0 kann ein Eintrag `bezuege` mitbringen – Liste `art:wert` wie im peBs-Verbund (`buchung:<Kennung>`,
+`bestellnr:…`, `vertragsnr:…`, `paperless:…`, Beschreibung in `docs/verbund.md`). Mit ihnen und mit `paperless_id`/
+`dokument` des Eintrags zeigt die Karte darunter zugeklappt „Dazu in anderen Integrationen“: was die übrigen
+peBs-Integrationen (nicht die, von der der Eintrag kommt) und die eigenen Dokumente und Mails dazu wissen. Ohne Bezug
+und ohne Treffer keine Zeile. Nutzer: Fahrtenbuch ab 1.15.0 (Tankbelege und Tankzahlungen).
+
 **Mögliche Zahlungen** (Zahlungsabgleich, ab 1.52.0) zeigen alle Angaben der Buchung (`logik.zahlung_angaben`):
 Empfänger, ganzer Buchungstext (ohne IBAN), Konto, Umsatzart, Kategorie, eigener Name, Vertrag, Notiz. Bucht PayPal bei
 Bank oder Karte ab, ist der Empfänger das PayPal-Konto (Feld `empfaenger`/`paypal_fuer` von peBs Kontoauszüge ab

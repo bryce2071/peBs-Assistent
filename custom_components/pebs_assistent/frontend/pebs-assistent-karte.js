@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.72.3";
+const VERSION = "1.73.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -6278,6 +6278,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Nichts verrutscht:</b> Aktualisiert sich die Karte, während du liest (neue Daten, eine Meldung oben, eine Antwort von Claude), bleibt stehen, was du gerade siehst. Der Fokus bleibt auf dem Knopf, den du angetippt hast – mit der Tastatur geht es dort weiter.`,
       `<b>peBs-Verbund (neu in 1.69):</b> Der Assistent ist die Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen. Erledigst, ignorierst oder öffnest du etwas an einer Stelle wieder, gilt das überall, wo dieselbe Sache steht (gleiche Buchung, Bestellnummer, dasselbe Dokument, dieselbe Mail und gleiche Art der Meldung) – dort steht dann „erledigt in … am …“ mit „Wieder zeigen“. Claude-Fragen zu einem erledigten Eintrag werden abgebrochen bzw. als gelesen abgelegt, Aufgaben aus „Als Aufgabe“ in peBs Familienaufgaben abgehakt. Hakt Claude einen Eintrag nach deiner Frage ab, gilt auch das überall. Unter jedem Eintrag in den peBs-Karten steht zugeklappt „Dazu in anderen Integrationen: …“ – was die anderen dazu wissen, mit „Öffnen“. Welche Integrationen schon mitmachen, steht in den Einstellungen.`,
       `<b>Dazu in anderen Integrationen – auch hier (neu in 1.72):</b> Aufgeklappte Dokumente und Mails zeigen zugeklappt, was die anderen peBs-Integrationen dazu wissen: die Buchung in peBs Kontoauszüge (über die zugeordnete Zahlung oder die Rechnungs-, Kunden- bzw. Vertragsnummer), Hinweise dazu, Bestellungen und Aufgaben aus „Als Aufgabe“. Eine Aufgabe, die aus einem Hinweis entstanden ist, zeigt auch, was zu diesem Hinweis gehört (Buchung, Bestellung, Claude-Fragen). Wird etwas an einer Stelle erledigt, schließen auch die Claude-Fragen und Aufgaben der Einträge, an die es weitergeht.`,
+      `<b>Dazu in anderen Integrationen – auch unter „Zu entscheiden“ (neu in 1.73):</b> Jeder Eintrag, den eine andere peBs-Integration hier zum Entscheiden hinlegt, zeigt zugeklappt, was die übrigen dazu wissen – über sein Dokument (Paperless) und die Bezüge, die die Integration mitgibt (z. B. beim Fahrtenbuch die Buchung einer Tankzahlung). So steht unter einer Tankzahlung die Buchung samt Verwendungszweck und ein Kassenzettel zur selben Zahlung, unter einem Beleg das Dokument und seine Buchung. Was die Integration selbst schon zeigt, steht dort nicht noch einmal.`,
       `<b>Ansicht bleibt stehen (neu in 1.50):</b> Aufgeklapptes und angesprungene Einträge rollen nur so weit ins Bild, dass ihr Anfang zu sehen ist – nicht mehr ganz nach oben. An den oberen Rand kommt etwas nur, wenn du ausdrücklich dorthin springst: aus einer anderen Karte hierher oder (seit 1.58.1) über die Links „Hier: …“ oben im Reiter Zu tun, „(N neu)“ und „neue Antwort von Claude“. Was du antippst oder oben im Bild steht, bleibt beim Neuzeichnen wie bisher an seiner Stelle.`,
     ]);
   }
@@ -6336,7 +6337,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
-      this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“.`,
+      this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“. Unter einem Eintrag steht zugeklappt „Dazu in anderen Integrationen“, wenn andere peBs-Integrationen etwas dazu wissen (Buchung, Kassenzettel, Dokument …) – antippen klappt es auf.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“; seit 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende jedes offenen Bereichs – danach steht der zugeklappte Balken oben im Bild. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
       `<b>Datei gleich hier ansehen (neu in 1.52):</b> Überall, wo etwas zu klären ist, zeigt der Eintrag seine Datei: „Dokument anzeigen“ unter „Zu entscheiden“ – etwa den Kassenzettel zu „Kategorie unklar“ oder die Gehaltsabrechnung zu einer abweichenden Gutschrift –, bei mehreren Dateien in jeder Zeile der Details (zwei gleiche Kassenzettel, zwei Abrechnungen eines Monats). Fotos und PDFs mit Zoom, Sprachnachrichten vom Anrufbeantworter spielen gleich ab („Nachricht anhören“). Öffnest du ein Formular („Ändern“, „Als Tankung eintragen“ …), steht die Datei schon darüber. Auch „Ansehen“ im aufgeklappten Dokument zeigt die Seiten hier statt in einem neuen Fenster; „Öffnen“ über den Seiten holt das eigene Fenster.`,
@@ -8634,12 +8635,26 @@ class PebsAssistentKarte extends HTMLElement {
       </div>
       ${verworfen ? "" : this._entTabelleHtml(e)}
       ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
+      ${verworfen ? "" : this._entVerbundHtml(a, e)}
       <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
       ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
       ${dokAuf ? `<div class="ent-dok" data-ent-dok="${esc(dokPfad)}" data-ent-dok-key="${esc(praefix + key)}" data-anker="${praefix}entdok:${esc(key)}"></div>` : ""}
       ${suche?.liste || ""}
       ${auf ? this._entFormHtml(key, e) : ""}
     </div>`;
+  }
+
+  /* ab 1.73: „Dazu in anderen Integrationen“ (peBs-Verbund) unter jedem Eintrag in „Zu entscheiden“ – mit den Bezügen
+     des Eintrags (Feld bezuege, z. B. buchung:…, bestellnr:…) und seines Dokuments (paperless_id, dokument). Die
+     Zentrale sucht damit in allen anderen Integrationen (nicht in der, von der der Eintrag kommt) und bei den eigenen
+     Dokumenten und Mails. Ohne Bezug und ohne Treffer keine Zeile. */
+  _entVerbundHtml(a, e) {
+    if (!a || !a.domain || !e || !e.id) return "";
+    const bez = Array.isArray(e.bezuege) ? e.bezuege.map(String).filter(Boolean) : [];
+    if (e.paperless_id) bez.push(`paperless:${e.paperless_id}`);
+    if (e.dokument) bez.push(`dokument:${e.dokument}`);
+    if (!bez.length) return "";
+    return PebsVerbund.html(this, { herkunft: a.domain, id: String(e.id), bezuege: bez });
   }
 
   /* ab 1.55: Werte zum Vergleichen mit dem Dokument (Feld tabelle, z. B. was Claude aus einem Scan gelesen hat) –

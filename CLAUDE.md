@@ -484,6 +484,10 @@
   Ab 1.72.3 zählt die Regel „gleiches Thema + starker Bezug“ nur, wenn beide Daten (`datum`) höchstens
   `verbund_logik.GLEICH_TAGE` auseinander liegen (fehlt eins, wie bisher) – zwei Beitragserhöhungen desselben Vertrags in
   verschiedenen Jahren sind zwei Sachen. Test: `test_gleiche_sache_nur_zur_selben_zeit`.
+  Ab 1.73.0 (Karte): `_entVerbundHtml(a, e)` unter jedem nicht verworfenen Eintrag in „Zu entscheiden“ (nach
+  `_entDetailsHtml`) – `PebsVerbund.html` mit herkunft = Domain der Integration, id = Kennung des Eintrags, Bezüge aus
+  `e.bezuege` (neues, freiwilliges Feld in `assistent_offen`, README) und `paperless_id`/`dokument`. Nutzer von
+  `bezuege`: Fahrtenbuch ab 1.15.0 (`buchung:`, `paperless:`). Hilfe „Wichtig zu wissen“ und „So funktioniert's“ (Zu tun).
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die
