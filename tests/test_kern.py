@@ -1180,7 +1180,10 @@ async def test_lastschrift_ohne_aufgabe_wird_erwartet(hass, paperless, webdav):
     ka.buchungen.append(buchung(12, "2026-12-07", -19.87, "Muster Versicherung AG", "Vertrag 1234567-8"))
     hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
     await hass.spaeter_ausloesen()
-    assert d["zahlung"]["buchung"] == "fg:12" and not d["aufgaben"][0]["erledigt"]  # Steuer-Aufgabe bleibt offen
+    assert d["zahlung"]["buchung"] == "fg:12"
+    # die Abbuchung hakt die Steuer-Aufgabe nicht ab; ab 1.66.0 schließt sie die Steuerliste („hat sich erledigt“)
+    a = d["aufgaben"][0]
+    assert a["status"] == "hat_sich_erledigt" and a.get("mit_steuer") and not a.get("mit_zahlung")
 
 
 @pytest.mark.asyncio

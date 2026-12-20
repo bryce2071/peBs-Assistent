@@ -43,6 +43,7 @@ from homeassistant.util import dt as dt_util
 
 from . import dateien, logik, postfach
 from . import mail_logik as ML
+from . import steuer_logik as SL
 from .const import (
     CONF_MAIL_AUFBEWAHREN,
     CONF_MAIL_CLAUDE,
@@ -684,6 +685,13 @@ class Mailkorb:
         bisher = m.get("auswertung") or {}
         if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
             aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
+        # ab 1.66.0: nur, wenn die Mail selbst ein steuerlich wichtiger Beleg ist (sonst weggelassen = nicht wichtig)
+        steuer, s_hinweise = SL.steuer_pruefen(roh.get("steuer") if isinstance(roh, dict) else None, heute)
+        hinweise += s_hinweise
+        if steuer is not None:
+            aus.update(steuer=steuer, steuer_von="auswertung")
+        elif isinstance(bisher.get("steuer"), dict) and bisher.get("steuer_von") in ("rueckfrage", "nachtrag"):
+            aus.update(steuer=bisher["steuer"], steuer_von=bisher["steuer_von"])
         m["aufgaben"] = logik.aufgaben_zusammenfuehren(m.get("aufgaben") or [], aus.pop("aufgaben"), jetzt=_iso())
         if m.get("erledigt"):  # als erledigt markiert, bevor Claude dran war: neue Aufgaben gleich mit abhaken
             for x in offene_aufgaben(m):
@@ -691,6 +699,7 @@ class Mailkorb:
         m["auswertung"] = aus
         m["kategorie"] = aus["kategorie"]
         m["status"] = "ausgewertet"
+        self.k._steuer_aufgaben_schliessen(m)  # noqa: SLF001 – ab 1.66.0: „… vormerken“ übernimmt die Steuerliste
         m["warte_auf_neu"] = False
         m["wunsch"] = False
         m["pruefen"] = False
@@ -1286,6 +1295,8 @@ class Mailkorb:
     @staticmethod
     def behalten(m: dict[str, Any], jetzt: datetime) -> bool:
         if m.get("behalten") or offene_aufgaben(m):
+            return True
+        if SL.behalten(m, jetzt.date()):  # ab 1.66.0: steht in der Steuerliste – bleibt, bis die Erklärung durch ist
             return True
         grenze = (jetzt - timedelta(days=AUFGABEN_ERLEDIGT_TAGE)).isoformat()
         if any(str(a.get("erledigt") or "") > grenze for a in m.get("aufgaben") or []):

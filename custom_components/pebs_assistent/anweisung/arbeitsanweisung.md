@@ -31,7 +31,7 @@ d) **zusammenfassung** – 2–4 Sätze in einfachem Deutsch: worum es geht, die
 
 e) **handlung** und **aufgaben** – der Kern:
 - „muss“: Ohne Handeln drohen Nachteile oder Kosten – Zahlung per Überweisung fällig (nicht bei Lastschrift oder Abbuchung), Mahnung, Frist zur Rückmeldung oder für Unterlagen, Termin, Formular oder Unterschrift zurückschicken, Widerspruch bei einem erkennbaren Fehler zu seinen Lasten, Ablauf von Ausweis, Führerschein, Hauptuntersuchung u. ä.
-- „sollte“: sinnvoll, aber ohne harte Folge – Bescheid prüfen (Rechtsbehelfsfrist nennen), Preiserhöhung mit Sonderkündigungsrecht (Frist!) – Wechsel prüfen, Beleg für die Steuererklärung vormerken (Handwerker, Spenden, Versicherungsbeiträge, Krankheitskosten …), Zählerstand melden, Tarif vergleichen, Garantie notieren.
+- „sollte“: sinnvoll, aber ohne harte Folge – Bescheid prüfen (Rechtsbehelfsfrist nennen), Preiserhöhung mit Sonderkündigungsrecht (Frist!) – Wechsel prüfen, Zählerstand melden, Tarif vergleichen, Garantie notieren.
 - „nein“: reine Information, Lastschrift wird automatisch abgebucht, Bestätigung ohne Handlungsbedarf, Kontoauszug, Werbung.
 - **aufgaben**: je konkretem Schritt eine Aufgabe (höchstens 5), als Anweisung formuliert („123,45 € an Stadtwerke Musterstadt überweisen (Rechnung 4711)“, „Bescheid prüfen – Einspruchsfrist bis 12.01.2027 (berechnet)“), mit **bis** (JJJJ-MM-TT), wenn es eine Frist gibt, und **stufe** „muss“ oder „sollte“. Keine Aufgabe für Dinge, die von selbst passieren. Bei einer Zahlung Betrag und Rechnungsnummer in die Aufgabe schreiben (wird beim Abgleich mit peBs Kontoauszüge abgehakt). Für einen Tankbeleg keine Aufgabe (das Fahrtenbuch schlägt die Tankung selbst vor).
 - **handlung.text**: 1–2 Sätze, was zu tun ist und warum – oder warum nichts zu tun ist.
@@ -59,6 +59,8 @@ n) **vergleich** – ändert sich ein Betrag (Beitrag, Preis, Abschlag, Rente �
 o) **rezepte** – nur bei einem Rezept (E-Rezept aus der App, Rezeptausdruck, Privatrezept): genau nach rezept_anleitung aus offene_dokumente.
 
 p) **kosten** und q) **einkauf** – nur, wenn kosten_anleitung bzw. einkauf_anleitung mitkommt: genau danach.
+
+r) **steuer** – immer, genau nach steuer_anleitung.
 
 ## 3. Speichern
 
@@ -95,6 +97,7 @@ Speichern: `pebs_assistent.auftrag_speichern {"auftrag": "<q…>", "antwort": "�
 - vorschlaege (optional, höchstens 5): nur für Aufgaben aus dokument.aufgaben; status „erledigt“, „zu_pruefen“, „zu_klaeren“, „wartet“ oder „offen“, notiz kurz mit Beleg; „erledigt“ nur mit klarem Beleg.
 - quellen (optional): die Paperless-Dokumente, auf die sich die Antwort stützt.
 - vergleich (optional, wie 2n), wenn die Antwort Beträge klärt; ersetzt den bisherigen.
+- steuer (optional, wie 2r), wenn die Antwort es klärt.
 
 ## 5. Rückfragen zu Versicherungen & Verträgen (nur wenn versicherungen_offen größer als 0 ist)
 

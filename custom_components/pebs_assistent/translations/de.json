@@ -1418,6 +1418,58 @@
           "description": "Empfänger und Verwendungszweck – Nummern daraus werden mitgesucht."
         }
       }
+    },
+    "steuer": {
+      "name": "Steuer-Eintrag",
+      "description": "Steuerliste: Eintrag eines Dokuments oder einer Mail von Hand setzen (bleibt beim neuen Auswerten), zurück auf automatisch oder die Liste lesen.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "setzen, automatisch (wieder Claudes Eintrag) oder liste (nur lesen)"
+        },
+        "id": {
+          "name": "Dokument oder Mail",
+          "description": "Kennung d… oder m…"
+        },
+        "relevant": {
+          "name": "Steuerrelevant",
+          "description": "Für die Einkommensteuererklärung wichtig"
+        },
+        "jahr": {
+          "name": "Steuerjahr",
+          "description": "Leer = automatisch (Tag der Zahlung, sonst Claude bzw. Datum)"
+        },
+        "art": {
+          "name": "Art",
+          "description": "beleg, bescheinigung oder bescheid"
+        },
+        "posten": {
+          "name": "Posten",
+          "description": "Liste mit bereich (einkuenfte, werbungskosten, vorsorge, krankheit, handwerker, spenden, kinder, sonstiges), betrag und hinweis"
+        },
+        "jaehrlich": {
+          "name": "Jährlich",
+          "description": "Bescheinigung kommt jedes Jahr – fehlt sie im Folgejahr, zeigt der Assistent das"
+        },
+        "hinweis": {
+          "name": "Hinweis",
+          "description": "Was zu beachten ist"
+        }
+      }
+    },
+    "steuer_nachtragen": {
+      "name": "Steuer nachtragen",
+      "description": "Für viele Dokumente bzw. Mails auf einmal den Steuer-Eintrag setzen (nur Administratoren; nicht für die Claude-Aufgabe).",
+      "fields": {
+        "eintraege": {
+          "name": "Einträge",
+          "description": "Liste mit id und steuer (wie das Feld steuer der Auswertung)"
+        },
+        "ueberschreiben": {
+          "name": "Überschreiben",
+          "description": "Auch Dokumente mit schon vorhandenem Eintrag (von Hand Gesetztes bleibt immer)"
+        }
+      }
     }
   }
 }

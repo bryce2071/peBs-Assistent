@@ -620,6 +620,56 @@ person:
     automatisch:
       selector:
         boolean:
+steuer:
+  fields:
+    aktion:
+      selector:
+        select:
+          options:
+            - "setzen"
+            - "automatisch"
+            - "liste"
+    id:
+      example: "d1a2b3c4d5"
+      selector:
+        text:
+    relevant:
+      selector:
+        boolean:
+    jahr:
+      example: 2026
+      selector:
+        number:
+          min: 2000
+          max: 2100
+          mode: box
+    art:
+      selector:
+        select:
+          options:
+            - "beleg"
+            - "bescheinigung"
+            - "bescheid"
+    posten:
+      example: '[{"bereich": "werbungskosten", "betrag": 53.00, "hinweis": "50 % beruflicher Anteil"}, {"bereich": "vorsorge", "betrag": 52.99}]'
+      selector:
+        object:
+    jaehrlich:
+      selector:
+        boolean:
+    hinweis:
+      selector:
+        text:
+steuer_nachtragen:
+  fields:
+    eintraege:
+      required: true
+      example: '[{"id": "d1a2b3c4d5", "steuer": {"relevant": false}}]'
+      selector:
+        object:
+    ueberschreiben:
+      selector:
+        boolean:
 mails_abrufen:
   fields:
     ab:

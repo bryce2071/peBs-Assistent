@@ -362,6 +362,63 @@ class Paperless:
         if neu != tags:
             await self.aendern(dok_id, {"tags": neu})
 
+    async def felder(self) -> dict[str, dict[str, Any]]:
+        """Benutzerdefinierte Felder (ab 1.66.0 für „Steuerjahr“): Name → {id, data_type}. Ältere Versionen ohne
+        Felder: leer."""
+        aus: dict[str, dict[str, Any]] = {}
+        params: dict[str, Any] | None = {"page_size": 100}
+        pfad = "/api/custom_fields/"
+        for _ in range(20):
+            status, daten = await self._anfrage("GET", pfad, params=params, erlaubt=(404,))
+            if status == 404 or not isinstance(daten, dict):
+                break
+            for x in daten.get("results") or []:
+                if x.get("name") and x.get("id") is not None:
+                    aus[str(x["name"])] = {"id": int(x["id"]), "data_type": str(x.get("data_type") or "")}
+            weiter = daten.get("next")
+            if not weiter:
+                break
+            params = dict(parse_qsl(urlsplit(str(weiter)).query))
+        return aus
+
+    async def feld_anlegen(self, name: str, data_type: str = "integer") -> dict[str, Any]:
+        """Benutzerdefiniertes Feld anlegen – gibt es es schon (Groß-/Kleinschreibung), das vorhandene."""
+        status, daten = await self._anfrage("POST", "/api/custom_fields/",
+                                            json_daten={"name": name, "data_type": data_type}, erlaubt=(400,))
+        if status == 400 or not isinstance(daten, dict) or daten.get("id") is None:
+            for vorhanden, feld in (await self.felder()).items():
+                if vorhanden.lower() == name.lower():
+                    return feld
+            raise QuellenFehler(f"Paperless legt das Feld „{name}“ nicht an: {str(daten)[:200]}")
+        return {"id": int(daten["id"]), "data_type": str(daten.get("data_type") or data_type)}
+
+    async def steuer_setzen(self, dok_id: int, *, tag: int | None, tag_an: bool, feld: int | None,
+                            wert: Any) -> dict[str, Any]:
+        """Ab 1.66.0: Tag „Steuer“ dazu bzw. weg (tag_an) und das Feld „Steuerjahr“ setzen bzw. entfernen (wert None)
+        – in einem PATCH. Andere Tags und Felder bleiben, wie sie sind (Paperless ersetzt beim PATCH die ganze Liste
+        der Felder, deshalb die vorhandenen mitschicken). Antwort: tag_vorher (war der Tag schon da), geaendert."""
+        daten = await self.dokument(dok_id)
+        werte: dict[str, Any] = {}
+        tags = [int(t) for t in daten.get("tags") or []]
+        tag_vorher = tag is not None and tag in tags
+        if tag is not None:
+            neu = tags + [tag] if tag_an and not tag_vorher else [t for t in tags if t != tag] if not tag_an else tags
+            if neu != tags:
+                werte["tags"] = neu
+        if feld is not None:
+            felder = [{"field": int(f["field"]), "value": f.get("value")} for f in daten.get("custom_fields") or []
+                      if isinstance(f, dict) and f.get("field") is not None]
+            alt = next((f for f in felder if f["field"] == feld), None)
+            if wert is None and alt is not None:
+                werte["custom_fields"] = [f for f in felder if f["field"] != feld]
+            elif wert is not None and alt is None:
+                werte["custom_fields"] = [*felder, {"field": feld, "value": wert}]
+            elif wert is not None and alt is not None and alt.get("value") != wert:
+                werte["custom_fields"] = [{**f, "value": wert} if f["field"] == feld else f for f in felder]
+        if werte:
+            await self.aendern(dok_id, werte)
+        return {"tag_vorher": tag_vorher, "geaendert": bool(werte)}
+
     async def laden(self, dok_id: int, *, original: bool = False, vorschau: bool = False) -> tuple[bytes, str, str]:
         """Datei (archivierte PDF mit Texterkennung, Original oder Vorschaubild): Inhalt, Typ, Dateiname."""
         pfad = f"/api/documents/{int(dok_id)}/" + ("thumb/" if vorschau else "download/")

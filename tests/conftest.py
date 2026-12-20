@@ -62,6 +62,7 @@ class FakePaperless:
         self.papierkorb: dict[int, dict[str, Any]] = {}
         self.notiz_texte: dict[int, list[str]] = {}
         self.archiv: bytes | None = None  # ab 1.49.0: archivierte Fassung (mit Texterkennung) neuer Dokumente
+        self.felder_daten: dict[str, dict[str, Any]] = {}  # ab 1.66.0: benutzerdefinierte Felder (Steuerjahr)
 
     def link(self, dok_id: int | None) -> str:
         return f"{self.url}/documents/{dok_id}/details" if dok_id else ""
@@ -230,6 +231,43 @@ class FakePaperless:
         tags = [t for t in self.dokumente[dok_id].get("tags") or [] if t not in weg]
         tags += [t for t in dazu if t not in tags]
         self.dokumente[dok_id]["tags"] = tags
+
+    async def felder(self) -> dict[str, dict[str, Any]]:
+        """Benutzerdefinierte Felder (ab 1.66.0): Name → {id, data_type}."""
+        self._pruefe()
+        return {n: dict(f) for n, f in self.felder_daten.items()}
+
+    async def feld_anlegen(self, name: str, data_type: str = "integer") -> dict[str, Any]:
+        self._pruefe()
+        self.naechste_name += 1
+        self.felder_daten[name] = {"id": self.naechste_name, "data_type": data_type}
+        self.angelegt.append(("custom_fields", name, False))
+        return dict(self.felder_daten[name])
+
+    async def steuer_setzen(self, dok_id: int, *, tag: int | None, tag_an: bool, feld: int | None,
+                            wert: Any) -> dict[str, Any]:
+        """Wie Paperless.steuer_setzen – über aendern, damit Tests die Änderungen in geaendert sehen."""
+        self._pruefe()
+        d = self.dokumente[dok_id]
+        tags = list(d.get("tags") or [])
+        werte: dict[str, Any] = {}
+        vorher = tag is not None and tag in tags
+        if tag is not None:
+            neu = tags + [tag] if tag_an and not vorher else [t for t in tags if t != tag] if not tag_an else tags
+            if neu != tags:
+                werte["tags"] = neu
+        if feld is not None:
+            felder = [dict(f) for f in d.get("custom_fields") or []]
+            alt = next((f for f in felder if f["field"] == feld), None)
+            if wert is None and alt is not None:
+                werte["custom_fields"] = [f for f in felder if f["field"] != feld]
+            elif wert is not None and alt is None:
+                werte["custom_fields"] = [*felder, {"field": feld, "value": wert}]
+            elif wert is not None and alt is not None and alt.get("value") != wert:
+                werte["custom_fields"] = [{**f, "value": wert} if f["field"] == feld else f for f in felder]
+        if werte:
+            await self.aendern(dok_id, werte)
+        return {"tag_vorher": vorher, "geaendert": bool(werte)}
 
     async def laden(self, dok_id: int, *, original: bool = False, vorschau: bool = False) -> tuple[bytes, str, str]:
         self._pruefe()

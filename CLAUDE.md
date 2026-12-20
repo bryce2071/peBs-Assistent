@@ -340,6 +340,28 @@
   und `nr` (nur, wenn der Termin noch auf `nachher` steht; öffnet eine mit `mit_termin` abgehakte Aufgabe wieder).
   Optionen `termine` (an/aus) und `termine_aus` (abgewählte Kalender), Karte: `_termineHtml` unter der Antwort,
   `_termineEinstellungHtml`. Tests: `tests/test_termine.py` mit `kalender_quelle`/`api_quelle` statt Google.
+- Steuer ab 1.66.0 (`steuer_logik.py` als `SL` – ohne HA: `steuer_pruefen`, `bereich_sauber` (Synonyme), `wirksam`
+  (Quelle: `steuer_hand` › `auswertung.steuer` mit `steuer_von` auswertung|rueckfrage|nachtrag › Notlösung `aus_aufgabe`
+  aus einer Aufgabe „… für die Steuererklärung vormerken“), `nur_vormerken`, `steuerjahr` (hand › Bescheinigung/Bescheid
+  nach Claude › Zahltag, bei Vorsorge in den 10 Tagen um den Jahreswechsel Claudes Jahr › Claude › Fälligkeit/Datum;
+  von Hand ohne Jahr nimmt `jahr_auto`), `eintrag_bauen`, `jahre` (Bereiche mit Summen, `fehlend` = Bescheinigungen des
+  Vorjahres, die fehlen), `uebersicht` (für Claude), `behalten`, `STEUER_ANLEITUNG`). Kern: `_steuer_eintrag`,
+  `steuer_liste` (ohne Doppel, ohne Mails mit übernommenem Dokument, ohne Spam), `steuer_anzeige` (`ergebnis()["steuer"]`
+  und je Dokument `steuer`), `_steuer_aufgaben_schliessen` (nur-Vormerken-Aufgaben → „hat_sich_erledigt“, Marke
+  `mit_steuer`), `_steuer_umstellen` (einmal beim Laden, `daten["steuer"]["umstellung"]`), Dienste `steuer` (Karte)
+  und `steuer_nachtragen` (NUR_ADMIN, nicht in `aufgabe.md`). Claude bekommt keinen neuen Dienst: Feld `steuer` in
+  `auswertung_speichern` (fehlt es, Hinweis und ein früherer Eintrag bleibt; Mails nur, wenn die Mail selbst der Beleg
+  ist – `mail_logik.MAIL_ANLEITUNG`) und in `auftrag_speichern`; Regeln als `steuer_anleitung` (Schritt 2r und die Zeile
+  unter „Speichern“ in Schritt 4 verweisen nur darauf – die Arbeitsanweisung steht bei 19.989 von 20.000 Zeichen).
+  Paperless: Tag `STEUER_TAG` und Feld `STEUER_FELD` (`Paperless.felder`/`feld_anlegen`/`steuer_setzen` – PATCH mit der
+  ganzen Feldliste, Paperless ersetzt sie) über `_steuer_planen` (nach Auswertung, Dienst, Rückfrage, Nachtrag; im Takt
+  höchstens `STEUER_JE_TAKT`) → `_steuer_abgleichen` unter `_tag_sperre`; Stand in `dok["steuer_paperless"]` (tag,
+  tag_vorher, jahr, feld, fehler, versuche – nach 5 Fehlern erst nach einer Änderung wieder). Zurückgenommen wird nur,
+  was der Assistent gesetzt hat. Aufbewahren: `SL.behalten` hält Dokumente (Takt) und Mails (`Mailkorb.behalten`) bis Ende
+  des übernächsten Jahres nach dem Steuerjahr. Karte: Reiter `steuer` (`_steuerHtml`, `_steuerZeileHtml` mit Schlüssel
+  `<Eintrag>:steuer:<Posten>` und `_dokHtml`-Einbettung, `_steuerBoxHtml` unter „Für“, Formular `_steuerFormHtml` an genau
+  einem Ort `_steuerForm.ort`, gelesen mit `_steuerFormLesen` im Formular des Knopfs; `_steuerText`, `_steuerCsv`), Hilfe
+  „So funktioniert's“ im Reiter und „Steuer – so geht's“ im Kasten. Tests: `tests/test_steuer.py`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

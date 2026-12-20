@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.65.0"
+VERSION = "1.66.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -326,6 +326,14 @@ DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes
 DIENST_REZEPT = "rezept"  # Karte: Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen, entfernen
 DIENST_KOSTEN_BELEGE = "kosten_belege"  # peBs Kostenaufstellung: Belege mit Betrag bzw. Zuordnung (ab 1.45.0)
 DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wählen oder zurück auf automatisch (ab 1.47.0)
+# ab 1.66.0: Steuerliste – Karte: Eintrag eines Dokuments bzw. einer Mail von Hand setzen, zurück auf automatisch oder
+# die Liste lesen; Nachtragen: für viele Dokumente auf einmal (Claude im Chat, nie für die Claude-Aufgabe)
+DIENST_STEUER = "steuer"
+DIENST_STEUER_NACHTRAGEN = "steuer_nachtragen"
+STEUER_TAG = "Steuer"  # Tag in Paperless für steuerrelevante Dokumente
+STEUER_FELD = "Steuerjahr"  # benutzerdefiniertes Feld in Paperless (Ganzzahl) mit dem Steuerjahr
+STEUER_JE_TAKT = 25  # so viele Dokumente gleicht der Takt höchstens mit Paperless ab (Tag und Feld)
+STEUER_NACHTRAGEN_MAX = 300  # Einträge je Aufruf von steuer_nachtragen
 DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Positionen (Feld „einkauf“, ab 1.51.0)
 DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
 DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Paperless suchen (Karte, nur lesen)
@@ -351,7 +359,8 @@ LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rü
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
              DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN,
-             DIENST_UEBERALL_LOESCHEN, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN)  # nur Administratoren
+             DIENST_UEBERALL_LOESCHEN, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
+             DIENST_STEUER_NACHTRAGEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,

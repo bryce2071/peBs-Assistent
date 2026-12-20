@@ -104,6 +104,8 @@ MAIL_ANLEITUNG = (
     "und name = Name des Berichts bzw. der Aufgabe genau wie in der Mail. link = https-Adresse der Einstellungsseite, "
     "nur wenn du sie sicher kennst und sie zur Domain des Absenders gehört – sonst weglassen. Bei spam oder phishing "
     "abstellen weglassen. "
+    "steuer (ab 1.66.0) nur, wenn die Mail selbst ein steuerlich wichtiger Beleg ist und nicht als Anhang übernommen "
+    "wird – genau nach steuer_anleitung; sonst weglassen (keine Aufgabe „für die Steuererklärung vormerken“). "
     "nur_pruefen = true: Die Mail ist schon ausgewertet (bisher) – dann statt auswertung nur pruefung = {spam, "
     "spam_grund, phishing, abmelden_ok, abmelden_grund, abstellen} senden. "
     "Speichern gesammelt: pebs_assistent.auswertung_speichern {\"auswertungen\": [{\"id\": \"m…\", "

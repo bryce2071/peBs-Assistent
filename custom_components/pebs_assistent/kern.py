@@ -125,6 +125,8 @@ from .const import (
     DIENST_PAPERLESS_TITEL,
     DIENST_PAPERLESS_UEBERNEHMEN,
     DIENST_PERSON,
+    DIENST_STEUER,
+    DIENST_STEUER_NACHTRAGEN,
     DIENST_EINKAUF_BELEGE,
     DIENST_EINKAUF_NACHHOLEN,
     EINKAUF_DOMAIN,
@@ -213,6 +215,10 @@ from .const import (
     SPEICHER_VERSION,
     STANDARD,
     STAPEL_WARTEN_S,
+    STEUER_FELD,
+    STEUER_JE_TAKT,
+    STEUER_NACHTRAGEN_MAX,
+    STEUER_TAG,
     TAKT_S,
     TEILEN_EREIGNIS,
     TEXT_ENDE,
@@ -246,6 +252,7 @@ from .logik import (
 )
 from . import mail_logik as ML
 from . import rezept_logik as RL
+from . import steuer_logik as SL
 from .entsperren import Entsperren
 from .mails import Mailkorb
 from .nas import Nas, NasFehler
@@ -353,7 +360,8 @@ class Dokumentenimport:
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
-                                      "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {}}
+                                      "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {},
+                                      "steuer": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -366,6 +374,9 @@ class Dokumentenimport:
         self._abgleich_sperre = asyncio.Lock()  # Abgleich und Knöpfe der Karte nicht gleichzeitig
         self._tag_timer: dict[str, Callable[[], None]] = {}
         self._tag_sperre = asyncio.Lock()  # Tags nacheinander – sonst legen zwei Dokumente denselben Tag doppelt an
+        self._steuer_laeuft = False  # ab 1.66.0: Abgleich der Steuer-Angaben mit Paperless (Tag und Feld) unterwegs
+        self._steuer_warte: set[str] = set()  # Dokumente, deren Tag und Feld in Paperless nachzuziehen sind
+        self._steuer_feld: dict[str, Any] | None = None  # Feld „Steuerjahr“ in Paperless (id, data_type), gemerkt
         self._schluessel: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
         self._bereiche: tuple[float, list[dict[str, Any]]] | None = None  # weitere Ablage-Bereiche (Ordnerstruktur)
@@ -404,6 +415,7 @@ class Dokumentenimport:
                 if a.get("lesen") and a.get("status") == "laeuft":
                     a["status"] = "faellig"
         await self.mail.async_laden()
+        self._steuer_umstellen()  # ab 1.66.0: Aufgaben „… vormerken“ übernimmt die Steuerliste – einmal für alle
         self.start = await async_start_daten_lesen(self.hass)
         await self.schutz.async_laden()
 
@@ -1197,6 +1209,7 @@ class Dokumentenimport:
         except Exception:  # noqa: BLE001 – der Takt soll weiterlaufen
             _LOGGER.exception("peBs Assistent: Altbestand – Schub fehlgeschlagen")
         await self.schutz.nachholen()  # ab 1.57.0: alte Fassung mit Passwort wegräumen, wenn es nicht gleich klappte
+        self._steuer_planen()  # ab 1.66.0: Tag „Steuer“ und Feld „Steuerjahr“ in Paperless nachziehen
         letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
         if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
             self._abgleich_planen()
@@ -1212,7 +1225,8 @@ class Dokumentenimport:
         for dok in list(self.daten["dokumente"].values()):
             hoch = _zeit(dok.get("hochgeladen"))
             if hoch and hoch < grenze and not offene_aufgaben(dok) and dok.get("status") in ("ausgewertet",
-                                                                                             "abgelegt"):
+                                                                                             "abgelegt") \
+                    and not SL.behalten(dok, jetzt.date()):  # ab 1.66.0: Steuerliste – bleibt, bis die Erklärung durch ist
                 self.daten["dokumente"].pop(dok["id"], None)
         # Rezeptliste: eingelöste und abgelaufene Rezepte nach REZEPT_AUFBEWAHREN_TAGE aus der Liste
         RL.aufraeumen(self.daten["rezepte"], jetzt.date(), REZEPT_AUFBEWAHREN_TAGE, REZEPT_MAX)
@@ -1372,6 +1386,10 @@ class Dokumentenimport:
             return await self._einkauf_nachholen(daten)
         if name == DIENST_PERSON:
             return self._person_setzen(daten)
+        if name == DIENST_STEUER:
+            return self._steuer_dienst(daten)
+        if name == DIENST_STEUER_NACHTRAGEN:
+            return self._steuer_nachtragen(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
     def _kosten_belege(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -1521,6 +1539,8 @@ class Dokumentenimport:
             "dokumente": [],
             "fehler": [],
         }
+        if wartend or mails_wartend:  # Schritt 2r (ab 1.66.0): steuerlich wichtig? – Steuerliste, Tag und Feld
+            antwort["steuer_anleitung"] = SL.STEUER_ANLEITUNG
         if wartend and (kosten := await self._kosten_gruppen()):  # Schritt 2p: Zuordnung für peBs Kostenaufstellung
             antwort["kosten_gruppen"] = kosten
             antwort["kosten_anleitung"] = logik.KOSTEN_ANLEITUNG
@@ -1783,6 +1803,15 @@ class Dokumentenimport:
         if not aus["vergleich"] and bisher.get("vergleich") and bisher.get("vergleich_von") in ("rueckfrage", "hand"):
             # Vergleich aus einer Rückfrage oder von Hand bleibt, wenn die neue Auswertung keinen hat
             aus.update(vergleich=bisher["vergleich"], vergleich_von=bisher["vergleich_von"])
+        # ab 1.66.0: steuerlich wichtig? (Schritt 2r, Regeln in steuer_anleitung) – fehlt es, bleibt ein früherer Eintrag
+        steuer, s_hinweise = SL.steuer_pruefen(roh.get("steuer"), heute)
+        hinweise += s_hinweise
+        if steuer is not None:
+            aus.update(steuer=steuer, steuer_von="auswertung")
+        elif isinstance(bisher.get("steuer"), dict):
+            aus.update(steuer=bisher["steuer"], steuer_von=bisher.get("steuer_von") or "auswertung")
+        else:
+            hinweise.append("steuer fehlt – bitte nach steuer_anleitung angeben (auch {\"relevant\": false}).")
         # Kam das Dokument aus einer Mail, behalten gleich lautende Aufgaben deren Eingang (sie waren schon „neu“)
         aus_mail = self.mail.mail((dok.get("aus_mail") or {}).get("id"))
         dok["aufgaben"] = logik.aufgaben_zusammenfuehren(
@@ -1797,6 +1826,7 @@ class Dokumentenimport:
                           dateiname=aus["ablage"]["dateiname"], grund=aus["ablage"]["grund"], fehler="")
         dok["status"] = "abgelegt" if ablage.get("erledigt") else "ausgewertet"
         rezept_erg = self._rezepte_aus_auswertung(dok, rezepte)
+        self._steuer_aufgaben_schliessen(dok)  # Aufgaben „… für die Steuererklärung vormerken“ übernimmt die Liste
         self._speichern()
         ergebnis: dict[str, Any] = {"ok": True, "id": dok["id"], "hinweise": hinweise}
         if rezepte or rezept_erg["entfernt"]:
@@ -1804,6 +1834,7 @@ class Dokumentenimport:
         if (dok.get("aus_mail") or {}).get("id"):  # Aufgaben der Mail stehen jetzt beim Dokument
             ergebnis["mail_aufgaben_uebergeben"] = self.mail.aufgaben_uebergeben(dok["aus_mail"]["id"], dok)
         ergebnis["paperless"] = await self._paperless_eintragen(dok)
+        self._steuer_planen([dok["id"]])  # Tag „Steuer“ und Feld „Steuerjahr“ in Paperless
         if self.einsortieren == EINSORTIEREN_AUTO and ablage.get("vorschlag") and not ablage.get("erledigt"):
             ergebnis["ablage"] = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "",
                                                      neu_erlaubt=bool(ablage.get("neu")))
@@ -3081,6 +3112,7 @@ class Dokumentenimport:
             "fuer": aus.get("fuer") or "", "zusammenfassung": aus.get("zusammenfassung") or "",
             "handlung": aus.get("handlung") or {}, "eckdaten": aus.get("eckdaten") or [],
             "vergleich": aus.get("vergleich") or [],
+            "steuer": self._steuer_eintrag(dok, dt_util.now().date()),  # ab 1.66.0 (None: nicht geprüft)
             "aufgaben": [{"id": x["id"], "text": x["text"], "bis": x.get("bis"), "stufe": x.get("stufe"),
                           "status": logik.aufgabe_status(x), "notiz": x.get("notiz") or ""}
                          for x in dok.get("aufgaben") or [] if not x.get("geloescht")],
@@ -3110,6 +3142,9 @@ class Dokumentenimport:
         }
         if faellig:
             antwort["vergleich_anleitung"] = logik.VERGLEICH_ANLEITUNG
+            # ab 1.66.0: Steuerliste – Fragen dazu beantworten, steuer eines Dokuments auf Wunsch ändern
+            antwort["steuer_anleitung"] = SL.STEUER_ANLEITUNG
+            antwort["steuer_uebersicht"] = SL.uebersicht(self.steuer_jahre())
             if kalender := self.termine.fuer_claude():  # ab 1.60.0: Termine prüfen und auf Wunsch verschieben
                 antwort.update(termine_anleitung=TL.TERMINE_ANLEITUNG, termine_kalender=kalender)
         if not faellig:
@@ -3308,9 +3343,20 @@ class Dokumentenimport:
         vergleich, hinweise = [], []
         if daten.get("vergleich") and dok.get("auswertung") and not dok.get("frage"):
             vergleich, hinweise = logik.vergleich_pruefen(daten["vergleich"], dt_util.now().date())
+        # ab 1.66.0: klärt die Antwort, ob und wie das Dokument steuerlich zählt, ersetzt steuer den Eintrag
+        steuer = None
+        if daten.get("steuer") not in (None, "", {}) and dok.get("auswertung") and not dok.get("frage"):
+            steuer, s_hinweise = SL.steuer_pruefen(daten["steuer"], dt_util.now().date())
+            hinweise = [*hinweise, *s_hinweise]
         a.update(sauber, status="beantwortet", beantwortet=_iso(), gelesen=None, fehler="", vergleich=len(vergleich))
         if vergleich:
             dok["auswertung"].update(vergleich=vergleich, vergleich_von="rueckfrage")
+        if steuer is not None:
+            dok["auswertung"].update(steuer=steuer, steuer_von="rueckfrage")
+            a["steuer"] = True
+            self._steuer_aufgaben_schliessen(dok)
+            if not dok.get("mail"):
+                self._steuer_planen([dok["id"]])
         self._speichern(dok)
         if not dok.get("frage") and not dok.get("mail") and not self._vollstaendig(dok) and \
                 logik.rechnung_aus_dokument(dok) is not None:
@@ -3355,6 +3401,315 @@ class Dokumentenimport:
         dok["auswertung"].update(vergleich=vergleich, vergleich_von="hand" if vergleich else "")
         self._speichern(dok)
         return {"ok": True, "vergleich": logik.vergleich_anzeige(vergleich), "hinweise": hinweise}
+
+    # ------------------------------------------------------------ Steuer (ab 1.66.0)
+
+    def _steuer_zahltag(self, e: dict[str, Any]) -> str:
+        """Tag der Zahlung: gefunden in peBs Kontoauszüge, sonst „Als bezahlt markieren“ (überwiesen) – "" ohne."""
+        z = e.get("zahlung")
+        if isinstance(z, dict) and self._vollstaendig(e) and (tag := datum_sauber(str(z.get("datum") or "")[:10])):
+            return tag
+        h = e.get("zahlung_hand")
+        if isinstance(h, dict) and (h.get("art") or "ueberwiesen") == "ueberwiesen":
+            return datum_sauber(str(h.get("datum") or h.get("zeit") or "")[:10])
+        return ""
+
+    def _steuer_eintrag(self, e: dict[str, Any], heute: date) -> dict[str, Any] | None:
+        """Zeile der Steuerliste für ein Dokument bzw. eine Mail – auch „nicht relevant“; None: nicht geprüft."""
+        if e.get("frage"):
+            return None
+        s, von = SL.wirksam(e, heute)
+        if s is None:
+            return None
+        aus = e.get("auswertung") or {}
+        mail = bool(e.get("mail"))
+        titel = aus.get("titel") or (e.get("betreff") if mail else e.get("titel_eingabe") or e.get("name")) or ""
+        person = (aus.get("fuer") or "") if mail else logik.person_von(e)["name"]
+        return SL.eintrag_bauen(
+            s, von, kennung=e["id"], mail=mail, titel=titel, absender=aus.get("absender") or "",
+            datum=aus.get("datum") or "", person=person, bezahlt=self._steuer_zahltag(e),
+            faellig=str((aus.get("zahlung") or {}).get("faellig") or ""), paperless_id=e.get("paperless_id"))
+
+    def steuer_liste(self, heute: date | None = None) -> list[dict[str, Any]]:
+        """Alle Steuer-Einträge (auch „nicht relevant“) – ohne aussortierte Doppel und ohne Mails, deren Beleg als
+        Dokument übernommen wurde (der zählt dort)."""
+        heute = heute or dt_util.now().date()
+        aus = []
+        for dok in self._sortiert():
+            if dok.get("frage") or not dok.get("auswertung") or self._doppelt(dok):
+                continue
+            try:
+                if (e := self._steuer_eintrag(dok, heute)) is not None:
+                    aus.append(e)
+            except Exception:  # noqa: BLE001 – ein kaputtes Dokument soll die Liste nicht verhindern
+                _LOGGER.debug("Steuer-Eintrag %s nicht lesbar", dok.get("id"), exc_info=True)
+        for m in self.mail.neueste_zuerst():
+            if not m.get("auswertung") or m.get("dokumente") or self._doppelt(m):
+                continue
+            a = m["auswertung"]
+            if a.get("spam") or a.get("phishing"):
+                continue
+            try:
+                if (e := self._steuer_eintrag(m, heute)) is not None:
+                    aus.append(e)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Steuer-Eintrag %s nicht lesbar", m.get("id"), exc_info=True)
+        return aus
+
+    def steuer_jahre(self, heute: date | None = None) -> list[dict[str, Any]]:
+        heute = heute or dt_util.now().date()
+        return SL.jahre(self.steuer_liste(heute), heute)
+
+    def steuer_anzeige(self, heute: date) -> dict[str, Any]:
+        """Für den Reiter „Steuer“: relevante Einträge, Jahre mit Summen und fehlenden Bescheinigungen, Bereiche,
+        Dokumente ohne Steuer-Prüfung je Jahr (ausgewertet vor 1.66.0 oder ohne Angabe) und Stand in Paperless."""
+        liste = self.steuer_liste(heute)
+        relevante = [e for e in liste if e["relevant"]]
+        geprueft = {e["id"] for e in liste}
+        ungeprueft: dict[str, list[str]] = {}
+        for dok in self._sortiert():
+            if dok.get("frage") or not dok.get("auswertung") or dok["id"] in geprueft or self._doppelt(dok):
+                continue
+            jahr = str((dok.get("auswertung") or {}).get("datum") or "")[:4]
+            if jahr.isdigit():
+                ungeprueft.setdefault(jahr, []).append(dok["id"])
+        pl = {"tag": STEUER_TAG, "feld": STEUER_FELD, "fehler": 0, "offen": 0}
+        for dok in self.daten["dokumente"].values():
+            st = dok.get("steuer_paperless") or {}
+            pl["fehler"] += 1 if st.get("fehler") else 0
+            pl["offen"] += 1 if self._steuer_offen(dok, heute) else 0
+        if isinstance(self._steuer_feld, dict) and self._steuer_feld.get("hinweis"):
+            pl["feld_hinweis"] = self._steuer_feld["hinweis"]
+        return {"eintraege": relevante, "jahre": SL.jahre(liste, heute),
+                "bereiche": [{"bereich": k, "name": n, "wo": w, "icon": i} for k, n, w, i in SL.BEREICHE],
+                "nicht_relevant": len(liste) - len(relevante), "ungeprueft": ungeprueft, "paperless": pl}
+
+    @callback
+    def _steuer_aufgaben_schliessen(self, e: dict[str, Any]) -> int:
+        """Aufgaben, die nur das Vormerken für die Steuererklärung verlangen, schließen („hat sich erledigt“, Marke
+        mit_steuer) – sobald der Eintrag steuerlich wichtig ist. Aufgaben mit mehr (einreichen, abgleichen …)
+        bleiben offen."""
+        s, _von = SL.wirksam(e, dt_util.now().date())
+        if not s or not s.get("relevant"):
+            return 0
+        jetzt = _iso()
+        anzahl = 0
+        for a in e.get("aufgaben") or []:
+            if a.get("erledigt") or a.get("geloescht") or not SL.nur_vormerken(a.get("text_original") or a.get("text")):
+                continue
+            a.update(erledigt=jetzt, status="hat_sich_erledigt", mit_steuer=True,
+                     notiz=txt(f"{a.get('notiz') + ' – ' if a.get('notiz') else ''}In die Steuerliste übernommen "
+                               "(Reiter „Steuer“).", 300))
+            anzahl += 1
+        return anzahl
+
+    @callback
+    def _steuer_umstellen(self) -> None:
+        """Einmal mit 1.66.0: offene Aufgaben „… für die Steuererklärung vormerken“ aller Dokumente und Mails schließen
+        – die Steuerliste übernimmt sie (auch abgehakte stehen dort, abgeleitet aus der Aufgabe)."""
+        stand = self.daten.setdefault("steuer", {})
+        if stand.get("umstellung") == 1:
+            return
+        doks = sum(self._steuer_aufgaben_schliessen(d) for d in self.daten["dokumente"].values())
+        mails = sum(self._steuer_aufgaben_schliessen(m) for m in self.mail.daten["mails"].values())
+        stand.update(umstellung=1, umgestellt=_iso(), aufgaben=doks + mails)
+        if mails:
+            self.mail.speichern()
+
+    def _steuer_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte (Dienst steuer): aktion setzen (von Hand: relevant, jahr, art, posten, jaehrlich, hinweis – bleibt beim
+        neuen Auswerten), automatisch (wieder Claudes Eintrag) oder liste (nur lesen)."""
+        aktion = str(daten.get("aktion") or ("liste" if not daten.get("id") else "setzen")).strip().lower()
+        heute = dt_util.now().date()
+        if aktion == "liste":
+            return {"ok": True, **self.steuer_anzeige(heute)}
+        e = self._eintrag(daten.get("id"))
+        if e is None or e.get("frage"):
+            return {"ok": False, "fehler": "Unbekannte Kennung (Dokument d… oder Mail m…)."}
+        if aktion == "automatisch":
+            e.pop("steuer_hand", None)
+        elif aktion == "setzen":
+            roh = {k: daten.get(k) for k in ("relevant", "jahr", "art", "posten", "bereich", "betrag", "jaehrlich",
+                                             "hinweis") if k in daten}
+            s, hinweise = SL.steuer_pruefen(roh, heute, relevant_standard=True)
+            if s is None:
+                return {"ok": False, "fehler": "Nichts angegeben (relevant, posten …)."}
+            if s.get("relevant") and not s.get("jahr") and "jahr" in daten and daten.get("jahr") not in (None, ""):
+                return {"ok": False, "fehler": " ".join(hinweise) or "Jahr nicht lesbar."}
+            vorher, vorher_von = SL.wirksam(e, heute)
+            if s.get("relevant") and not s.get("jahr"):  # Jahr „automatisch“: Claudes Jahr bleibt der Rückfall
+                auto = (vorher or {}).get("jahr") if vorher_von != "hand" else (vorher or {}).get("jahr_auto")
+                if isinstance(auto, int):
+                    s["jahr_auto"] = auto
+            e["steuer_hand"] = s
+        else:
+            return {"ok": False, "fehler": "Unbekannte Aktion (setzen, automatisch, liste)."}
+        e["steuer_hand_zeit"] = _iso()
+        self._steuer_aufgaben_schliessen(e)
+        self._speichern(e)
+        if not e.get("mail"):
+            self._steuer_planen([e["id"]])
+        eintrag = self._steuer_eintrag(e, heute)
+        return {"ok": True, "steuer": eintrag, "text": self._steuer_text(eintrag)}
+
+    @staticmethod
+    def _steuer_text(e: dict[str, Any] | None) -> str:
+        if e is None:
+            return "Nicht geprüft."
+        if not e.get("relevant"):
+            return "Nicht steuerrelevant."
+        teile = [f"{p['name']}{(' ' + logik.euro_text(p['betrag'])) if isinstance(p.get('betrag'), (int, float)) else ''}"
+                 for p in e.get("posten") or []]
+        return f"Steuer {e.get('jahr') or '?'}: " + ", ".join(teile) + "."
+
+    def _steuer_nachtragen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Viele Dokumente bzw. Mails auf einmal (Claude im Chat, Administratoren): eintraege = [{id, steuer}] – setzt
+        auswertung.steuer mit steuer_von „nachtrag“. Ohne ueberschreiben bleibt ein Eintrag aus Auswertung, Rückfrage
+        oder Nachtrag; von Hand Gesetztes bleibt immer (es gilt vor allem anderen)."""
+        roh = daten.get("eintraege")
+        if not isinstance(roh, list) or not roh:
+            return {"ok": False, "fehler": "„eintraege“ fehlt: Liste mit id und steuer."}
+        if len(roh) > STEUER_NACHTRAGEN_MAX:
+            return {"ok": False, "fehler": f"Höchstens {STEUER_NACHTRAGEN_MAX} Einträge je Aufruf."}
+        heute = dt_util.now().date()
+        ueberschreiben = wahr(daten.get("ueberschreiben"))
+        gesetzt: list[str] = []
+        uebersprungen: list[dict[str, str]] = []
+        fehler: list[dict[str, str]] = []
+        mails = False
+        for x in roh:
+            if not isinstance(x, dict):
+                continue
+            kennung = str(x.get("id") or "").strip().lower()
+            e = self._eintrag(kennung)
+            if e is None or e.get("frage") or not e.get("auswertung"):
+                fehler.append({"id": kennung, "grund": "unbekannt oder nicht ausgewertet"})
+                continue
+            s, hinweise = SL.steuer_pruefen(x.get("steuer"), heute)
+            if s is None:
+                fehler.append({"id": kennung, "grund": " ".join(hinweise) or "steuer fehlt"})
+                continue
+            if isinstance(e["auswertung"].get("steuer"), dict) and not ueberschreiben:
+                uebersprungen.append({"id": kennung, "grund": "hat schon einen Eintrag"})
+                continue
+            e["auswertung"].update(steuer=s, steuer_von="nachtrag")
+            self._steuer_aufgaben_schliessen(e)
+            gesetzt.append(kennung)
+            mails = mails or bool(e.get("mail"))
+        if mails:
+            self.mail.speichern()
+        self._speichern()
+        self._steuer_planen([k for k in gesetzt if not ML.ist_mail_id(k)])
+        return {"ok": True, "gesetzt": len(gesetzt), "ids": gesetzt, "uebersprungen": uebersprungen, "fehler": fehler}
+
+    # Paperless: Tag „Steuer“ und Feld „Steuerjahr“ so halten, wie die Steuerliste es sagt
+
+    def _steuer_soll(self, dok: dict[str, Any], heute: date) -> dict[str, Any] | None:
+        """{tag, jahr}, wie es in Paperless stehen soll – None, wenn das Dokument nicht in Frage kommt (Mail, kein
+        Paperless, Duplikat – dort ändert der Assistent nichts –, nicht ausgewertet)."""
+        if dok.get("mail") or dok.get("frage") or not dok.get("paperless_id") or dok.get("duplikat") or \
+                not dok.get("auswertung"):
+            return None
+        e = None if self._doppelt(dok) else self._steuer_eintrag(dok, heute)
+        if e and e["relevant"]:
+            return {"tag": True, "jahr": e["jahr"]}
+        return {"tag": False, "jahr": None}
+
+    def _steuer_offen(self, dok: dict[str, Any], heute: date) -> bool:
+        soll = self._steuer_soll(dok, heute)
+        if soll is None:
+            return False
+        st = dok.get("steuer_paperless") or {}
+        if st.get("fehler") and int(st.get("versuche") or 0) >= 5:
+            return False  # nach fünf Fehlversuchen erst wieder nach einer Änderung (dann ist „fehler“ weg)
+        if soll["tag"]:
+            return not st.get("tag") or st.get("jahr") != soll["jahr"]
+        return bool(st.get("tag") or st.get("jahr"))  # nicht (mehr) wichtig: nur Eigenes zurücknehmen
+
+    @callback
+    def _steuer_planen(self, ids: list[str] | None = None) -> None:
+        """Tag und Feld in Paperless nachziehen – ids, sonst alle offenen (höchstens STEUER_JE_TAKT) – im Hintergrund,
+        nacheinander (unter der Sperre der Tags)."""
+        if ids is None:
+            heute = dt_util.now().date()
+            ids = [d["id"] for d in self.daten["dokumente"].values() if self._steuer_offen(d, heute)][:STEUER_JE_TAKT]
+        for kennung in ids:
+            if (dok := self._dok(kennung)) is not None and (dok.get("steuer_paperless") or {}).get("fehler"):
+                dok["steuer_paperless"]["versuche"] = 0  # nach einer Änderung wieder versuchen
+            self._steuer_warte.add(kennung)
+        if not self._steuer_warte or self._steuer_laeuft or self._stopp or self._paperless() is None:
+            return
+        self._steuer_laeuft = True
+        self.entry.async_create_background_task(self.hass, self._steuer_abgleichen(), f"{DOMAIN}_steuer")
+
+    async def _steuer_abgleichen(self) -> None:
+        geaendert = False
+        try:
+            while self._steuer_warte and not self._stopp:
+                dok = self._dok(self._steuer_warte.pop())
+                heute = dt_util.now().date()
+                if dok is None or not self._steuer_offen(dok, heute):
+                    continue
+                async with self._tag_sperre:
+                    await self._steuer_paperless(dok, heute)
+                geaendert = True
+        finally:
+            self._steuer_laeuft = False
+        if geaendert:
+            self._speichern()
+
+    async def _steuer_feld_holen(self, pl: Paperless, anlegen: bool) -> dict[str, Any]:
+        """Feld „Steuerjahr“ in Paperless (gemerkt): {ok, id, data_type} – ok False mit hinweis, wenn es nicht geht
+        (Paperless ohne Felder, Feld mit anderem Typ). Angelegt wird es als Ganzzahl."""
+        if isinstance(self._steuer_feld, dict) and (self._steuer_feld.get("ok") or self._steuer_feld.get("fest")):
+            return self._steuer_feld
+        try:
+            felder = await pl.felder()
+            feld = next((f for n, f in felder.items() if n.lower() == STEUER_FELD.lower()), None)
+            if feld is None and anlegen:
+                feld = await pl.feld_anlegen(STEUER_FELD, "integer")
+        except QuellenFehler as err:
+            self._steuer_feld = {"ok": False, "hinweis": f"Feld „{STEUER_FELD}“ nicht nutzbar: {err}"[:200]}
+            return self._steuer_feld
+        if feld is None:
+            return {"ok": False}
+        if feld.get("data_type") not in ("integer", "string", "longtext", "float"):
+            self._steuer_feld = {"ok": False, "fest": True, "hinweis": (
+                f"Das Feld „{STEUER_FELD}“ in Paperless hat den Typ „{feld.get('data_type')}“ – der Assistent trägt "
+                "das Jahr nur in ein Feld vom Typ Ganzzahl oder Text ein.")}
+            return self._steuer_feld
+        self._steuer_feld = {"ok": True, "id": int(feld["id"]), "data_type": feld.get("data_type")}
+        return self._steuer_feld
+
+    async def _steuer_paperless(self, dok: dict[str, Any], heute: date) -> None:
+        """Tag „Steuer“ und Feld „Steuerjahr“ eines Dokuments setzen bzw. zurücknehmen. Zurückgenommen wird nur, was
+        der Assistent gesetzt hat – einen Tag, der schon vorher da war, lässt er stehen."""
+        soll = self._steuer_soll(dok, heute)
+        pl = self._paperless()
+        if soll is None or pl is None:
+            return
+        st = dok.setdefault("steuer_paperless", {})
+        try:
+            tag = await self._name_id(pl, "tags", STEUER_TAG, anlegen=soll["tag"], auto=False)
+            if not soll["tag"] and (not st.get("tag") or st.get("tag_vorher")):
+                tag = None  # nicht vom Assistenten gesetzt – bleibt, wie es ist
+            feld = await self._steuer_feld_holen(pl, anlegen=soll["jahr"] is not None)
+            feld_id = feld["id"] if feld.get("ok") and (soll["jahr"] is not None or st.get("feld")) else None
+            wert: Any = None
+            if feld_id is not None and soll["jahr"] is not None:
+                wert = soll["jahr"] if feld.get("data_type") == "integer" else (
+                    float(soll["jahr"]) if feld.get("data_type") == "float" else str(soll["jahr"]))
+            erg = await pl.steuer_setzen(int(dok["paperless_id"]), tag=tag, tag_an=soll["tag"], feld=feld_id,
+                                         wert=wert)
+        except QuellenFehler as err:
+            st.update(fehler=str(err)[:200], versuche=int(st.get("versuche") or 0) + 1, zeit=_iso())
+            return
+        if soll["tag"] and not st.get("tag"):
+            st["tag_vorher"] = bool(erg.get("tag_vorher"))
+        st.update(tag=soll["tag"], jahr=soll["jahr"], feld=feld_id is not None and soll["jahr"] is not None,
+                  zeit=_iso(), fehler="", versuche=0)
+        if not soll["tag"]:
+            st.pop("tag_vorher", None)
 
     @staticmethod
     def _treffer(d: dict[str, Any], rueck: dict[str, dict[int, str]]) -> dict[str, Any]:
@@ -4971,6 +5326,7 @@ class Dokumentenimport:
                 im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
                 rechnung=rechnung,
                 person=logik.person_von(dok),
+                steuer=self._steuer_eintrag(dok, heute),  # ab 1.66.0: Steuer-Eintrag mit Steuerjahr (None: ungeprüft)
                 # ab 1.65.0: "" = kommt bei „Alle mit „nichts zu tun“ abschließen“ mit, sonst der Grund (None: trägt
                 # nicht „nichts zu tun“ oder ist schon abgeschlossen)
                 nichts_grund=self._nichts_grund(dok, heute, bis, rechnung),
@@ -5022,4 +5378,5 @@ class Dokumentenimport:
             "zaehler": self.zaehler(),
             "dokumente": doks,
             "fragen": [self._frage_anzeige(f) for f in reversed(self._fragen())],
+            "steuer": self.steuer_anzeige(heute),  # ab 1.66.0: Reiter „Steuer“
         }

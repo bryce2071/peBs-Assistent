@@ -1418,6 +1418,58 @@
           "description": "Payee and reference – numbers in it are searched too."
         }
       }
+    },
+    "steuer": {
+      "name": "Tax entry",
+      "description": "Tax list: set the entry of a document or mail by hand (kept when re-evaluating), go back to automatic or read the list.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "setzen (set), automatisch (back to Claude's entry) or liste (read only)"
+        },
+        "id": {
+          "name": "Document or mail",
+          "description": "Id d… or m…"
+        },
+        "relevant": {
+          "name": "Tax relevant",
+          "description": "Matters for the income tax return"
+        },
+        "jahr": {
+          "name": "Tax year",
+          "description": "Empty = automatic (day of payment, otherwise Claude or date)"
+        },
+        "art": {
+          "name": "Kind",
+          "description": "beleg (receipt), bescheinigung (certificate) or bescheid (assessment)"
+        },
+        "posten": {
+          "name": "Items",
+          "description": "List with bereich (einkuenfte, werbungskosten, vorsorge, krankheit, handwerker, spenden, kinder, sonstiges), betrag and hinweis"
+        },
+        "jaehrlich": {
+          "name": "Yearly",
+          "description": "Certificate arrives every year – if it is missing the next year, the assistant shows it"
+        },
+        "hinweis": {
+          "name": "Note",
+          "description": "What to keep in mind"
+        }
+      }
+    },
+    "steuer_nachtragen": {
+      "name": "Add tax entries",
+      "description": "Set the tax entry of many documents or mails at once (administrators only; not for the Claude task).",
+      "fields": {
+        "eintraege": {
+          "name": "Entries",
+          "description": "List with id and steuer (like the field steuer of the evaluation)"
+        },
+        "ueberschreiben": {
+          "name": "Overwrite",
+          "description": "Also documents that already have an entry (entries set by hand always stay)"
+        }
+      }
     }
   }
 }

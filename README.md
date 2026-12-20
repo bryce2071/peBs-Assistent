@@ -399,6 +399,39 @@ German user interface.*
     `ueberfaellig`, `naechste_faelligkeit`, `zu_bestaetigen`, `buchung_fehlt`, `bezahlt_markiert`, `erwartet`,
     `doppelt` (ab 1.63.0), `kontoauszuege_bis`, ab 1.64.0 `kontoauszuege_ab` und `vermutlich_erledigt`, `liste` (nicht im
     Verlauf).
+- **Steuer** (ab 1.66.0, Reiter „Steuer“): Was für die Einkommensteuererklärung zählt, sammelt der Assistent von
+  selbst. Claude prüft bei jeder Auswertung (Feld `steuer`, Regeln in `steuer_logik.STEUER_ANLEITUNG` – kommen als
+  `steuer_anleitung` mit `offene_dokumente` und `offene_auftraege`, kein neues Einfügen der Anweisung), ob ein Dokument
+  steuerlich wichtig ist, und gibt Art (Beleg, Bescheinigung, Bescheid), Steuerjahr und Posten mit Bereich und Betrag
+  an. Bereiche wie in ELSTER: Einkünfte & Bescheinigungen, Werbungskosten, Versicherungen & Vorsorge,
+  Krankheitskosten, Handwerker & haushaltsnahe Dienste, Spenden & Mitgliedsbeiträge, Kinder, Sonstiges. Eine private
+  Unfallversicherung, die auch bei der Arbeit gilt, kommt halb und halb zu Werbungskosten und Vorsorge. Mails nur,
+  wenn die Mail selbst der Beleg ist. Aufgaben „… für die Steuererklärung vormerken“ gibt es nicht mehr: Solche, die nur
+  das Vormerken verlangen, schließt der Assistent mit „hat sich erledigt“ (Marke `mit_steuer`; mit 1.66.0 einmal für
+  alle alten), Aufgaben mit mehr (einreichen, abgleichen …) bleiben offen; aus alten Vormerk-Aufgaben leitet er einen
+  Eintrag ab („aus einer Aufgabe übernommen – bitte prüfen“).
+  - **Steuerjahr:** Belege zählen im Jahr der Zahlung – hat der Zahlungsabgleich die Abbuchung gefunden (oder „Als
+    bezahlt markieren“), deren Tag; bei Beiträgen, die in den 10 Tagen um den Jahreswechsel abgebucht werden, Claudes
+    Jahr. Bescheinigungen und Bescheide gelten für das Jahr, das sie nennen.
+  - **Reiter „Steuer“:** je Jahr die Bereiche mit Summe und Anzahl (Tipp springt zur Gruppe), Bescheinigungen, die es
+    fürs Vorjahr gab und noch fehlen („Noch nicht da“), Dokumente ohne Steuer-Prüfung mit „Neu auswerten lassen“, je
+    Posten eine Zeile mit Betrag, Grund für das Jahr, Aufteilung („Teil 1 von 2“, „50 %“) und „Ändern“ / „Nicht
+    steuerrelevant“ / „Automatisch“; der Pfeil klappt das Dokument auf. „Als Text kopieren“ und „CSV“ (Semikolon,
+    Komma) geben die Liste des Jahres weiter. Im Dokument steht dasselbe im Kasten „Steuer“ unter „Für“, in der Liste
+    der Chip „Steuer 2026“.
+  - **Von Hand** (Dienst `steuer`, `aktion` `setzen` mit `relevant`, `jahr` – leer = automatisch –, `art`, `posten`,
+    `jaehrlich`, `hinweis`; `automatisch`; `liste`): gilt vor Claude und bleibt beim neuen Auswerten
+    (`dok["steuer_hand"]`). In einer Rückfrage kann Claude den Eintrag ändern (`auftrag_speichern` mit `steuer`), wenn
+    die Frage es klärt; Claude bekommt dazu `steuer_uebersicht` (Summen je Jahr, fehlende Bescheinigungen).
+  - **Paperless:** jedes steuerrelevante Dokument bekommt den Tag „Steuer“ und das benutzerdefinierte Feld
+    „Steuerjahr“ (Ganzzahl, beim ersten Mal angelegt; ein vorhandenes Textfeld geht auch). Ändert sich das Jahr, zieht
+    der Takt nach; ist ein Dokument nicht mehr steuerrelevant, nimmt der Assistent nur zurück, was er gesetzt hat
+    (`dok["steuer_paperless"]`). Duplikate und Mails fasst er nicht an.
+  - **Aufbewahren:** steuerlich Wichtiges bleibt in der Liste des Assistenten bis Ende des übernächsten Jahres nach dem
+    Steuerjahr (sonst gehen Dokumente nach 400 Tagen und Mails nach der eingestellten Zeit).
+  - **Nachtragen** (Dienst `steuer_nachtragen`, nur Administratoren, nicht für die Claude-Aufgabe): `eintraege` =
+    [{`id`, `steuer`}] für viele Dokumente bzw. Mails auf einmal (Claude im Chat); ohne `ueberschreiben` bleibt ein
+    vorhandener Eintrag.
 - **Rechnungen** (Filter im Reiter Dokumente): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen,
   überfällig, offen, Lastschrift erwartet, teilweise oder bezahlt (mit Datum, Betrag und Differenz), ab 1.64.0 auch
   „vermutlich erledigt“ (unter „Bezahlt“) –, wann zuletzt abgeglichen wurde und welchen Zeitraum die Kontoauszüge
@@ -661,6 +694,8 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.einkauf_belege` | für peBs Einkäufe (ab 1.51.0): alle ausgewerteten Kassenzettel mit dem Feld `einkauf` (Positionen von Claude), `person`, `stand`, `paperless_id` (nur lesen) |
 | `pebs_assistent.einkauf_nachholen` | für peBs Einkäufe (ab 1.51.0): Kassenzettel, die schon in Paperless liegen (`dokumenttyp`, Standard „Kassenzettel“), von Claude lesen lassen – je Dokument ein Auftrag „Werte lesen“ mit `art: einkauf`, ohne `bekannte` und schon Beauftragte, höchstens `max` (1–20) auf einmal, `wann` lauf oder sofort (nur Administratoren) |
 | `pebs_assistent.person` | für wen ein Dokument ist (ab 1.47.0): `id`, `person` (Name, leer = niemand Bestimmtes) oder `automatisch: true` (wieder Claudes Person) |
+| `pebs_assistent.steuer` | Steuerliste (ab 1.66.0): `aktion` `setzen` (`id`, `relevant`, `jahr` – leer = automatisch –, `art` beleg/bescheinigung/bescheid, `posten` mit `bereich`, `betrag`, `hinweis`, `anteil`, `jaehrlich`, `hinweis`), `automatisch` (wieder Claudes Eintrag) oder `liste` (Einträge, Jahre mit Summen und fehlenden Bescheinigungen, ungeprüfte Dokumente) |
+| `pebs_assistent.steuer_nachtragen` | ab 1.66.0: `eintraege` = Liste mit `id` und `steuer` (wie das Feld der Auswertung) für viele Dokumente bzw. Mails auf einmal, `ueberschreiben` – nur Administratoren, nicht für die Claude-Aufgabe |
 | `pebs_assistent.altbestand` | Altbestand in Paperless einmal durchsehen (ab 1.56.0): `aktion` `start`, `pause`, `weiter`, `jetzt` (nächster Schub ohne Wartezeit, sobald der vorige ausgewertet ist), `abbrechen`, `stand` oder `zuruecksetzen` (Titel, Absender, Typ, Datum und Tags in Paperless wie vor dem Übernehmen – mit `paperless_id` nur eins); Antwort mit Stand (gesamt, offen, uebernommen, uebersprungen, in_arbeit, ausgewertet, arten, ziele, naechster_schub) (nur Administratoren) |
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |

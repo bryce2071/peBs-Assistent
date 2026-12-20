@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.65.0";
+const VERSION = "1.66.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -83,6 +83,7 @@ const TABS = [
   ["mails", "E-Mails", "mdi:email-outline"],
   ["dokumente", "Dokumente", "mdi:file-document-multiple-outline"],
   ["rezepte", "Rezepte", "mdi:pill"],
+  ["steuer", "Steuer", "mdi:calculator-variant-outline"], // ab 1.66.0: Steuerliste
   ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
 // Rezepte: Art (wie im Dienst rezept) und Symbol je Stand
@@ -116,6 +117,10 @@ const RECHNUNG_GRUPPEN = [
 ];
 // Reiter Zahlungen: Gruppen in dieser Reihenfolge – Schlüssel, Überschrift, Symbol, Stände, zugeklappt
 const ZL = "zahlung"; // aufgeklappte Zeile im Reiter Zahlungen: „<Eintrag>:zahlung“
+// Reiter Steuer (ab 1.66.0): aufgeklappte Zeile „<Eintrag>:steuer:<Posten>“; Arten wie in steuer_logik.ARTEN
+const ST = "steuer";
+const STEUER_ART = [["beleg", "Beleg"], ["bescheinigung", "Bescheinigung"], ["bescheid", "Bescheid"]];
+const STEUER_MAX_POSTEN = 4;
 const ZAHLUNGS_GRUPPEN = [
   ["fehlt", "Buchung fehlt", "mdi:bank-remove", ["fehlt"], false],
   ["bestaetigen", "Zahlung gefunden? Bitte bestätigen", "mdi:bank-transfer", ["vorschlag"], false],
@@ -3033,7 +3038,7 @@ class PebsAssistentKarte extends HTMLElement {
           const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"${titelZahl ? ` title="${esc(titelZahl)}"` : ""}><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>`}
-        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
+        <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._tab === "steuer" ? this._steuerHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}${nur ? ` · <button class="link" data-aktion="assistent-oeffnen">Persönlichen Assistenten öffnen</button>` : ""}</div>
       </ha-card>`;
     for (const [k, top] of rollen) {
@@ -3374,7 +3379,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d, true)}${this._einkaufChip(d, true)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d, true)}${this._einkaufChip(d, true)}${d.steuer?.relevant ? `<span class="chip" title="Steht in der Steuerliste (Reiter Steuer)"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon>Steuer${d.steuer.jahr ? ` ${esc(d.steuer.jahr)}` : ""}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -3988,6 +3993,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
       html += this._personHtml(d);
+      html += this._steuerBoxHtml(d); // ab 1.66.0
       html += this._zahlungHtml(d);
       html += this._auswertungWg(d);
       html += this._rueckfrageHtml(d, neue);
@@ -4859,6 +4865,236 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Reiter „Rezepte“: offene Rezepte nach Ablauf, darunter zugeklappt die eingelösten; oben „Rezept eintragen“, unten
      „Zuletzt geteilt“ (was die Home-Assistant-App beim Teilen geschickt hat – ohne Zugangscode). */
+  // ------------------------------------------------------------------ Reiter Steuer (ab 1.66.0)
+
+  /* Steuer-Eintrag eines Dokuments bzw. einer Mail (auch „nicht relevant“): aus dem Dokument, sonst aus der Liste. */
+  _steuerEintrag(id) {
+    const d = this._dokumente().find((x) => x.id === id);
+    if (d && d.steuer !== undefined) return d.steuer;
+    return (this._d?.steuer?.eintraege || []).find((e) => e.id === id) || null;
+  }
+
+  /* Gewähltes Steuerjahr – sonst von Januar bis Juli das Vorjahr (dann ist meist dessen Erklärung dran), danach das
+     laufende Jahr, sonst das neueste mit Einträgen. */
+  _steuerJahrWahl(jahre) {
+    const liste = jahre.map((j) => j.jahr);
+    if (this._steuerJahr && liste.includes(this._steuerJahr)) return this._steuerJahr;
+    const jetzt = new Date();
+    const j = jetzt.getFullYear();
+    if (jetzt.getMonth() <= 6 && liste.includes(j - 1)) return j - 1;
+    return liste.includes(j) ? j : liste[0];
+  }
+
+  _steuerHtml() {
+    const st = this._d.steuer || {};
+    const jahre = st.jahre || [];
+    const alle = st.eintraege || [];
+    const ohneJahr = alle.filter((e) => !e.jahr);
+    if (!jahre.length) {
+      return `<div class="leer klein"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon><div>Noch nichts Steuerrelevantes in der Liste. Claude prüft jedes neue Dokument und trägt es hier ein.</div></div>${this._steuerUngeprueftHtml(st, null)}${this._steuerOhneJahrHtml(ohneJahr)}`;
+    }
+    const jahr = this._steuerJahrWahl(jahre);
+    const j = jahre.find((x) => x.jahr === jahr) || jahre[0];
+    const eintraege = alle.filter((e) => e.jahr === j.jahr);
+    let html = `<div class="steuer-kopf" data-anker="st-kopf">
+      <div class="pchips">${jahre.map((x) => `<button class="pchip ${x.jahr === j.jahr ? "an" : ""}" data-aktion="steuer-jahr" data-wert="${esc(x.jahr)}">${esc(x.jahr)}${x.anzahl ? ` <span class="pz">${esc(x.anzahl)}</span>` : ""}</button>`).join("")}</div>
+      ${eintraege.length ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="steuer-kopieren" data-wert="${esc(j.jahr)}"><ha-icon icon="mdi:content-copy"></ha-icon>Als Text kopieren</button><button class="knopf klein flach" data-aktion="steuer-csv" data-wert="${esc(j.jahr)}"><ha-icon icon="mdi:file-delimited-outline"></ha-icon>CSV</button></div>` : ""}
+    </div>`;
+    if (j.bereiche.length) {
+      html += `<table class="eck st-summen" data-anker="st-summen:${esc(j.jahr)}">${j.bereiche.map((b) => `<tr>
+        <td><button class="link" data-aktion="steuer-bereich" data-wert="${esc(b.bereich)}"><ha-icon icon="${esc(b.icon)}"></ha-icon>${esc(b.name)}</button>${b.wo ? `<span class="klein">${esc(b.wo)}</span>` : ""}</td>
+        <td>${b.summe || !b.ohne_betrag ? esc(euro(b.summe)) : "–"}<span class="klein">${b.anzahl} ${b.anzahl === 1 ? "Eintrag" : "Einträge"}${b.ohne_betrag ? `, ${b.ohne_betrag} ohne Betrag` : ""}</span></td></tr>`).join("")}</table>`;
+    } else html += `<div class="klein">Für ${esc(j.jahr)} ist noch nichts eingetragen.</div>`;
+    if (j.fehlend?.length) {
+      html += `<div class="hinweis"><ha-icon icon="mdi:file-alert-outline"></ha-icon><div><b>Noch nicht da</b> (gab es für ${esc(j.jahr - 1)}): ${j.fehlend.map((f) => `${esc(f.titel || "Bescheinigung")}${f.absender ? ` – ${esc(f.absender)}` : ""}`).join(" · ")}<div class="klein">Jahresbescheinigungen kommen meist bis Ende Februar, die der Banken bis März. Kommt eine nicht mehr (Vertrag beendet), einfach übergehen.</div></div></div>`;
+    }
+    html += this._steuerUngeprueftHtml(st, j.jahr);
+    for (const b of j.bereiche) {
+      const zeilen = [];
+      for (const e of eintraege) (e.posten || []).forEach((p, i) => { if (p.bereich === b.bereich) zeilen.push(this._steuerZeileHtml(e, p, i)); });
+      html += `<h4 class="st-gruppe" data-anker="st-gruppe:${esc(b.bereich)}"><ha-icon icon="${esc(b.icon)}"></ha-icon>${esc(b.name)}<span class="st-summe">${b.summe || !b.ohne_betrag ? esc(euro(b.summe)) : ""}</span></h4>${zeilen.join("")}`;
+    }
+    html += this._steuerOhneJahrHtml(ohneJahr);
+    if (st.nicht_relevant) html += `<div class="klein st-fuss">${esc(st.nicht_relevant)} ${st.nicht_relevant === 1 ? "Dokument ist" : "Dokumente sind"} als „nicht steuerrelevant“ geprüft – sie stehen nicht hier; im Dokument kannst du das im Kasten „Steuer“ ändern.</div>`;
+    const pl = st.paperless || {};
+    if (pl.fehler || pl.feld_hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${pl.feld_hinweis ? `${esc(pl.feld_hinweis)} ` : ""}${pl.fehler ? `${esc(pl.fehler)} ${pl.fehler === 1 ? "Dokument konnte" : "Dokumente konnten"} in Paperless noch nicht markiert werden – der Assistent versucht es später noch einmal.` : ""}</div></div>`;
+    return html;
+  }
+
+  /* Dokumente ohne Steuer-Prüfung (ausgewertet vor 1.66.0 oder ohne Angabe) – mit „Neu auswerten lassen“. */
+  _steuerUngeprueftHtml(st, jahr) {
+    const u = st.ungeprueft || {};
+    const ids = jahr ? (u[String(jahr)] || []) : Object.values(u).flat();
+    if (!ids.length) return "";
+    return `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon><div>${ids.length === 1 ? "Ein Dokument" : `${ids.length} Dokumente`}${jahr ? ` aus ${esc(jahr)}` : ""} hat Claude noch nicht auf Steuer geprüft (ausgewertet vor 1.66 oder ohne Angabe). <button class="link" data-aktion="steuer-neu-auswerten" data-wert="${esc(ids.slice(0, 20).join(","))}">Neu auswerten lassen${ids.length > 20 ? " (die ersten 20)" : ""}</button></div></div>`;
+  }
+
+  _steuerOhneJahrHtml(liste) {
+    if (!liste.length) return "";
+    const zeilen = [];
+    for (const e of liste) (e.posten || []).forEach((p, i) => zeilen.push(this._steuerZeileHtml(e, p, i)));
+    return `<h4 class="st-gruppe" data-anker="st-gruppe:ohne-jahr"><ha-icon icon="mdi:calendar-question"></ha-icon>Ohne Steuerjahr – bitte bei „Ändern“ wählen</h4>${zeilen.join("")}`;
+  }
+
+  /* Eine Zeile je Posten: Titel, Betrag dieses Postens, woraus sich das Jahr ergibt, Aufteilung; aufgeklappt das
+     Dokument wie im Reiter Zahlungen (Schlüssel „<Eintrag>:steuer:<Posten>“). Mails springen in den Reiter E-Mails. */
+  _steuerZeileHtml(e, p, i) {
+    const key = `${e.id}:${ST}:${i}`;
+    const auf = this._aufAufgabe === key;
+    const d = e.mail ? null : this._dokumente().find((x) => x.id === e.id);
+    const chips = [];
+    if (e.datum) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar"></ha-icon>${esc(e.art_text || "Beleg")} vom ${esc(datum(e.datum))}</span>`);
+    if (e.jahr_text) chips.push(`<span class="chip ${e.jahr_von === "hand" ? "akzent" : ""}" title="Woraus sich das Steuerjahr ergibt"><ha-icon icon="mdi:calendar-check-outline"></ha-icon>${["zahlung", "zehn_tage"].includes(e.jahr_von) ? "" : "Steuerjahr "}${esc(e.jahr_text)}</span>`);
+    if (e.person) chips.push(`<span class="chip"><ha-icon icon="mdi:account-outline"></ha-icon>${esc(e.person)}</span>`);
+    if (p.anteil) chips.push(`<span class="chip"><ha-icon icon="mdi:chart-pie"></ha-icon>${esc(p.anteil)} %</span>`);
+    if ((e.posten || []).length > 1) chips.push(`<span class="chip" title="${esc(e.posten.map((x) => `${x.name}${typeof x.betrag === "number" ? ` ${euro(x.betrag)}` : ""}`).join(" · "))}">Teil ${i + 1} von ${e.posten.length}</span>`);
+    if (e.jaehrlich) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-sync-outline"></ha-icon>jährlich</span>`);
+    chips.push(`<span class="chip ${e.von === "aufgabe" ? "sollte" : ""}">${esc(e.von_text || "")}</span>`);
+    if (e.mail) chips.push(`<button class="chip sprung" data-aktion="zeige-mail" data-dok="${esc(e.id)}"><ha-icon icon="mdi:email-outline"></ha-icon>E-Mail</button>`);
+    const formHier = this._steuerForm?.id === e.id && this._steuerForm.ort === key;
+    const knoepfe = formHier ? this._steuerFormHtml(e.id) : `<div class="knoepfe">
+      <button class="knopf klein flach" data-aktion="steuer-form" data-dok="${esc(e.id)}" data-key="${esc(key)}"><ha-icon icon="mdi:pencil-outline"></ha-icon>Ändern</button>
+      <button class="knopf klein flach" data-aktion="steuer-nein" data-dok="${esc(e.id)}"><ha-icon icon="mdi:close-circle-outline"></ha-icon>Nicht steuerrelevant</button>
+      ${e.von === "hand" ? `<button class="knopf klein flach" data-aktion="steuer-auto" data-dok="${esc(e.id)}"><ha-icon icon="mdi:robot-outline"></ha-icon>Automatisch</button>` : ""}</div>`;
+    const zeile = `<div class="z-zeile ${auf ? "auf" : ""}" data-anker="st:${esc(key)}">
+      <span class="z-symbol"><ha-icon icon="${e.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon></span>
+      <div class="z-text">
+        <div class="z-oben"><span class="z-name">${esc(e.titel || "Dokument")}</span><span class="z-wert">${typeof p.betrag === "number" ? esc(euro(p.betrag)) : `<span class="klein">ohne Betrag</span>`}</span></div>
+        ${e.absender ? `<div class="d-unter">${esc(e.absender)}</div>` : ""}
+        ${p.hinweis ? `<div class="z-stand">${esc(p.hinweis)}</div>` : ""}
+        ${e.hinweis ? `<div class="r-notiz"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(e.hinweis)}</div>` : ""}
+        <div class="chips">${chips.join("")}</div>
+        ${auf && !formHier ? "" : knoepfe}
+      </div>
+      ${d ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(key)}" data-dok="${esc(e.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
+    </div>`;
+    if (!auf || !d) return zeile;
+    return `<div class="auf-block" data-anker="block:${esc(key)}" data-anker-ersatz="st:${esc(key)}">${zeile}<div class="einbettung">${this._dokHtml(d, key)}</div></div>`;
+  }
+
+  /* Kasten „Steuer“ im Dokument (unter „Für“): Steuerjahr, Posten, woher – Ändern, Nicht steuerrelevant, Automatisch. */
+  _steuerBoxHtml(d) {
+    const e = d.steuer || null;
+    const ort = `box:${d.id}`;
+    const form = this._steuerForm?.id === d.id && this._steuerForm.ort === ort ? this._steuerFormHtml(d.id) : "";
+    const kopf = (text) => `<div class="person-kopf"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon><b>Steuer</b><span class="klein">${text}</span></div>`;
+    const knopf = (aktion, icon, text) => `<button class="knopf klein flach" data-aktion="${aktion}" data-dok="${esc(d.id)}" data-key="${esc(ort)}"><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
+    const auto = e?.von === "hand" ? knopf("steuer-auto", "mdi:robot-outline", "Automatisch") : "";
+    let inhalt;
+    if (!e) {
+      inhalt = kopf("noch nicht geprüft") + (form || `<div class="knoepfe">${knopf("steuer-form", "mdi:plus", "Als steuerrelevant eintragen")}${knopf("steuer-nein", "mdi:close-circle-outline", "Nicht steuerrelevant")}</div>`);
+    } else if (!e.relevant) {
+      inhalt = kopf(`nicht steuerrelevant · ${esc(e.von_text || "")}`) + (form || `<div class="knoepfe">${knopf("steuer-form", "mdi:pencil-outline", "Doch steuerrelevant")}${auto}</div>`);
+    } else {
+      const posten = (e.posten || []).map((p) => `<div class="st-posten"><span>${esc(p.name)}${p.anteil ? ` (${esc(p.anteil)} %)` : ""}</span> <b>${typeof p.betrag === "number" ? esc(euro(p.betrag)) : "ohne Betrag"}</b>${p.hinweis ? ` <span class="klein">– ${esc(p.hinweis)}</span>` : ""}</div>`).join("");
+      inhalt = kopf(`${e.jahr ? `Steuerjahr ${esc(e.jahr)}` : "Steuerjahr offen"}${e.jahr_text ? ` · ${esc(e.jahr_text)}` : ""} · ${esc(e.von_text || "")}`) + posten
+        + (e.hinweis ? `<div class="r-notiz"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(e.hinweis)}</div>` : "")
+        + (form || `<div class="knoepfe">${knopf("steuer-form", "mdi:pencil-outline", "Ändern")}${knopf("steuer-nein", "mdi:close-circle-outline", "Nicht steuerrelevant")}${auto}${e.jahr ? `<button class="knopf klein flach" data-aktion="steuer-zeigen" data-wert="${esc(e.jahr)}"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon>Im Reiter Steuer</button>` : ""}</div>`);
+    }
+    const hilfe = this._hilfe("steuer-box", "Steuer – so geht's", [
+      `Claude prüft bei der Auswertung, ob das Dokument für die Einkommensteuererklärung zählt, ordnet es einem Bereich zu (z. B. Werbungskosten, Versicherungen &amp; Vorsorge, Krankheitskosten, Handwerker) und nennt den Betrag, der zählt. Alles Steuerrelevante steht gesammelt im Reiter <b>Steuer</b>; in Paperless trägt es den Tag „${esc(this._d?.steuer?.paperless?.tag || "Steuer")}“ und das Feld „${esc(this._d?.steuer?.paperless?.feld || "Steuerjahr")}“.`,
+      `Das <b>Steuerjahr</b> ist bei Belegen das Jahr der Zahlung – hat der Abgleich die Abbuchung in den Kontoauszügen gefunden, ihr Tag. Bescheinigungen gelten für das Jahr, das sie nennen.`,
+      `<b>Ändern</b> öffnet Steuerjahr, Art, Posten mit Bereich und Betrag (mehrere für eine Aufteilung, etwa 50:50) und einen Hinweis. Deine Angaben gelten vor denen von Claude und bleiben beim „Neu auswerten“; <b>Automatisch</b> holt Claudes Eintrag zurück. <b>Nicht steuerrelevant</b> nimmt das Dokument aus der Liste – Tag und Feld in Paperless nimmt der Assistent dann zurück, wenn er sie gesetzt hat.`,
+    ]);
+    return `<div class="person-box steuer-box" data-anker="steuer:${esc(d.id)}">${inhalt}${hilfe}</div>`;
+  }
+
+  /* Formular „Ändern“ (Zustand in _steuerForm: id, ort, jahr, auto_jahr, art, hinweis, jaehrlich, posten). Gelesen wird
+     beim Speichern im Formular des Knopfs (_steuerFormLesen) – es steht immer nur an einem Ort. */
+  _steuerFormHtml(id) {
+    const f = this._steuerForm;
+    const jetzt = new Date().getFullYear();
+    const jahre = [];
+    for (let j = jetzt + 1; j >= jetzt - 4; j--) jahre.push(j);
+    if (f.jahr && !jahre.includes(Number(f.jahr))) jahre.push(Number(f.jahr));
+    const bereiche = this._d?.steuer?.bereiche || [];
+    return `<div class="rezept-form steuer-form" data-anker="st-form:${esc(id)}">
+      <div class="rf-zeile">
+        <label class="ab-feld">Steuerjahr<select class="feld" data-st-feld="jahr"><option value="" ${!f.jahr ? "selected" : ""}>automatisch${f.auto_jahr ? ` (${esc(f.auto_jahr)})` : ""}</option>${jahre.map((j) => `<option value="${j}" ${String(f.jahr) === String(j) ? "selected" : ""}>${j}</option>`).join("")}</select></label>
+        <label class="ab-feld">Art<select class="feld" data-st-feld="art">${STEUER_ART.map(([k, n]) => `<option value="${k}" ${k === (f.art || "beleg") ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      </div>
+      ${f.posten.map((p, i) => `<div class="st-posten-block" data-st-posten="${i}">
+        <div class="st-p-zeile">
+          <label class="ab-feld">Bereich${f.posten.length > 1 ? ` ${i + 1}` : ""}<select class="feld" data-st-p="bereich">${bereiche.map((b) => `<option value="${esc(b.bereich)}" ${b.bereich === p.bereich ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label>
+          <label class="ab-feld">Betrag in €<input class="feld" data-st-p="betrag" inputmode="decimal" value="${esc(p.betrag ?? "")}" placeholder="z. B. 53,00" autocomplete="off"></label>
+          ${f.posten.length > 1 ? `<button class="mini" data-aktion="steuer-posten-weg" data-wert="${i}" title="Diesen Posten entfernen"><ha-icon icon="mdi:close"></ha-icon></button>` : "<span></span>"}
+        </div>
+        <label class="ab-feld">Hinweis${f.posten.length > 1 ? ` zu ${i + 1}` : ""}<input class="feld" data-st-p="hinweis" value="${esc(p.hinweis || "")}" placeholder="z. B. 50 % beruflicher Anteil" autocomplete="off"></label>
+      </div>`).join("")}
+      ${f.posten.length < STEUER_MAX_POSTEN ? `<button class="link" data-aktion="steuer-posten-dazu"><ha-icon icon="mdi:plus"></ha-icon>Weiterer Posten (Aufteilung, z. B. 50:50)</button>` : ""}
+      <label class="ab-feld">Hinweis zum Beleg<input class="feld" data-st-feld="hinweis" value="${esc(f.hinweis || "")}" autocomplete="off"></label>
+      <label class="schalter"><input type="checkbox" data-st-feld="jaehrlich" ${f.jaehrlich ? "checked" : ""}><span>Kommt jedes Jahr (Bescheinigung) – fehlt sie im nächsten Jahr, steht das im Reiter Steuer</span></label>
+      <div class="knoepfe"><button class="knopf klein" data-aktion="steuer-speichern" data-dok="${esc(id)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button><button class="knopf klein flach" data-aktion="steuer-abbrechen">Abbrechen</button></div>
+    </div>`;
+  }
+
+  _steuerFormLesen(wurzel) {
+    const f = this._steuerForm;
+    if (!f || !wurzel) return;
+    const feld = (n) => wurzel.querySelector(`[data-st-feld="${n}"]`);
+    if (feld("jahr")) f.jahr = feld("jahr").value;
+    if (feld("art")) f.art = feld("art").value;
+    if (feld("hinweis")) f.hinweis = feld("hinweis").value;
+    if (feld("jaehrlich")) f.jaehrlich = feld("jaehrlich").checked;
+    const posten = [...wurzel.querySelectorAll("[data-st-posten]")].map((b) => ({
+      bereich: b.querySelector('[data-st-p="bereich"]')?.value || "sonstiges",
+      betrag: b.querySelector('[data-st-p="betrag"]')?.value ?? "",
+      hinweis: b.querySelector('[data-st-p="hinweis"]')?.value ?? "",
+      anteil: f.posten[Number(b.dataset.stPosten)]?.anteil,
+    }));
+    if (posten.length) f.posten = posten;
+  }
+
+  _steuerFormOeffnen(id, ort) {
+    const e = this._steuerEintrag(id);
+    const relevant = !!e?.relevant;
+    const zahl = (x) => (typeof x === "number" ? x.toFixed(2).replace(".", ",") : "");
+    this._steuerForm = {
+      id, ort,
+      jahr: e?.jahr_von === "hand" && e.jahr ? String(e.jahr) : "",
+      auto_jahr: e?.jahr_von !== "hand" ? e?.jahr || null : null,
+      art: e?.art || "beleg",
+      hinweis: relevant ? e.hinweis || "" : "",
+      jaehrlich: !!e?.jaehrlich,
+      posten: relevant && e.posten?.length ? e.posten.map((p) => ({ bereich: p.bereich, betrag: zahl(p.betrag), hinweis: p.hinweis || "", anteil: p.anteil }))
+        : [{ bereich: "sonstiges", betrag: "", hinweis: "" }],
+    };
+  }
+
+  /* „Als Text kopieren“: die Liste des Jahres mit Summen je Bereich – zum Einfügen in eine Notiz oder Mail. */
+  _steuerText(jahr) {
+    const st = this._d?.steuer || {};
+    const j = (st.jahre || []).find((x) => x.jahr === jahr);
+    if (!j) return "";
+    const eintraege = (st.eintraege || []).filter((e) => e.jahr === jahr);
+    const zeilen = [`Steuerliste ${jahr} (peBs Assistent, Stand ${new Date().toLocaleDateString("de-DE")})`, ""];
+    for (const b of j.bereiche) {
+      zeilen.push(`${b.name}${b.wo ? ` (${b.wo})` : ""}: ${b.summe || !b.ohne_betrag ? euro(b.summe) : "ohne Betrag"}`);
+      for (const e of eintraege) for (const p of e.posten || []) {
+        if (p.bereich !== b.bereich) continue;
+        const teile = [e.datum ? datum(e.datum) : "", e.absender, e.titel].filter(Boolean).join(" – ");
+        zeilen.push(`- ${teile}: ${typeof p.betrag === "number" ? euro(p.betrag) : "ohne Betrag"}${p.hinweis ? ` (${p.hinweis})` : ""}${e.bezahlt ? ` · bezahlt am ${datum(e.bezahlt)}` : ""}`);
+      }
+      zeilen.push("");
+    }
+    if (j.fehlend?.length) zeilen.push(`Noch nicht da: ${j.fehlend.map((f) => `${f.titel}${f.absender ? ` – ${f.absender}` : ""}`).join("; ")}`);
+    return zeilen.join("\n").trim();
+  }
+
+  /* „CSV“: eine Zeile je Posten, Semikolon und Komma wie in Excel und LibreOffice auf Deutsch. */
+  _steuerCsv(jahr) {
+    const st = this._d?.steuer || {};
+    const feld = (x) => { const t = String(x ?? ""); return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const zeilen = [["Steuerjahr", "Bereich", "Wo in der Erklärung", "Betrag", "Titel", "Absender", "Datum", "Bezahlt am", "Person", "Art", "Hinweis", "Paperless"].join(";")];
+    const wo = Object.fromEntries((st.bereiche || []).map((b) => [b.bereich, b.wo]));
+    for (const e of (st.eintraege || []).filter((x) => x.jahr === jahr)) {
+      for (const p of e.posten || []) {
+        zeilen.push([jahr, p.name, wo[p.bereich] || "", typeof p.betrag === "number" ? p.betrag.toFixed(2).replace(".", ",") : "", e.titel, e.absender, e.datum ? datum(e.datum) : "", e.bezahlt ? datum(e.bezahlt) : "", e.person, e.art_text, [p.hinweis, e.hinweis].filter(Boolean).join(" – "), e.paperless_id ? `#${e.paperless_id}` : ""].map(feld).join(";"));
+      }
+    }
+    return zeilen.join("\r\n");
+  }
+
   _rezepteHtml() {
     const alle = this._rezepte();
     const offen = alle.filter((r) => r.status !== "eingeloest");
@@ -5611,6 +5847,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
+      `<b>Steuer (neu in 1.66):</b> Was für die Steuererklärung zählt, erkennt Claude bei der Auswertung und der Assistent sammelt es im Reiter „Steuer“ – je Jahr nach Bereichen mit Summen, mit dem Steuerjahr nach dem Tag der Abbuchung und den Bescheinigungen, die noch fehlen; in Paperless mit Tag „Steuer“ und Feld „Steuerjahr“. Vormerken musst du nichts mehr.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
       `<b>Alles mit „nichts zu tun“ auf einmal abschließen (neu in 1.65):</b> Oben in der Dokumentenliste steht, wie viele Dokumente „nichts zu tun“ tragen. „Alle abschließen …“ zeigt sie zum Prüfen und Abwählen und nimmt sie dann in einem Rutsch aus der Liste – sie stehen unter „Abgeschlossen“, „Rückgängig“ in der Meldung holt sie zurück. Was noch einen Blick braucht, etwa eine offene Zahlung oder eine neue Antwort von Claude, bleibt in der Liste. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Rechnungen älter als die Kontoauszüge (neu in 1.64):</b> Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge – etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als vermutlich erledigt („Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden“) und steht im Reiter Zahlungen nicht unter „Zu überweisen“, sondern zugeklappt ganz unten. Gesucht wird jetzt in allen Kontoauszügen, nicht mehr nur in den letzten drei Jahren. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
@@ -5660,6 +5897,19 @@ class PebsAssistentKarte extends HTMLElement {
 
   _hilfeTab(tab) {
     const e = this._d?.einstellungen || {};
+    if (tab === "steuer") return this._hilfe("steuer", "So funktioniert's", [
+      `Hier sammelt der Assistent, was für deine <b>Einkommensteuererklärung</b> zählt – von selbst: Claude prüft bei jeder Auswertung (Dokumente und E-Mails, die selbst der Beleg sind), ob etwas steuerlich wichtig ist, ordnet es einem Bereich zu und nennt den Betrag, der zählt. Aufgaben wie „… für die Steuererklärung vormerken“ gibt es dafür nicht mehr; alte solche Aufgaben hat der Assistent mit 1.66 übernommen und als „hat sich erledigt“ abgeschlossen (Aufgaben, die mehr verlangen – etwa „bei der Krankenkasse einreichen“ oder „Werte abgleichen“ –, bleiben offen).`,
+      `<b>Steuerjahr:</b> Belege zählen im Jahr der Zahlung. Hat der Abgleich die Abbuchung in peBs Kontoauszüge gefunden, gilt ihr Tag (an der Zeile „bezahlt am …“); bei Beiträgen, die in den 10 Tagen um den Jahreswechsel fällig sind und abgebucht werden, das Jahr, zu dem sie gehören. Bescheinigungen (Lohnsteuer, Bank, Krankenkasse) gelten für das Jahr, das sie nennen. Oben wählst du das Jahr – von Januar bis Juli steht zuerst das Vorjahr da, weil dann meist dessen Erklärung dran ist.`,
+      `<b>Bereiche</b> wie in ELSTER: Einkünfte &amp; Bescheinigungen (Anlage N, KAP, SO, R), Werbungskosten, Versicherungen &amp; Vorsorge, Krankheitskosten, Handwerker &amp; haushaltsnahe Dienste, Spenden &amp; Mitgliedsbeiträge, Kinder, Sonstiges – oben mit Summe; ein Tipp auf den Namen springt zur Gruppe. Die Summe ist das, was du eintragen kannst; ob es sich auswirkt (Höchstbeträge, zumutbare Belastung, Pauschbeträge), rechnet die Steuersoftware.`,
+      `<b>Aufteilung:</b> Ein Beleg kann in zwei Bereichen stehen – eine private Unfallversicherung, die auch bei der Arbeit gilt, zählt zur Hälfte als Werbungskosten (beruflicher Anteil) und zur Hälfte als Vorsorge; die Zeilen tragen dann „Teil 1 von 2“ und „50 %“.`,
+      `<b>Noch nicht da:</b> Bescheinigungen, die es fürs Vorjahr gab (Lohnsteuer, Bank, Depot …) und die für das gewählte Jahr noch fehlen. Sie kommen meist bis Ende Februar bzw. März.`,
+      `<b>Ändern:</b> Jede Zeile hat „Ändern“ (Steuerjahr, Art, Posten mit Bereich und Betrag, Hinweis; „Weiterer Posten“ teilt den Betrag 50:50 auf) und „Nicht steuerrelevant“. Deine Angaben gelten vor denen von Claude und bleiben beim „Neu auswerten“; „Automatisch“ holt Claudes Eintrag zurück. Dasselbe steht in jedem Dokument im Kasten „Steuer“ unter „Für“ – dort trägst du auch Dokumente ein, die Claude nicht für steuerrelevant hielt. Der Pfeil rechts klappt das Dokument gleich hier auf.`,
+      `<b>In Paperless</b> bekommt jedes steuerrelevante Dokument den Tag „${esc(this._d?.steuer?.paperless?.tag || "Steuer")}“ und das Feld „${esc(this._d?.steuer?.paperless?.feld || "Steuerjahr")}“ mit dem Jahr (das Feld legt der Assistent beim ersten Mal an) – so findest du alles auch dort mit einem Filter. Ändert sich das Jahr (etwa weil die Abbuchung erst im Januar kam), zieht er das Feld nach; ist etwas nicht mehr steuerrelevant, nimmt er nur zurück, was er selbst gesetzt hat.`,
+      `<b>Bleibt in der Liste,</b> bis die Erklärung sicher durch ist: Steuerrelevante Dokumente und Mails räumt der Assistent frühestens zwei Jahre nach dem Steuerjahr aus seiner Liste (sonst nach 400 Tagen bzw. der Aufbewahrungszeit der Mails) – in Paperless bleiben sie ohnehin.`,
+      `<b>Weitergeben:</b> „Als Text kopieren“ legt die Liste des Jahres mit Summen in die Zwischenablage, „CSV“ lädt sie als Tabelle herunter (Excel, LibreOffice). In der App von Home Assistant klappt Herunterladen nicht immer – dann kopieren.`,
+      `<b>Claude fragen:</b> In einer Rückfrage zu einem Dokument kannst du sagen, wie es steuerlich zählt („Das ist eine Spende – bitte eintragen“); Claude ändert dann den Eintrag. Claude kennt dabei auch die Summen je Jahr und die fehlenden Bescheinigungen. Keine Steuerberatung: Claude wendet die üblichen Regeln an und nennt Grenzen im Hinweis.`,
+      `<b>Noch nicht geprüft:</b> Dokumente, die vor 1.66 ausgewertet wurden oder bei denen die Angabe fehlte, nennt ein Hinweis oben – mit „Neu auswerten lassen“.`,
+    ]);
     if (tab === "zahlungen") return this._hilfe("zahlungen", "So funktioniert's", [
       `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,
       `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: den blauen Chip mit dem Dokument antippen, sie steht dann gleich darunter.`,
@@ -5963,13 +6213,13 @@ class PebsAssistentKarte extends HTMLElement {
     }));
     // Ordner nur für „Alle einsortieren“ – nicht für „Alle mit „nichts zu tun“ abschließen“ (.nichts, ab 1.65.0)
     if (r.querySelector("input[data-ordner-feld]") || r.querySelector(".sammel.offen:not(.nichts)")) this._ordnerLaden();
-    if (this._tab === "dokumente" || (["zu_tun", "zahlungen"].includes(this._tab) && this._aufAufgabe)) this._vorschauenSignieren();
+    if (this._tab === "dokumente" || (["zu_tun", "zahlungen", "steuer"].includes(this._tab) && this._aufAufgabe)) this._vorschauenSignieren();
     if (this._entsOffen().some((x) => x.e.bild)) this._entBilderSignieren();
   }
 
   async _vorschauenSignieren() {
     const jetzt = Date.now();
-    const auswahl = ["zu_tun", "zahlungen"].includes(this._tab) ? this._dokumente().filter((d) => this._aufAufgabe?.startsWith(`${d.id}:`)) : this._gefiltert().slice(0, 40);
+    const auswahl = ["zu_tun", "zahlungen", "steuer"].includes(this._tab) ? this._dokumente().filter((d) => this._aufAufgabe?.startsWith(`${d.id}:`)) : this._gefiltert().slice(0, 40);
     const offen = auswahl.filter((d) => d.paperless_ok && !(this._signiert.get(`v:${d.id}`)?.bis > jetzt));
     if (!offen.length) return;
     await Promise.all(offen.map(async (d) => {
@@ -6172,6 +6422,126 @@ class PebsAssistentKarte extends HTMLElement {
         this._renderSchonend();
         return true;
       }, a === "person-auto" ? { ok: "✓ Automatisch" } : {});
+      return;
+    }
+    // ---------------------------------------------------------------- Reiter und Kasten „Steuer“ (ab 1.66.0)
+    if (a === "steuer-jahr") {
+      this._steuerJahr = Number(el.dataset.wert) || null;
+      this._aufAufgabe = null;
+      this._steuerForm = null;
+      this._render();
+      return;
+    }
+    if (a === "steuer-bereich") {
+      this._zielSetzen(`[data-anker="st-gruppe:${CSS.escape(el.dataset.wert || "")}"]`, "oben");
+      this._render();
+      return;
+    }
+    if (a === "steuer-zeigen") {
+      this._tab = "steuer";
+      this._steuerJahr = Number(el.dataset.wert) || null;
+      this._aufAufgabe = null;
+      this._zielSetzen('[data-anker="st-kopf"]', "oben");
+      this._render();
+      return;
+    }
+    if (a === "steuer-form" && dok) {
+      this._steuerFormOeffnen(dok, el.dataset.key || `box:${dok}`);
+      this._zielSetzen(`[data-anker="st-form:${CSS.escape(dok)}"]`);
+      this._render();
+      return;
+    }
+    if (a === "steuer-abbrechen") {
+      this._steuerForm = null;
+      this._render();
+      return;
+    }
+    if (a === "steuer-posten-dazu" || a === "steuer-posten-weg") {
+      this._steuerFormLesen(el.closest(".steuer-form"));
+      const f = this._steuerForm;
+      if (!f) return;
+      if (a === "steuer-posten-weg") f.posten.splice(Number(el.dataset.wert), 1);
+      else if (f.posten.length < STEUER_MAX_POSTEN) {
+        // zweiter Posten einer Aufteilung: die Hälfte des ersten vorschlagen (Unfallversicherung: beruflich/privat)
+        const erster = f.posten[0];
+        const betrag = Number(String(erster?.betrag || "").replace(/\./g, "").replace(",", "."));
+        if (f.posten.length === 1 && betrag > 0) {
+          const halb = Math.round(betrag * 50) / 100;
+          erster.betrag = halb.toFixed(2).replace(".", ",");
+          erster.anteil = 50;
+          f.posten.push({ bereich: erster.bereich === "werbungskosten" ? "vorsorge" : "werbungskosten", betrag: (Math.round((betrag - halb) * 100) / 100).toFixed(2).replace(".", ","), hinweis: "", anteil: 50 });
+        } else f.posten.push({ bereich: "sonstiges", betrag: "", hinweis: "" });
+      }
+      this._render();
+      return;
+    }
+    if (a === "steuer-speichern" && dok) {
+      this._steuerFormLesen(el.closest(".steuer-form"));
+      const f = this._steuerForm;
+      if (!f) return;
+      const daten = {
+        aktion: "setzen", id: dok, relevant: true, art: f.art || "beleg", hinweis: f.hinweis || "", jaehrlich: !!f.jaehrlich,
+        posten: f.posten.map((p) => ({ bereich: p.bereich, ...(String(p.betrag ?? "").trim() ? { betrag: String(p.betrag).trim() } : {}), ...(p.hinweis ? { hinweis: p.hinweis } : {}), ...(p.anteil ? { anteil: p.anteil } : {}) })),
+      };
+      if (f.jahr) daten.jahr = Number(f.jahr);
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("steuer", daten);
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        if (this._steuerForm === f) this._steuerForm = null;
+        this._meldung(r.text || "Gespeichert.");
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if ((a === "steuer-nein" || a === "steuer-auto") && dok) {
+      const warHand = this._steuerEintrag(dok)?.von === "hand";
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("steuer", a === "steuer-auto" ? { aktion: "automatisch", id: dok } : { aktion: "setzen", id: dok, relevant: false });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        this._steuerForm = null;
+        if (a === "steuer-auto") this._meldung(`Wieder automatisch – ${r.text || ""}`);
+        else this._meldung("Als „nicht steuerrelevant“ gespeichert – den Tag „Steuer“ und das Steuerjahr in Paperless nimmt der Assistent zurück, wenn er sie gesetzt hat.", false, warHand ? null : { name: "steuer-auto", dok, text: "Rückgängig" });
+        await this._laden();
+        return true;
+      }, a === "steuer-auto" ? { ok: "✓ Automatisch" } : { ok: "✓ Gespeichert" });
+      return;
+    }
+    if (a === "steuer-neu-auswerten") {
+      const ids = String(el.dataset.wert || "").split(",").filter(Boolean);
+      if (!ids.length) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("neu_auswerten", { ids });
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        this._meldung(`${r.anzahl === 1 ? "Ein Dokument wird" : `${r.anzahl} Dokumente werden`} neu ausgewertet – ${this._sofortSatz()}`);
+        await this._laden();
+        return true;
+      }, { ok: "✓ Angefordert" });
+      return;
+    }
+    if (a === "steuer-kopieren" || a === "steuer-csv") {
+      const jahr = Number(el.dataset.wert);
+      if (a === "steuer-kopieren") {
+        const ok = await PebsWeitergeben.kopieren(this._steuerText(jahr));
+        this._meldung(ok ? `Steuerliste ${jahr} kopiert.` : "Kopieren ging nicht – Text lange antippen und markieren.", !ok);
+        return;
+      }
+      const text = this._steuerCsv(jahr);
+      try {
+        const url = URL.createObjectURL(new Blob([`\ufeff${text}`], { type: "text/csv;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `Steuer ${jahr}.csv`;
+        link.style.display = "none";
+        (this.shadowRoot || document.body).appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        this._meldung(`„Steuer ${jahr}.csv“ wird heruntergeladen (öffnet sich in Excel oder LibreOffice). Kommt nichts an – etwa in der App von Home Assistant –, „Als Text kopieren“ nehmen.`);
+      } catch (_err) {
+        const ok = await PebsWeitergeben.kopieren(text);
+        this._meldung(ok ? "Herunterladen ging nicht – die Liste ist stattdessen als Tabelle kopiert." : "Herunterladen ging nicht.", !ok);
+      }
       return;
     }
     if (a === "einkauf-oeffnen" && dok) {
@@ -8348,6 +8718,13 @@ class PebsAssistentKarte extends HTMLElement {
       .rezept-form .feld { margin: 2px 0 6px; color: var(--ink); }
       .rezept-form textarea.feld { resize: vertical; }
       .rf-zeile { display: flex; gap: 8px; flex-wrap: wrap; } .rf-zeile > .ab-feld { flex: 1 1 140px; min-width: 0; }
+      .steuer-kopf { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between; margin: 2px 0 6px; } .steuer-kopf .pchips, .steuer-kopf .knoepfe { margin: 0; }
+      table.st-summen td:first-child { width: auto; color: var(--ink); } table.st-summen td:last-child { text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+      table.st-summen .klein { display: block; font-weight: 400; } table.st-summen .link ha-icon { --mdc-icon-size: 16px; vertical-align: -3px; margin-right: 4px; }
+      h4.st-gruppe .st-summe { margin-left: auto; font-variant-numeric: tabular-nums; } .st-fuss { margin: 10px 0 4px; }
+      .st-posten { font-size: 13px; margin: 4px 0 2px; } .st-posten b { font-variant-numeric: tabular-nums; margin-left: 4px; }
+      .steuer-form .st-p-zeile { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+      .steuer-form .st-posten-block { border-top: 1px dashed var(--rand); padding-top: 4px; margin-top: 2px; } .steuer-form .st-p-zeile .mini { margin-bottom: 8px; }
       .rf-hinweis { margin: -2px 0 8px; }
       .geteilt { margin: 6px 0; } .geteilt + .geteilt { border-top: 1px solid var(--rand); padding-top: 6px; }
       .pebs-hilfe-text code { font-size: 12px; background: var(--wash); border-radius: 4px; padding: 0 3px; }
