@@ -2488,12 +2488,12 @@ class Dokumentenimport:
                 self._speichern()
 
     def _bezahlt_stand(self, dok: dict[str, Any]) -> dict[str, Any] | None:
-        """Woran der Tag „Bezahlt“ hängt: die gefundene Zahlung – sonst „Als bezahlt markieren“ von Hand (überwiesen,
-        nicht „keine Zahlung nötig“). None: nicht bezahlt."""
+        """Woran der Tag „Bezahlt“ hängt: die gefundene Zahlung – sonst „Als bezahlt markieren“ bzw. ab 1.71.0 „Bar
+        bezahlt“ von Hand (überwiesen oder bar, nicht „keine Zahlung nötig“). None: nicht bezahlt."""
         if self._vollstaendig(dok):
             return dok["zahlung"]
         h = dok.get("zahlung_hand")
-        return h if isinstance(h, dict) and (h.get("art") or "ueberwiesen") == "ueberwiesen" else None
+        return h if isinstance(h, dict) and (h.get("art") or "ueberwiesen") in ("ueberwiesen", "bar") else None
 
     @callback
     def _neu_auswerten(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -3561,7 +3561,7 @@ class Dokumentenimport:
         if isinstance(z, dict) and self._vollstaendig(e) and (tag := datum_sauber(str(z.get("datum") or "")[:10])):
             return tag
         h = e.get("zahlung_hand")
-        if isinstance(h, dict) and (h.get("art") or "ueberwiesen") == "ueberwiesen":
+        if isinstance(h, dict) and (h.get("art") or "ueberwiesen") in ("ueberwiesen", "bar"):  # bar ab 1.71.0
             return datum_sauber(str(h.get("datum") or h.get("zeit") or "")[:10])
         return ""
 
@@ -4351,13 +4351,23 @@ class Dokumentenimport:
         mark = logik.markierung(dok, logik.rechnung_oder_aufgabe(dok) or {})
         return bool(mark) and mark["art"] == "keine"
 
+    @staticmethod
+    def _bar(dok: dict[str, Any]) -> bool:
+        """Ab 1.71.0: bar bezahlt – von Hand („Bar bezahlt“) oder laut Auswertung (logik.bar_bezahlt, nicht mit „Doch
+        nicht bar bezahlt“ verneint). Dafür wird keine Buchung gesucht."""
+        h = dok.get("zahlung_hand")
+        if isinstance(h, dict) and h.get("art") == "bar":
+            return True
+        return (logik.rechnung_oder_aufgabe(dok) or {}).get("art") == "bar"
+
     @classmethod
     def _ohne_vorschlaege(cls, dok: dict[str, Any]) -> bool:
         """Keine unsicheren Vorschläge mehr: „Keine Zahlung nötig“ – und ab 1.67.0 auch, was du als bezahlt bestätigt
         hast („Ist bezahlt“ bei fehlender Buchung, „Keine Zahlung gefunden – trotzdem erledigt“): Die Sache ist beendet.
-        Sicher Gefundenes zählt weiter (steht dann still unter „Bezahlt & archiviert“)."""
+        Ab 1.71.0 ebenso bar bezahlt (_bar). Sicher Gefundenes zählt weiter (steht dann still unter „Bezahlt &
+        archiviert“)."""
         h = dok.get("zahlung_hand")
-        return cls._keine_zahlung(dok) or (isinstance(h, dict) and bool(h.get("bestaetigt")))
+        return cls._keine_zahlung(dok) or (isinstance(h, dict) and bool(h.get("bestaetigt"))) or cls._bar(dok)
 
     def _suche_behalten(self, e: dict[str, Any], vergeben: set[str], ohne: set[str] | None = None
                         ) -> list[dict[str, Any]]:
@@ -4706,7 +4716,8 @@ class Dokumentenimport:
         eine fehlende Buchung als bezahlt bestätigen (bestaetigen) – für Dokumente und Mails. Ab 1.63.0: als doppelt
         aussortieren (doppelt mit von = Kennung der behaltenen Rechnung) und das zurücknehmen (nicht_doppelt). Ab
         1.67.0: für einen Eintrag nochmals suchen (suchen) und ohne gefundene Zahlung als erledigt abschließen
-        (erledigt)."""
+        (erledigt). Ab 1.71.0: bar bezahlt (bezahlt mit art bar), „Doch nicht bar bezahlt“ (nicht_bar, mit zurueck
+        wieder bar) und „Rückgängig“ nach „Bar bezahlt“ (bar_zurueck – die Markierung davor kommt zurück)."""
         aktion = str(daten.get("aktion") or "").strip().lower()
         if aktion == "pruefen":
             return await self._zahlungen_abgleichen()
@@ -4773,8 +4784,13 @@ class Dokumentenimport:
                 return self._doppelt_dienst(dok, daten)
             if aktion == "nicht_doppelt":
                 return self._nicht_doppelt(dok)
+            if aktion == "nicht_bar":
+                return self._nicht_bar(dok, zurueck=wahr(daten.get("zurueck")))
+            if aktion == "bar_zurueck":
+                return self._bar_zurueck(dok)
         return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ (zuordnen, ablehnen, loesen, pruefen, bezahlt, "
-                                       f"offen, bestaetigen, suchen, erledigt, doppelt, nicht_doppelt)."}
+                                       f"offen, bestaetigen, suchen, erledigt, doppelt, nicht_doppelt, nicht_bar, "
+                                       f"bar_zurueck)."}
 
     # ------------------------------------------------------------ Nochmals suchen, trotzdem erledigt (ab 1.67.0)
 
@@ -4792,6 +4808,9 @@ class Dokumentenimport:
                                           "sie zurück."}
         if self._keine_zahlung(e):
             return {"ok": False, "fehler": "Schon als „Keine Zahlung nötig“ erledigt – „Wieder offen“ holt sie zurück."}
+        if self._bar(e):  # ab 1.71.0
+            return {"ok": False, "fehler": "Bar bezahlt – dafür sucht der Assistent keine Buchung. „Doch nicht bar "
+                                          "bezahlt“ bzw. „Wieder offen“ holt sie zurück."}
         if logik.rechnung_aus_dokument(e) is None:
             return {"ok": False, "fehler": "Ohne erkannten Betrag sucht der Assistent nicht – abhaken geht trotzdem."}
         async with self._abgleich_sperre:
@@ -4864,10 +4883,11 @@ class Dokumentenimport:
     # ------------------------------------------------------------ Reiter Zahlungen: von Hand bezahlt, archivieren
 
     def _bezahlt_markieren(self, e: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
-        """„Als bezahlt markieren“ (bzw. „Keine Zahlung nötig“ mit art keine): offene Zahlungsaufgaben abhaken (Marke
-        mit_zahlung, alte Notiz gemerkt), zahlung_hand setzen und alles dazu ablegen. Der Abgleich sucht die Buchung
-        weiter – wird sie gefunden, steht es auf „bezahlt“; fehlt sie eine Woche später noch, zeigt der Reiter einen
-        Hinweis."""
+        """„Als bezahlt markieren“ (bzw. „Keine Zahlung nötig“ mit art keine, ab 1.71.0 „Bar bezahlt“ mit art bar):
+        offene Zahlungsaufgaben abhaken (Marke mit_zahlung, alte Notiz gemerkt), zahlung_hand setzen und alles dazu
+        ablegen. Der Abgleich sucht die Buchung weiter – wird sie gefunden, steht es auf „bezahlt“; fehlt sie eine Woche
+        später noch, zeigt der Reiter einen Hinweis. Bei bar wird keine Buchung gesucht; eine Markierung davor merkt
+        zahlung_hand.vorher für „Rückgängig“ (_bar_zurueck)."""
         if self._vollstaendig(e):
             return {"ok": True, "text": "Schon bezahlt – die Zahlung steht in den Kontoauszügen."}
         if self._doppelt(e):
@@ -4875,7 +4895,7 @@ class Dokumentenimport:
                                           "sie zurück."}
         art = str(daten.get("art") or "ueberwiesen").strip().lower()
         if art not in logik.HAND_ARTEN:
-            return {"ok": False, "fehler": "Unbekannte Art (ueberwiesen oder keine)."}
+            return {"ok": False, "fehler": "Unbekannte Art (ueberwiesen, keine oder bar)."}
         heute = dt_util.now().date()
         tag = logik.hand_datum(daten.get("datum"), heute)
         jetzt = _iso()
@@ -4884,9 +4904,22 @@ class Dokumentenimport:
         abgehakt = list(alt.get("aufgaben") or [])
         # ab 1.64.0: älter als die Kontoauszüge – dort wird keine Buchung gesucht
         vor = logik.vor_kontoauszuegen(logik.rechnung_oder_aufgabe(e), self._kontoauszuege_ab())
-        notiz = (f"Keine Zahlung nötig – von dir am {logik.datum_de(heute.isoformat())} markiert" if art == "keine" else
-                 f"Von dir als bezahlt markiert ({logik.datum_de(tag)})" +
-                 ("" if vor else " – die Buchung wird in den Kontoauszügen gesucht"))
+        if art == "keine":
+            notiz = f"Keine Zahlung nötig – von dir am {logik.datum_de(heute.isoformat())} markiert"
+        elif art == "bar":
+            notiz = f"Bar bezahlt – von dir am {logik.datum_de(heute.isoformat())} markiert"
+        else:
+            notiz = f"Von dir als bezahlt markiert ({logik.datum_de(tag)})" + (
+                "" if vor else " – die Buchung wird in den Kontoauszügen gesucht")
+        # ab 1.71.0: die Markierung vor „Bar bezahlt“ für „Rückgängig“ (bei nochmal „Bar bezahlt“ bleibt sie)
+        vorher: dict[str, Any] = dict(alt.get("vorher") or {}) if art == "bar" and alt.get("art") == "bar" else {}
+        if art == "bar" and alt and alt.get("art") != "bar":
+            vorher = {k: alt[k] for k in ("zeit", "datum", "art", "bestaetigt", "grund") if alt.get(k)}
+            # schon damit abgehakte Aufgaben tragen jetzt die Notiz von „Bar bezahlt“ (die alte kommt mit zurück)
+            for a in e.get("aufgaben") or []:
+                if a.get("id") in abgehakt and a.get("erledigt") and a.get("mit_zahlung") and not a.get("geloescht"):
+                    vorher.setdefault("notizen", {})[a["id"]] = a.get("notiz") or ""
+                    a["notiz"] = notiz
         for a in logik.zahlungsaufgaben(e, offen=True):
             notizen.setdefault(a["id"], a.get("notiz") or "")
             a.update(erledigt=jetzt, status="erledigt", notiz=notiz, mit_zahlung=True)
@@ -4894,10 +4927,10 @@ class Dokumentenimport:
             if a["id"] not in abgehakt:
                 abgehakt.append(a["id"])
         e["zahlung_hand"] = {"zeit": jetzt, "datum": tag, "art": art, "aufgaben": abgehakt, "notizen": notizen,
-                             "bestaetigt": ""}
-        if art == "keine":  # nichts zu zahlen – unsichere Vorschläge braucht es nicht mehr
+                             "bestaetigt": "", **({"vorher": vorher} if vorher else {})}
+        if art in ("keine", "bar"):  # nichts mehr zu suchen – unsichere Vorschläge braucht es nicht mehr
             e.pop("zahlung_vorschlaege", None)
-        self._zahlung_archivieren(e, "keine" if art == "keine" else "hand")
+        self._zahlung_archivieren(e, {"keine": "keine", "bar": "bar"}.get(art, "hand"))
         self._speichern(e)
         if not e.get("mail"):
             self._tags_abgleichen_planen(e["id"])
@@ -4905,14 +4938,61 @@ class Dokumentenimport:
             self._abgleich_planen()  # steht die Buchung schon in den Kontoauszügen, gleich finden
         archiv = e.get("zahlung_archiv") or {}
         abgelegt = archiv.get("abgeschlossen") or archiv.get("mail_erledigt")
-        text = "Keine Zahlung nötig – erledigt" if art == "keine" else "Als bezahlt markiert"
+        text = {"keine": "Keine Zahlung nötig – erledigt", "bar": "Bar bezahlt"}.get(art, "Als bezahlt markiert")
         if abgelegt:
             text += " und archiviert"
         elif archiv.get("offen"):
             text += f" – {archiv['offen']} weitere {'Aufgabe bleibt' if archiv['offen'] == 1 else 'Aufgaben bleiben'} offen"
-        return {"ok": True, "text": text + ("." if art == "keine" or vor else
+        if art == "bar":
+            text += " – es wird keine Buchung gesucht"
+        return {"ok": True, "text": text + ("." if art in ("keine", "bar") or vor else
                                             ". Die Buchung wird in den Kontoauszügen gesucht."),
                 "archiviert": bool(abgelegt)}
+
+    def _bar_zurueck(self, e: dict[str, Any]) -> dict[str, Any]:
+        """Ab 1.71.0 – „Rückgängig“ gleich nach „Bar bezahlt“: War die Rechnung vorher schon als bezahlt markiert
+        (Buchung wird gesucht, Buchung fehlt, bestätigt), kommt genau diese Markierung samt Notizen zurück; sonst wie
+        „Wieder offen“ (_markierung_loesen)."""
+        h = e.get("zahlung_hand") if isinstance(e.get("zahlung_hand"), dict) else None
+        if h is None or h.get("art") != "bar":
+            return {"ok": False, "fehler": "Nicht als „Bar bezahlt“ markiert."}
+        vorher = h.get("vorher") if isinstance(h.get("vorher"), dict) else None
+        if not vorher:
+            return self._markierung_loesen(e)
+        for a in e.get("aufgaben") or []:
+            if a.get("id") in (vorher.get("notizen") or {}):
+                a["notiz"] = vorher["notizen"][a["id"]]
+        neu = {k: v for k, v in h.items() if k not in ("vorher", "zeit", "datum", "art", "bestaetigt", "grund")}
+        neu.update({k: v for k, v in vorher.items() if k != "notizen"})
+        neu.setdefault("art", "ueberwiesen")
+        neu.setdefault("bestaetigt", "")
+        e["zahlung_hand"] = neu
+        self._speichern(e)
+        if not e.get("mail"):
+            self._tags_abgleichen_planen(e["id"])
+        if neu["art"] == "ueberwiesen":
+            self._abgleich_planen()
+        st = self.zahlung_status(e, dt_util.now().date(), str(self.daten.get("abgleich", {}).get("bis") or "")) or {}
+        return {"ok": True, "text": f"Zurückgenommen – {st.get('text') or 'wie vorher'}."}
+
+    def _nicht_bar(self, e: dict[str, Any], *, zurueck: bool = False) -> dict[str, Any]:
+        """Ab 1.71.0 – „Doch nicht bar bezahlt“: Die Auswertung sagt bar, das stimmt aber nicht. dok["bar_nein"]
+        schaltet die Erkennung für diesen Eintrag ab (logik.rechnung_aus_dokument) – danach gilt die Rechnung wie jede
+        andere (zu überweisen, Buchung wird gesucht …). Mit zurueck („Rückgängig“) wird wieder erkannt."""
+        if zurueck:
+            e.pop("bar_nein", None)
+            if self._bar(e):  # wieder bar: unsichere Vorschläge aus der Zwischenzeit sind überholt
+                e.pop("zahlung_vorschlaege", None)
+        else:
+            e["bar_nein"] = True
+        self._speichern(e)
+        self._abgleich_planen()  # nun wieder mit Vorschlägen bzw. ohne – gleich nachziehen
+        st = self.zahlung_status(e, dt_util.now().date(), str(self.daten.get("abgleich", {}).get("bis") or "")) or {}
+        if zurueck:
+            return {"ok": True, "stand": st.get("stand") or "",
+                    "text": "Wieder laut Beleg bar bezahlt." if st.get("stand") == "bar" else "Zurückgenommen."}
+        return {"ok": True, "stand": st.get("stand") or "",
+                "text": f"Nicht bar bezahlt – jetzt: {st.get('text') or 'wie jede andere Rechnung'}."}
 
     def _markierung_loesen(self, e: dict[str, Any]) -> dict[str, Any]:
         """„Wieder offen“: die Markierung zurücknehmen – die dabei abgehakten Zahlungsaufgaben (ohne Knopf: alle
@@ -4940,6 +5020,9 @@ class Dokumentenimport:
         self._speichern(e)
         if not e.get("mail"):
             self._tags_abgleichen_planen(e["id"])
+        if (logik.rechnung_oder_aufgabe(e) or {}).get("art") == "bar":  # ab 1.71.0: laut Beleg weiter bar bezahlt
+            return {"ok": True, "text": "Markierung zurückgenommen – laut Beleg bar bezahlt, es wird keine Buchung "
+                                        "gesucht. Stimmt das nicht: „Doch nicht bar bezahlt“.", "aufgaben": geoeffnet}
         if logik.vor_kontoauszuegen(r, self._kontoauszuege_ab()):  # ab 1.64.0
             return {"ok": True, "text": "Markierung zurückgenommen – die Rechnung ist älter als die Kontoauszüge und "
                                         "steht wieder unter „Vermutlich erledigt“.", "aufgaben": geoeffnet}

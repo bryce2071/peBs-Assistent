@@ -1490,6 +1490,120 @@ async def test_zahlungsaufgabe_ohne_tun_heisst_keine_zahlung(hass, paperless, we
     assert "Bezahlt" not in tags or tags["Bezahlt"] not in paperless.dokumente[d["paperless_id"]]["tags"]
 
 
+# ---------------------------------------------------------------- Bar bezahlt (ab 1.71.0)
+
+BAR_BELEG = {**AUSWERTUNG, "art": "Restaurantrechnung", "titel": "Pizzeria Muster – Rechnung", "absender": "Pizzeria Muster",
+             "datum": "2026-12-05", "zusammenfassung": "Rechnung über 18,60 € für zwei Pizzen. Bar bezahlt.",
+             "handlung": {"stufe": "nein", "text": "Bar bezahlter Beleg – nichts zu tun."}, "aufgaben": [],
+             "eckdaten": [{"name": "Betrag", "wert": "18,60 €"}, {"name": "Rechnungsnummer", "wert": "77412"},
+                          {"name": "Zahlart", "wert": "bar"}],
+             "paperless": {**AUSWERTUNG["paperless"], "titel": "Pizzeria Muster – Rechnung",
+                           "korrespondent": "Pizzeria Muster", "dokumenttyp": "Kassenzettel"}}
+
+
+@pytest.mark.asyncio
+async def test_bar_bezahlt_von_hand(hass, paperless, webdav):
+    """Ab 1.71.0: „Bar bezahlt“ hakt ab, archiviert und setzt in Paperless „Bezahlt“ – ohne Suche nach einer Buchung:
+    keine unsicheren Vorschläge, kein „Buchung fehlt“, „Nochmals suchen“ geht nicht. „Rückgängig“ ohne Markierung davor
+    ist „Wieder offen“."""
+    from datetime import date  # noqa: PLC0415
+
+    from custom_components.pebs_assistent import logik  # noqa: PLC0415
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    a = d["aufgaben"][0]
+    erg = await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="bar")
+    assert erg == {"ok": True, "text": "Bar bezahlt und archiviert – es wird keine Buchung gesucht.", "archiviert": True}
+    assert a["erledigt"] and a["mit_zahlung"] and a["notiz"] == "Bar bezahlt – von dir am 07.12.2026 markiert"
+    assert d["abgeschlossen"] and d["zahlung_archiv"]["grund"] == "bar" and "vorher" not in d["zahlung_hand"]
+    st = _zahlung_von(kern, d)["rechnung"]
+    assert st["stand"] == "bar" and st["bar"] == "hand" and st["text"] == "Bar bezahlt – von dir am 07.12.2026 markiert"
+    await hass.spaeter_ausloesen()
+    assert paperless.namen_daten["tags"]["Bezahlt"] in paperless.dokumente[d["paperless_id"]]["tags"]
+    # eine Woche später: eine Kartenzahlung über genau den Betrag – ohne „bar“ wäre sie ein Vorschlag
+    ha_attrappe.UHR.vor(days=8)
+    ka.buchungen.append(buchung(3, "2026-12-14", -123.45, "Musterladen", "Kartenzahlung"))
+    probe = logik.zahlung_finden(logik.rechnung_aus_dokument(d), [logik.buchung_vorbereiten(ka.buchungen[-1])],
+                                 vergeben=set(), abgelehnt=set(), haeufig=set(), fremde_nummern=set(),
+                                 heute=date(2026, 12, 15))
+    assert probe["stand"] == "vorschlag"
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    assert "zahlung_vorschlaege" not in d and _zahlung_von(kern, d)["rechnung"]["stand"] == "bar"
+    u = kern.zahlungen_uebersicht()
+    assert u["anzahl"] == 0 and u["buchung_fehlt"] == 0 and u["staende"].get("bar") == 1
+    erg = await dienst(hass, "zahlung", aktion="suchen", id=d["id"])
+    assert not erg["ok"] and "Bar bezahlt" in erg["fehler"]
+    # Rückgängig ohne Markierung davor: wie „Wieder offen“
+    erg = await dienst(hass, "zahlung", aktion="bar_zurueck", id=d["id"])
+    assert erg["ok"] and erg["text"] == "Wieder offen – steht unter „Zu überweisen“."
+    assert "zahlung_hand" not in d and not d["abgeschlossen"] and not a["erledigt"]
+
+
+@pytest.mark.asyncio
+async def test_bar_bezahlt_nach_als_bezahlt_markieren(hass, paperless, webdav):
+    """Ab 1.71.0: Aus „Bezahlt – Buchung wird gesucht“ heraus „Bar bezahlt“ – die Suche endet, die abgehakte Aufgabe
+    bekommt die neue Notiz. „Rückgängig“ holt die Markierung davor samt Notiz zurück."""
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    await hass.spaeter_ausloesen()
+    a = d["aufgaben"][0]
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"]))["ok"]
+    alt_notiz = a["notiz"]
+    assert _zahlung_von(kern, d)["rechnung"]["stand"] == "markiert"
+    erg = await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="bar")
+    assert erg["ok"] and erg["text"] == "Bar bezahlt und archiviert – es wird keine Buchung gesucht."
+    assert d["zahlung_hand"]["vorher"]["art"] == "ueberwiesen"
+    assert a["notiz"] == "Bar bezahlt – von dir am 07.12.2026 markiert"
+    assert _zahlung_von(kern, d)["rechnung"]["stand"] == "bar"
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="bar"))["ok"]  # zweimal getippt
+    assert d["zahlung_hand"]["vorher"]["art"] == "ueberwiesen"
+    erg = await dienst(hass, "zahlung", aktion="bar_zurueck", id=d["id"])
+    assert erg["ok"] and erg["text"].startswith("Zurückgenommen – Als bezahlt markiert am 07.12.2026"), erg
+    assert d["zahlung_hand"]["art"] == "ueberwiesen" and "vorher" not in d["zahlung_hand"] and a["notiz"] == alt_notiz
+    assert d["abgeschlossen"] and _zahlung_von(kern, d)["rechnung"]["stand"] == "markiert"
+    assert not (await dienst(hass, "zahlung", aktion="bar_zurueck", id=d["id"]))["ok"]  # nicht (mehr) bar
+    assert not (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"], art="irgendwie"))["ok"]
+    assert "nicht_bar, bar_zurueck" in (await dienst(hass, "zahlung", aktion="irgendwas", id=d["id"]))["fehler"]
+
+
+@pytest.mark.asyncio
+async def test_bar_laut_beleg_und_doch_nicht_bar(hass, paperless, webdav):
+    """Ab 1.71.0: Laut Auswertung bar bezahlt – nicht zu überweisen, keine Suche, keine unsicheren Vorschläge (auch
+    nicht nach „Als bezahlt markieren“). „Doch nicht bar bezahlt“ macht daraus eine Rechnung wie jede andere,
+    „Rückgängig“ erkennt sie wieder als bar."""
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    d = await ausgewertet(hass, kern, name="Pizzeria.pdf", auswertung=BAR_BELEG)
+    await hass.spaeter_ausloesen()
+    st = _zahlung_von(kern, d)["rechnung"]
+    assert st["stand"] == "bar" and st["bar"] == "beleg"
+    assert st["text"] == "Laut Beleg bar bezahlt – keine Buchung zu erwarten"
+    assert kern.zahlungen_uebersicht()["anzahl"] == 0 and _zahlung_von(kern, d)["nichts_grund"] != "zahlung"
+    # eine Kartenzahlung über genau den Betrag – kein Vorschlag, auch nicht nach „Als bezahlt markieren“
+    ka.buchungen.append(buchung(2, "2026-12-05", -18.6, "Musterladen", "Kartenzahlung"))
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    assert "zahlung_vorschlaege" not in d
+    assert (await dienst(hass, "zahlung", aktion="bezahlt", id=d["id"]))["ok"]
+    await hass.spaeter_ausloesen()
+    assert "zahlung_vorschlaege" not in d and _zahlung_von(kern, d)["rechnung"]["stand"] == "bar"
+    assert not (await dienst(hass, "zahlung", aktion="suchen", id=d["id"]))["ok"]
+    # „Doch nicht bar bezahlt“: wie jede andere Rechnung – hier als bezahlt markiert, die Kartenzahlung als Vorschlag
+    erg = await dienst(hass, "zahlung", aktion="nicht_bar", id=d["id"])
+    assert erg["ok"] and d["bar_nein"] and erg["stand"] == "markiert", erg
+    await hass.spaeter_ausloesen()
+    assert _zahlung_von(kern, d)["rechnung"]["stand"] == "vorschlag"
+    erg = await dienst(hass, "zahlung", aktion="nicht_bar", id=d["id"], zurueck=True)
+    assert erg == {"ok": True, "stand": "bar", "text": "Wieder laut Beleg bar bezahlt."}
+    assert "bar_nein" not in d and "zahlung_vorschlaege" not in d
+    await hass.spaeter_ausloesen()
+    assert "zahlung_vorschlaege" not in d and _zahlung_von(kern, d)["rechnung"]["stand"] == "bar"
+
+
 @pytest.mark.asyncio
 async def test_gefundene_zahlung_archiviert_nur_ohne_weitere_aufgaben(hass, paperless, webdav):
     """Gefunden heißt bezahlt: ist am Dokument sonst nichts offen, wird es abgeschlossen; „Zuordnung lösen“ holt es

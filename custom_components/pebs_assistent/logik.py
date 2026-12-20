@@ -800,7 +800,9 @@ def auswertung_pruefen(
             "betrag": betrag, "empfaenger": txt(z_roh.get("empfaenger"), 100) or txt(roh.get("absender"), 100),
             "referenz": "" if ist_geheim("referenz", referenz) else referenz,
             "faellig": datum_sauber(z_roh.get("faellig"), heute) or None,
-            "art": art if art in ("ueberweisung", "lastschrift", "gutschrift") else "ueberweisung",
+            # ab 1.71.0 auch „bar“ (bar bezahlt – der Abgleich sucht dann keine Buchung, siehe bar_bezahlt)
+            "art": art if art in ("ueberweisung", "lastschrift", "gutschrift", "bar") else
+            "bar" if art == "barzahlung" else "ueberweisung",
         }
 
     # Weitergabe an andere peBs-Integrationen (None: die Auswertung sagt nichts dazu)
@@ -1866,7 +1868,57 @@ _KEINE_RECHNUNG_ART = re.compile(r"tank|kraftstoff|patientenquittung|leistungs|i
                                  r"gehalt|entgelt|bez(?:ü|ue)ge", re.IGNORECASE)
 _ABRECHNUNG_ART = re.compile(r"abrechnung", re.IGNORECASE)
 _GUTSCHRIFT_ART = re.compile(r"gutschrift|erstattung", re.IGNORECASE)
-_BELEG_ART = re.compile(r"kaufbeleg|kassenbon|quittung", re.IGNORECASE)
+_BELEG_ART = re.compile(r"kaufbeleg|kassenbon|kassenzettel|quittung", re.IGNORECASE)  # „kassenzettel“ ab 1.71.0
+# Ab 1.71.0 – bar bezahlt: Eine Barzahlung steht in keinem Kontoauszug. Der Abgleich sucht deshalb keine Buchung dafür
+# und schlägt keine vor – Stand „bar“ statt „Buchung wird gesucht“ bzw. „Buchung fehlt“. Erkannt an der Auswertung
+# (bar_bezahlt): zahlung.art „bar“, Eckdaten wie „Zahlart: bar“ oder ein Satz wie „Bar bezahlt“ in Zusammenfassung bzw.
+# Handlung – nicht verneint („nicht bar“) und ohne andere Zahlart in den Eckdaten („EC-Karte“, „bar oder Überweisung“).
+# Dazu in rechnung_aus_dokument: keine offene Zahlungsaufgabe („Anzahlung bar, Rest überweisen“), keine Fälligkeit nach
+# dem Rechnungsdatum, keine Lastschrift oder Gutschrift, nicht von Hand verneint („Doch nicht bar bezahlt“: bar_nein).
+_BAR_NAME = re.compile(r"zahl(?:ungs)?(?:art|weise|methode|mittel)|bezahl|^\W*zahlung\W*$|beglichen", re.IGNORECASE)
+_BAR_WERT = re.compile(r"\bbar\b|\bbarzahlung\b|\bbargeld\b", re.IGNORECASE)
+_BAR_ANDERE = re.compile(r"karte|\bec\b|girocard|maestro|v ?pay|kredit|visa|master|amex|paypal|klarna|apple|google|"
+                         r"(?:ü|ue)berweis|lastschrift|sepa|einzug|abbuch|gutschein|scheck|rechnung|\boder\b",
+                         re.IGNORECASE)
+_BAR_TEXT = re.compile(
+    r"\bbar\s+(?:be|ge)?zahlt"  # bar bezahlt, bar gezahlt, „Bar bezahlter Beleg“, in bar bezahlt
+    r"|\bbar\s+(?:beglichen|erhalten|kassiert|entrichtet)"  # „Betrag bar erhalten“ (quittiert)
+    r"|(?<!bei )\bbarzahlung\b"  # „Barzahlung“ – nicht „bei Barzahlung 2 % Skonto“
+    r"|\b(?:zahl(?:ungs)?art|zahlweise|bezahlt|bezahlung|zahlung)\s*(?:mit|per|in|:|–|-)?\s*bar\b", re.IGNORECASE)
+_BAR_NEIN = re.compile(r"\b(?:nicht|kein|keine|ohne)\b", re.IGNORECASE)
+
+
+def _bar_verneint(text: str, anfang: int) -> bool:
+    """Steht vor der Fundstelle im selben Satz (höchstens 25 Zeichen davor) „nicht“, „kein(e)“ oder „ohne“?"""
+    vorher = re.split(r"[.!?;\n]", text[max(0, anfang - 25):anfang])[-1]
+    return bool(_BAR_NEIN.search(vorher))
+
+
+def bar_bezahlt(aus: dict[str, Any]) -> bool:
+    """Ab 1.71.0: Sagt die Auswertung, dass bar bezahlt wurde? zahlung.art „bar“, eine Zahlart in den Eckdaten
+    („Zahlart: bar“, „Bezahlt: Bargeld“) oder ein Satz in Zusammenfassung bzw. Handlung („Bar bezahlt“, „Barzahlung“,
+    „Betrag bar erhalten“). Nennt eine Zahlart in den Eckdaten etwas anderes (Karte, Überweisung, „bar oder …“), nie –
+    auch nicht mit einem Satz dazu. Ob noch etwas offen ist, prüft rechnung_aus_dokument."""
+    z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
+    if str(z.get("art") or "").strip().lower() in ("bar", "barzahlung"):
+        return True
+    bar = False
+    for e in aus.get("eckdaten") or []:
+        if not isinstance(e, dict) or not _BAR_NAME.search(str(e.get("name") or "")):
+            continue
+        wert = str(e.get("wert") or "")
+        if _BAR_ANDERE.search(wert):
+            return False  # „Zahlart: EC-Karte“, „bar oder Überweisung“, „auf Rechnung“
+        if (m := _BAR_WERT.search(wert)) and not _bar_verneint(wert, m.start()):
+            bar = True
+    if bar:
+        return True
+    for text in (str(aus.get("zusammenfassung") or ""), str((aus.get("handlung") or {}).get("text") or "")):
+        if any(not _bar_verneint(text, m.start()) for m in _BAR_TEXT.finditer(text)):
+            return True
+    return False
+
+
 # Eckdaten mit dem Betrag – in dieser Reihenfolge; „Beitrag“ zuletzt (Beitragsrechnungen)
 _BETRAG_NAMEN = (
     re.compile(r"zu zahlen|zahlbetrag|offener betrag|restbetrag|forderung|mahnbetrag|nachzahlung", re.IGNORECASE),
@@ -2084,20 +2136,6 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
     texte = " ".join([str(aus.get("zusammenfassung") or ""), str((aus.get("handlung") or {}).get("text") or "")]
                      + [f"{e.get('name')} {e.get('wert')}" for e in eckdaten])
     zart = str(z.get("art") or "").lower().replace("ü", "ue")
-    if zart in ("ueberweisung", "lastschrift", "gutschrift"):
-        zahlart = zart
-    elif richtung == "ein":
-        zahlart = "gutschrift"
-    elif _BELEG_ART.search(art):
-        zahlart = "beleg"  # Kaufbeleg, Quittung: vor Ort bezahlt
-    elif _LASTSCHRIFT_TEXT.search(texte) and not _UEBERWEISUNG_TEXT.search(" ".join(a.get("text") or ""
-                                                                                    for a in offen)):
-        zahlart = "lastschrift"
-    elif _UEBERWEISUNG_TEXT.search(texte) or offen:
-        zahlart = "ueberweisung"
-    else:
-        zahlart = ""
-
     faellig = datum_sauber(z.get("faellig")) if z.get("faellig") else ""
     for e in eckdaten:
         if not faellig and _FAELLIG_NAMEN.search(str(e.get("name") or "")):
@@ -2105,6 +2143,24 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
     if not faellig:
         fristen = sorted(a["bis"] for a in offen or alle_aufgaben if a.get("bis"))
         faellig = fristen[0] if fristen else ""
+    datum = datum_sauber(aus.get("datum")) or ""
+
+    if richtung == "aus" and zart not in ("lastschrift", "gutschrift") and not offen and not dok.get("bar_nein") \
+            and not (faellig and datum and faellig > datum) and bar_bezahlt(aus):
+        zahlart = "bar"  # ab 1.71.0: bar bezahlt – keine Buchung zu erwarten (auch bei zahlung.art „ueberweisung“)
+    elif zart in ("ueberweisung", "lastschrift", "gutschrift"):
+        zahlart = zart
+    elif richtung == "ein":
+        zahlart = "gutschrift"
+    elif _BELEG_ART.search(art):
+        zahlart = "beleg"  # Kaufbeleg, Kassenzettel, Quittung: vor Ort bezahlt
+    elif _LASTSCHRIFT_TEXT.search(texte) and not _UEBERWEISUNG_TEXT.search(" ".join(a.get("text") or ""
+                                                                                    for a in offen)):
+        zahlart = "lastschrift"
+    elif _UEBERWEISUNG_TEXT.search(texte) or offen:
+        zahlart = "ueberweisung"
+    else:
+        zahlart = ""
 
     dauer_werte = {_kompakt(e.get("wert")) for e in eckdaten if _DAUER_NAME.search(str(e.get("name") or ""))}
     referenzen: list[dict[str, Any]] = []
@@ -2129,7 +2185,7 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
             empfaenger.append(t)
     return {
         "betrag": betrag, "richtung": richtung, "art": zahlart, "empfaenger": empfaenger,
-        "referenzen": referenzen[:8], "datum": datum_sauber(aus.get("datum")) or "", "faellig": faellig or "",
+        "referenzen": referenzen[:8], "datum": datum, "faellig": faellig or "",
         # Mails haben kein „hochgeladen“ – dort zählt der Eingang der Mail
         "hochgeladen": str(dok.get("hochgeladen") or dok.get("datum") or "")[:10], "aufgaben": [a["id"] for a in offen],
         "zahlungsaufgaben": [a["id"] for a in alle_aufgaben],
@@ -2627,11 +2683,12 @@ def differenz_text(differenz: Any, richtung: str = "aus") -> str:
 # reichen, gibt es einen Hinweis – bei älteren Markierungen nicht mehr (z. B. bar oder von einem anderen Konto bezahlt).
 HAND_NACHFRIST_TAGE = 7
 HAND_WARNEN_TAGE = 60
-HAND_ARTEN = ("ueberwiesen", "keine")  # überwiesen (Buchung erwartet) bzw. keine Zahlung nötig (storniert, verrechnet)
+HAND_ARTEN = ("ueberwiesen", "keine", "bar")  # überwiesen (Buchung erwartet), keine Zahlung nötig (storniert,
+# verrechnet) bzw. ab 1.71.0 bar bezahlt (keine Buchung zu erwarten – Stand „bar“)
 ZU_UEBERWEISEN = ("offen", "ueberfaellig", "teilweise")
-ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "keine", "doppelt", "vermutlich")  # erledigt: abgehakt und bestätigt
+ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "bar", "keine", "doppelt", "vermutlich")  # erledigt: abgehakt und bestätigt
 # bzw. alt, ohne Buchung; doppelt (ab 1.63.0): dieselbe Rechnung wie ein anderer Eintrag – bezahlt wird dort;
-# vermutlich (ab 1.64.0): älter als die Kontoauszüge
+# vermutlich (ab 1.64.0): älter als die Kontoauszüge; bar (ab 1.71.0): bar bezahlt, laut Beleg oder von Hand
 # Ab 1.64.0: Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge (z. B. aus dem Altbestand), kann ihre
 # Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als vermutlich erledigt – nicht unter „Zu überweisen“,
 # keine Lastschrift erwartet, kein Hinweis auf eine fehlende Buchung, keine unsicheren Vorschläge.
@@ -2668,10 +2725,14 @@ def rechnung_oder_aufgabe(dok: dict[str, Any]) -> dict[str, Any] | None:
     fristen = sorted(a["bis"] for a in offen or alle if a.get("bis"))
     text = " ".join(str(a.get("text") or "") for a in offen or alle)
     art = "lastschrift" if _LASTSCHRIFT_TEXT.search(text) and not _UEBERWEISUNG_TEXT.search(text) else "ueberweisung"
+    datum, faellig = datum_sauber(aus.get("datum")) or "", fristen[0] if fristen else ""
+    if art == "ueberweisung" and not offen and not dok.get("bar_nein") and not (faellig and datum and faellig > datum) \
+            and bar_bezahlt(aus):
+        art = "bar"  # ab 1.71.0 – wie in rechnung_aus_dokument
     z = aus.get("zahlung") if isinstance(aus.get("zahlung"), dict) else {}
     empfaenger = [t for t in (txt(z.get("empfaenger"), 100), txt(aus.get("absender"), 100)) if t]
     return {"betrag": None, "richtung": "aus", "art": art, "empfaenger": list(dict.fromkeys(empfaenger)),
-            "referenzen": [], "datum": datum_sauber(aus.get("datum")) or "", "faellig": fristen[0] if fristen else "",
+            "referenzen": [], "datum": datum, "faellig": faellig,
             "hochgeladen": str(dok.get("hochgeladen") or dok.get("datum") or "")[:10],
             "aufgaben": [a["id"] for a in offen], "zahlungsaufgaben": [a["id"] for a in alle]}
 
@@ -2723,7 +2784,8 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     anderer Eintrag – mit doppelt_von, doppelt_hand, doppelt_grund, doppelt_zeit), vorschlag, keine (von Hand: keine
     Zahlung nötig), markiert (von Hand als bezahlt markiert bzw. abgehakt – die Buchung wird noch gesucht), fehlt
     (markiert, aber die Kontoauszüge reichen eine Woche weiter und zeigen keine Buchung), erwartet (Lastschrift oder
-    Gutschrift noch nicht da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (markiert und bestätigt oder
+    Gutschrift noch nicht da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), bar (ab 1.71.0: bar bezahlt, laut
+    Beleg oder von Hand – Feld bar „beleg“ bzw. „hand“; keine Buchung zu erwarten), erledigt (markiert und bestätigt oder
     länger her – ohne Buchung), vermutlich (ab 1.64.0: älter als die Kontoauszüge, keine Zahlung gefunden – vermutlich
     erledigt), ueberfaellig oder offen – mit Text, Empfänger, Verwendungszweck und offenem Rest. bis: Datum der neuesten
     Buchung in peBs Kontoauszüge, ab: der ersten (vor_kontoauszuegen)."""
@@ -2743,11 +2805,19 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     if mark:
         status.update(markiert=mark["datum"], von_hand=mark["hand"])
     if z and z.get("vollstaendig", True) is False and mark and mark["hand"] and mark["art"] != "keine":
-        # teilweise in den Kontoauszügen, den Rest von Hand als bezahlt markiert (z. B. bar): gilt als markiert
+        # teilweise in den Kontoauszügen, den Rest von Hand als bezahlt markiert: gilt als markiert – mit „Bar bezahlt“
+        # (ab 1.71.0) als bar, ohne Suche nach dem Rest
         status["rest"] = round(float(r.get("betrag") or 0) - float(z.get("betrag") or 0), 2)
+        if mark["art"] == "bar":
+            return _bar_status(status, mark)
         return _markiert_status(status, mark, heute, bis)
     if z:
         vollstaendig = z.get("vollstaendig", True)
+        if not vollstaendig and not ein and r.get("art") == "bar":  # ab 1.71.0: den Rest laut Beleg bar bezahlt
+            status["rest"] = round(float(r.get("betrag") or 0) - float(z.get("betrag") or 0), 2)
+            status.update(stand="bar", bar="beleg", text=f"{euro_text(z.get('betrag'))} überwiesen, den Rest von "
+                                                         f"{euro_text(status['rest'])} laut Beleg bar bezahlt")
+            return status
         teile = [f"{'Eingegangen' if ein else 'Bezahlt'} am {datum_de(z.get('datum'))}" if vollstaendig else
                  f"Teilweise {'eingegangen' if ein else 'bezahlt'}: {euro_text(z.get('betrag'))} von "
                  f"{euro_text(r.get('betrag'))}"]
@@ -2766,7 +2836,8 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
                       doppelt_hand=bool(d.get("hand")), doppelt_grund=txt(d.get("grund"), 120),
                       doppelt_zeit=str(d.get("zeit") or "")[:10])
         return status
-    if dok.get("zahlung_vorschlaege"):
+    bar = r.get("art") == "bar" or bool(mark and mark["art"] == "bar")  # ab 1.71.0: bar bezahlt
+    if dok.get("zahlung_vorschlaege") and not bar:  # (bei bar sind unsichere Vorschläge überholt)
         status.update(stand="vorschlag", text="Mögliche Zahlung gefunden – bitte bestätigen")
         return status
     if mark and mark["art"] == "keine":
@@ -2778,6 +2849,10 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
             text = f"Keine Zahlung – {wer} am {datum_de(mark['datum'])} {wie}"
         status.update(stand="keine", text=text)
         return status
+    if bar:
+        # ab 1.71.0: bar bezahlt (laut Beleg oder von Hand) – keine Buchung zu erwarten, also auch kein „Buchung wird
+        # gesucht“ und kein „fehlt“; geht vor „älter als die Kontoauszüge“ und vor „Als bezahlt markieren“
+        return _bar_status(status, mark)
     if vor_kontoauszuegen(r, ab):  # ab 1.64.0: die Zahlung kann nicht in den Kontoauszügen stehen
         return _vor_kontoauszug_status(status, dok, r, mark, ab)
     if mark and mark["hand"]:
@@ -2830,6 +2905,19 @@ def _vor_kontoauszug_status(status: dict[str, Any], dok: dict[str, Any], r: dict
     else:
         status.update(stand="vermutlich", text=f"Vermutlich erledigt – {VOR_KONTOAUSZUG_TEXT} (Kontoauszüge ab "
                                                f"{datum_de(ab)})")
+    return status
+
+
+def _bar_status(status: dict[str, Any], mark: dict[str, Any] | None) -> dict[str, Any]:
+    """Ab 1.71.0: bar bezahlt – von Hand („Bar bezahlt“, Feld bar „hand“) oder laut Auswertung (bar „beleg“). Eine
+    Buchung gibt es dafür nicht: kein „Buchung wird gesucht“, kein „Buchung fehlt“, keine unsicheren Vorschläge."""
+    if mark and mark.get("hand") and mark.get("art") == "bar":
+        wann = f"von dir am {datum_de(mark['datum'])} markiert"
+        text = f"Rest von {euro_text(status['rest'])} bar bezahlt – {wann}" if "rest" in status else \
+            f"Bar bezahlt – {wann}"
+        status.update(stand="bar", text=text, bar="hand")
+    else:
+        status.update(stand="bar", text="Laut Beleg bar bezahlt – keine Buchung zu erwarten", bar="beleg")
     return status
 
 
@@ -2903,7 +2991,7 @@ DOPPELT_NEIN_MAX = 20  # so viele „nicht doppelt“ merkt sich ein Eintrag
 DOPPELT_AUSSORTIERBAR = ("offen", "ueberfaellig", "vorschlag", "erwartet", "markiert", "fehlt")  # nur solche von selbst
 _DOPPELT_NICHT_BEHALTEN = ("keine", "doppelt")
 _DOPPELT_BEZAHLT = ("bezahlt", "teilweise")
-_DOPPELT_MARKIERT = ("markiert", "fehlt", "erledigt", "beleg")
+_DOPPELT_MARKIERT = ("markiert", "fehlt", "erledigt", "beleg", "bar")
 _RECHNUNGSNUMMER_NAME = re.compile(r"rechnung", re.IGNORECASE)
 
 

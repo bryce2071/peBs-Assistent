@@ -1058,6 +1058,132 @@ def test_auswertung_mit_zahlung():
     assert pruefen(AUSWERTUNG)[0]["zahlung"] == {}
 
 
+def _bar_beleg(**auswertung):
+    """Eine bar bezahlte Restaurantrechnung (frei erfunden) – ohne Zahlungsaufgabe, ohne Feld „zahlung“."""
+    eckdaten = auswertung.pop("eckdaten", [{"name": "Betrag", "wert": "18,60 €"},
+                                           {"name": "Rechnungsnummer", "wert": "77412"},
+                                           {"name": "Zahlart", "wert": "bar"}])
+    felder = {"art": "Restaurantrechnung", "absender": "Pizzeria Muster", "datum": "2026-06-12", "eckdaten": eckdaten,
+              "zusammenfassung": "Rechnung über 18,60 € für zwei Pizzen.",
+              "handlung": {"stufe": "nein", "text": "Nichts zu tun."}}
+    return rechnung(**{**felder, **auswertung})
+
+
+def test_bar_bezahlt_erkannt():
+    """Ab 1.71.0: Sagt die Auswertung, dass bar bezahlt wurde, gibt es keine Buchung – Stand „bar“ statt offen bzw.
+    „Buchung wird gesucht“, auch nach „Als bezahlt markieren“ und für Rechnungen vor den Kontoauszügen."""
+    heute = date(2026, 12, 20)
+    dok = _bar_beleg()
+    r = logik.rechnung_aus_dokument(dok)
+    assert r["art"] == "bar" and r["betrag"] == 18.6
+    st = logik.rechnung_status(dok, r, heute, "2026-12-18")
+    assert st["stand"] == "bar" and st["bar"] == "beleg" and not logik.zu_ueberweisen(st)
+    assert st["text"] == "Laut Beleg bar bezahlt – keine Buchung zu erwarten"
+    assert "bar" in logik.ZAHLUNG_FERTIG and "bar" not in logik.ZAHLUNG_NOCH_OFFEN
+    # schon als bezahlt markiert (überwiesen): keine Suche, auch Wochen später kein „fehlt“
+    hand = {**dok, "zahlung_hand": {"zeit": "2026-12-20T15:00:00+01:00", "datum": "2026-12-20", "art": "ueberwiesen"}}
+    for tag, bis in ((heute, "2026-12-18"), (date(2027, 1, 20), "2027-01-15")):
+        st = logik.rechnung_status(hand, r, tag, bis)
+        assert st["stand"] == "bar" and st["markiert"] == "2026-12-20", st
+    # älter als die Kontoauszüge: ebenfalls bar, nicht „vermutlich“; gefunden geht vor
+    assert logik.rechnung_status(dok, r, heute, "2026-12-18", "2026-07-01")["stand"] == "bar"
+    assert logik.rechnung_status({**dok, "zahlung": {"datum": "2026-06-12", "betrag": 18.6}}, r, heute)["stand"] == \
+        "bezahlt"
+    # Teilzahlung im Konto, der Rest laut Beleg bar
+    st = logik.rechnung_status({**dok, "zahlung": {"datum": "2026-06-12", "betrag": 10.0, "vollstaendig": False}}, r,
+                               heute)
+    assert st["stand"] == "bar" and st["rest"] == 8.6 and not logik.zu_ueberweisen(st)
+    assert st["text"] == "10,00 € überwiesen, den Rest von 8,60 € laut Beleg bar bezahlt"
+    # Sätze in Zusammenfassung oder Handlung, Claudes zahlung.art „bar“ und Kassenzettel ohne bar
+    ohne = [{"name": "Betrag", "wert": "18,60 €"}, {"name": "Rechnungsnummer", "wert": "77412"}]
+    for felder in ({"zusammenfassung": "Rechnung über 18,60 €. Bar bezahlt."},
+                   {"handlung": {"stufe": "nein", "text": "Bar bezahlter Beleg – nichts zu tun."}},
+                   {"zusammenfassung": "Quittung: Betrag dankend bar erhalten."},
+                   {"zusammenfassung": "Zwei Pizzen, Barzahlung."},
+                   {"zusammenfassung": "Rechnung über 18,60 €, bezahlt in bar."},
+                   {"zahlung": {"betrag": 18.6, "art": "bar"}},
+                   {"zahlung": {"betrag": 18.6, "art": "ueberweisung"}, "zusammenfassung": "Bar gezahlt."}):
+        assert logik.rechnung_aus_dokument(_bar_beleg(eckdaten=ohne, **felder))["art"] == "bar", felder
+    for wert in ("Bar", "bar (EUR)", "Bargeld", "Barzahlung"):
+        eck = [*ohne, {"name": "Zahlungsart", "wert": wert}]
+        assert logik.rechnung_aus_dokument(_bar_beleg(eckdaten=eck))["art"] == "bar", wert
+    kassenzettel = _bar_beleg(eckdaten=ohne, paperless={"dokumenttyp": "Kassenzettel"})
+    assert logik.rechnung_aus_dokument(kassenzettel)["art"] == "beleg"
+    assert logik.bar_bezahlt({"eckdaten": [{"name": "Bezahlt", "wert": "bar"}]})
+
+
+def test_bar_bezahlt_nicht_erkannt():
+    """Ab 1.71.0: Kein „bar“ bei Verneinung, anderer Zahlart, offener Zahlungsaufgabe, späterer Fälligkeit,
+    Lastschrift, Gutschrift oder „Doch nicht bar bezahlt“ (bar_nein)."""
+    ohne = [{"name": "Betrag", "wert": "18,60 €"}, {"name": "Rechnungsnummer", "wert": "77412"}]
+    for felder in ({"zusammenfassung": "Nicht bar bezahlt – bitte überweisen."},
+                   {"zusammenfassung": "Bei Barzahlung 2 % Skonto."},
+                   {"zusammenfassung": "Keine Barzahlung möglich."},
+                   {"zusammenfassung": "Rechnung der Tapas Bar über 18,60 €."},
+                   {"zusammenfassung": "Restzahlung bar bezahlbar."}):
+        assert logik.rechnung_aus_dokument(_bar_beleg(eckdaten=ohne, **felder))["art"] != "bar", felder
+    for wert in ("EC-Karte", "bar oder Überweisung", "Girocard", "auf Rechnung"):
+        eck = [*ohne, {"name": "Zahlart", "wert": wert}]
+        dok = _bar_beleg(eckdaten=eck, zusammenfassung="Bar bezahlt.")
+        assert logik.rechnung_aus_dokument(dok)["art"] != "bar", wert
+    # offene Zahlungsaufgabe (Anzahlung bar, Rest überweisen) bzw. spätere Fälligkeit: da ist noch etwas offen
+    rest = _bar_beleg(zusammenfassung="Anzahlung bar bezahlt, Rest überweisen.",
+                      aufgaben=[{"id": "a1", "text": "12,00 € an Pizzeria Muster überweisen"}])
+    r = logik.rechnung_aus_dokument(rest)
+    assert r["art"] == "ueberweisung"
+    assert logik.rechnung_status(rest, r, date(2026, 12, 20))["stand"] in ("offen", "ueberfaellig")
+    frist = _bar_beleg(eckdaten=[*ohne, {"name": "Zahlart", "wert": "bar"}, {"name": "Zahlbar bis", "wert": "30.06.2026"}])
+    assert logik.rechnung_aus_dokument(frist)["art"] != "bar"
+    sofort = _bar_beleg(eckdaten=[*ohne, {"name": "Zahlart", "wert": "bar"}, {"name": "Fällig", "wert": "12.06.2026"}])
+    assert logik.rechnung_aus_dokument(sofort)["art"] == "bar"  # fällig am Rechnungstag: bar geht
+    assert logik.rechnung_aus_dokument(_bar_beleg(zahlung={"betrag": 18.6, "art": "lastschrift"}))["art"] == \
+        "lastschrift"
+    assert logik.rechnung_aus_dokument(_bar_beleg(zahlung={"betrag": 18.6, "art": "gutschrift"}))["art"] == \
+        "gutschrift"
+    # „Doch nicht bar bezahlt“: dann eine Rechnung wie jede andere
+    nein = {**_bar_beleg(), "bar_nein": True}
+    r = logik.rechnung_aus_dokument(nein)
+    assert r["art"] == "" and logik.rechnung_status(nein, r, date(2026, 12, 20))["stand"] == "offen"
+
+
+def test_bar_bezahlt_von_hand():
+    """Ab 1.71.0: „Bar bezahlt“ (zahlung_hand.art bar) – Stand „bar“ ohne Suche, auch für den Rest einer Teilzahlung;
+    ohne Betrag (nur Zahlungsaufgaben) erkennt rechnung_oder_aufgabe bar genauso."""
+    heute = date(2026, 12, 20)
+    dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Rechnungsnummer", "wert": "RE-2026-0815"},
+                             {"name": "Zahlbar bis", "wert": "20.12.2026"}],
+                   aufgaben=[{"id": "a1", "text": "42,50 € überweisen", "erledigt": "2026-12-20T10:00:00+01:00"}])
+    dok["zahlung_hand"] = {"zeit": "2026-12-20T10:00:00+01:00", "datum": "2026-12-20", "art": "bar",
+                           "aufgaben": ["a1"]}
+    r = logik.rechnung_aus_dokument(dok)
+    for tag, bis in ((heute, "2026-12-18"), (date(2027, 1, 20), "2027-01-15")):
+        st = logik.rechnung_status(dok, r, tag, bis)
+        assert st["stand"] == "bar" and st["bar"] == "hand" and st["von_hand"]
+        assert st["text"] == "Bar bezahlt – von dir am 20.12.2026 markiert"
+    assert logik.markierung(dok, r)["art"] == "bar" and "bar" in logik.HAND_ARTEN
+    st = logik.rechnung_status({**dok, "zahlung": {"datum": "2026-12-10", "betrag": 15.0, "vollstaendig": False}}, r,
+                               heute)
+    assert st["stand"] == "bar" and st["text"] == "Rest von 27,50 € bar bezahlt – von dir am 20.12.2026 markiert"
+    # „Keine Zahlung nötig“ und gefunden gehen vor
+    assert logik.rechnung_status({**dok, "zahlung_hand": {**dok["zahlung_hand"], "art": "keine"}}, r, heute)[
+        "stand"] == "keine"
+    assert logik.rechnung_status({**dok, "zahlung": {"datum": "2026-12-15", "betrag": 42.5}}, r, heute)["stand"] == \
+        "bezahlt"
+    ohne_betrag = {"id": "d2", "hochgeladen": "2026-12-07T15:00:00+01:00",
+                   "aufgaben": [{"id": "a1", "text": "Rechnung bezahlen", "erledigt": "2026-12-08T09:00:00+01:00"}],
+                   "auswertung": {"art": "Brief", "absender": "Musterverein", "datum": "2026-12-07",
+                                  "zusammenfassung": "Mitgliedsbeitrag, bar bezahlt."}}
+    assert logik.rechnung_oder_aufgabe(ohne_betrag)["art"] == "bar"
+    assert logik.rechnung_status(ohne_betrag, logik.rechnung_oder_aufgabe(ohne_betrag), heute)["stand"] == "bar"
+
+
+def test_auswertung_zahlung_bar():
+    """Ab 1.71.0: zahlung.art „bar“ bleibt („Barzahlung“ wird „bar“), Unbekanntes wird weiter „ueberweisung“."""
+    assert pruefen({**AUSWERTUNG, "zahlung": {"betrag": 18.6, "art": "bar"}})[0]["zahlung"]["art"] == "bar"
+    assert pruefen({**AUSWERTUNG, "zahlung": {"betrag": 18.6, "art": "Barzahlung"}})[0]["zahlung"]["art"] == "bar"
+    assert pruefen({**AUSWERTUNG, "zahlung": {"betrag": 18.6, "art": "Scheck"}})[0]["zahlung"]["art"] == "ueberweisung"
+
+
 # ---------------------------------------------------------------- Vergleich vorher → nachher
 
 def test_zahl_lesen():

@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.70.0";
+const VERSION = "1.71.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -107,13 +107,14 @@ const RECHNUNG_STAND = {
   keine: [9, "", "mdi:cancel", "keine Zahlung nötig"],
   doppelt: [9, "", "mdi:content-duplicate", "doppelt – aussortiert"], // ab 1.63: dieselbe Rechnung wie ein anderer Eintrag
   beleg: [10, "", "mdi:receipt-text-check-outline", "laut Beleg bezahlt"],
+  bar: [10, "gut", "mdi:cash-check", "bar bezahlt"], // ab 1.71: laut Beleg oder von Hand – keine Buchung zu erwarten
   bezahlt: [11, "gut", "mdi:bank-check", "bezahlt"],
 };
 const RECHNUNG_GRUPPEN = [
   ["alle", "Alle", () => true],
   ["offen", "Offen", (st) => ["ueberfaellig", "offen", "erwartet", "teilweise", "fehlt"].includes(st)],
   ["bestaetigen", "Zu bestätigen", (st) => st === "vorschlag"],
-  ["bezahlt", "Bezahlt", (st) => ["bezahlt", "erledigt", "beleg", "markiert", "keine", "doppelt", "vermutlich"].includes(st)],
+  ["bezahlt", "Bezahlt", (st) => ["bezahlt", "erledigt", "beleg", "bar", "markiert", "keine", "doppelt", "vermutlich"].includes(st)],
 ];
 // Reiter Zahlungen: Gruppen in dieser Reihenfolge – Schlüssel, Überschrift, Symbol, Stände, zugeklappt
 const ZL = "zahlung"; // aufgeklappte Zeile im Reiter Zahlungen: „<Eintrag>:zahlung“
@@ -127,7 +128,7 @@ const ZAHLUNGS_GRUPPEN = [
   ["ueberweisen", "Zu überweisen", "mdi:bank-transfer-out", ["ueberfaellig", "offen", "teilweise"], false],
   ["markiert", "Bezahlt – Buchung wird gesucht", "mdi:timer-sand", ["markiert"], false],
   ["erwartet", "Lastschriften & Gutschriften", "mdi:calendar-sync-outline", ["erwartet"], true],
-  ["archiv", "Bezahlt & archiviert", "mdi:archive-check-outline", ["bezahlt", "erledigt", "beleg", "keine"], true],
+  ["archiv", "Bezahlt & archiviert", "mdi:archive-check-outline", ["bezahlt", "erledigt", "beleg", "bar", "keine"], true],
   ["doppelt", "Doppelt – aussortiert", "mdi:content-duplicate", ["doppelt"], true], // ab 1.63
   // ab 1.64.0: Rechnungen vor der ersten Buchung in peBs Kontoauszüge (etwa aus dem Altbestand) – nicht zu überweisen
   ["vermutlich", "Vermutlich erledigt – älter als die Kontoauszüge", "mdi:history", ["vermutlich"], true],
@@ -138,6 +139,8 @@ const DOPPELT_KNOPF = ["offen", "ueberfaellig", "vorschlag", "erwartet", "markie
 // „Keine Zahlung gefunden – trotzdem erledigt“ (bei „Buchung fehlt“ macht das schon „Ist bezahlt“)
 const SUCHE_STAENDE = ["ueberfaellig", "offen", "teilweise", "markiert", "fehlt", "erwartet"];
 const Z_GRAU = ["archiv", "doppelt", "vermutlich"]; // Gruppen im Reiter Zahlungen mit grauem Balken (Erledigtes)
+// ab 1.71: „Bar bezahlt“ – abhaken und archivieren wie „Als bezahlt markieren“, aber ohne Suche nach einer Buchung
+const BAR_KNOPF = (id) => `<button class="knopf klein flach" data-aktion="z-bar" data-dok="${id}" title="Bar bezahlt: abhaken und archivieren – ohne Suche nach einer Buchung und ohne „Buchung fehlt“"><ha-icon icon="mdi:cash"></ha-icon>Bar bezahlt</button>`;
 const ARCHIV_TAGE = 90; // so lange stehen Bezahlte unter „Bezahlt & archiviert“
 const IN_ARBEIT = ["neu", "drive", "paperless", "wartet"];
 // ab 1.65.0: warum ein Dokument mit „nichts zu tun“ bei „Alle abschließen“ in der Liste bleibt – nichts_grund von der
@@ -3827,6 +3830,9 @@ class PebsAssistentKarte extends HTMLElement {
       markiert: "Die Buchung wird trotzdem in peBs Kontoauszüge gesucht – gefunden steht sie hier mit Datum.",
       fehlt: "Reichen die Kontoauszüge eine Woche weiter und die Überweisung ist nicht da, ist sie vielleicht nicht rausgegangen.",
       keine: "Es wird keine Buchung erwartet.",
+      // ab 1.71: bar bezahlt – laut Beleg (Auswertung) oder von Hand
+      bar: r.bar === "hand" ? "Bar bezahlt steht in keinem Kontoauszug – deshalb wird keine Buchung gesucht und kein „Buchung fehlt“ gemeldet."
+        : "So steht es in der Auswertung (etwa „Zahlart: bar“). Bar bezahlt steht in keinem Kontoauszug – deshalb wird keine Buchung gesucht und nichts gemeldet.",
       doppelt: "Bezahlt wird nur die behaltene – diese zählt weder in der Summe noch in der Kostenaufstellung.",
       erwartet: "Nichts zu tun – sobald die Buchung in peBs Kontoauszüge ist, steht es hier.",
     }[r.stand] || (r.betrag ? "Der Assistent sucht nach jedem Import in peBs Kontoauszüge danach und hakt die Zahlung dann selbst ab." : "");
@@ -4023,7 +4029,9 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Knöpfe je Stand: offen → Als bezahlt markieren, Keine Zahlung nötig; Buchung fehlt → Ist bezahlt, Wieder offen; markiert bzw.
      ohne Buchung erledigt → Wieder offen; gefunden → In den Kontoauszügen ansehen. Ab 1.67 an jeder noch nicht gefundenen
-     Zahlung „Nochmals suchen“ und – hat die Suche nichts gefunden – „Keine Zahlung gefunden – trotzdem erledigt“. */
+     Zahlung „Nochmals suchen“ und – hat die Suche nichts gefunden – „Keine Zahlung gefunden – trotzdem erledigt“. Ab 1.71
+     „Bar bezahlt“ bei offen, „Buchung wird gesucht“ und „Buchung fehlt“; bei bar von Hand „Wieder offen“, laut Beleg
+     „Doch nicht bar bezahlt“. */
   _zahlungKnoepfe(e, ka = null) {
     const r = e.rechnung;
     if (!r) return "";
@@ -4037,17 +4045,22 @@ class PebsAssistentKarte extends HTMLElement {
     if (["ueberfaellig", "offen", "teilweise"].includes(r.stand) && r.richtung !== "ein") {
       // nach einer Suche ohne Treffer ist „trotzdem erledigt“ der Hauptknopf (ab 1.67)
       k.push(`<button class="knopf klein${s ? " flach" : ""}" data-aktion="z-bezahlt" data-dok="${id}"><ha-icon icon="mdi:check"></ha-icon>Als bezahlt markieren</button>`);
+      k.push(BAR_KNOPF(id));
       k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
     }
     if (r.stand === "vermutlich") { // ab 1.64.0: bestätigen, was vermutlich erledigt ist – archiviert wie sonst auch
       k.push(`<button class="knopf klein flach" data-aktion="z-bezahlt" data-dok="${id}" title="Als bezahlt markieren und archivieren"><ha-icon icon="mdi:check"></ha-icon>Ist bezahlt</button>`);
       k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
     }
+    if (r.stand === "markiert" && r.richtung !== "ein") k.push(BAR_KNOPF(id)); // ab 1.71: doch bar – nicht mehr suchen
     if (r.stand === "fehlt") {
       k.push(`<button class="knopf klein" data-aktion="z-bestaetigen" data-dok="${id}"><ha-icon icon="mdi:check-all"></ha-icon>Ist bezahlt</button>`);
+      if (r.richtung !== "ein") k.push(BAR_KNOPF(id));
       k.push(`<button class="knopf klein flach" data-aktion="z-offen" data-dok="${id}" title="Nicht bezahlt – wieder unter „Zu überweisen“"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`);
     }
-    if (["markiert", "keine"].includes(r.stand) || (r.stand === "erledigt" && r.markiert)) k.push(`<button class="knopf klein flach" data-aktion="z-offen" data-dok="${id}"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`);
+    if (["markiert", "keine"].includes(r.stand) || (r.stand === "erledigt" && r.markiert) || (r.stand === "bar" && r.bar === "hand")) k.push(`<button class="knopf klein flach" data-aktion="z-offen" data-dok="${id}"><ha-icon icon="mdi:undo-variant"></ha-icon>Wieder offen</button>`);
+    // ab 1.71: laut Auswertung bar bezahlt, stimmt aber nicht – dann wie jede andere Rechnung (zu überweisen, Buchung wird gesucht)
+    if (r.stand === "bar" && r.bar === "beleg") k.push(`<button class="knopf klein flach" data-aktion="z-nicht-bar" data-dok="${id}" title="Die Auswertung sagt bar bezahlt – das stimmt nicht: wieder wie jede andere Rechnung behandeln"><ha-icon icon="mdi:cash-remove"></ha-icon>Doch nicht bar bezahlt</button>`);
     // ab 1.63: dieselbe Rechnung steht schon in der Liste – diese aussortieren bzw. zurückholen
     if (DOPPELT_KNOPF.includes(r.stand) && !e.zahlung && this._zahlungsEintraege().some((x) => x.id !== e.id && x.rechnung.stand !== "doppelt")) k.push(`<button class="knopf klein flach" data-aktion="z-doppelt-wahl" data-dok="${id}" aria-expanded="${this._zDoppeltWahl === e.id ? "true" : "false"}" title="Dieselbe Rechnung steht schon in der Liste – diese aussortieren"><ha-icon icon="mdi:content-duplicate"></ha-icon>Doppelt</button>`);
     if (r.stand === "doppelt") k.push(`<button class="knopf klein flach" data-aktion="z-nicht-doppelt" data-dok="${id}" title="Doch eine eigene Rechnung – zurück in die Liste"><ha-icon icon="mdi:undo-variant"></ha-icon>Nicht doppelt</button>`);
@@ -6206,6 +6219,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
+      `<b>Bar bezahlt (neu in 1.71):</b> Steht in der Auswertung, dass bar bezahlt wurde – etwa „Zahlart: bar“ oder „Bar bezahlt“ –, gilt die Rechnung als bezahlt: Sie steht nie unter „Zu überweisen“, und der Assistent sucht keine Buchung dafür (kein „Buchung wird gesucht“, kein „Buchung fehlt“). Erkennt er es nicht, tippst du an der Zahlung auf <b>Bar bezahlt</b> – auch dann, wenn du sie schon als bezahlt markiert hast. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Nochmals suchen (neu in 1.67):</b> Steht eine Zahlung noch offen, obwohl sie raus ist, tippe an ihr auf „Nochmals suchen“ – im Reiter Zahlungen oder im Kasten „Zahlung“ des Dokuments. Der Assistent gleicht sofort ab und sucht für diese Rechnung weiter gefasst; was er findet, steht zum Bestätigen da. Findet er nichts, beendet „Keine Zahlung gefunden – trotzdem erledigt“ die Sache: abgehakt, archiviert, kein „Buchung fehlt“ mehr. Außerdem erkennt der Abgleich jetzt Zahlungen, deren Rechnungsnummer auch in einer Zahlung nach Mahnung oder einer Rückzahlung steht. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       `<b>Steuer (neu in 1.66):</b> Was für die Steuererklärung zählt, erkennt Claude bei der Auswertung und der Assistent sammelt es im Reiter „Steuer“ – je Jahr nach Bereichen mit Summen, mit dem Steuerjahr nach dem Tag der Abbuchung und den Bescheinigungen, die noch fehlen; in Paperless mit Tag „Steuer“ und Feld „Steuerjahr“. Vormerken musst du nichts mehr.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
@@ -6278,13 +6292,15 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Dokument gleich darunter (neu in 1.62):</b> Der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ist ein Knopf: Antippen zeigt die Datei direkt unter der Zahlung – mit Seiten, Zoom und „Öffnen“ für ein eigenes Fenster –, bei einer E-Mail ihren Text samt „In Gmail öffnen“; nochmal antippen blendet sie aus. So siehst du bei „Zahlung gefunden? Bitte bestätigen“ die Rechnung, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst – ohne den Eintrag aufzuklappen. Im aufgeklappten Dokument steht dafür „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden – ist es diese?“.`,
       `<b>Als bezahlt markieren</b> hakt die Zahlungsaufgabe ab und <b>archiviert alles dazu</b>: Ist am Dokument sonst nichts mehr offen, wird es abgeschlossen, und die Mail, aus der es kam, wird als erledigt markiert; in Paperless trägt es „${esc(e.bezahlt_tag || "Bezahlt")}“ statt „${esc(e.erledigen_tag || "Zu erledigen")}“. Unter „Zu tun“ steht nichts mehr dazu. Andere offene Aufgaben desselben Dokuments (etwa „Zählerstand melden“) bleiben stehen.`,
       `<b>Trotzdem in den Kontoauszügen geprüft:</b> Auch nach „Als bezahlt markieren“ sucht der Assistent die Überweisung in peBs Kontoauszüge – nach jedem Import, nach jeder Auswertung und spätestens alle 6 Stunden („Jetzt abgleichen“ sofort). Bis sie da ist, steht sie unter „Bezahlt – Buchung wird gesucht“; gefunden wandert sie zu „Bezahlt &amp; archiviert“, mit Datum und Buchung, und die Rechnung hängt in den Kontoauszügen an der Buchung.`,
-      `<b class="rot">Buchung fehlt</b> (ganz oben): Reichen die Kontoauszüge eine Woche über den Tag hinaus, an dem du „Als bezahlt markieren“ gedrückt hast, und die Überweisung ist nicht dabei, ist sie vielleicht nicht rausgegangen. „Ist bezahlt“ (bar, PayPal, von einem anderen Konto …) nimmt den Hinweis weg; „Wieder offen“ holt sie zurück unter „Zu überweisen“, „Kontoauszüge“ öffnet sie mit Empfänger und Betrag. Für Markierungen, die älter als 60 Tage sind, kommt kein Hinweis mehr.`,
+      `<b class="rot">Buchung fehlt</b> (ganz oben): Reichen die Kontoauszüge eine Woche über den Tag hinaus, an dem du „Als bezahlt markieren“ gedrückt hast, und die Überweisung ist nicht dabei, ist sie vielleicht nicht rausgegangen. „Ist bezahlt“ (PayPal, von einem anderen Konto …) nimmt den Hinweis weg, „Bar bezahlt“ ebenso; „Wieder offen“ holt sie zurück unter „Zu überweisen“, „Kontoauszüge“ öffnet sie mit Empfänger und Betrag. Für Markierungen, die älter als 60 Tage sind, kommt kein Hinweis mehr.`,
       `<b>Automatisch bezahlt:</b> Findet der Abgleich die Zahlung selbst – Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer im Verwendungszweck; mit Rechnungsnummer auch mit Mahngebühr, Skonto oder in Raten –, ist sie ohne dein Zutun bezahlt, abgehakt und archiviert. Ein Datum oder ein Betrag zählt dabei nie als Nummer (seit 1.62.1 – vorher hielt der Abgleich etwa ein Bestelldatum für eine Rechnungsnummer und schlug Kartenzahlungen dieses Tages vor). Ist er sich nicht sicher, steht sie unter „Zahlung gefunden? Bitte bestätigen“: „Ja, das ist die Zahlung“ oder „Nein“ – die Rechnung dazu zeigt ein Tipp auf den blauen Chip gleich darüber. Rechnungen, die nur in einer Mail stehen, prüft er genauso.`,
       `<b>Nochmals suchen (neu in 1.67):</b> An jeder Zahlung, die noch nicht gefunden ist – zu überweisen, überfällig, teilweise bezahlt, „Buchung wird gesucht“, „Buchung fehlt“, erwartete Lastschrift –, steht <b>Nochmals suchen</b>, auch im Kasten „Zahlung“ im Dokument. Der Assistent gleicht dann sofort mit peBs Kontoauszüge ab (neue Buchungen, sichere Treffer wie immer) und sucht danach nur für diese Rechnung weiter gefasst: die Rechnungsnummer mit jedem Betrag, den genauen Betrag mit Empfänger oder Kunden- bzw. Vertragsnummer auch Monate nach der Fälligkeit und bei Beträgen, die jeden Monat oder jedes Quartal gleich sind (aus einem Vertrag in peBs Kontoauszüge nur die Abbuchung nächst der Fälligkeit), einen Betrag mit Mahngebühr (bis 10 € bzw. 20 % mehr) oder Skonto, den genauen Betrag mit ähnlichem Namen. Zahlungen, die die Nummer einer anderen Rechnung tragen – auch eine gleichen Aufbaus mit anderem Ende, meist die Rechnung eines anderen Quartals –, schlägt er nicht vor.`,
       `<b>Was die Suche findet</b> (höchstens fünf Zahlungen), steht wie sonst unter „Zahlung gefunden? Bitte bestätigen“ – mit dem Zusatz „gefunden mit „Nochmals suchen““: „Ja, das ist die Zahlung“ ordnet sie zu, „Nein“ verwirft sie. Die Treffer bleiben stehen, bis du entschieden hast, auch wenn der Abgleich zwischendurch wieder läuft. Ist es keine davon, die Rechnung aber trotzdem erledigt: „Keine davon – trotzdem erledigt“.`,
       `<b>Keine Zahlung gefunden – trotzdem erledigt:</b> Findet die Suche nichts, steht an der Zahlung, wann gesucht wurde und bis wann die Kontoauszüge reichen, und dazu dieser Knopf – für bar bezahlt, von einem Konto, das nicht in peBs Kontoauszüge ist, verrechnet und Ähnliches. Er hakt die Zahlungsaufgabe ab (Notiz „Keine Zahlung gefunden – von dir am … als erledigt bestätigt“) und archiviert alles dazu wie „Als bezahlt markieren“ – nur ist die Sache damit beendet: kein „Buchung fehlt“, keine unsicheren Vorschläge mehr. Taucht die Buchung später doch sicher auf (etwa mit der Rechnungsnummer), steht sie still dabei. Gleich danach holt „Rückgängig“ alles zurück, später „Wieder offen“ unter „Bezahlt &amp; archiviert“. Bei „Buchung fehlt“ macht das schon „Ist bezahlt“; das beendet die Sache seit 1.67 genauso (auch keine Vorschläge mehr).`,
       `<b>Rechnungsnummer in mehreren Buchungen (neu in 1.67):</b> Eine Nummer, die in drei oder mehr Buchungen steht, hält der Abgleich für eine Kunden- oder Vertragsnummer. Liegen es höchstens vier Buchungen innerhalb von 45 Tagen, gilt sie jetzt weiter als Rechnungsnummer – das ist das Bündel um eine Rechnung: Zahlung nach Mahnung, dieselbe Rechnung noch einmal bezahlt, Rückzahlung der doppelten Zahlung. Vorher fand der Abgleich solche Zahlungen nicht, vor allem bei Empfängern, die jedes Quartal denselben Betrag bekommen. Ist genau der Rechnungsbetrag zurückgezahlt worden, zählt die andere Zahlung mit der Nummer (etwa die mit Mahngebühr); der Hinweis an der Zahlung nennt die übrigen Buchungen mit der Nummer und die Rückzahlung.`,
-      `<b>Keine Zahlung nötig</b> – etwa storniert, mit einer Gutschrift verrechnet oder schon anders erledigt: abgehakt und archiviert, ohne dass eine Buchung erwartet wird.`,
+      `<b>Bar bezahlt (neu in 1.71):</b> Eine Barzahlung steht in keinem Kontoauszug. Steht in der Auswertung, dass bar bezahlt wurde – Eckdaten wie „Zahlart: bar“ oder ein Satz wie „Bar bezahlt“ bzw. „Betrag bar erhalten“ –, gilt die Rechnung deshalb als bezahlt: Sie steht nie unter „Zu überweisen“, der Assistent sucht keine Buchung dafür und schlägt keine vor, und es kommt kein „Buchung fehlt“. Sie steht unter „Bezahlt &amp; archiviert“ mit „Laut Beleg bar bezahlt – keine Buchung zu erwarten“; auch eine, die du vorher schon als bezahlt markiert hattest. Nicht erkannt wird bar, wenn eine andere Zahlart danebensteht („EC-Karte“, „bar oder Überweisung“), wenn es verneint ist, wenn noch eine Zahlungsaufgabe offen ist (etwa „Anzahlung bar, Rest überweisen“) oder wenn die Rechnung eine spätere Fälligkeit hat. Kartenzahlungen sucht er weiter – die stehen im Konto.`,
+      `<b>Bar bezahlt von Hand:</b> Erkennt der Assistent es nicht, tippst du an der Zahlung auf <b>Bar bezahlt</b> – bei offenen Rechnungen, bei „Bezahlt – Buchung wird gesucht“ und bei „Buchung fehlt“. Das hakt die Zahlungsaufgabe ab (Notiz „Bar bezahlt – von dir am … markiert“) und archiviert alles wie „Als bezahlt markieren“, in Paperless mit „${esc(e.bezahlt_tag || "Bezahlt")}“ – nur ohne Suche nach einer Buchung. Gleich danach holt „Rückgängig“ den Stand davor zurück (auch „Buchung wird gesucht“), später „Wieder offen“. Liegt die Erkennung falsch, macht <b>Doch nicht bar bezahlt</b> daraus wieder eine Rechnung wie jede andere (zu überweisen bzw. „Buchung wird gesucht“). Taucht doch eine sicher passende Buchung auf (etwa mit der Rechnungsnummer), steht sie still dabei.`,
+      `<b>Keine Zahlung nötig</b> – etwa storniert, mit einer Gutschrift verrechnet oder schon anders erledigt: abgehakt und archiviert, ohne dass eine Buchung erwartet wird. Für bar Bezahltes ist „Bar bezahlt“ richtig – das bleibt bezahlt (auch für Paperless und die Kostenaufstellung).`,
       `<b>Doppelt (neu in 1.63):</b> Kommt dieselbe Rechnung zweimal an – etwa als Scan direkt in Paperless und noch einmal über den Assistenten, als Mail und als Dokument oder als Rechnung und Bestellbestätigung derselben Bestellung –, sortiert der Assistent die zweite von selbst aus. Dafür muss alles passen: dieselbe Rechnungs- bzw. Bestellnummer, der Betrag auf den Cent, das Rechnungsdatum höchstens 3 Tage auseinander (fehlt es: die Fälligkeit) und ein gemeinsames Wort im Empfänger. Behalten wird die schon bezahlte bzw. als bezahlt markierte, sonst das Dokument vor der Mail und die zuerst angekommene.`,
       `<b>Was mit dem Doppel passiert:</b> Es steht zugeklappt unter „Doppelt – aussortiert“ (durchgestrichener Betrag) mit dem Grund und dem Stand der behaltenen Zahlung; der Chip „behalten: …“ springt zu ihr, „1 Doppel aussortiert“ an der behaltenen zurück. Seine Zahlungsaufgabe ist „hat sich erledigt“ (mit Notiz), ohne weitere offene Aufgaben ist es archiviert. Es zählt weder in der Summe noch im Sensor noch in peBs Kostenaufstellung, und der Abgleich ordnet die Buchung der behaltenen zu – so meldet keine von beiden später „Buchung fehlt“.`,
       `<b>Doppelt von Hand:</b> Erkennt der Assistent ein Doppel nicht selbst (etwa ohne gemeinsame Nummer), tippst du an der Zahlung auf <b>Doppelt</b> und wählst die andere – gleicher Betrag, Verwendungszweck und Empfänger stehen oben. <b>Nicht doppelt</b> holt eine aussortierte zurück (Aufgabe wieder offen, mit deiner alten Notiz); dieses Paar sortiert er danach nie wieder von selbst aus. Öffnest du die Zahlungsaufgabe des Doppels unter „Zu tun“ wieder, gilt dasselbe. Hast du eine der beiden schon mit „Keine Zahlung nötig“ erledigt, bleibt es dabei.`,
@@ -7649,6 +7665,31 @@ class PebsAssistentKarte extends HTMLElement {
         this._ladenBald();
         return true;
       }, keine ? { laeuft: "Wird gespeichert …", ok: "✓ Erledigt", fehler: "✗ Nicht gespeichert" } : { laeuft: "Wird gespeichert …", ok: "✓ Als bezahlt markiert", fehler: "✗ Nicht gespeichert" });
+      return;
+    }
+    if (a === "z-bar") { // ab 1.71: „Bar bezahlt“ – Rückgängig holt den Stand davor zurück (auch „Buchung wird gesucht“)
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("zahlung", { aktion: "bezahlt", id: dok, art: "bar" });
+        if (!r) return this._letzterFehler || false;
+        if (!r.ok) { this._meldung(r.fehler || "Nicht gespeichert.", true); return r.fehler || false; }
+        if (this._aufAufgabe === `${dok}:${ZL}`) this._aufAufgabe = null;
+        this._meldung(r.text || "Bar bezahlt.", false, { name: "z-bar-zurueck", dok, text: "Rückgängig" });
+        this._ladenBald();
+        return true;
+      }, { laeuft: "Wird gespeichert …", ok: "✓ Bar bezahlt", fehler: "✗ Nicht gespeichert" });
+      return;
+    }
+    if (a === "z-nicht-bar" || a === "z-nicht-bar-zurueck" || a === "z-bar-zurueck") { // ab 1.71
+      const nichtBar = a === "z-nicht-bar";
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("zahlung", a === "z-bar-zurueck" ? { aktion: "bar_zurueck", id: dok }
+          : { aktion: "nicht_bar", id: dok, zurueck: !nichtBar });
+        if (!r) return this._letzterFehler || false;
+        if (!r.ok) { this._meldung(r.fehler || "Nicht gespeichert.", true); return r.fehler || false; }
+        this._meldung(r.text || "Gespeichert.", false, nichtBar ? { name: "z-nicht-bar-zurueck", dok, text: "Rückgängig" } : null);
+        this._ladenBald();
+        return true;
+      }, nichtBar ? { laeuft: "Wird gespeichert …", ok: "✓ Nicht bar", fehler: "✗ Nicht gespeichert" } : { laeuft: "Wird zurückgenommen …", ok: "✓ Zurückgenommen", fehler: "✗ Nicht zurückgenommen" });
       return;
     }
     if (a === "z-suchen") { // ab 1.67: abgleichen und für diese Rechnung weiter gefasst suchen

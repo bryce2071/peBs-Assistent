@@ -235,6 +235,31 @@
   heißt „Kontoauszüge“ (bis 1.66 „Suchen“). Hilfe: „So funktioniert's“ (Zahlungen) und „Wichtig zu wissen“. Tests:
   `test_haeufige_nummern_buendel`, `test_zahlung_finden_mahnung_doppelt_und_rueckzahlung`, `test_zahlung_suchen`,
   `test_rechnung_status_trotzdem_erledigt` (logik), `test_nochmals_suchen_*` (kern).
+- Bar bezahlt ab 1.71.0 (Anlass: eine bar bezahlte Restaurantrechnung, Dokumenttyp „Kassenzettel“, ohne Feld
+  `zahlung`, mit „Zahlart: bar“ in den Eckdaten – der Abgleich führte sie als offene Rechnung, nach „Als bezahlt
+  markieren“ suchte er die Buchung, bald wäre „Buchung fehlt“ gekommen): `logik.bar_bezahlt(aus)` (`zahlung.art` „bar“,
+  Eckdaten `_BAR_NAME` mit `_BAR_WERT` und ohne `_BAR_ANDERE` – eine andere Zahlart in den Eckdaten schließt aus, auch
+  den Satz –, sonst `_BAR_TEXT` in Zusammenfassung/Handlung, verneint über `_bar_verneint`). `rechnung_aus_dokument`
+  setzt `art` „bar“ vor allen anderen (auch vor `zahlung.art` „ueberweisung“ – die Prüfung macht daraus den Standard),
+  aber nur bei Richtung „aus“, ohne offene Zahlungsaufgabe, ohne Fälligkeit nach dem Rechnungsdatum, nicht bei
+  Lastschrift/Gutschrift und nicht mit `dok["bar_nein"]` („Doch nicht bar bezahlt“); `rechnung_oder_aufgabe` ebenso.
+  `rechnung_status`: Stand `bar` (Feld `bar` „beleg“ bzw. „hand“, `_bar_status`) nach gefunden/doppelt/„keine“, vor
+  Vorschlägen (überholt), „älter als die Kontoauszüge“ und Markierungen; Teilzahlung + bar → „… überwiesen, den Rest …
+  laut Beleg bar bezahlt“. `HAND_ARTEN` mit „bar“ (`_bezahlt_markieren` mit `art: bar`: Notiz „Bar bezahlt – von dir am …
+  markiert“, schon abgehakte Aufgaben bekommen sie auch, die alte Markierung samt Notizen in `zahlung_hand.vorher` für
+  `bar_zurueck`; archiviert mit grund „bar“; kein Abgleich geplant), `ZAHLUNG_FERTIG`, `_DOPPELT_MARKIERT`. Kern:
+  `_bar` (von Hand oder laut Auswertung) in `_ohne_vorschlaege` – sicher Gefundenes zählt weiter (an echten Daten: eine
+  Rechnung mit „bar bezahlt“ hatte eine sicher gefundene Buchung), `_bezahlt_stand`/`_steuer_zahltag` nehmen „bar“ wie
+  „ueberwiesen“ (Tag „Bezahlt“), `_zahlung_suchen` lehnt ab, `_markierung_loesen` sagt, wenn es laut Beleg bar bleibt;
+  Dienst `zahlung`: `nicht_bar` (`zurueck`) und `bar_zurueck`. `_BELEG_ART` kennt ab 1.71.0 „kassenzettel“. An den
+  echten Daten geprüft (Stand alt gegen neu je Eintrag): nur diese eine Rechnung wechselte. Die Arbeitsanweisung (2l)
+  nennt „bar“ nicht (sie ist nah an der Grenze, und nötig ist es nicht); die Prüfung lässt es stehen, wenn Claude es schickt
+  („Barzahlung“ → „bar“), und erkannt wird ohnehin an Eckdaten und Text. Karte: `RECHNUNG_STAND.bar`, Gruppen „Bezahlt“ und
+  „Bezahlt & archiviert“, `BAR_KNOPF` in `_zahlungKnoepfe` (offen/überfällig/teilweise, markiert, fehlt), bei `bar`
+  „Wieder offen“ (hand) bzw. „Doch nicht bar bezahlt“ (beleg); Aktionen `z-bar` (Rückgängig `z-bar-zurueck`),
+  `z-nicht-bar` (Rückgängig `z-nicht-bar-zurueck`); Hilfe „So funktioniert's“ (Zahlungen) und „Wichtig zu wissen“.
+  peBs Kostenaufstellung zeigt den Stand roh („Zahlung: bar“, `zahlart` „bar“). Tests: `test_bar_bezahlt_*`,
+  `test_auswertung_zahlung_bar` (logik), `test_bar_*` (kern).
 - Reiter Zahlungen ab 1.42.0: `logik.rechnung_status` kennt zusätzlich `markiert` (von Hand bezahlt bzw. alle
   Zahlungsaufgaben abgehakt – `logik.markierung`), `fehlt` (Kontoauszüge reichen `HAND_NACHFRIST_TAGE` weiter, keine
   Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` (ab 1.42.1 auch: selbst abgeschlossen ohne offene Zahlungsaufgabe →

@@ -520,6 +520,8 @@ zahlung:
             - "erledigt"
             - "doppelt"
             - "nicht_doppelt"
+            - "nicht_bar"
+            - "bar_zurueck"
     id:
       example: "d1a2b3c4d5e"
       selector:
@@ -539,10 +541,15 @@ zahlung:
           options:
             - "ueberwiesen"
             - "keine"
+            - "bar"
     datum:
       example: "2026-12-16"
       selector:
         date:
+    zurueck:
+      example: false
+      selector:
+        boolean:
 claude_starten:
   fields:
     quelle:

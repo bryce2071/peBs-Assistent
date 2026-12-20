@@ -841,11 +841,11 @@
     },
     "zahlung": {
       "name": "Zahlung zuordnen",
-      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen), eine fehlende Buchung als bezahlt bestätigen (bestaetigen), für einen Eintrag nochmals suchen (suchen), ohne gefundene Zahlung als erledigt abschließen (erledigt), als doppelt aussortieren (doppelt) oder das zurücknehmen (nicht_doppelt). Für Dokumente und Mails.",
+      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen), eine fehlende Buchung als bezahlt bestätigen (bestaetigen), für einen Eintrag nochmals suchen (suchen), ohne gefundene Zahlung als erledigt abschließen (erledigt), als doppelt aussortieren (doppelt) oder das zurücknehmen (nicht_doppelt), „Doch nicht bar bezahlt“ (nicht_bar) oder „Bar bezahlt“ rückgängig machen (bar_zurueck). Für Dokumente und Mails.",
       "fields": {
         "aktion": {
           "name": "Aktion",
-          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, suchen, erledigt, doppelt oder nicht_doppelt."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, suchen, erledigt, doppelt, nicht_doppelt, nicht_bar oder bar_zurueck."
         },
         "id": {
           "name": "Eintrag",
@@ -861,11 +861,15 @@
         },
         "art": {
           "name": "Art",
-          "description": "Bei bezahlt: ueberwiesen (Buchung wird gesucht, Standard) oder keine (keine Zahlung nötig)."
+          "description": "Bei bezahlt: ueberwiesen (Buchung wird gesucht, Standard), keine (keine Zahlung nötig) oder bar (bar bezahlt – es wird keine Buchung gesucht)."
         },
         "datum": {
           "name": "Datum",
           "description": "Bei bezahlt: Tag der Überweisung (Standard: heute)."
+        },
+        "zurueck": {
+          "name": "Zurück",
+          "description": "Bei nicht_bar: wieder als bar bezahlt erkennen (Rückgängig)."
         }
       }
     },

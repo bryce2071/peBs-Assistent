@@ -405,6 +405,17 @@ German user interface.*
   - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“) hakt die
     Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts offen, wird das Dokument abgeschlossen und die Mail, aus
     der es kam, als erledigt markiert; in Paperless „Bezahlt“ statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.
+  - **Bar bezahlt** (ab 1.71.0): Eine Barzahlung steht in keinem Kontoauszug, also sucht der Assistent dafür keine
+    Buchung (Stand `bar`: nicht zu überweisen, kein „Buchung wird gesucht“, kein „Buchung fehlt“, keine unsicheren
+    Vorschläge; eine sicher passende Buchung zählt trotzdem). Erkannt an der Auswertung (`logik.bar_bezahlt`):
+    `zahlung.art` „bar“, Eckdaten wie „Zahlart: bar“ oder ein Satz wie „Bar bezahlt“ bzw. „Betrag bar erhalten“ – nicht
+    verneint, ohne andere Zahlart in den Eckdaten („EC-Karte“, „bar oder Überweisung“), ohne offene Zahlungsaufgabe und
+    ohne Fälligkeit nach dem Rechnungsdatum. Text „Laut Beleg bar bezahlt – keine Buchung zu erwarten“, auch wenn die
+    Rechnung schon als bezahlt markiert war. Von Hand: Knopf **Bar bezahlt** (`aktion: bezahlt`, `art: bar`) bei offenen
+    Rechnungen, „Buchung wird gesucht“ und „Buchung fehlt“ – abgehakt und archiviert wie „Als bezahlt markieren“, in
+    Paperless „Bezahlt“, ohne Suche; „Rückgängig“ (`aktion: bar_zurueck`) holt die Markierung davor zurück. Stimmt die
+    Erkennung nicht: **Doch nicht bar bezahlt** (`aktion: nicht_bar`, mit `zurueck: true` wieder bar). Kassenzettel
+    (Dokumenttyp) zählen ab 1.71.0 wie Kassenbons als „laut Beleg bezahlt“.
   - **Trotzdem geprüft**: Der Abgleich sucht die Überweisung weiter. Gefunden → bezahlt, die Rechnung hängt an der
     Buchung. Reichen die Kontoauszüge eine Woche über den Tag von „Als bezahlt markieren“ hinaus und die Buchung fehlt, steht sie
     unter **Buchung fehlt** (bis 60 Tage danach) – „Ist bezahlt“ (`bestaetigen`) oder „Wieder offen“ (`offen`).
@@ -761,7 +772,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.paperless_auftrag` | Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung): `aktion` `neu` mit `was` (tags, korrespondent, dokumenttyp, titel, datum, posteingang, doppel), `dokumente` bzw. `gruppen` (Doppel), `herkunft`, `schluessel`, `titel`, `kontext`, `pfad`, `wann` (sofort, lauf) – `zuordnen` (von Hand, ab 1.44.0: `was` korrespondent oder dokumenttyp, `dokumente`, `korrespondent` bzw. `dokumenttyp` als „#12“ oder Name, `anlegen`, dazu `herkunft`, `schluessel`, `titel`, `kontext`, `pfad`) – oder `rueckgaengig`, `uebernehmen`/`verwerfen` (`auftrag`, `vorschlag` Nummer oder alle) (nur Administratoren) |
 | `pebs_assistent.paperless_titel` | zum Aufräumen: je Dokument einen eigenen Titel setzen – `titel` als Objekt Kennung → Titel (oder Liste mit `dokument` und `titel`, höchstens 100); „Tankbeleg …“ wird „Tankquittung …“; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen` (Titel schon so), `fehler` (nur Administratoren) |
 | `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
-| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`), abgleichen (`pruefen`), von Hand bezahlt (`bezahlt`, optional `datum`, `art: keine` = keine Zahlung nötig), zurücknehmen (`offen`), fehlende Buchung bestätigen (`bestaetigen`), ab 1.67.0 für einen Eintrag nochmals suchen (`suchen`) und ohne gefundene Zahlung als erledigt abschließen (`erledigt`) – `id` eines Dokuments (d…) oder einer Mail (m…) |
+| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`), abgleichen (`pruefen`), von Hand bezahlt (`bezahlt`, optional `datum`, `art: keine` = keine Zahlung nötig, ab 1.71.0 `art: bar` = bar bezahlt, ohne Suche), zurücknehmen (`offen`), fehlende Buchung bestätigen (`bestaetigen`), ab 1.67.0 für einen Eintrag nochmals suchen (`suchen`) und ohne gefundene Zahlung als erledigt abschließen (`erledigt`), ab 1.71.0 „Doch nicht bar bezahlt“ (`nicht_bar`, mit `zurueck: true` wieder bar) und „Bar bezahlt“ rückgängig (`bar_zurueck`) – `id` eines Dokuments (d…) oder einer Mail (m…) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |
