@@ -388,8 +388,9 @@ AUFGABEN_ANLEITUNG = (
     "Rundschreiben an alle Kunden, die für den Haushalt nichts ändern (neue AGB, allgemeine Hinweise): „nein“. Ist "
     "unklar, ob die Bedingung zutrifft (Alter nicht hinterlegt, Einkommen unbekannt): die Aufgabe mit der Bedingung "
     "vorne („Nur falls …: …“), stufe höchstens „sollte“ – nie eine Pflicht unterstellen. Rückfragen: Ergibt deine "
-    "Antwort, dass eine Aufgabe nicht nötig ist (Ausnahme greift, Frage geklärt, hat sich erledigt), schlag für sie "
-    "status „hat_sich_erledigt“ vor (nicht „erledigt“ – das hieße, er hat sie getan) und nenne den Grund in der notiz. "
+    "Antwort, dass eine Aufgabe nicht nötig ist (Ausnahme greift, Frage geklärt, Sache anders geregelt), schlag für sie "
+    "status „hat_sich_erledigt“ vor – in der Karte heißt er „nichts zu tun“ (nicht „erledigt“ – das hieße, er hat sie "
+    "getan) – und nenne den Grund in der notiz. "
     "Übernimmt er alle Vorschläge, steht das Dokument bei „nichts zu tun“. Nennt er in der Frage ein Alter, das in "
     "personen fehlt, rechne damit und sag in der Antwort, dass er das Geburtsdatum in der Karte unter Einstellungen › "
     "Haushalt hinterlegen kann."
@@ -1589,14 +1590,15 @@ def fremd_zeile(quelle: str, ids: list[str]) -> str:
 
 # ---------------------------------------------------------------- Aufgaben-Zustände
 
-# Ab 1.59.0 gibt es neben „erledigt“ drei Abschlüsse, bei denen nichts getan wurde: „hat sich erledigt“, „nein – mache
+# Ab 1.59.0 gibt es neben „erledigt“ drei Abschlüsse, bei denen nichts getan wurde: „hat sich erledigt“ (Schlüssel
+# hat_sich_erledigt; ab 1.72.1 angezeigt als „nichts zu tun“ – wie das Dokument danach heißt), „nein – mache
 # ich nicht“ (abgelehnt) und „ignoriert“. Abgeschlossen ist eine Aufgabe weiter am Zeitpunkt in „erledigt“ – so gelten
 # alle Abschlüsse überall gleich (nicht mehr offen, nicht unter „Zu tun“, Mail und Dokument lassen sich ablegen). Wo es
 # darauf ankommt, ob wirklich etwas getan wurde (Zahlung, Rezept eingelöst, Kostenaufstellung): aufgabe_gemacht.
 AUFGABE_STATUS = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt", "hat_sich_erledigt", "abgelehnt",
                   "ignoriert")
 AUFGABE_STATUS_TEXT = {"offen": "offen", "zu_pruefen": "zu prüfen", "zu_klaeren": "zu klären",
-                       "wartet": "wartet auf Antwort", "erledigt": "erledigt", "hat_sich_erledigt": "hat sich erledigt",
+                       "wartet": "wartet auf Antwort", "erledigt": "erledigt", "hat_sich_erledigt": "nichts zu tun",
                        "abgelehnt": "nein – mache ich nicht", "ignoriert": "ignoriert"}
 AUFGABE_ABSCHLUSS = ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert")  # schließen die Aufgabe ab
 AUFGABE_NICHT_GEMACHT = ("hat_sich_erledigt", "abgelehnt", "ignoriert")  # abgeschlossen, ohne dass etwas getan wurde
@@ -1607,6 +1609,7 @@ AUFGABE_STATUS_CLAUDE = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledig
 _STATUS_ALIAS = {"wartet_auf_antwort": "wartet", "warten": "wartet", "klaeren": "zu_klaeren",
                  "pruefen": "zu_pruefen", "done": "erledigt", "open": "offen",
                  "nicht_noetig": "hat_sich_erledigt", "nicht_mehr_noetig": "hat_sich_erledigt",
+                 "nichts_zu_tun": "hat_sich_erledigt", "nichts_mehr_zu_tun": "hat_sich_erledigt",  # Anzeige ab 1.72.1
                  "unnoetig": "hat_sich_erledigt", "erledigt_sich": "hat_sich_erledigt",
                  "nein": "abgelehnt", "nein_mache_ich_nicht": "abgelehnt", "mache_ich_nicht": "abgelehnt",
                  "nein_nicht_erledigt": "abgelehnt", "wird_nicht_gemacht": "abgelehnt", "ablehnen": "abgelehnt",

@@ -1462,7 +1462,7 @@ async def test_zahlungsaufgabe_ohne_tun_heisst_keine_zahlung(hass, paperless, we
     assert "zahlung_vorschlaege" not in d
     st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
     assert st["stand"] == "keine" and st["text"] == \
-        "Keine Zahlung – Zahlungsaufgabe am 07.12.2026 als „hat sich erledigt“ abgeschlossen"
+        "Keine Zahlung – Zahlungsaufgabe am 07.12.2026 als „nichts zu tun“ abgeschlossen"
     assert kern.zahlungen_uebersicht()["anzahl"] == 0
     # eine Woche später reichen die Kontoauszüge weiter: kein Hinweis, keine neuen Vorschläge
     ha_attrappe.UHR.vor(days=8)

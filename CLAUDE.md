@@ -117,7 +117,10 @@
   `kosten_beleg`, `handlung_gesamt` („nein“, wenn nichts getan). `aufgabe_aendern`: Wechsel zwischen Abschlüssen behält
   den Zeitpunkt, „erledigt“ nach einem Abschluss ohne Tun bekommt jetzt; `erledigt=True` (To-do-Liste beim Umbenennen)
   lässt einen Abschluss ohne Tun stehen. Claude darf nur `AUFGABE_STATUS_CLAUDE` vorschlagen – ab 1.70.0 mit
-  „hat_sich_erledigt“ (siehe „Haushalt und Ausnahmen“), abgelehnt/ignoriert weiter nicht. Karte: `statusWahl` (Gruppen „noch zu tun“/„abschließen“), `STATUS_OHNE_TUN`
+  „hat_sich_erledigt“ (siehe „Haushalt und Ausnahmen“), abgelehnt/ignoriert weiter nicht. Ab 1.72.1 heißt
+  `hat_sich_erledigt` in der Anzeige „nichts zu tun“ (Wunsch des Nutzers – wie das Dokument danach heißt):
+  `AUFGABE_STATUS_TEXT`, `AUFGABE_STATUS` in der Karte, Übersetzungen, Hilfetexte; Schlüssel unverändert, Alias
+  `nichts_zu_tun` in `_STATUS_ALIAS`. Karte: `statusWahl` (Gruppen „noch zu tun“/„abschließen“), `STATUS_OHNE_TUN`
   (Symbol), Meldung mit „Rückgängig“ (`status-zurueck`, `_statusZurueck`); Meldungen nach einem Tipp
   (`.meldung.fluechtig`) bleiben beim Rollen unter der Kopfleiste stehen. Neue Zustände: hier, in `services.yaml` und
   beiden Übersetzungen ergänzen.

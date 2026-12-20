@@ -152,7 +152,7 @@
         "zu_klaeren": "to clarify",
         "wartet": "waiting for a reply",
         "erledigt": "done",
-        "hat_sich_erledigt": "no longer needed",
+        "hat_sich_erledigt": "nothing to do",
         "abgelehnt": "no – not doing it",
         "ignoriert": "ignored"
       }
@@ -369,7 +369,7 @@
         },
         "status": {
           "name": "State",
-          "description": "open, to check, to clarify, waiting for a reply – closed: done, no longer needed, no – not doing it or ignored."
+          "description": "open, to check, to clarify, waiting for a reply – closed: done, nothing to do, no – not doing it or ignored."
         },
         "notiz": {
           "name": "Note",

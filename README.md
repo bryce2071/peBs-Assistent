@@ -282,14 +282,14 @@ German user interface.*
   und nicht in der To-do-Liste; ab dem Tag ist sie wieder da und „neu“ (ihr Eingang wird der Beginn dieses Tages).
   Ein anderer Zustand, „jetzt zurückholen“ oder abhaken holt sie früher zurück; neu auswerten behält „später“.
 - **Abschließen, ohne es zu tun** (ab 1.59.0): In der Auswahl jeder Aufgabe stehen unter „abschließen“ neben
-  „erledigt“ **hat sich erledigt**, **nein – mache ich nicht** und **ignoriert** (Dienst `aufgabe` mit `status`
+  „erledigt“ **nichts zu tun** (bis 1.72.0 „hat sich erledigt“), **nein – mache ich nicht** und **ignoriert** (Dienst `aufgabe` mit `status`
   `hat_sich_erledigt`, `abgelehnt`, `ignoriert`). Die Aufgabe ist abgeschlossen wie eine erledigte – nicht mehr unter
   „Zu tun“, in der To-do-Liste abgehakt (Zustand in der Beschreibung) –, trägt aber ihren Zustand mit grauem Symbol.
   Nach dem Wechsel steht oben eine Meldung mit „Rückgängig“, die beim Rollen unter der Kopfleiste bleibt. Was sonst
   folgt: Zahlungsaufgaben so abgeschlossen heißen „keine Zahlung“ (keine Suche nach der Buchung, kein „Buchung fehlt“,
   keine unsicheren Vorschläge); „Rezept einlösen“ löst dabei kein Rezept ein – es bleibt offen, steht aber nicht mehr
   unter „Zu tun“; sind alle Aufgaben eines Dokuments so abgeschlossen, steht dort „Nichts mehr zu tun“. Neu auswerten
-  behält den Abschluss. **Hat sich erledigt** kann Claude ab 1.70.0 in einer Rückfrage vorschlagen (wenn eine Aufgabe
+  behält den Abschluss. **Nichts zu tun** kann Claude ab 1.70.0 in einer Rückfrage vorschlagen (wenn eine Aufgabe
   laut Antwort nicht nötig ist, etwa weil eine Ausnahme greift) – übernommen wird erst mit deinem Tipp; **nein – mache
   ich nicht** und **ignoriert** entscheidest nur du.
 - **Ausnahmen und Altersgrenzen** (ab 1.70.0): Einstellungen › **Haushalt – Geburtsdaten** – je Person aus Home
@@ -450,7 +450,7 @@ German user interface.*
     (sonst die Fälligkeit), ein gemeinsames Wort im Empfänger; zwei verschiedene „Rechnungsnummer“-Eckdaten heißen zwei
     Rechnungen. Behalten wird die bezahlte bzw. als bezahlt markierte, sonst Dokument vor Mail, selbst Hochgeladenes vor
     dem Altbestand, das ältere; aussortiert wird, was offen, erwartet oder nur von Hand markiert ist – nie etwas mit
-    „Keine Zahlung nötig“. Das Doppel: Zahlungsaufgabe „hat sich erledigt“ (Notiz, Marke `mit_doppelt`), ohne weitere
+    „Keine Zahlung nötig“. Das Doppel: Zahlungsaufgabe „nichts zu tun“ (Notiz, Marke `mit_doppelt`), ohne weitere
     offene Aufgaben archiviert, nicht in Summe, Sensor und `kosten_belege`, im Abgleich ohne eigene Buchung. Von Hand:
     Dienst `zahlung` mit `aktion: doppelt`, `id` und `von` (die behaltene), zurück mit `aktion: nicht_doppelt` – das
     Paar wird danach nie wieder von selbst aussortiert (`doppelt_nein`). Fehlt die behaltene später, kommt das Doppel
@@ -467,7 +467,7 @@ German user interface.*
   Krankheitskosten, Handwerker & haushaltsnahe Dienste, Spenden & Mitgliedsbeiträge, Kinder, Sonstiges. Eine private
   Unfallversicherung, die auch bei der Arbeit gilt, kommt halb und halb zu Werbungskosten und Vorsorge. Mails nur,
   wenn die Mail selbst der Beleg ist. Aufgaben „… für die Steuererklärung vormerken“ gibt es nicht mehr: Solche, die nur
-  das Vormerken verlangen, schließt der Assistent mit „hat sich erledigt“ (Marke `mit_steuer`; mit 1.66.0 einmal für
+  das Vormerken verlangen, schließt der Assistent mit „nichts zu tun“ (Marke `mit_steuer`; mit 1.66.0 einmal für
   alle alten), Aufgaben mit mehr (einreichen, abgleichen …) bleiben offen; aus alten Vormerk-Aufgaben leitet er einen
   Eintrag ab („aus einer Aufgabe übernommen – bitte prüfen“).
   - **Steuerjahr:** Belege zählen im Jahr der Zahlung – hat der Zahlungsabgleich die Abbuchung gefunden (oder „Als

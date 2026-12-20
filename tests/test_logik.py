@@ -234,6 +234,9 @@ def test_aufgaben_zustaende_und_zeitpunkte():
     assert logik.status_sauber("nein – mache ich nicht") == logik.status_sauber("Nein, nicht erledigt") == "abgelehnt"
     assert logik.status_sauber("ignorieren") == logik.status_sauber("Ignoriert.") == "ignoriert"
     assert logik.status_sauber("hat sich erledigt") == logik.status_sauber("nicht nötig") == "hat_sich_erledigt"
+    # ab 1.72.1 heißt er in der Anzeige „nichts zu tun“ – das geht auch als Eingabe
+    assert logik.status_sauber("nichts zu tun") == logik.status_sauber("Nichts mehr zu tun") == "hat_sich_erledigt"
+    assert logik.AUFGABE_STATUS_TEXT["hat_sich_erledigt"] == "nichts zu tun"
     assert logik.status_sauber("nicht erledigt") is None  # offen oder nein? – nicht raten
     zu = {"erledigt": "2026-12-18T23:30:00+01:00", "status": "ignoriert"}
     assert logik.aufgabe_status(zu) == "ignoriert" and not logik.aufgabe_gemacht(zu)
