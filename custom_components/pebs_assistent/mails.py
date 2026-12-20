@@ -1425,6 +1425,7 @@ class Mailkorb:
             rechnung=self.k.zahlung_status(m, heute, str(self.k.daten.get("abgleich", {}).get("bis") or "")),
             zahlung=m.get("zahlung") or None, zahlung_hand=m.get("zahlung_hand") or None,
             zahlung_vorschlaege=m.get("zahlung_vorschlaege") or [], zahlung_archiv=m.get("zahlung_archiv") or None,
+            zahlung_suche=m.get("zahlung_suche") or None,  # ab 1.67.0: zuletzt „Nochmals suchen“
             **self._gmail_stand(m),
         )
         if kurz:

@@ -832,11 +832,11 @@
     },
     "zahlung": {
       "name": "Assign payment",
-      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), undo a match (loesen), reconcile now (pruefen), mark as paid by hand (bezahlt), undo that (offen), confirm a missing booking as paid (bestaetigen), set aside as a duplicate (doppelt) or undo that (nicht_doppelt). For documents and mails.",
+      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), undo a match (loesen), reconcile now (pruefen), mark as paid by hand (bezahlt), undo that (offen), confirm a missing booking as paid (bestaetigen), search again for one entry (suchen), close it as done without a payment found (erledigt), set aside as a duplicate (doppelt) or undo that (nicht_doppelt). For documents and mails.",
       "fields": {
         "aktion": {
           "name": "Action",
-          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, doppelt or nicht_doppelt."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, suchen, erledigt, doppelt or nicht_doppelt."
         },
         "id": {
           "name": "Entry",

@@ -4200,6 +4200,24 @@ class Dokumentenimport:
         mark = logik.markierung(dok, logik.rechnung_oder_aufgabe(dok) or {})
         return bool(mark) and mark["art"] == "keine"
 
+    @classmethod
+    def _ohne_vorschlaege(cls, dok: dict[str, Any]) -> bool:
+        """Keine unsicheren Vorschläge mehr: „Keine Zahlung nötig“ – und ab 1.67.0 auch, was du als bezahlt bestätigt
+        hast („Ist bezahlt“ bei fehlender Buchung, „Keine Zahlung gefunden – trotzdem erledigt“): Die Sache ist beendet.
+        Sicher Gefundenes zählt weiter (steht dann still unter „Bezahlt & archiviert“)."""
+        h = dok.get("zahlung_hand")
+        return cls._keine_zahlung(dok) or (isinstance(h, dict) and bool(h.get("bestaetigt")))
+
+    def _suche_behalten(self, e: dict[str, Any], vergeben: set[str], ohne: set[str] | None = None
+                        ) -> list[dict[str, Any]]:
+        """Ab 1.67.0: Mögliche Zahlungen aus „Nochmals suchen“ (Marke suche) bleiben beim nächsten Abgleich stehen –
+        solange ihre Buchung frei und nicht verworfen ist und noch Vorschläge gewünscht sind. ohne: schon dabei."""
+        if self._ohne_vorschlaege(e):
+            return []
+        eigene = set(self._zahlung_ids(e))
+        weg = set(e.get("zahlung_abgelehnt") or []) | (ohne or set()) | (vergeben - eigene)
+        return [v for v in e.get("zahlung_vorschlaege") or [] if v.get("suche") and v.get("buchung") not in weg]
+
     @staticmethod
     def _vollstaendig(dok: dict[str, Any]) -> bool:
         z = dok.get("zahlung")
@@ -4232,7 +4250,9 @@ class Dokumentenimport:
         async with self._abgleich_sperre:
             return await self._abgleichen()
 
-    async def _abgleichen(self) -> dict[str, Any]:
+    async def _abgleichen(self, suche: str = "") -> dict[str, Any]:
+        """Der Abgleich (unter _abgleich_sperre). suche (ab 1.67.0, „Nochmals suchen“): Kennung eines Eintrags – ist er
+        danach noch nicht bezahlt, sucht _gruendlich_suchen mit denselben Buchungen weiter (Ergebnis unter „suche“)."""
         self._doppelte_pruefen()  # ab 1.63.0: Doppel zuerst aussortieren – die Buchung gehört der behaltenen Rechnung
         heute = dt_util.now().date()
         rechnungen = self._rechnungen()
@@ -4297,10 +4317,13 @@ class Dokumentenimport:
                     bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
                 else:
                     teilweise += 1
-            elif erg["stand"] == "vorschlag" and not self._keine_zahlung(dok) and not logik.vor_kontoauszuegen(r, ab):
+            elif erg["stand"] == "vorschlag" and not self._ohne_vorschlaege(dok) and not logik.vor_kontoauszuegen(r, ab):
                 # (älter als die Kontoauszüge: vermutlich erledigt – unsichere Vorschläge wären dort meist falsch)
-                dok["zahlung_vorschlaege"] = [self._vorschlag_eintrag(v["buchung"], v["grund"])
-                                              for v in erg["vorschlaege"]]
+                neu = [self._vorschlag_eintrag(v["buchung"], v["grund"]) for v in erg["vorschlaege"]]
+                dok["zahlung_vorschlaege"] = neu + self._suche_behalten(dok, vergeben, {v["buchung"] for v in neu})
+                vorschlaege += 1
+            elif behalten := self._suche_behalten(dok, vergeben):  # ab 1.67.0: aus „Nochmals suchen“
+                dok["zahlung_vorschlaege"] = behalten
                 vorschlaege += 1
             else:
                 dok.pop("zahlung_vorschlaege", None)
@@ -4323,8 +4346,12 @@ class Dokumentenimport:
                     bezahlt.append((m.get("auswertung") or {}).get("titel") or m.get("betreff") or "E-Mail")
                 else:
                     teilweise += 1
-            elif erg["stand"] == "vorschlag" and not self._keine_zahlung(m) and not logik.vor_kontoauszuegen(r, ab):
-                m["zahlung_vorschlaege"] = [self._vorschlag_eintrag(v["buchung"], v["grund"]) for v in erg["vorschlaege"]]
+            elif erg["stand"] == "vorschlag" and not self._ohne_vorschlaege(m) and not logik.vor_kontoauszuegen(r, ab):
+                neu = [self._vorschlag_eintrag(v["buchung"], v["grund"]) for v in erg["vorschlaege"]]
+                m["zahlung_vorschlaege"] = neu + self._suche_behalten(m, vergeben, {v["buchung"] for v in neu})
+                vorschlaege += 1
+            elif behalten := self._suche_behalten(m, vergeben):  # ab 1.67.0: aus „Nochmals suchen“
+                m["zahlung_vorschlaege"] = behalten
                 vorschlaege += 1
             else:
                 m.pop("zahlung_vorschlaege", None)
@@ -4334,6 +4361,10 @@ class Dokumentenimport:
         for dok, r in belege_fehlen:
             neu_belege += self._beleg_eintraege(dok, r, [nach_id.get(i) or {"id": i} for i in self._zahlung_ids(dok)])
         await self._belege_schreiben(neu_belege, nach_id)
+        gesucht: dict[str, Any] | None = None
+        if suche:  # ab 1.67.0: „Nochmals suchen“ – mit denselben Buchungen weiter gefasst für diesen einen Eintrag
+            gesucht = self._gruendlich_suchen(suche, [x for x in pruefen + mails_pruefen if x[0]["id"] == suche],
+                                              buchungen, haeufig, nummern_mails, vergeben, heute, bis)
         pruefen = pruefen + mails_pruefen
         ohne = [(d, r) for d, r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege")]
         # ab 1.64.0: älter als die Kontoauszüge – ohne Markierung vermutlich erledigt, mit ihr erledigt
@@ -4362,7 +4393,37 @@ class Dokumentenimport:
         if bezahlt:
             _LOGGER.info("peBs Assistent: %s Rechnungen in peBs Kontoauszüge bezahlt gefunden", len(bezahlt))
         return {"ok": True, "geprueft": len(pruefen), "bezahlt": bezahlt, "teilweise": teilweise,
-                "vorschlaege": vorschlaege, "unklar": vorschlaege, "bis": bis, "text": ", ".join(teile)}
+                "vorschlaege": vorschlaege, "unklar": vorschlaege, "bis": bis, "text": ", ".join(teile),
+                **({"suche": gesucht} if suche else {})}
+
+    def _gruendlich_suchen(self, eid: str, eintrag: list[tuple[dict[str, Any], dict[str, Any]]],
+                           buchungen: list[dict[str, Any]], haeufig: set[str], nummern: dict[str, set[str]],
+                           vergeben: set[str], heute: date, bis: str) -> dict[str, Any] | None:
+        """Ab 1.67.0, am Ende des Abgleichs für „Nochmals suchen“: Ist der Eintrag noch nicht (vollständig) bezahlt,
+        weiter gefasst suchen (logik.zahlung_suchen). Neue Treffer kommen als mögliche Zahlung mit Marke suche zu den
+        Vorschlägen; gemerkt wird die Suche in zahlung_suche (zeit, bis, treffer = Vorschläge danach, neu). None:
+        nichts gesucht (bezahlt, doppelt oder nicht im Abgleich – etwa ohne erkannten Betrag)."""
+        if not eintrag:
+            return None
+        e, r = eintrag[0]
+        if self._vollstaendig(e) or self._doppelt(e):
+            return None
+        neu: list[dict[str, Any]] = []
+        if not self._ohne_vorschlaege(e) and buchungen:
+            eigene = set(self._zahlung_ids(e))
+            fremde = {n for k, v in nummern.items() if k != eid for n in v}
+            schon = {str(v.get("buchung")) for v in e.get("zahlung_vorschlaege") or []}
+            neu = logik.zahlung_suchen(r, buchungen, vergeben=vergeben - eigene,
+                                       abgelehnt=set(e.get("zahlung_abgelehnt") or []), haeufig=haeufig,
+                                       fremde_nummern=fremde, dok_id=eid, ohne=schon | eigene, heute=heute)
+        if neu:
+            e["zahlung_vorschlaege"] = list(e.get("zahlung_vorschlaege") or []) + [
+                {**self._vorschlag_eintrag(v["buchung"], v["grund"]), "suche": True} for v in neu]
+        e["zahlung_suche"] = {"zeit": _iso(), "bis": bis, "treffer": len(e.get("zahlung_vorschlaege") or []),
+                              "neu": len(neu)}
+        if e.get("mail"):
+            self.mail.speichern()
+        return e["zahlung_suche"]
 
     @staticmethod
     def _vorschlag_eintrag(b: dict[str, Any], grund: str) -> dict[str, Any]:
@@ -4492,13 +4553,17 @@ class Dokumentenimport:
         Zuordnung lösen oder jetzt abgleichen (pruefen). Ab 1.42.0 (Reiter Zahlungen) auch: von Hand als bezahlt
         markieren (bezahlt; art keine = keine Zahlung nötig; datum = Tag der Überweisung), das zurücknehmen (offen) und
         eine fehlende Buchung als bezahlt bestätigen (bestaetigen) – für Dokumente und Mails. Ab 1.63.0: als doppelt
-        aussortieren (doppelt mit von = Kennung der behaltenen Rechnung) und das zurücknehmen (nicht_doppelt)."""
+        aussortieren (doppelt mit von = Kennung der behaltenen Rechnung) und das zurücknehmen (nicht_doppelt). Ab
+        1.67.0: für einen Eintrag nochmals suchen (suchen) und ohne gefundene Zahlung als erledigt abschließen
+        (erledigt)."""
         aktion = str(daten.get("aktion") or "").strip().lower()
         if aktion == "pruefen":
             return await self._zahlungen_abgleichen()
         dok = self._eintrag(daten.get("id"))
         if dok is None:
             return {"ok": False, "fehler": "Unbekannte Kennung (Dokument d… oder Mail m…)."}
+        if aktion == "suchen":  # nimmt die Sperre selbst (der ganze Abgleich läuft darunter)
+            return await self._zahlung_suchen(dok)
         mail = bool(dok.get("mail"))
         buchung = str(daten.get("buchung") or "").strip()
         async with self._abgleich_sperre:
@@ -4551,12 +4616,99 @@ class Dokumentenimport:
                 return self._markierung_loesen(dok)
             if aktion == "bestaetigen":
                 return self._markierung_bestaetigen(dok)
+            if aktion == "erledigt":
+                return self._trotzdem_erledigt(dok)
             if aktion == "doppelt":
                 return self._doppelt_dienst(dok, daten)
             if aktion == "nicht_doppelt":
                 return self._nicht_doppelt(dok)
         return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ (zuordnen, ablehnen, loesen, pruefen, bezahlt, "
-                                       f"offen, bestaetigen, doppelt, nicht_doppelt)."}
+                                       f"offen, bestaetigen, suchen, erledigt, doppelt, nicht_doppelt)."}
+
+    # ------------------------------------------------------------ Nochmals suchen, trotzdem erledigt (ab 1.67.0)
+
+    async def _zahlung_suchen(self, e: dict[str, Any]) -> dict[str, Any]:
+        """„Nochmals suchen“ an einer Zahlung, die noch nicht gefunden ist: zuerst der ganze Abgleich (neue Buchungen,
+        sicher Gefundenes wird wie immer zugeordnet und archiviert), dann für diesen Eintrag weiter gefasst
+        (_gruendlich_suchen). Treffer stehen als mögliche Zahlung zum Bestätigen da; ohne Treffer bietet die Karte
+        „Keine Zahlung gefunden – trotzdem erledigt“ an (zahlung_suche)."""
+        if not self._kontoauszuege_da():
+            return {"ok": False, "fehler": "peBs Kontoauszüge ist in Home Assistant nicht eingerichtet."}
+        if self._vollstaendig(e):
+            return {"ok": True, "ergebnis": "bezahlt", "text": "Schon bezahlt – die Zahlung steht in den Kontoauszügen."}
+        if self._doppelt(e):
+            return {"ok": False, "fehler": "Als doppelt aussortiert – bezahlt wird die andere. „Nicht doppelt“ holt "
+                                          "sie zurück."}
+        if self._keine_zahlung(e):
+            return {"ok": False, "fehler": "Schon als „Keine Zahlung nötig“ erledigt – „Wieder offen“ holt sie zurück."}
+        if logik.rechnung_aus_dokument(e) is None:
+            return {"ok": False, "fehler": "Ohne erkannten Betrag sucht der Assistent nicht – abhaken geht trotzdem."}
+        async with self._abgleich_sperre:
+            erg = await self._abgleichen(suche=e["id"])
+        if not erg.get("ok"):
+            return {"ok": False, "fehler": erg.get("fehler") or "Abgleich nicht möglich."}
+        bis = f" (Kontoauszüge bis {logik.datum_de(erg['bis'])})" if erg.get("bis") else ""
+        z = e.get("zahlung") if isinstance(e.get("zahlung"), dict) else None
+        if z and self._vollstaendig(e):
+            archiv = e.get("zahlung_archiv") or {}
+            abgelegt = " und archiviert" if archiv.get("abgeschlossen") or archiv.get("mail_erledigt") else ""
+            return {"ok": True, "ergebnis": "bezahlt",
+                    "text": f"Zahlung gefunden: {logik.euro_text(z.get('betrag'))} am "
+                            f"{logik.datum_de(str(z.get('datum') or ''))} – bezahlt{abgelegt}."}
+        s = erg.get("suche")
+        if s is None:
+            return {"ok": True, "ergebnis": "keine", "text": (erg.get("text") or "Nichts gefunden") + "."}
+        n = len(e.get("zahlung_vorschlaege") or [])
+        if n:
+            neu = f" ({s['neu']} neu)" if s.get("neu") and s["neu"] < n else ""
+            return {"ok": True, "ergebnis": "vorschlag",
+                    "text": f"{n} mögliche Zahlung{'en' if n != 1 else ''}{neu} gefunden{bis} – bitte bestätigen oder "
+                            f"verwerfen."}
+        rest = " – der Rest ist noch offen" if z else ""
+        return {"ok": True, "ergebnis": "keine",
+                "text": f"Keine passende Zahlung gefunden{bis}{rest}. Ist sie trotzdem erledigt: „Keine Zahlung "
+                        f"gefunden – trotzdem erledigt“."}
+
+    def _trotzdem_erledigt(self, e: dict[str, Any]) -> dict[str, Any]:
+        """„Keine Zahlung gefunden – trotzdem erledigt“ (nach „Nochmals suchen“): wie „Als bezahlt markieren“ und gleich
+        bestätigt – offene Zahlungsaufgaben abgehakt (Marke mit_zahlung, alte Notiz gemerkt), zahlung_hand mit
+        bestaetigt und grund „nicht_gefunden“, archiviert. Danach weder „Buchung fehlt“ noch unsichere Vorschläge
+        (_ohne_vorschlaege); findet der Abgleich die Buchung später doch sicher, steht sie dabei. „Wieder offen“
+        (_markierung_loesen) nimmt alles zurück."""
+        if self._vollstaendig(e):
+            return {"ok": True, "text": "Schon bezahlt – die Zahlung steht in den Kontoauszügen."}
+        if self._doppelt(e):
+            return {"ok": False, "fehler": "Als doppelt aussortiert – bezahlt wird die andere. „Nicht doppelt“ holt "
+                                          "sie zurück."}
+        heute = dt_util.now().date().isoformat()
+        jetzt = _iso()
+        alt = e.get("zahlung_hand") if isinstance(e.get("zahlung_hand"), dict) else {}
+        notizen = dict(alt.get("notizen") or {})
+        abgehakt = list(alt.get("aufgaben") or [])
+        notiz = f"Keine Zahlung gefunden – von dir am {logik.datum_de(heute)} als erledigt bestätigt"
+        for a in logik.zahlungsaufgaben(e, offen=True):
+            notizen.setdefault(a["id"], a.get("notiz") or "")
+            a.update(erledigt=jetzt, status="erledigt", notiz=notiz, mit_zahlung=True)
+            a.pop("mit_mail", None)
+            if a["id"] not in abgehakt:
+                abgehakt.append(a["id"])
+        e["zahlung_hand"] = {"zeit": alt.get("zeit") or jetzt, "datum": alt.get("datum") or heute,
+                             "art": "ueberwiesen", "aufgaben": abgehakt, "notizen": notizen, "bestaetigt": heute,
+                             "grund": "nicht_gefunden"}
+        e.pop("zahlung_vorschlaege", None)  # die Sache ist beendet – keine unsicheren Vorschläge mehr
+        self._zahlung_archivieren(e, "hand")
+        self._speichern(e)
+        if not e.get("mail"):
+            self._tags_abgleichen_planen(e["id"])
+        archiv = e.get("zahlung_archiv") or {}
+        if archiv.get("abgeschlossen") or archiv.get("mail_erledigt"):
+            text = "Als erledigt abgehakt und archiviert – ohne Buchung, kein Hinweis mehr."
+        elif archiv.get("offen"):
+            text = (f"Als erledigt abgehakt – {archiv['offen']} weitere "
+                    f"{'Aufgabe bleibt' if archiv['offen'] == 1 else 'Aufgaben bleiben'} offen.")
+        else:
+            text = "Als erledigt abgehakt – ohne Buchung, kein Hinweis mehr."
+        return {"ok": True, "text": text, "archiviert": bool(archiv.get("abgeschlossen") or archiv.get("mail_erledigt"))}
 
     # ------------------------------------------------------------ Reiter Zahlungen: von Hand bezahlt, archivieren
 

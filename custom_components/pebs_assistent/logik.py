@@ -1834,6 +1834,15 @@ FENSTER_OHNE_NUMMER_TAGE = 180  # ohne Rechnungsnummer: höchstens so lange nach
 NAH_TAGE = 3  # „am selben Tag“ (Kartenzahlung, Lastschrift zum Fälligkeitstag)
 WIEDERKEHREND_TAGE = 10  # wiederkehrende Zahlung: nur so nah an der Fälligkeit
 MAX_VORSCHLAEGE = 3
+# Ab 1.67.0: So viele Buchungen mit derselben Nummer, so eng beieinander, gehören zu einer Rechnung (Zahlung, Zahlung
+# nach Mahnung, doppelt bezahlt, Rückzahlung, Raten) – die Nummer ist dann keine Kunden- oder Vertragsnummer.
+HAEUFIG_BUENDEL_MAX = 4
+HAEUFIG_BUENDEL_TAGE = 45
+SUCHE_MAX_TREFFER = 5  # ab 1.67.0: so viele mögliche Zahlungen bringt „Nochmals suchen“ höchstens
+# Ab 1.67.0, „Nochmals suchen“ ohne Rechnungsnummer: so viel mehr darf ein Betrag mit passendem Empfänger sein
+# (Mahngebühr) – enger als TOLERANZ_MEHR_EURO/_ANTEIL, die nur mit Rechnungsnummer gelten
+SUCHE_MEHR_EURO = 10.0
+SUCHE_MEHR_ANTEIL = 0.2
 
 
 def betrag_zahl(wert: Any) -> float | None:
@@ -2056,9 +2065,23 @@ def buchung_vorbereiten(b: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def haeufige_nummern(rechnungen: list[dict[str, Any]], buchungen: list[dict[str, Any]], ab: int = 3) -> set[str]:
-    """Nummern, die in mindestens drei Buchungen stehen – Kunden- oder Vertragsnummern, keine bestimmte Rechnung."""
+    """Nummern, die in mindestens drei Buchungen stehen – Kunden- oder Vertragsnummern, keine bestimmte Rechnung.
+
+    Ab 1.67.0 nicht, wenn es höchstens HAEUFIG_BUENDEL_MAX Buchungen innerhalb von HAEUFIG_BUENDEL_TAGE sind: Das ist
+    das Bündel um eine Rechnung – etwa die Zahlung nach der Mahnung (mit Gebühr), dieselbe Rechnung noch einmal bezahlt
+    und die Rückzahlung der doppelten Zahlung. Anlass: Eine Rechnungsnummer in genau solchen drei Buchungen galt als
+    Kundennummer; weil derselbe Empfänger jedes Quartal denselben Betrag bekommt (wiederkehrend), zählte dann nur eine
+    Zahlung nahe der Fälligkeit, und die Zahlung wurde nie gefunden."""
     alle = {x["wert"] for r in rechnungen for x in r.get("referenzen") or []}
-    return {n for n in alle if sum(1 for b in buchungen if n in b["_kompakt"]) >= ab}
+    aus: set[str] = set()
+    for n in alle:
+        tage = sorted(b["datum"] for b in buchungen if n in b["_kompakt"])
+        if len(tage) < ab:
+            continue
+        if len(tage) <= HAEUFIG_BUENDEL_MAX and (_abstand(tage[0], tage[-1]) or 0) <= HAEUFIG_BUENDEL_TAGE:
+            continue  # ein Bündel um eine Rechnung
+        aus.add(n)
+    return aus
 
 
 def _namen_woerter(namen: list[str]) -> tuple[set[str], set[str]]:
@@ -2288,29 +2311,59 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
         x = m(b)
         return bool(x["empf"] or x["dauer"]) and zeit_ok(b)
 
-    def doppelt(weitere: list[dict[str, Any]]) -> str:
-        if not weitere:
-            return ""
-        return "Mit derselben Rechnungsnummer gibt es noch " + ", ".join(
-            f"{euro_text(b['_betrag'])} am {datum_de(b['datum'])}" for b in weitere[:2]) + " – vielleicht doppelt bezahlt."
+    eigene_merk: list[list[dict[str, Any]]] = []
+
+    def mit_eigener() -> list[dict[str, Any]]:
+        """Buchungen mit der eigenen Rechnungsnummer (jede Richtung, jeder Betrag) – für den Hinweis und Rückzahlungen.
+        Erst gerechnet, wenn eine Buchung die Nummer trägt (sonst kostete es bei jeder Rechnung alle Buchungen)."""
+        if not eigene_merk:
+            eigene_merk.append(sorted((b for b in buchungen if not b.get("umbuchung") and b["id"] not in vergeben
+                                       and any(_nummer_in(n, b) for n in fest)), key=lambda b: b["datum"]))
+        return eigene_merk[0]
+
+    def betraege(xs: list[dict[str, Any]]) -> str:
+        return ", ".join(f"{euro_text(b['_betrag'])} am {datum_de(b['datum'])}" for b in xs[:2])
+
+    def doppelt(gewaehlt: list[dict[str, Any]]) -> str:
+        """Hinweis auf weitere Buchungen mit derselben Rechnungsnummer: noch einmal bezahlt (vielleicht doppelt) – ab
+        1.67.0 mit jedem Betrag (etwa noch einmal mit Mahngebühr) und mit Rückzahlungen in die andere Richtung."""
+        ids = {b["id"] for b in gewaehlt}
+        noch = [b for b in mit_eigener() if b["id"] not in ids and b["_richtung"] == r["richtung"]]
+        zurueck = [b for b in mit_eigener() if b["_richtung"] != r["richtung"]]
+        if noch:
+            return (f"Mit derselben Rechnungsnummer gibt es noch {betraege(noch)} – vielleicht doppelt bezahlt"
+                    + (f"; zurückgezahlt: {betraege(zurueck)}." if zurueck else "."))
+        return f"Mit derselben Rechnungsnummer kamen {betraege(zurueck)} zurück." if zurueck else ""
+
+    def zurueckgezahlt(b: dict[str, Any]) -> bool:
+        """Ab 1.67.0: Kam genau dieser Betrag mit der Rechnungsnummer danach zurück (Rückzahlung einer doppelten
+        Zahlung)?"""
+        return any(x["_richtung"] != r["richtung"] and abs(x["_betrag"] - b["_betrag"]) <= 0.005
+                   and x["datum"] >= b["datum"] for x in mit_eigener())
 
     # 1. Rechnungsnummer im Text – das stärkste Merkmal: mit genauem Betrag immer; mit anderem Betrag (Mahngebühr,
     #    Skonto, Teilzahlungen), wenn auch der Empfänger passt oder die Nummer lang genug ist, um nicht zufällig zu passen
     untere = round(betrag * (1 - TOLERANZ_SKONTO) - 0.01, 2)
     obere = round(betrag + max(TOLERANZ_MEHR_EURO, betrag * TOLERANZ_MEHR_ANTEIL), 2)
-    nummer_exakt = sorted((b for b in exakt if m(b)["fest"]), key=lambda b: b["datum"])
-    if nummer_exakt:
-        erste = nummer_exakt[0]
-        return {"stand": "bezahlt", "buchungen": [erste], "grund": grund_von(m(erste)),
-                "hinweis": doppelt(nummer_exakt[1:])}
     # (mit der eigenen Nummer im Text ist eine Buchung nie die einer anderen Rechnung – nicht_fremd braucht es hier nicht)
     mit_nummer = sorted((b for b in kandidaten if m(b)["fest"] and (m(b)["empf"] or len(m(b)["fest"]) >= 8)),
                         key=lambda b: b["datum"])
+    nummer_exakt = sorted((b for b in exakt if m(b)["fest"]), key=lambda b: b["datum"])
+    if nummer_exakt:
+        erste = nummer_exakt[0]
+        # ab 1.67.0: Wurde genau diese Zahlung zurückgezahlt (doppelt bezahlt), zählt die andere mit der Nummer – etwa
+        # die nach der Mahnung mit Gebühr; dort hat der Empfänger das Geld wirklich bekommen
+        andere = [b for b in mit_nummer if b["id"] != erste["id"] and untere <= b["_betrag"] <= obere
+                  and not zurueckgezahlt(b)]
+        if zurueckgezahlt(erste) and andere:
+            return {"stand": "bezahlt", "buchungen": [andere[0]], "grund": grund_von(m(andere[0]), exakt=False),
+                    "hinweis": doppelt([andere[0]])}
+        return {"stand": "bezahlt", "buchungen": [erste], "grund": grund_von(m(erste)), "hinweis": doppelt([erste])}
     if mit_nummer:
         einzeln = [b for b in mit_nummer if untere <= b["_betrag"] <= obere]
         if einzeln:
             return {"stand": "bezahlt", "buchungen": [einzeln[0]], "grund": grund_von(m(einzeln[0]), exakt=False),
-                    "hinweis": doppelt(einzeln[1:])}
+                    "hinweis": doppelt([einzeln[0]])}
         summe = round(sum(b["_betrag"] for b in mit_nummer), 2)
         if untere <= summe <= obere:
             return {"stand": "bezahlt", "buchungen": mit_nummer, "hinweis": "",
@@ -2359,6 +2412,94 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
     if vorschlaege:
         return {"stand": "vorschlag", "vorschlaege": vorschlaege[:MAX_VORSCHLAEGE]}
     return {"stand": "keine"}
+
+
+def _andere_nummer(b: dict[str, Any], fest: list[str]) -> bool:
+    """Ab 1.67.0 (für „Nochmals suchen“): Steht im Text eine Nummer gleichen Aufbaus wie eine eigene Rechnungsnummer,
+    aber mit anderem Ende („98765-222222“ statt „98765-111111“)? Meist die Rechnung eines anderen Quartals desselben
+    Absenders (vorne die Kundennummer). Nur für lange Nummern, die mit fünf Ziffern beginnen – und nicht mit einer
+    Jahreszahl (sonst passte jedes Datum im Buchungstext)."""
+    text = b["_kompakt"]
+    for n in fest:
+        if len(n) < 8 or not n[:5].isdigit() or n[:2] in ("19", "20"):
+            continue
+        i = text.find(n[:5])
+        while i >= 0:
+            stueck = text[i:i + len(n)]
+            if len(stueck) == len(n) and stueck != n and stueck.isdigit() == n.isdigit():
+                return True
+            i = text.find(n[:5], i + 1)
+    return False
+
+
+def zahlung_suchen(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeben: set[str], abgelehnt: set[str],
+                   haeufig: set[str], fremde_nummern: set[str], dok_id: str = "", ohne: set[str] | None = None,
+                   heute: date | None = None, maximal: int = SUCHE_MAX_TREFFER) -> list[dict[str, Any]]:
+    """„Nochmals suchen“ (ab 1.67.0): Buchungen, die zur Rechnung passen könnten – weiter gefasst als zahlung_finden und
+    nur zum Bestätigen (nie von selbst zugeordnet). Es zählen: die eigene Rechnungsnummer mit jedem Betrag; der genaue
+    Betrag mit Empfänger bzw. Kunden- oder Vertragsnummer – auch Monate nach der Fälligkeit und bei wiederkehrenden
+    Zahlungen (aus einem Vertrag in peBs Kontoauszüge – jeden Monat derselbe Betrag – nur die Buchung nächst der
+    Fälligkeit); ein Betrag bis SUCHE_MEHR_EURO bzw. SUCHE_MEHR_ANTEIL mehr oder 3 % weniger (Mahngebühr, Skonto) mit
+    Empfänger bzw. Nummer, nicht aus einem Vertrag; der genaue Betrag mit ähnlichem Namen; bei krummen Beträgen der
+    genaue Betrag allein (nicht aus einem Vertrag).
+
+    Wie bei zahlung_finden nur in der Richtung der Rechnung, ab FENSTER_VORHER_TAGE vor dem Rechnungsdatum, nicht
+    vergeben, nicht verworfen, nicht einer anderen Rechnung des Assistenten zugeordnet und – ohne die eigene Nummer –
+    nicht mit der Nummer einer anderen Rechnung oder einer gleichen Aufbaus (_andere_nummer). ohne: schon
+    vorgeschlagene Buchungen. Antwort: [{buchung, grund}], die besten zuerst (eigene Nummer mit genauem Betrag, eigene
+    Nummer, genauer Betrag mit Empfänger, Toleranz, ähnlicher Name, nur Betrag; dann nah an der Fälligkeit), höchstens
+    maximal."""
+    start, ziel = fenster(r, heute or date.today())
+    betrag = float(r["betrag"])
+    fest = [x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in haeufig]
+    dauer = [x["wert"] for x in r["referenzen"] if not x["fest"] or x["wert"] in haeufig]
+    fremd = {n for n in fremde_nummern if len(n) >= 6 and n not in fest}
+    namen = _namen_woerter(r["empfaenger"])
+    ohne = ohne or set()
+    untere = round(betrag * (1 - TOLERANZ_SKONTO) - 0.01, 2)
+    obere = round(betrag + max(TOLERANZ_MEHR_EURO, betrag * TOLERANZ_MEHR_ANTEIL), 2)
+    eng = round(betrag + max(SUCHE_MEHR_EURO, betrag * SUCHE_MEHR_ANTEIL), 2)  # ohne Rechnungsnummer
+    krumm = round(betrag * 100) % 100 != 0
+    treffer: list[tuple[int, int, str, dict[str, Any], str]] = []
+    for b in buchungen:
+        if b["_richtung"] != r["richtung"] or b.get("umbuchung") or b["datum"] < start or b["id"] in vergeben \
+                or b["id"] in abgelehnt or b["id"] in ohne:
+            continue
+        genau = abs(b["_betrag"] - betrag) <= 0.005
+        nah = untere <= b["_betrag"] <= obere
+        if not (genau or nah or fest):  # ohne eigene Nummer zählen nur Beträge nahe der Rechnung
+            continue
+        if any(x.get("quelle") == "pebs_assistent" and x.get("id") != dok_id for x in b.get("belege") or []):
+            continue  # schon einer anderen Rechnung zugeordnet
+        x = _Merkmale(b, r, fest, dauer, namen, ziel)
+        wie = f"Betrag {euro_text(b['_betrag'])} statt {euro_text(betrag)}"
+        if x["fest"]:
+            rang, grund = (0, "Rechnungsnummer im Verwendungszweck, Betrag auf den Cent") if genau else (
+                1, f"Rechnungsnummer im Verwendungszweck, {wie}")
+        elif not (genau or nah) or any(n in b["_kompakt"] for n in fremd) or _andere_nummer(b, fest):
+            continue
+        elif (x["empf"] or x["dauer"]) and (genau or (b["_betrag"] <= eng and not b.get("vertrag"))):
+            merkmal = "Empfänger passt" if x["empf"] else "Kunden- bzw. Vertragsnummer im Text"
+            rang, grund = (2, f"Betrag auf den Cent, {merkmal}") if genau else (3, f"{merkmal}, {wie}")
+        elif genau and x["aehnlich"]:
+            rang, grund = 4, "Betrag auf den Cent, Empfänger ähnlich"
+        elif genau and krumm and not b.get("vertrag"):
+            rang, grund = 5, "Betrag auf den Cent"
+        else:
+            continue
+        treffer.append((rang, x["abstand"] if x["abstand"] is not None else 99999, b["datum"], b, grund))
+    treffer.sort(key=lambda t: (t[0], t[1], t[2]))
+    aus: list[dict[str, Any]] = []
+    vertraege: set[str] = set()
+    for rang, _abstand, _tag, b, grund in treffer:
+        if rang >= 2 and b.get("vertrag"):  # aus einem Vertrag: nur die Buchung nächst der Fälligkeit
+            if str(b["vertrag"]) in vertraege:
+                continue
+            vertraege.add(str(b["vertrag"]))
+        aus.append(_vorschlag(b, grund))
+        if len(aus) >= maximal:
+            break
+    return aus
 
 
 def differenz_text(differenz: Any, richtung: str = "aus") -> str:
@@ -2456,8 +2597,10 @@ def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
     nicht."""
     h = dok.get("zahlung_hand") if isinstance(dok.get("zahlung_hand"), dict) else None
     if h:
+        # grund (ab 1.67.0): „nicht_gefunden“ = „Keine Zahlung gefunden – trotzdem erledigt“ nach „Nochmals suchen“
         return {"datum": str(h.get("datum") or h.get("zeit") or "")[:10], "art": h.get("art") or "ueberwiesen",
-                "bestaetigt": str(h.get("bestaetigt") or "")[:10], "hand": True, "wie": ""}
+                "bestaetigt": str(h.get("bestaetigt") or "")[:10], "hand": True, "wie": "",
+                "grund": str(h.get("grund") or "")}
     alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
     if alle and all(a.get("erledigt") for a in alle):
         zustaende = {aufgabe_status(a) for a in alle}
@@ -2588,6 +2731,10 @@ def _markiert_status(status: dict[str, Any], mark: dict[str, Any], heute: date, 
     """markiert, fehlt oder erledigt (bestätigt bzw. zu lange her, um noch zu warnen)."""
     wort = "Als bezahlt markiert" if mark["hand"] else "Abgehakt"
     tag = mark["datum"]
+    if mark.get("bestaetigt") and mark.get("grund") == "nicht_gefunden":  # ab 1.67.0
+        status.update(stand="erledigt", text=f"Keine Zahlung gefunden – von dir am {datum_de(mark['bestaetigt'])} als "
+                                             f"erledigt bestätigt")
+        return status
     if mark.get("bestaetigt"):
         status.update(stand="erledigt", text=f"Von dir als bezahlt bestätigt am {datum_de(mark['bestaetigt'])} – "
                                              f"ohne Buchung in den Kontoauszügen")

@@ -557,6 +557,130 @@ def test_zahlung_finden_wiederkehrend():
     assert logik.haeufige_nummern([r], monate) == {"12345678"}
 
 
+def _zuzahlung_rechnung():
+    """Frei erfundene Zuzahlungsrechnung über 30 € – derselbe Empfänger bekommt jedes Quartal 30 €."""
+    return logik.rechnung_aus_dokument(rechnung(
+        absender="Musterkasse Abrechnungsstelle", datum="2026-03-05",
+        eckdaten=[{"name": "Rechnungsbetrag", "wert": "30,00 €"}, {"name": "Rechnungsnummer", "wert": "55501-123456"},
+                  {"name": "Zahlbar bis", "wert": "26.03.2026"}],
+        aufgaben=[{"id": "a1", "text": "30,00 € an Musterkasse überweisen (Rechnung 55501-123456)"}]))
+
+
+def test_haeufige_nummern_buendel():
+    """Ab 1.67.0: Zahlung nach der Mahnung, dieselbe Rechnung noch einmal bezahlt, die Rückzahlung – die Nummer in drei
+    Buchungen binnen weniger Wochen ist eine Rechnungsnummer, keine Kundennummer."""
+    r = {"referenzen": [{"wert": "55501123456", "fest": True}]}
+    buendel = [b(1, "2026-04-15", -35.0, "Musterkasse", "55501-123456 Mahnung"),
+               b(2, "2026-04-28", -30.0, "Musterkasse", "55501-123456"),
+               b(3, "2026-05-08", 30.0, "Musterkasse", "55501-123456 Rueckzahlung")]
+    assert logik.haeufige_nummern([r], buendel) == set()
+    # mehr als vier in wenigen Wochen bzw. über mehr als 45 Tage verteilt: häufig wie bisher
+    fuenf = buendel + [b(4, "2026-05-10", -30.0, "Musterkasse", "55501-123456"),
+                       b(5, "2026-05-12", -30.0, "Musterkasse", "55501-123456")]
+    assert logik.haeufige_nummern([r], fuenf) == {"55501123456"}
+    weit = buendel[:2] + [b(6, "2026-07-01", -30.0, "Musterkasse", "55501-123456")]
+    assert logik.haeufige_nummern([r], weit) == {"55501123456"}
+    assert logik.haeufige_nummern([r], buendel[:2]) == set()
+
+
+def test_zahlung_finden_mahnung_doppelt_und_rueckzahlung():
+    """Ab 1.67.0 (Anlass: eine Zuzahlungsrechnung, deren Zahlung der Abgleich nie fand): erst nach der Mahnung mit
+    Gebühr bezahlt, dann noch einmal den Rechnungsbetrag, der zurückkam – und jedes Quartal 30 € an denselben
+    Empfänger. Bis 1.66 galt die Nummer in diesen drei Buchungen als Kundennummer, und wegen der wiederkehrenden 30 €
+    zählte nur eine Zahlung nahe der Fälligkeit – also keine."""
+    r = _zuzahlung_rechnung()
+    quartale = [b(10, "2025-12-29", -30.0, "Musterkasse Abrechnungsstelle", "55501-100001"),
+                b(11, "2026-07-10", -35.0, "Musterkasse Abrechnungsstelle", "MA4711 / 55501-200002"),
+                b(12, "2026-10-19", -30.0, "Musterkasse Abrechnungsstelle", "55501-300003")]
+    mahnung = b(1, "2026-04-15", -35.0, "Musterkasse Abrechnungsstelle", "MA0815 / 55501-123456 / 01.04.2026")
+    nochmal = b(2, "2026-04-28", -30.0, "Musterkasse Abrechnungsstelle", "55501-123456 TAN")
+    zurueck = b(3, "2026-05-08", 30.0, "Musterkasse Abrechnungsstelle", "55501-123456 Rueckzahlung Doppelzahlung")
+    alle = quartale + [mahnung, nochmal, zurueck]
+    heute = date(2026, 12, 20)
+    assert logik.haeufige_nummern([r], alle) == set()
+    assert finden(r, alle, haeufig={"55501123456"}, heute=heute)["stand"] == "keine"  # so war es bis 1.66
+    erg = finden(r, alle, heute=heute)
+    # genau der Rechnungsbetrag kam zurück – es zählt die Zahlung nach der Mahnung (mit Gebühr)
+    assert erg["stand"] == "bezahlt" and ids(erg) == ["fg:1"] and "Betrag auf den Cent" not in erg["grund"]
+    assert erg["hinweis"] == ("Mit derselben Rechnungsnummer gibt es noch 30,00 € am 28.04.2026 – vielleicht doppelt "
+                              "bezahlt; zurückgezahlt: 30,00 € am 08.05.2026.")
+    # ohne Rückzahlung bleibt es beim genauen Betrag, der Hinweis nennt die Zahlung nach der Mahnung
+    erg = finden(r, quartale + [mahnung, nochmal], heute=heute)
+    assert ids(erg) == ["fg:2"] and erg["hinweis"] == (
+        "Mit derselben Rechnungsnummer gibt es noch 35,00 € am 15.04.2026 – vielleicht doppelt bezahlt.")
+    # nur die Zahlung nach der Mahnung: Mahngebühr wie bisher, kein Hinweis
+    erg = finden(r, quartale + [mahnung], heute=heute)
+    assert ids(erg) == ["fg:1"] and erg["hinweis"] == ""
+    # genauer Betrag mit Nummer und eine Rückzahlung, aber keine andere Zahlung: es bleibt die genaue
+    erg = finden(r, quartale + [nochmal, zurueck], heute=heute)
+    assert ids(erg) == ["fg:2"] and erg["hinweis"] == "Mit derselben Rechnungsnummer kamen 30,00 € am 08.05.2026 zurück."
+
+
+def test_zahlung_suchen():
+    """„Nochmals suchen“ (ab 1.67.0): weiter gefasst als zahlung_finden – nur zum Bestätigen."""
+    r = _zuzahlung_rechnung()
+    heute = date(2026, 12, 20)
+    nummer = b(1, "2026-04-15", -950.0, "Irgendwer", "55501-123456")  # eigene Nummer, ganz anderer Betrag
+    spaet = b(2, "2026-09-30", -30.0, "Musterkasse Abrechnungsstelle", "Zuzahlung")  # Monate nach der Fälligkeit
+    gebuehr = b(3, "2026-04-20", -35.0, "Musterkasse", "Zahlung")  # Mahngebühr ohne Nummer
+    quartal = b(4, "2026-07-10", -30.0, "Musterkasse Abrechnungsstelle", "55501-200002")  # andere Rechnung, gleicher Aufbau
+    fremd = b(5, "2026-04-02", -30.0, "Musterkasse Abrechnungsstelle", "RE 777888999")  # Nummer einer anderen Rechnung
+    vorher = b(6, "2026-01-10", -30.0, "Musterkasse Abrechnungsstelle", "55501-123456")  # vor dem Rechnungsdatum
+    gutschrift = b(7, "2026-05-08", 30.0, "Musterkasse Abrechnungsstelle", "55501-123456")  # andere Richtung
+    genau = b(8, "2026-03-20", -30.0, "Musterkasse Abrechnungsstelle", "55501-123456")  # eigene Nummer, genau
+    alle = [nummer, spaet, gebuehr, quartal, fremd, vorher, gutschrift]
+    weiter = {"vergeben": set(), "abgelehnt": set(), "haeufig": set(), "fremde_nummern": {"777888999"}, "heute": heute}
+
+    def suche(buchungen, **x):
+        return [(v["buchung"]["id"], v["grund"]) for v in logik.zahlung_suchen(r, buchungen, **{**weiter, **x})]
+
+    assert suche(alle) == [("fg:1", "Rechnungsnummer im Verwendungszweck, Betrag 950,00 € statt 30,00 €"),
+                           ("fg:2", "Betrag auf den Cent, Empfänger passt"),
+                           ("fg:3", "Empfänger passt, Betrag 35,00 € statt 30,00 €")]
+    assert suche(alle + [genau])[0] == ("fg:8", "Rechnungsnummer im Verwendungszweck, Betrag auf den Cent")
+    assert [i for i, _g in suche(alle + [genau], maximal=2)] == ["fg:8", "fg:1"]
+    # vergeben, verworfen und schon vorgeschlagen fallen weg; ebenso einer anderen Rechnung zugeordnete Buchungen
+    assert suche(alle, vergeben={"fg:1"}, abgelehnt={"fg:2"}, ohne={"fg:3"}) == []
+    belegt = {**spaet, "belege": [{"quelle": "pebs_assistent", "id": "d0000000009"}]}
+    assert [i for i, _g in suche([belegt], dok_id="d0000000001")] == []
+    assert [i for i, _g in suche([belegt], dok_id="d0000000009")] == ["fg:2"]
+    # Kunden- bzw. Vertragsnummer statt Empfänger; krummer Betrag auch ohne Namen, runder nicht
+    kunde = logik.rechnung_aus_dokument(rechnung(absender="Musterverlag", datum="2026-03-05", eckdaten=[
+        {"name": "Betrag", "wert": "87,63 €"}, {"name": "Kundennummer", "wert": "K-90817"}]))
+    assert [g for _i, g in [(v["buchung"]["id"], v["grund"]) for v in logik.zahlung_suchen(
+        kunde, [b(9, "2026-06-01", -87.63, "Lastschrift Einzug", "K-90817")], **weiter)]] == [
+        "Betrag auf den Cent, Kunden- bzw. Vertragsnummer im Text"]
+    assert [v["grund"] for v in logik.zahlung_suchen(
+        kunde, [b(10, "2026-06-01", -87.63, "Online-Shop", "Bestellung")], **weiter)] == ["Betrag auf den Cent"]
+    assert logik.zahlung_suchen(r, [b(11, "2026-06-01", -30.0, "Online-Shop", "Bestellung")], **weiter) == []
+    # ohne Nummer: höchstens 10 € bzw. 20 % mehr und nicht aus einem Vertrag; aus einem Vertrag (jeden Monat derselbe
+    # Betrag) nur die Buchung nächst der Fälligkeit
+    assert [i for i, _g in suche([b(13, "2026-04-01", -45.0, "Musterkasse", "x"), b(14, "2026-04-02", -38.0, "Musterkasse", "y"),
+                                 b(15, "2026-04-03", -38.0, "Musterkasse", "z", vertrag="v7")])] == ["fg:14"]
+    monatlich = [b(20 + m, f"2026-{m:02d}-02", -30.0, "Musterkasse Abrechnungsstelle", "Beitrag", vertrag="v9")
+                 for m in (3, 4, 5, 6)]
+    assert [i for i, _g in suche(monatlich)] == ["fg:24"]  # der 02.04. liegt der Fälligkeit (26.03.) am nächsten
+    # ein Datum im Text ist keine „Nummer gleichen Aufbaus“ (Rechnungsnummern mit Jahr vorne werden nie so geprüft)
+    jahr = logik.rechnung_aus_dokument(rechnung(absender="Musterkasse", datum="2026-03-05", eckdaten=[
+        {"name": "Betrag", "wert": "30,00 €"}, {"name": "Rechnungsnummer", "wert": "20260815"}]))
+    assert [v["buchung"]["id"] for v in logik.zahlung_suchen(
+        jahr, [b(12, "2026-04-01", -30.0, "Musterkasse", "20260401 Zahlung")], **weiter)] == ["fg:12"]
+
+
+def test_rechnung_status_trotzdem_erledigt():
+    """Ab 1.67.0: „Keine Zahlung gefunden – trotzdem erledigt“ – erledigt, ohne Hinweis auf eine fehlende Buchung."""
+    dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "03.10.2026"}],
+                   aufgaben=[{"id": "a1", "text": "42,50 € überweisen", "erledigt": "2026-12-20T10:00:00+01:00"}])
+    dok["zahlung_hand"] = {"zeit": "2026-12-20T10:00:00+01:00", "datum": "2026-12-20", "art": "ueberwiesen",
+                           "aufgaben": ["a1"], "notizen": {}, "bestaetigt": "2026-12-20", "grund": "nicht_gefunden"}
+    r = logik.rechnung_aus_dokument(dok)
+    for bis in ("2026-12-18", "2027-01-10"):
+        st = logik.rechnung_status(dok, r, date(2026, 12, 20), bis)
+        assert st["stand"] == "erledigt" and st["text"] == \
+            "Keine Zahlung gefunden – von dir am 20.12.2026 als erledigt bestätigt"
+    assert logik.markierung(dok, r)["grund"] == "nicht_gefunden"
+
+
 def test_rechnung_status():
     heute = date(2026, 12, 9)
     dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "03.10.2026"}],

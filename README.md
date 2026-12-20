@@ -346,6 +346,13 @@ German user interface.*
   Ab 1.62.1 zählen Datum (auch mit Uhrzeit) und Geldbetrag nie als Nummer – weder aus Eckdaten wie „Rechnungsdatum“,
   „Bestelldatum“ oder „Rechnungsbetrag“ noch aus Aufgaben oder der Referenz der Auswertung (`logik._keine_nummer`,
   `_REFERENZ_NICHT_NAME`); sonst passte das Datum zu jeder Kartenzahlung dieses Tages.
+  Eine Nummer, die in mindestens drei Buchungen steht, gilt als Kunden- oder Vertragsnummer – ab 1.67.0 nicht, wenn es
+  höchstens vier Buchungen innerhalb von 45 Tagen sind (`HAEUFIG_BUENDEL_MAX`, `HAEUFIG_BUENDEL_TAGE`): das Bündel um
+  eine Rechnung, etwa Zahlung nach der Mahnung, dieselbe Rechnung noch einmal bezahlt und die Rückzahlung der doppelten
+  Zahlung. Bis 1.66 wurde eine solche Zahlung nie gefunden, wenn derselbe Empfänger regelmäßig denselben Betrag bekommt
+  (wiederkehrend: nur die Abbuchung nahe der Fälligkeit). Kam genau der Rechnungsbetrag mit der Nummer zurück, zählt die
+  andere Zahlung mit der Nummer (etwa die mit Mahngebühr); der Hinweis an der Zahlung nennt weitere Buchungen mit der
+  Nummer – jeden Betrag – und die Rückzahlung („… – vielleicht doppelt bezahlt; zurückgezahlt: …“).
   - **Älter als die Kontoauszüge** (ab 1.64.0): Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge –
     etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als **vermutlich
     erledigt** („Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden (Kontoauszüge ab
@@ -380,6 +387,24 @@ German user interface.*
     Abgehakte Zahlungsaufgaben unter „Zu tun“ zählen genauso.
   - **Automatisch**: Findet der Abgleich eine Zahlung sicher, ist sie ohne Zutun bezahlt und archiviert; „Zuordnung
     lösen“ holt alles zurück. Schon Bezahltes wurde beim Update auf 1.42.0 einmal so archiviert.
+  - **Nochmals suchen** (ab 1.67.0, Dienst `zahlung`, `aktion: suchen`): an jeder Zahlung, die noch nicht gefunden ist
+    (zu überweisen, überfällig, teilweise bezahlt, „Buchung wird gesucht“, „Buchung fehlt“, erwartete Lastschrift), im
+    Reiter und im Kasten „Zahlung“ des Dokuments. Erst läuft der ganze Abgleich (neue Buchungen, sichere Treffer wie
+    immer), dann für diesen Eintrag eine weiter gefasste Suche (`logik.zahlung_suchen`): die Rechnungsnummer mit jedem
+    Betrag, der genaue Betrag mit Empfänger bzw. Kunden-/Vertragsnummer auch Monate nach der Fälligkeit und bei
+    wiederkehrenden Beträgen (aus einem Vertrag in peBs Kontoauszüge nur die Buchung nächst der Fälligkeit), ein Betrag
+    bis 10 € bzw. 20 % mehr oder 3 % weniger (Mahngebühr, Skonto) mit Empfänger – nicht aus einem Vertrag –, der genaue
+    Betrag mit ähnlichem Namen, bei krummen Beträgen der Betrag allein. Nicht: Buchungen mit der Nummer einer anderen
+    Rechnung oder einer gleichen Aufbaus mit anderem Ende (meist die Rechnung eines anderen Quartals). Höchstens fünf Treffer stehen
+    als „Mögliche Zahlung gefunden – ist eine davon die richtige?“ zum Bestätigen da (Marke `suche`; sie bleiben beim
+    nächsten Abgleich stehen, verworfene kommen nicht wieder); gemerkt wird die Suche in `zahlung_suche` (`zeit`, `bis`,
+    `treffer`, `neu`). Antwort: `ergebnis` bezahlt | vorschlag | keine und `text`.
+  - **Keine Zahlung gefunden – trotzdem erledigt** (ab 1.67.0, `aktion: erledigt`): Hat „Nochmals suchen“ nichts gefunden,
+    steht an der Zahlung, wann gesucht wurde, und dieser Knopf (bei Treffern „Keine davon – trotzdem erledigt“). Wie „Als
+    bezahlt markieren“ und gleich bestätigt: Zahlungsaufgaben abgehakt („Keine Zahlung gefunden – von dir am … als erledigt
+    bestätigt“), archiviert, `zahlung_hand` mit `bestaetigt` und `grund: nicht_gefunden` – kein „Buchung fehlt“ und, wie
+    nach „Ist bezahlt“, keine unsicheren Vorschläge mehr (sicher Gefundenes zählt weiter). „Wieder offen“ nimmt es zurück.
+    Bei „Buchung fehlt“ heißt der Knopf zu den Kontoauszügen jetzt „Kontoauszüge“ (bis 1.66 „Suchen“).
   - **Mails**: Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem noch nicht übernommenen Anhang) stehen
     mit in der Liste und werden genauso abgeglichen – ohne Beleg an der Buchung (der gehört dem Dokument); Spam und
     Phishing nie. Übernimmst du den Anhang als Dokument, steht nur noch das Dokument da.
@@ -712,7 +737,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.paperless_auftrag` | Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung): `aktion` `neu` mit `was` (tags, korrespondent, dokumenttyp, titel, datum, posteingang, doppel), `dokumente` bzw. `gruppen` (Doppel), `herkunft`, `schluessel`, `titel`, `kontext`, `pfad`, `wann` (sofort, lauf) – `zuordnen` (von Hand, ab 1.44.0: `was` korrespondent oder dokumenttyp, `dokumente`, `korrespondent` bzw. `dokumenttyp` als „#12“ oder Name, `anlegen`, dazu `herkunft`, `schluessel`, `titel`, `kontext`, `pfad`) – oder `rueckgaengig`, `uebernehmen`/`verwerfen` (`auftrag`, `vorschlag` Nummer oder alle) (nur Administratoren) |
 | `pebs_assistent.paperless_titel` | zum Aufräumen: je Dokument einen eigenen Titel setzen – `titel` als Objekt Kennung → Titel (oder Liste mit `dokument` und `titel`, höchstens 100); „Tankbeleg …“ wird „Tankquittung …“; Antwort `geaendert` mit `vorher`/`nachher`, `uebersprungen` (Titel schon so), `fehler` (nur Administratoren) |
 | `pebs_assistent.zahlungen_abgleichen` | alle Rechnungen jetzt mit peBs Kontoauszüge abgleichen |
-| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`), abgleichen (`pruefen`), von Hand bezahlt (`bezahlt`, optional `datum`, `art: keine` = keine Zahlung nötig), zurücknehmen (`offen`), fehlende Buchung bestätigen (`bestaetigen`) – `id` eines Dokuments (d…) oder einer Mail (m…) |
+| `pebs_assistent.zahlung` | mögliche Zahlung bestätigen (`aktion: zuordnen`, `id`, `buchung`), verwerfen (`ablehnen`), Zuordnung lösen (`loesen`), abgleichen (`pruefen`), von Hand bezahlt (`bezahlt`, optional `datum`, `art: keine` = keine Zahlung nötig), zurücknehmen (`offen`), fehlende Buchung bestätigen (`bestaetigen`), ab 1.67.0 für einen Eintrag nochmals suchen (`suchen`) und ohne gefundene Zahlung als erledigt abschließen (`erledigt`) – `id` eines Dokuments (d…) oder einer Mail (m…) |
 | `pebs_assistent.claude_starten` | für andere peBs-Integrationen: die Claude-Aufgabe für deren Rückfragen starten |
 | `pebs_assistent.claude_status` | für andere peBs-Integrationen: Sofort-Start möglich, geplante Läufe, Lauf unterwegs |
 | `pebs_assistent.mails_abrufen` | Postfach jetzt ansehen (`ab`: ältere Mails ab diesem Tag dazuholen) und genau nachsehen, ob jede Mail noch in Gmail liegt (Antwort `nicht_in_gmail`) – auch der Knopf „Mails holen“ in peBs Dexcom |

@@ -175,6 +175,33 @@
   bei alten Rechnungen kommen alle Buchungen in Frage, und `_empfaenger_passt` (SequenceMatcher) brauchte für 120 alte
   Rechnungen gegen 7.800 Buchungen rund 27 s im Event-Loop (jetzt gut 1 s). Bedingungen in den Listen deshalb billige
   zuerst; `test_zahlung_finden_prueft_nur_was_noetig_ist` zählt die Namensvergleiche.
+- Nochmals suchen ab 1.67.0 (Anlass: eine Zuzahlungsrechnung, deren Zahlung der Abgleich nie fand, und der Wunsch,
+  so etwas beenden zu können): `logik.haeufige_nummern` zählt ein Bündel um eine Rechnung (höchstens
+  `HAEUFIG_BUENDEL_MAX` Buchungen innerhalb von `HAEUFIG_BUENDEL_TAGE` – Zahlung nach Mahnung, doppelt bezahlt,
+  Rückzahlung) nicht mehr als häufig; sonst galt die Rechnungsnummer als Kundennummer, und bei wiederkehrend gleichem
+  Betrag an denselben Empfänger zählte nur eine Zahlung nahe der Fälligkeit. In `zahlung_finden` Schritt 1: kam genau
+  der Betrag der genauen Zahlung mit der Nummer zurück (`zurueckgezahlt`), zählt die andere Zahlung mit der Nummer in
+  der Toleranz; `doppelt()` nennt alle weiteren Buchungen mit der eigenen Nummer (jeder Betrag, `mit_eigener` – erst
+  gerechnet, wenn gebraucht) und Rückzahlungen. Dienst `zahlung`: `suchen` (`kern._zahlung_suchen` – nimmt
+  `_abgleich_sperre` selbst, deshalb vor dem `async with` im Dienst; `_abgleichen(suche=…)` ruft am Ende
+  `_gruendlich_suchen` mit denselben Buchungen, `haeufig`, `nummern_mails`, `vergeben`) – weiter gefasst in
+  `logik.zahlung_suchen` (eigene Nummer mit jedem Betrag, genauer Betrag mit Empfänger/Nummer ohne Zeitgrenze und ohne
+  Regel für wiederkehrende – je Vertrag nur die Buchung nächst der Fälligkeit –, bis `SUCHE_MEHR_EURO`/`_ANTEIL` mehr
+  mit Empfänger und nicht aus einem Vertrag, ähnlicher Name, krummer Betrag; ohne fremde Nummern und `_andere_nummer` –
+  gleicher Aufbau, anderes Ende, nie bei Nummern mit Jahr vorne; höchstens `SUCHE_MAX_TREFFER`). An echten Daten
+  geprüft: ohne die Vertragsregel und mit der weiten Toleranz kamen bei alten Lastschriften fünf Monatsbeiträge.
+  Treffer kommen mit Marke `suche` zu `zahlung_vorschlaege`; `_suche_behalten` lässt sie im Abgleich stehen (frei,
+  nicht verworfen). Stand in `zahlung_suche` (zeit, bis, treffer, neu; Mails über `Mailkorb` in der Anzeige).
+  `erledigt` (`_trotzdem_erledigt`): wie `bezahlt` und gleich bestätigt – `zahlung_hand.bestaetigt` und `grund`
+  „nicht_gefunden“ (Text in `logik._markiert_status`, Feld `grund` aus `logik.markierung`). `_ohne_vorschlaege` (statt
+  `_keine_zahlung` im Abgleich): auch nach „Ist bezahlt“/„trotzdem erledigt“ keine unsicheren Vorschläge mehr. Karte:
+  `SUCHE_STAENDE`, in `_zahlungKnoepfe` „Nochmals suchen“ (`z-suchen`, nur mit Kontoauszügen und Betrag), nach einer
+  Suche ohne Treffer die Zeile `.z-gesucht` und „Keine Zahlung gefunden – trotzdem erledigt“ (`z-erledigt`, nicht bei
+  „fehlt“ – dort „Ist bezahlt“; „Als bezahlt markieren“ dann flach); bei Treffern aus der Suche „Keine davon – trotzdem
+  erledigt“ in `_zahlungHtml` (Vorschlagskasten) und `_zVorschlaegeHtml`. Der Knopf zu den Kontoauszügen bei „fehlt“
+  heißt „Kontoauszüge“ (bis 1.66 „Suchen“). Hilfe: „So funktioniert's“ (Zahlungen) und „Wichtig zu wissen“. Tests:
+  `test_haeufige_nummern_buendel`, `test_zahlung_finden_mahnung_doppelt_und_rueckzahlung`, `test_zahlung_suchen`,
+  `test_rechnung_status_trotzdem_erledigt` (logik), `test_nochmals_suchen_*` (kern).
 - Reiter Zahlungen ab 1.42.0: `logik.rechnung_status` kennt zusätzlich `markiert` (von Hand bezahlt bzw. alle
   Zahlungsaufgaben abgehakt – `logik.markierung`), `fehlt` (Kontoauszüge reichen `HAND_NACHFRIST_TAGE` weiter, keine
   Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` (ab 1.42.1 auch: selbst abgeschlossen ohne offene Zahlungsaufgabe →

@@ -832,11 +832,11 @@
     },
     "zahlung": {
       "name": "Zahlung zuordnen",
-      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen), eine fehlende Buchung als bezahlt bestätigen (bestaetigen), als doppelt aussortieren (doppelt) oder das zurücknehmen (nicht_doppelt). Für Dokumente und Mails.",
+      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen), eine fehlende Buchung als bezahlt bestätigen (bestaetigen), für einen Eintrag nochmals suchen (suchen), ohne gefundene Zahlung als erledigt abschließen (erledigt), als doppelt aussortieren (doppelt) oder das zurücknehmen (nicht_doppelt). Für Dokumente und Mails.",
       "fields": {
         "aktion": {
           "name": "Aktion",
-          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, doppelt oder nicht_doppelt."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, suchen, erledigt, doppelt oder nicht_doppelt."
         },
         "id": {
           "name": "Eintrag",

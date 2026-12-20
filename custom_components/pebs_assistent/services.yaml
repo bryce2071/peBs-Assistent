@@ -508,6 +508,8 @@ zahlung:
             - "bezahlt"
             - "offen"
             - "bestaetigen"
+            - "suchen"
+            - "erledigt"
             - "doppelt"
             - "nicht_doppelt"
     id:
