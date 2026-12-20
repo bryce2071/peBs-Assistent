@@ -492,6 +492,8 @@
   Ab 1.73.1: `zusammenhang` nimmt je Eintrag und Integration einen Treffer (gleiche `art` + `id`) nur einmal – sonst
   stand z. B. „Kosten: …“ dreimal unter einem Dokument (über `dokument:`, `paperless:` und `buchung:`). Test:
   `test_derselbe_treffer_ueber_mehrere_bezuege_nur_einmal`.
+  Ab 1.73.3: `_entVerbundHtml` gibt `e.schluessel` (freiwillig, Schlüssel aus „Weitergeben“ der Integration) an
+  `PebsVerbund` weiter und zeigt die Zeile auch ohne Bezüge – Nutzer: peBs FRITZ!Box-Infos ab 1.5.0.
   Ab 1.73.2: `VL.buendeln` – ab `BUENDELN_AB` Treffern einer Integration mit gleichem Titel eine Zeile (Anzahl, Zeitraum,
   Summe, Link des neuesten; `anzahl` zählt in `kurz`/`anzahl` mit). Anlass: unter einem Hinweis zur Beitragserhöhung
   stand jede Zahlung des Vertrags einzeln aus der Kostenaufstellung. Test: `test_gleiche_treffer_als_eine_zeile`.

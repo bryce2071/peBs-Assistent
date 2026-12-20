@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.73.2";
+const VERSION = "1.73.3";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -8653,8 +8653,11 @@ class PebsAssistentKarte extends HTMLElement {
     const bez = Array.isArray(e.bezuege) ? e.bezuege.map(String).filter(Boolean) : [];
     if (e.paperless_id) bez.push(`paperless:${e.paperless_id}`);
     if (e.dokument) bez.push(`dokument:${e.dokument}`);
-    if (!bez.length) return "";
-    return PebsVerbund.html(this, { herkunft: a.domain, id: String(e.id), bezuege: bez });
+    // ab 1.73.3: schluessel = Schlüssel aus „Weitergeben“ in der Karte der Integration (z. B. der Anruf beim
+    // Rückruf der FRITZ!Box) – damit zeigt die Zeile auch Aufgaben und Claude-Fragen, die daraus entstanden sind
+    const schluessel = e.schluessel ? String(e.schluessel) : "";
+    if (!bez.length && !schluessel) return "";
+    return PebsVerbund.html(this, { herkunft: a.domain, id: String(e.id), schluessel, bezuege: bez });
   }
 
   /* ab 1.55: Werte zum Vergleichen mit dem Dokument (Feld tabelle, z. B. was Claude aus einem Scan gelesen hat) –

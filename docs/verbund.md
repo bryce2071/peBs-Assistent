@@ -86,7 +86,10 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja | Abos und Käufe (bestellnr ohne „..N“) |
 | peBs Strom & Wasser | 1.20.0 | Hinweise (Thema „sw_<Bereich>“) | ja | – |
 | peBs Fahrtenbuch | 1.15.0 („Zu entscheiden“ mit `bezuege`) | – | – | Tankungen (paperless, buchung) |
-| peBs Kostenaufstellung | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Posten) | – | – | Posten (buchung, dokument, paperless; vertrag je Gruppe/Kategorie) |
+| peBs Kostenaufstellung | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Posten) | – | – | Posten (buchung, dokument, paperless, vertrag) |
+| peBs Gehaltsabrechnungen | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Monaten) | – | – | – (Gehaltsdaten bleiben dort) |
+| peBs Krankenkassenleistungen | 1.13.0 (Zeile unter Hinweisen und Dokumenten) | – | – | – (Gesundheitsdaten bleiben dort) |
+| peBs FRITZ!Box-Infos | 1.5.0 („Zu entscheiden“ mit `schluessel`) | – | meldet erledigt/ignoriert/offen je Anruf | – |
 | übrige | folgen | | | |
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
@@ -118,6 +121,10 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
   aller Zahlungen eines Eintrags).
 - Ab 1.73.1 zeigt die Zentrale einen Treffer (gleiche `art` und `id`) je Eintrag nur einmal, auch wenn er über
   mehrere Bezüge passt – `verbund_suchen` darf je passendem Bezug einen Treffer liefern.
+- Ab 1.73.3 darf ein Eintrag `schluessel` mitbringen (Schlüssel aus „Weitergeben“ in der Karte der Integration):
+  Dann zeigt die Zeile auch Aufgaben und Claude-Fragen dazu, auch ganz ohne Bezüge. Meldet die Integration einen
+  neuen Stand mit diesem Schlüssel an `verbund_status` (ohne eigene Einträge im Verbund geht das auch), schließen
+  Aufgaben und Claude-Fragen mit.
 - Ab 1.73.2 fasst sie ab drei Treffern einer Integration mit gleichem `titel` (z. B. „Kosten: Haus · Versicherung“ je
   Zahlung eines Vertrags) eine Zeile zusammen: „12 Einträge vom … bis …, zusammen … €“ (`verbund_logik.buendeln`,
   Feld `anzahl`; Link des neuesten). Integrationen liefern deshalb Einzeltreffer, keine eigenen Summenzeilen.

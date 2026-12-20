@@ -688,7 +688,10 @@ Ab 1.73.0 kann ein Eintrag `bezuege` mitbringen – Liste `art:wert` wie im peBs
 `bestellnr:…`, `vertragsnr:…`, `paperless:…`, Beschreibung in `docs/verbund.md`). Mit ihnen und mit `paperless_id`/
 `dokument` des Eintrags zeigt die Karte darunter zugeklappt „Dazu in anderen Integrationen“: was die übrigen
 peBs-Integrationen (nicht die, von der der Eintrag kommt) und die eigenen Dokumente und Mails dazu wissen. Ohne Bezug
-und ohne Treffer keine Zeile. Nutzer: Fahrtenbuch ab 1.15.0 (Tankbelege und Tankzahlungen).
+und ohne Treffer keine Zeile. Nutzer: Fahrtenbuch ab 1.15.0 (Tankbelege und Tankzahlungen), Kostenaufstellung ab
+1.11.0, Gehaltsabrechnungen ab 1.11.0. Ab 1.73.3 auch `schluessel` – der Schlüssel aus „Weitergeben“ in der Karte der
+Integration (`PebsWeitergeben.schluessel`); dann zeigt die Zeile auch Aufgaben und Claude-Fragen, die dort daraus
+entstanden sind (peBs FRITZ!Box-Infos ab 1.5.0: der letzte Anruf eines Rückrufs).
 
 **Mögliche Zahlungen** (Zahlungsabgleich, ab 1.52.0) zeigen alle Angaben der Buchung (`logik.zahlung_angaben`):
 Empfänger, ganzer Buchungstext (ohne IBAN), Konto, Umsatzart, Kategorie, eigener Name, Vertrag, Notiz. Bucht PayPal bei
