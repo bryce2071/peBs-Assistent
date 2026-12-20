@@ -118,3 +118,6 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
   aller Zahlungen eines Eintrags).
 - Ab 1.73.1 zeigt die Zentrale einen Treffer (gleiche `art` und `id`) je Eintrag nur einmal, auch wenn er über
   mehrere Bezüge passt – `verbund_suchen` darf je passendem Bezug einen Treffer liefern.
+- Ab 1.73.2 fasst sie ab drei Treffern einer Integration mit gleichem `titel` (z. B. „Kosten: Haus · Versicherung“ je
+  Zahlung eines Vertrags) eine Zeile zusammen: „12 Einträge vom … bis …, zusammen … €“ (`verbund_logik.buendeln`,
+  Feld `anzahl`; Link des neuesten). Integrationen liefern deshalb Einzeltreffer, keine eigenen Summenzeilen.

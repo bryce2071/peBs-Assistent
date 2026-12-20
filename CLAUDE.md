@@ -492,6 +492,9 @@
   Ab 1.73.1: `zusammenhang` nimmt je Eintrag und Integration einen Treffer (gleiche `art` + `id`) nur einmal – sonst
   stand z. B. „Kosten: …“ dreimal unter einem Dokument (über `dokument:`, `paperless:` und `buchung:`). Test:
   `test_derselbe_treffer_ueber_mehrere_bezuege_nur_einmal`.
+  Ab 1.73.2: `VL.buendeln` – ab `BUENDELN_AB` Treffern einer Integration mit gleichem Titel eine Zeile (Anzahl, Zeitraum,
+  Summe, Link des neuesten; `anzahl` zählt in `kurz`/`anzahl` mit). Anlass: unter einem Hinweis zur Beitragserhöhung
+  stand jede Zahlung des Vertrags einzeln aus der Kostenaufstellung. Test: `test_gleiche_treffer_als_eine_zeile`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

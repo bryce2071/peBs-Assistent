@@ -343,9 +343,11 @@ class Verbund:
                         gesehen.add(k)
                     passend.append(t)
                 if passend:
+                    # ab 1.73.2: gleiche Treffer (gleicher Titel, z. B. je Zahlung eines Vertrags) als eine Zeile
+                    liste = VL.buendeln([{**{k: t.get(k) for k in ("art", "titel", "text", "datum", "betrag")},
+                                          "link": {"pfad": self._pfad(t.get("link"))}} for t in passend])
                     gruppen.append({"domain": d, "name": self._name(d), "icon": "mdi:link-variant",
-                                    "treffer": [{**{k: t.get(k) for k in ("art", "titel", "text", "datum", "betrag")},
-                                                 "link": {"pfad": self._pfad(t.get("link"))}} for t in passend[:12]]})
+                                    "treffer": liste[:12]})
             # eigene Dokumente und Mails
             if e["herkunft"] != DOMAIN:
                 docs = self._intern_suchen(e["such"])

@@ -108,11 +108,59 @@ def status_text(status: str, name: str = "", zeit: Any = None) -> str:
     return " ".join(x for x in (wort, f"in {name}" if name else "", f"am {am}" if am else "") if x)
 
 
+def _zahl_treffer(g: dict[str, Any]) -> int:
+    """Treffer einer Gruppe – gebündelte (ab 1.73.2) zählen mit ihrer ``anzahl``."""
+    return sum(max(1, int(t.get("anzahl") or 1)) if isinstance(t, dict) else 1 for t in g.get("treffer") or [])
+
+
+BUENDELN_AB = 3  # ab so vielen Treffern mit gleichem Titel eine Zeile
+
+
+def _tag_de(t: Any) -> str:
+    s = str(t or "")[:10]
+    return f"{s[8:10]}.{s[5:7]}.{s[:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) else ""
+
+
+def _euro_de(x: float) -> str:
+    return f"{x:,.2f}".replace(",", "§").replace(".", ",").replace("§", ".") + " €"
+
+
+def buendeln(treffer: list[dict[str, Any]], ab: int = BUENDELN_AB) -> list[dict[str, Any]]:
+    """Ab 1.73.2: Treffer einer Integration mit gleichem Titel (z. B. „Kosten: Haus · Versicherung“ je Zahlung eines
+    Vertrags) ab ``ab`` Stück als eine Zeile: „12 Einträge vom … bis …, zusammen … €“, ``anzahl`` = wie viele, Link
+    und Stand des neuesten. Die Reihenfolge bleibt (die Zeile steht, wo der erste stand)."""
+    je: dict[str, list[dict[str, Any]]] = {}
+    for t in treffer:
+        je.setdefault(str(t.get("titel") or ""), []).append(t)
+    aus: list[dict[str, Any]] = []
+    fertig: set[str] = set()
+    for t in treffer:
+        titel = str(t.get("titel") or "")
+        liste = je[titel]
+        if not titel or len(liste) < ab:
+            aus.append(t)
+            continue
+        if titel in fertig:
+            continue
+        fertig.add(titel)
+        tage = sorted(str(x.get("datum"))[:10] for x in liste if _tag_de(x.get("datum")))
+        betraege = [x.get("betrag") for x in liste]
+        neu = max(liste, key=lambda x: str(x.get("datum") or ""))
+        text = f"{len(liste)} Einträge" + (f" vom {_tag_de(tage[0])} bis {_tag_de(tage[-1])}" if tage else "")
+        summe = None
+        if all(isinstance(b, (int, float)) and not isinstance(b, bool) for b in betraege):
+            summe = round(sum(betraege), 2)
+            gleich = all(b <= 0 for b in betraege) or all(b >= 0 for b in betraege)
+            text += f", zusammen {_euro_de(abs(summe) if gleich else summe)}"
+        aus.append({**neu, "text": text, "anzahl": len(liste), "betrag": summe})
+    return aus
+
+
 def kurz(gruppen: list[dict[str, Any]]) -> str:
     """Kurzzeile: „Bestellliste 2 · Dokumente · Claude-Fragen“ (Namen ohne „peBs “, gleiche Namen zusammen)."""
     zaehl: dict[str, int] = {}
     for g in gruppen:
-        n = len(g.get("treffer") or [])
+        n = _zahl_treffer(g)
         if n:
             name = str(g.get("kurz") or g.get("name") or "").removeprefix("peBs ").strip()
             zaehl[name] = zaehl.get(name, 0) + n
@@ -132,7 +180,7 @@ def zusammenlegen(gruppen: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def anzahl(gruppen: list[dict[str, Any]]) -> int:
-    return sum(len(g.get("treffer") or []) for g in gruppen)
+    return sum(_zahl_treffer(g) for g in gruppen)
 
 
 def wg_schluessel(quelle: str, eintrag_id: str) -> str:

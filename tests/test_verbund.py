@@ -240,3 +240,17 @@ async def test_derselbe_treffer_ueber_mehrere_bezuege_nur_einmal(hass, paperless
     voll = (await dienst(hass, "zusammenhang", eintraege=anfrage, voll=True))["eintraege"]["v1"]
     kosten = [t["titel"] for g in voll["gruppen"] if g["domain"] == "pebs_kosten" for t in g["treffer"]]
     assert kosten == ["Kosten: Benziner · Reifen", "Kosten: Haus · Strom"]
+
+
+def test_gleiche_treffer_als_eine_zeile():
+    t = [{"art": "kosten", "titel": "Kosten: Haus · Versicherung", "datum": f"2026-{m:02d}-17", "betrag": -100.5,
+          "text": f"Zahlung {m}", "link": {"pfad": f"/kosten?m={m}"}} for m in range(1, 13)]
+    t.insert(1, {"art": "kosten", "titel": "Kosten: Benziner · Reifen", "datum": "2026-05-01", "betrag": -48.9})
+    b = VL.buendeln(t)
+    assert [x["titel"] for x in b] == ["Kosten: Haus · Versicherung", "Kosten: Benziner · Reifen"]
+    assert b[0]["text"] == "12 Einträge vom 17.01.2026 bis 17.12.2026, zusammen 1.206,00 €"
+    assert b[0]["anzahl"] == 12 and b[0]["link"] == {"pfad": "/kosten?m=12"} and b[0]["betrag"] == -1206.0
+    assert VL.kurz([{"name": "peBs Kostenaufstellung", "treffer": b}]) == "Kostenaufstellung 13"
+    assert VL.anzahl([{"treffer": b}]) == 13
+    # unter drei gleichen bleibt jede Zeile
+    assert len(VL.buendeln(t[:3])) == 3
