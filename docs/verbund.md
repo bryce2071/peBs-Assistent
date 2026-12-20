@@ -88,7 +88,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Fahrtenbuch | 1.15.0 („Zu entscheiden“ mit `bezuege`) | – | – | Tankungen (paperless, buchung) |
 | peBs Kostenaufstellung | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Posten) | – | – | Posten (buchung, dokument, paperless, vertrag) |
 | peBs Gehaltsabrechnungen | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Monaten) | – | – | – (Gehaltsdaten bleiben dort) |
-| peBs Krankenkassenleistungen | 1.13.0 (Zeile unter Hinweisen und Dokumenten) | – | – | – (Gesundheitsdaten bleiben dort) |
+| peBs Krankenkassenleistungen | 1.13.0 (Zeile unter Hinweisen und Dokumenten), 1.14.0 (Hinweise abhaken) | – | meldet Antworten auf Hinweise (Kennung nur als Prüfsumme, neutraler Titel, Schlüssel aus „Weitergeben“, keine Bezüge); `eintrag_erledigt` | – (Gesundheitsdaten bleiben dort) |
 | peBs FRITZ!Box-Infos | 1.5.0 („Zu entscheiden“ mit `schluessel`) | – | meldet erledigt/ignoriert/offen je Anruf | – |
 | peBs Hausanalyse Live | 1.19.0 (Zeile unter Befunden) | – | meldet Antworten auf Befunde (Schlüssel aus „Weitergeben“) | – |
 | peBs Kaufwünsche | 1.11.0 | – | meldet gekauft / wieder aktiv (Schlüssel aller Bereiche) | – |

@@ -81,11 +81,11 @@
   `a["erledigt"]` (ok, text, ziele, zeit, von) und bei ok `gelesen` – unter „Zu tun“ bleibt nichts. Ohne `erledigen`
   → Hinweis „nicht übernommen“. `auftrag` mit `aktion: erledigt_zurueck` (`_erledigt_zurueck`) ruft den Dienst mit
   `rueckgaengig` und `ziele` und setzt `erledigt.zurueck`/`zurueck_text`. Karte: `_erledigtHtml` (Stil `.termin`),
-  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.33.0 (offene Hinweise);
-  ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
+  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.33.0 (offene Hinweise) und peBs Krankenkassenleistungen ab 1.14.0 (offene
+  Hinweise); ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
   „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist seit
-  20.12.2026 in allen peBs-Karten mit diesem Baustein gleich; `erledigen` gibt bisher nur peBs Kontoauszüge mit (ohne
-  ändert sich nichts). Versicherungen (ab 1.26.0) und Hausanalyse (ab 1.18.0) haben eigene Rückfragen – dort steht
+  20.12.2026 in allen peBs-Karten mit diesem Baustein gleich; `erledigen` geben peBs Kontoauszüge und ab 1.14.0 peBs
+  Krankenkassenleistungen mit (ohne ändert sich nichts). Versicherungen (ab 1.26.0) und Hausanalyse (ab 1.18.0) haben eigene Rückfragen – dort steht
   „Antworten“ in deren Karte, die Antwort geht als neue Rückfrage zum selben Bezug (Claude bekommt `frueher`). Test: `test_frage_claude_hakt_eintrag_ab`.
 - Haushalt und Ausnahmen ab 1.70.0 (Anlass: eine Aufgabe für ein Kind, obwohl das Schreiben selbst eine Ausnahme für
   Minderjährige nennt – Claude kannte aus `haushalt` nur Namen): Geburtsdaten in
@@ -271,7 +271,9 @@
   (`logik.verwendungszweck`), `markiert`, `von_hand`, bei teilweise `rest`. Angezeigt wird über
   `logik.rechnung_oder_aufgabe` (auch Zahlungsaufgaben ohne erkannten Betrag – die werden nicht abgeglichen); Stand je
   Eintrag über `kern.zahlung_status`, Übersicht `kern.zahlungen_uebersicht` (`ergebnis()["zahlungen"]`, Sensor
-  `sensor.pebs_assistent_zu_ueberweisen`). Dienst `zahlung`: `bezahlt` (`_bezahlt_markieren`: offene Zahlungsaufgaben
+  `sensor.pebs_assistent_zu_ueberweisen`; dessen `liste` – titel, empfaenger, betrag, rest, faellig, stand – liest
+  peBs Krankenkassenleistungen ab 1.14.0 für offene Rechnungen unter Hinweisen zu Zuzahlungen, `_hZahlungen` – ändern
+  sich die Felder, dort mitziehen). Dienst `zahlung`: `bezahlt` (`_bezahlt_markieren`: offene Zahlungsaufgaben
   abhaken mit Marke `mit_zahlung`, alte Notiz in `zahlung_hand.notizen`, `zahlung_hand` = zeit, datum, art
   ueberwiesen|keine, aufgaben, bestaetigt), `offen` (`_markierung_loesen`), `bestaetigen`; zuordnen/ablehnen/loesen
   jetzt auch für Mails. Jede Zahlung (gefunden, bestätigt, von Hand) läuft durch `_zahlung_archivieren`: ohne weitere
@@ -543,7 +545,9 @@
   `_entTun` mit `id` der Zeile, `ent-link`), Dokument im Eintrag (`_entDokPfad`: Dokument des Assistenten, sonst
   `PaperlessAnsicht` `/api/pebs_assistent/paperless/<Kennung>` nur für Administratoren, sonst `datei`; `_entDoks` hält das
   gezeichnete Element über das Neuzeichnen, `_entDoksEinsetzen` in `_verdrahten`). pdf.js liegt unverändert in
-  `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen.
+  `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen. peBs
+  Krankenkassenleistungen (ab 1.14.0, Dokumente unter Hinweisen) lädt es von hier (`/pebs_assistent_dateien/pdfjs/`,
+  dort `PDFJS_STAND` = `PDFJS_VERSION`) – ändern sich Pfad, Dateinamen oder Version, dort mitziehen.
 - Ab 1.55.0 (Karte): Feld `tabelle` eines Eintrags in „Zu entscheiden“ (`_entTabelleHtml`, Zeilen name, wert, einheit,
   hinweis, blass, unsicher; `tabelle_titel`) – immer offen unter dem Hinweis, nicht bei Verworfenem; Raster mit drei
   Spalten, unter 520 px der Hinweis in eigener Zeile. Mit offenem Formular (`auf`) fällt ein Hauptknopf ohne Formular
