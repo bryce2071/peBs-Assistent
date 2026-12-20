@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.71.0";
+const VERSION = "1.72.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -4220,6 +4220,15 @@ class PebsAssistentKarte extends HTMLElement {
 
   // ------------------------------------------------------------------ Weitergeben: Kopieren, Teilen, Als Aufgabe
 
+  /* peBs-Verbund (ab 1.72.0): „Dazu in anderen Integrationen“ unter Dokument bzw. Mail. Die Bezüge (Paperless-Kennung,
+     zugeordnete Buchung, Rechnungs- und Kunden-/Vertragsnummern) setzt die Zentrale selbst ein; der Schlüssel ist der aus
+     „Weitergeben“ (daran hängen Aufgaben aus „Als Aufgabe“). */
+  _verbundZeile(art, e) {
+    if (!e || !e.id || !e.auswertung) return "";
+    const schluessel = PebsWeitergeben.schluessel({ quelle: HERKUNFT, id: `${art}:${e.id}` });
+    return PebsVerbund.html(this, { herkunft: DOMAIN, id: e.id, schluessel });
+  }
+
   /* Auswertung eines Dokuments: Eckdaten, Zusammenfassung, was zu tun ist, Aufgaben, Hinweise, Zahlung. */
   _auswertungWg(d) {
     const a = d.auswertung || {};
@@ -4322,6 +4331,7 @@ class PebsAssistentKarte extends HTMLElement {
       html += this._steuerBoxHtml(d); // ab 1.66.0
       html += this._zahlungHtml(d);
       html += this._auswertungWg(d);
+      html += this._verbundZeile("dok", d); // ab 1.72.0
       html += this._rueckfrageHtml(d, neue);
     }
     html += this._ablageHtml(d);
@@ -5799,7 +5809,7 @@ class PebsAssistentKarte extends HTMLElement {
     html += `<h4><ha-icon icon="mdi:text-long"></ha-icon> Mail</h4>`;
     if (text != null) html += `<div class="mailtext">${esc(text || "(kein Text)")}</div>`;
     html += `<div class="knoepfe">${text == null ? `<button class="knopf klein flach" data-aktion="mail-text" data-mail="${esc(m.id)}"><ha-icon icon="mdi:text-box-outline"></ha-icon>Ganzen Text anzeigen</button>` : `<button class="knopf klein flach" data-aktion="mail-text-zu" data-mail="${esc(m.id)}"><ha-icon icon="mdi:chevron-up"></ha-icon>Text zuklappen</button>`}${this._gmailKnopf(m)}</div>`;
-    if (m.auswertung) html += this._mailWg(m);
+    if (m.auswertung) html += this._mailWg(m) + this._verbundZeile("mail", m); // Zeile ab 1.72.0
     html += this._rueckfrageHtml(m, neue);
     const an = (m.an || []).join(", ");
     html += `<div class="meta">Von ${esc(m.von_name ? `${m.von_name} <${m.von}>` : m.von)}${m.echtheit ? ` (${esc(m.echtheit)})` : ""}${an ? ` · an ${esc(an)}` : ""} · ${esc(zeit(m.datum))}${(m.labels || []).length ? ` · Labels: ${esc(m.labels.join(", "))}` : ""}${m.posteingang && !m.postfach_stand ? " · im Posteingang" : ""}${a.stand ? ` · ausgewertet ${esc(zeit(a.stand))}` : ""}${a.geprueft ? ` · auf Spam geprüft ${esc(zeit(a.geprueft))}` : ""}${m.postfach_geprueft ? ` · ${m.postfach_kurz ? esc(m.postfach_kurz) : "liegt in Gmail"} (nachgesehen ${esc(zeit(m.postfach_geprueft))})` : m.postfach_kurz ? ` · ${esc(m.postfach_kurz)}` : ""}</div>`;
@@ -6267,6 +6277,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Ruhiges Aufklappen:</b> Was du aufklappst – ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu entscheiden“ oder „Erledigt“ –, bleibt erst an seinem Platz und gleitet dann sanft so weit, dass sein Anfang gut zu sehen ist. Solange es offen ist, trägt es einen kräftigen farbigen Rahmen. Zuklappen lässt es stehen, wo es ist; ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt. Wischst oder tippst du während des Gleitens, hört es auf. Ist am Gerät „Bewegung reduzieren“ an, springt es ohne Gleiten nach oben.`,
       `<b>Nichts verrutscht:</b> Aktualisiert sich die Karte, während du liest (neue Daten, eine Meldung oben, eine Antwort von Claude), bleibt stehen, was du gerade siehst. Der Fokus bleibt auf dem Knopf, den du angetippt hast – mit der Tastatur geht es dort weiter.`,
       `<b>peBs-Verbund (neu in 1.69):</b> Der Assistent ist die Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen. Erledigst, ignorierst oder öffnest du etwas an einer Stelle wieder, gilt das überall, wo dieselbe Sache steht (gleiche Buchung, Bestellnummer, dasselbe Dokument, dieselbe Mail und gleiche Art der Meldung) – dort steht dann „erledigt in … am …“ mit „Wieder zeigen“. Claude-Fragen zu einem erledigten Eintrag werden abgebrochen bzw. als gelesen abgelegt, Aufgaben aus „Als Aufgabe“ in peBs Familienaufgaben abgehakt. Hakt Claude einen Eintrag nach deiner Frage ab, gilt auch das überall. Unter jedem Eintrag in den peBs-Karten steht zugeklappt „Dazu in anderen Integrationen: …“ – was die anderen dazu wissen, mit „Öffnen“. Welche Integrationen schon mitmachen, steht in den Einstellungen.`,
+      `<b>Dazu in anderen Integrationen – auch hier (neu in 1.72):</b> Aufgeklappte Dokumente und Mails zeigen zugeklappt, was die anderen peBs-Integrationen dazu wissen: die Buchung in peBs Kontoauszüge (über die zugeordnete Zahlung oder die Rechnungs-, Kunden- bzw. Vertragsnummer), Hinweise dazu, Bestellungen und Aufgaben aus „Als Aufgabe“. Eine Aufgabe, die aus einem Hinweis entstanden ist, zeigt auch, was zu diesem Hinweis gehört (Buchung, Bestellung, Claude-Fragen). Wird etwas an einer Stelle erledigt, schließen auch die Claude-Fragen und Aufgaben der Einträge, an die es weitergeht.`,
       `<b>Ansicht bleibt stehen (neu in 1.50):</b> Aufgeklapptes und angesprungene Einträge rollen nur so weit ins Bild, dass ihr Anfang zu sehen ist – nicht mehr ganz nach oben. An den oberen Rand kommt etwas nur, wenn du ausdrücklich dorthin springst: aus einer anderen Karte hierher oder (seit 1.58.1) über die Links „Hier: …“ oben im Reiter Zu tun, „(N neu)“ und „neue Antwort von Claude“. Was du antippst oder oben im Bild steht, bleibt beim Neuzeichnen wie bisher an seiner Stelle.`,
     ]);
   }

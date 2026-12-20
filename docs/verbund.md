@@ -76,8 +76,20 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 
 | Integration | ab Version | Einträge | Status | Suchen |
 |-------------|-----------|----------|--------|--------|
-| peBs Assistent (Zentrale) | 1.69.0 | – | – | eigene Dokumente/Mails |
+| peBs Assistent (Zentrale) | 1.69.0 (Zeile unter Dokumenten/Mails ab 1.72.0) | – | – | eigene Dokumente/Mails |
 | peBs Kontoauszüge | 1.32.0 | Hinweise | ja | Buchungen, Verträge |
 | peBs Familienaufgaben | 1.18.0 | Aufgaben mit Verweis | ja (Verweis) | Aufgaben |
 | peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
 | übrige | folgen | | | |
+
+## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
+
+- Ein Eintrag mit Bezug `eintrag:<Schlüssel>` (z. B. eine Aufgabe aus „Als Aufgabe“) wird mit den Bezügen seines
+  Ursprungs gesucht (`_such_bezuege`): Er zeigt dessen Buchung, Bestellung und Dokumente, dazu die Claude-Fragen zum
+  Ursprung.
+- `zusammenhang` findet einen Eintrag auch nur über `schluessel` (ohne herkunft/id).
+- Dokumente und Mails des Assistenten (herkunft `pebs_assistent`, id = Kennung) bringen ihre Bezüge selbst mit
+  (`_eigene_bezuege`): `dokument:`/`mail:`, `paperless:`, `buchung:` der zugeordneten Zahlung, `rechnungsnr:` (feste
+  Nummern) bzw. `vertragsnr:` (Kunden-/Vertragsnummern) aus `logik.rechnung_oder_aufgabe`.
+- `verbund_status`: Geht ein Stand an dieselbe Sache in einer anderen Integration, schließen auch deren Claude-Fragen
+  und Aufgaben (Verweis = ihr Schlüssel), nicht nur die des Eintrags, an dem geantwortet wurde.

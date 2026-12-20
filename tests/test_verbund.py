@@ -123,3 +123,75 @@ async def test_zusammenhang_kurzzeile_und_alles(hass, paperless, webdav):
     assert any("pebs_eintrag=x9" in p for p in links)
     # die Suche fragt die Integration, aus der der Eintrag kommt, nicht
     assert liste.such_aufrufe and all("bestellnr:302-0000001-0000001" in s for s in liste.such_aufrufe)
+
+
+@pytest.mark.asyncio
+async def test_weitergegeben_schliesst_auch_deren_fragen_und_aufgaben(hass, paperless, webdav):
+    """ab 1.72.0: Geht „erledigt“ an dieselbe Sache in einer anderen Integration, schließen auch deren Claude-Fragen
+    und Aufgaben (bisher nur die des Eintrags, an dem geantwortet wurde)."""
+    kern = await einrichten(hass, paperless, webdav)
+    Integration(hass, "pebs_konto", "peBs Konto", [
+        {"id": "h1", "thema": "erstattung", "titel": "Rückzahlung fehlt", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001"], "schluessel": "wkonto1"}])
+    Integration(hass, "pebs_liste", "peBs Liste", [
+        {"id": "x9", "thema": "erstattung", "titel": "Erstattung offen", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001"], "schluessel": "wliste9"}])
+    kern.daten["fragen"]["f9"] = {"id": "f9", "frage": True, "herkunft": "peBs Liste", "schluessel": "wliste9",
+                                  "auftraege": [{"id": "q9", "text": "Kam das Geld?", "status": "geplant"}]}
+    aufgaben = []
+
+    async def fa_status(call):
+        aufgaben.append(call.data["verweis"])
+        return {"ok": True, "geaendert": 1}
+
+    hass.services.async_register("familienaufgaben", "verbund_status", fa_status)
+    await kern.verbund.holen("pebs_konto")
+    await kern.verbund.holen("pebs_liste")
+    erg = await dienst(hass, "verbund_status", herkunft="pebs_konto", id="h1", status="erledigt")
+    assert erg["weiter"] == ["pebs_liste:x9"] and erg["fragen"] == 1 and erg["aufgaben"] == 2
+    assert kern.daten["fragen"]["f9"]["auftraege"][0]["status"] == "abgebrochen"
+    assert aufgaben == ["wkonto1", "wliste9"]
+
+
+@pytest.mark.asyncio
+async def test_zusammenhang_folgt_dem_ursprung_und_eigenen_dokumenten(hass, paperless, webdav):
+    """ab 1.72.0: Eine Aufgabe aus einem Hinweis (Bezug „eintrag:<Schlüssel>“) zeigt, was zum Hinweis gehört; ein
+    Eintrag ist auch nur über seinen Schlüssel zu finden; Dokumente des Assistenten bringen ihre Bezüge selbst mit."""
+    kern = await einrichten(hass, paperless, webdav)
+    Integration(hass, "pebs_konto", "peBs Konto", [
+        {"id": "h1", "thema": "neu", "titel": "Neu erkannt", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001"], "schluessel": "wkonto1"}])
+    liste = Integration(hass, "pebs_liste", "peBs Liste", [], treffer=[
+        {"bezug": "bestellnr:302-0000001-0000001", "art": "bestellung", "titel": "Muster Socken"},
+        {"bezug": "buchung:b77", "art": "buchung", "titel": "Abbuchung Stadtwerke Musterstadt"},
+        {"bezug": "rechnungsnr:RE2026000123", "art": "buchung", "titel": "Zahlung mit Rechnungsnummer"}])
+    kern.daten["fragen"]["f1"] = {"id": "f1", "frage": True, "herkunft": "peBs Konto", "schluessel": "wkonto1",
+                                  "auftraege": [{"id": "q1", "text": "Was ist das?", "status": "beantwortet",
+                                                 "antwort": "Ein Mitgliedsbeitrag."}]}
+    await kern.verbund.holen("pebs_konto")
+    await kern.verbund.holen("pebs_liste")
+    # Aufgabe in Familienaufgaben, entstanden aus dem Hinweis
+    anfrage = [{"ref": "a1", "herkunft": "familienaufgaben", "id": "t5", "bezuege": ["eintrag:wkonto1"]}]
+    e = (await dienst(hass, "zusammenhang", eintraege=anfrage, voll=True))["eintraege"]["a1"]
+    namen = {g["name"]: [t["titel"] for t in g["treffer"]] for g in e["gruppen"]}
+    assert namen["peBs Liste"] == ["Muster Socken"]  # über die Bestellnummer des Hinweises
+    assert namen["peBs Konto"] == ["Neu erkannt"]  # der Hinweis selbst
+    assert namen["Claude-Fragen"] == ["Was ist das?"]  # die Frage zum Hinweis
+    # nur über den Schlüssel
+    e = (await dienst(hass, "zusammenhang", eintraege=[{"ref": "s1", "schluessel": "wkonto1"}]))["eintraege"]["s1"]
+    assert e["anzahl"] >= 2
+    # Dokument des Assistenten: Buchung der zugeordneten Zahlung und Rechnungsnummer aus der Auswertung
+    kern.daten["dokumente"]["d1"] = {
+        "id": "d1", "name": "rechnung.pdf", "status": "fertig", "paperless_id": 41,
+        "zahlung": {"buchung": "b77", "betrag": 12.5},
+        "auswertung": {"titel": "Rechnung Stadtwerke Musterstadt", "art": "Rechnung",
+                       "zahlung": {"betrag": 12.5, "referenz": "RE2026000123", "empfaenger": "Stadtwerke Musterstadt"},
+                       "eckdaten": []}}
+    bez = kern.verbund._eigene_bezuege("d1")
+    assert {"dokument:d1", "paperless:41", "buchung:b77", "rechnungsnr:RE2026000123"} <= set(bez)
+    e = (await dienst(hass, "zusammenhang", eintraege=[{"ref": "d", "herkunft": "pebs_assistent", "id": "d1"}],
+                      voll=True))["eintraege"]["d"]
+    titel = [t["titel"] for g in e["gruppen"] for t in g["treffer"]]
+    assert "Abbuchung Stadtwerke Musterstadt" in titel and "Zahlung mit Rechnungsnummer" in titel
+    assert not any(g["name"] == "Dokumente und Mails" for g in e["gruppen"])  # nicht sich selbst
+    assert liste.such_aufrufe

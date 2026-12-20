@@ -28,6 +28,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
+from . import logik
 from . import verbund_logik as VL
 from .const import (
     DOMAIN,
@@ -215,6 +216,7 @@ class Verbund:
             e["zeit"] = jetzt
             name = self._name(herkunft)
             weiter: list[str] = []
+            andere: list[str] = []
             links = self._links()
             for z in self._alle():
                 if z is e or z.get("status") == stand or not VL.gleiche_sache(e, z, links):
@@ -227,13 +229,20 @@ class Verbund:
                     z["status"] = stand
                     z["verbund"] = {"von": herkunft, "von_name": name, "status": stand, "zeit": jetzt}
                     weiter.append(f"{z['herkunft']}:{z['id']}")
-            fragen = self.fragen_schliessen(e.get("schluessel") or "", name, set(daten.get("_ausser") or ())) \
-                if stand in VL.GESCHLOSSEN else 0
-            aufgaben = 0
-            if e.get("schluessel") and stand in ("erledigt", "ignoriert", "offen"):
-                r = await self._rufen(FAMILIENAUFGABEN_DOMAIN, "verbund_status", {
-                    "verweis": e["schluessel"], "status": stand, "von": herkunft, "von_name": name})
-                aufgaben = int((r or {}).get("geaendert") or 0)
+                    if z.get("schluessel"):
+                        andere.append(z["schluessel"])
+            # ab 1.72.0 auch die Claude-Fragen und Aufgaben der Einträge, an die es weiterging
+            ausser = set(daten.get("_ausser") or ())
+            fragen = aufgaben = 0
+            for schl in dict.fromkeys([e.get("schluessel") or ""] + andere):
+                if not schl:
+                    continue
+                if stand in VL.GESCHLOSSEN:
+                    fragen += self.fragen_schliessen(schl, name, ausser)
+                if stand in ("erledigt", "ignoriert", "offen"):
+                    r = await self._rufen(FAMILIENAUFGABEN_DOMAIN, "verbund_status", {
+                        "verweis": schl, "status": stand, "von": herkunft, "von_name": name})
+                    aufgaben += int((r or {}).get("geaendert") or 0)
             log = self._daten.setdefault("log", [])
             log.append({"zeit": jetzt, "herkunft": herkunft, "id": eid, "status": stand,
                         "titel": e.get("titel") or "", "weiter": weiter, "fragen": fragen, "aufgaben": aufgaben})
@@ -276,11 +285,18 @@ class Verbund:
         for x in anfrage:
             herkunft = str(x.get("herkunft") or "")[:60]
             eid = str(x.get("id") or "")[:120]
+            schl = str(x.get("schluessel") or "")[:40]
             bekannt = (self.quellen.get(herkunft) or {}).get("eintraege", {}).get(eid) or {}
+            if not bekannt and schl:  # ab 1.72.0: auch über den Schlüssel aus „Weitergeben“
+                bekannt = self.eintrag_zu(schl) or {}
+                if bekannt and not herkunft:
+                    herkunft, eid = bekannt["herkunft"], bekannt["id"]
             bez = VL.bezuege_sauber(x.get("bezuege")) or bekannt.get("bezuege") or []
+            if herkunft == DOMAIN and eid:
+                bez = VL.bezuege_sauber(bez + self._eigene_bezuege(eid))
             eintraege.append({"ref": str(x["ref"])[:40], "herkunft": herkunft, "id": eid,
-                              "schluessel": str(x.get("schluessel") or bekannt.get("schluessel") or "")[:40],
-                              "bezuege": bez, "thema": bekannt.get("thema") or "",
+                              "schluessel": schl or str(bekannt.get("schluessel") or "")[:40],
+                              "bezuege": bez, "such": self._such_bezuege(bez), "thema": bekannt.get("thema") or "",
                               "status": bekannt.get("status") or "offen"})
         treffer = await self._suchen_bei_allen(eintraege)
         aufgaben = await self._aufgaben([e["schluessel"] for e in eintraege if e["schluessel"]])
@@ -295,7 +311,7 @@ class Verbund:
                 if z["herkunft"] == e["herkunft"]:
                     continue
                 gleich = VL.gleiche_sache(e, z, links)
-                if not gleich and not VL.verwandt(e, z):
+                if not gleich and not VL.verwandt({**e, "bezuege": e["such"]}, z):
                     continue
                 if gleich and z.get("status") in VL.GESCHLOSSEN and e["status"] not in VL.GESCHLOSSEN:
                     t = VL.status_text(z["status"], self._name(z["herkunft"]), z.get("zeit"))
@@ -315,19 +331,20 @@ class Verbund:
             for d, liste in treffer.items():
                 if d == e["herkunft"]:
                     continue
-                passend = [t for t in liste if t.get("bezug") in e["bezuege"]]
+                passend = [t for t in liste if t.get("bezug") in e["such"]]
                 if passend:
                     gruppen.append({"domain": d, "name": self._name(d), "icon": "mdi:link-variant",
                                     "treffer": [{**{k: t.get(k) for k in ("art", "titel", "text", "datum", "betrag")},
                                                  "link": {"pfad": self._pfad(t.get("link"))}} for t in passend[:12]]})
             # eigene Dokumente und Mails
             if e["herkunft"] != DOMAIN:
-                docs = self._intern_suchen(e["bezuege"])
+                docs = self._intern_suchen(e["such"])
                 if docs:
                     gruppen.append({"domain": DOMAIN, "name": "Dokumente und Mails", "kurz": "Dokumente",
                                     "icon": "mdi:file-document-outline", "treffer": docs})
             # Claude-Fragen und Aufgaben, die aus dem Eintrag entstanden sind
-            fr = self._fragen(e["schluessel"])
+            fr = self._fragen(e["schluessel"]) + [f for o in self._urspruenge(e["bezuege"])
+                                                  for f in self._fragen(o.get("schluessel") or "")]
             if fr:
                 gruppen.append({"domain": DOMAIN, "name": "Claude-Fragen", "icon": "mdi:chat-question-outline",
                                 "treffer": fr})
@@ -346,7 +363,7 @@ class Verbund:
         """Je Integration mit ``verbund_suchen`` ein Aufruf mit den Bezügen aller Einträge (gemerkt kurze Zeit)."""
         aus: dict[str, list[dict[str, Any]]] = {}
         for d in self._domains("verbund_suchen"):
-            bez = sorted({b for e in eintraege if e["herkunft"] != d for b in e["bezuege"]})
+            bez = sorted({b for e in eintraege if e["herkunft"] != d for b in e.get("such") or e["bezuege"]})
             if not bez:
                 continue
             schluessel = (d, tuple(bez))
@@ -447,6 +464,36 @@ class Verbund:
             if len(aus) >= 12:
                 break
         return aus
+
+    def _urspruenge(self, bezuege: list[str]) -> list[dict[str, Any]]:
+        """Einträge, aus denen dieser entstanden ist (Bezug „eintrag:<Schlüssel>“, z. B. eine Aufgabe aus einem
+        Hinweis)."""
+        return [o for b in bezuege if b.startswith("eintrag:") and (o := self.eintrag_zu(b.split(":", 1)[1]))]
+
+    def _such_bezuege(self, bezuege: list[str]) -> list[str]:
+        """Gesucht wird auch mit den Bezügen des Ursprungs – eine Aufgabe aus einem Hinweis zeigt so dessen Buchung,
+        Bestellung und Dokumente (ab 1.72.0)."""
+        dazu = [y for o in self._urspruenge(bezuege) for y in o.get("bezuege") or [] if not y.startswith("eintrag:")]
+        return VL.bezuege_sauber(list(bezuege) + dazu) if dazu else list(bezuege)
+
+    def _eigene_bezuege(self, eid: str) -> list[str]:
+        """Bezüge eines Dokuments oder einer Mail des Assistenten (ab 1.72.0): Paperless-Kennung, zugeordnete
+        Buchungen, Rechnungs- bzw. Kunden-/Vertragsnummern."""
+        d = self.k._eintrag(eid)
+        if not isinstance(d, dict):
+            return []
+        bez = [f"{'mail' if d.get('mail') else 'dokument'}:{eid}"]
+        if d.get("paperless_id") not in (None, ""):
+            bez.append(f"paperless:{d['paperless_id']}")
+        bez += [f"buchung:{u}" for u in self.k._zahlung_ids(d)]
+        try:
+            r = logik.rechnung_oder_aufgabe(d) if d.get("auswertung") else None
+        except Exception:  # noqa: BLE001 – Bezüge sind nur Anzeige
+            r = None
+        for x in (r or {}).get("referenzen") or []:
+            if isinstance(x, dict) and x.get("wert"):
+                bez.append(f"{'rechnungsnr' if x.get('fest') else 'vertragsnr'}:{x['wert']}")
+        return VL.bezuege_sauber(bez)
 
     def eintrag_zu(self, schluessel: str) -> dict[str, Any] | None:
         """Eintrag einer Integration zum Schlüssel aus „Weitergeben“ (Claude-Fragen hängen daran)."""

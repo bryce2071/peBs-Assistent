@@ -466,6 +466,13 @@
   nach „Weitergeben“ (gleich in allen peBs-Karten), `_verbundHtml` in den Einstellungen, Hilfe „Wichtig zu wissen“.
   Tests: `tests/test_verbund.py` (erfundene Integrationen). Neue Integrationen im Verbund: in `docs/verbund.md` unter
   „Stand der Integrationen“ nachtragen.
+  Ab 1.72.0: `zusammenhang` folgt `eintrag:<Schlüssel>` zum Ursprung (`_urspruenge`, `_such_bezuege` – gesucht wird mit
+  dessen Bezügen, Claude-Fragen des Ursprungs dazu), findet Einträge auch nur über `schluessel` und setzt für eigene
+  Dokumente/Mails die Bezüge selbst ein (`_eigene_bezuege`: dokument/mail, paperless, buchung aus `_zahlung_ids`,
+  rechnungsnr/vertragsnr aus `logik.rechnung_oder_aufgabe`); `verbund_status` schließt auch Fragen und Aufgaben der
+  Einträge, an die es weitergeht. Karte: `_verbundZeile(art, e)` unter `_auswertungWg`/`_mailWg` (Schlüssel wie in
+  „Weitergeben“: `dok:<id>` bzw. `mail:<id>`). Tests: `test_weitergegeben_schliesst_auch_deren_fragen_und_aufgaben`,
+  `test_zusammenhang_folgt_dem_ursprung_und_eigenen_dokumenten`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die
