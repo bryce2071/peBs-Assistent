@@ -352,6 +352,14 @@
   (`ent-dok`, `_entDokAuf`, Platz `data-ent-dok-key` = Schlüssel – eigene Schlüssel je Platz, damit „Ansehen“ mit
   `dok:<id>` unabhängig bleibt), Mails mit ihrem Text (Aktion `z-mail`, Websocket `mail_text`, Zwischenspeicher
   `_zMailText`, nicht `_mailText` – sonst ginge der Text auch in der Mail auf). Finanzguru-Exporte haben keinen Knopf.
+- Kein Knopf im Knopf ab 1.62.2 (Karte): In keinem `<button>` ein weiterer `<button>` – der Browser beendet den äußeren
+  schon vor dem inneren. Im Kopf eines Eintrags (`button.d-kopf` in `_dokHtml`/`_mailHtml`) rutschten so der Rest der
+  Kopfzeile, der Pfeil und das Aufgeklappte aus dem Rahmen, und die folgenden Einträge fielen aus `.liste` (Anlass: Chip
+  der Kostenaufstellung „Gruppe · Kategorie“; der Nutzer sah „Rahmen geht nicht ganz herum“). Chips, die auch woanders
+  Knöpfe sind (`_kostenChip`, `_einkaufChip`), haben den Parameter `imKopf` und nehmen die Tags aus `kopfKnopf`
+  (`<span role="button">`); in einem Knopf immer mit `true` aufrufen. `_verdrahten` lässt nur das innerste Element mit
+  `data-aktion` handeln – ein Tipp auf den Chip springt, ohne den Kopf auf- oder zuzuklappen. `test_kein_knopf_im_knopf`
+  (`tests/test_paket.py`) prüft jeden Knopf samt der Methoden, die er aufruft. Neue Chips im Kopf ebenso bauen.
 - Überall löschen ab 1.54.0: Dienst `ueberall_loeschen` (`kern._ueberall_loeschen`, NUR_ADMIN, nicht in `aufgabe.md` –
   die Claude-Aufgabe darf nie löschen): `paperless_id` und/oder `id` → erst Paperless `loeschen` (Papierkorb; Fehler →
   nichts geändert), dann je Eintrag mit dieser Kennung die Drive-Datei (nur `_drive_eigen`; Fehler → Pfad in der
@@ -470,8 +478,8 @@
   Zu entscheiden = alle offenen Einträge). Bereiche in „Zu entscheiden“: `h4.ent-kopf` (der ganze Balken ist der Knopf,
   `data-aktion="ent-bereich"`) mit `.ek-text` (Titel, Zahl, Integration) und rechts `.ek-schalter` („zuklappen“/
   „aufklappen“ mit Pfeil); zugeklappt nur dieser Balken, kein „N Einträge anzeigen“.
-  Keine Knöpfe mit `data-aktion` in den Balken schachteln – `_verdrahten` hängt an jedes Element einen eigenen Klick,
-  innerer und äußerer würden beide schalten.
+  Keine Knöpfe in den Balken schachteln (kein `<button>` im `<button>`, siehe „Kein Knopf im Knopf“ ab 1.62.2); bei
+  verschachtelten Elementen mit `data-aktion` handelt seit 1.62.2 nur das innerste (`_verdrahten`).
 - Ab 1.58.2 (Karte): Jeder offene, zuklappbare Bereich hat „… zuklappen“ auch am Ende – `_fussKnopf({aktion, text, key,
   wert, grau})`, rechtsbündiger heller Balken (`.aufklapp.fuss-knopf`), gleiche Aktion wie oben: „Zu entscheiden“ (nach
   „Verworfen“, also wirklich am Ende), `erledigt-auf`, `rueckfragen-auf`, `z-gruppe` (nur Gruppen mit `zu`),

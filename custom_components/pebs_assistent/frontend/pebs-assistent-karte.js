@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.62.1";
+const VERSION = "1.62.2";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -225,8 +225,13 @@ const NEU_LADEN_S = 60; // zurück zur Liste: ältere Daten erst neu holen (Stan
 const NEU_TITEL = "Seit deinem letzten Blick auf diese Liste dazugekommen";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* ab 1.62.2: Anfangs- und End-Tag eines Knopfs, der auch im Kopf eines Eintrags (button.d-kopf) stehen kann. Dort als
+   <span role="button">: Ein <button> im <button> beendet der Browser den Kopf schon vor dem inneren Knopf – der Rest der
+   Kopfzeile, der Pfeil und das Aufgeklappte rutschen aus dem Rahmen (sah aus wie „Rahmen geht nicht ganz herum“).
+   Der Klick geht trotzdem nur an den Chip: _verdrahten lässt nur das innerste Element mit data-aktion handeln. */
+const kopfKnopf = (imKopf) => (imKopf ? ['span role="button"', "span"] : ["button", "button"]);
 // ab 1.53.1: Text einer Integration mit Zeilenumbrüchen → je Zeile ein Punkt der Hilfe (escaped)
-const absaetze = (s) => String(s ?? "").split("\n").map((t) => t.trim()).filter(Boolean).map(esc);
+const absaetze =(s) => String(s ?? "").split("\n").map((t) => t.trim()).filter(Boolean).map(esc);
 const datum = (iso) => {
   if (!iso) return "–";
   const s = String(iso).slice(0, 10);
@@ -3330,6 +3335,8 @@ class PebsAssistentKarte extends HTMLElement {
     const vorschau = d.paperless_ok ? this._signiert.get(`v:${d.id}`)?.pfad : "";
     const neu = this._neueAntworten(d).length > 0;
     const laeuft = (d.auftraege || []).some((x) => ["geplant", "faellig", "laeuft"].includes(x.status));
+    // Im Kopf (button.d-kopf) kein <button> – Chips mit imKopf als <span> (kopfKnopf), sonst geht der Rahmen nicht ganz
+    // herum. Der Test test_kopfzeilen_ohne_knopf_im_knopf prüft das.
     return `
       <div class="dok ${auf ? "auf" : ""}" data-id="${esc(d.id)}" data-anker="dok:${esc(d.id)}">
         <button class="d-kopf" ${klick}>
@@ -3337,7 +3344,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d)}${this._einkaufChip(d)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d, true)}${this._einkaufChip(d, true)}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -3401,18 +3408,22 @@ class PebsAssistentKarte extends HTMLElement {
       <div class="pchips">${chips}</div>${kostenZeile}${hilfe}</div>`;
   }
 
-  /* Kassenbon mit Positionen (ab 1.51.0): Chip springt in peBs Einkäufe zu diesem Bon. */
-  _einkaufChip(d) {
+  /* Kassenbon mit Positionen (ab 1.51.0): Chip springt in peBs Einkäufe zu diesem Bon.
+     imKopf (ab 1.62.2): im Kopf eines Eintrags (button.d-kopf) als <span> – siehe kopfKnopf. */
+  _einkaufChip(d, imKopf = false) {
     const e = d.auswertung?.einkauf;
     if (!e || !this._hass?.services?.pebs_einkaeufe) return "";
-    return `<button class="chip kosten-chip" data-aktion="einkauf-oeffnen" data-dok="${esc(d.id)}" title="In peBs Einkäufe öffnen – Positionen, Kategorien und Preise"><ha-icon icon="mdi:cart-outline"></ha-icon>${esc(e.anzahl ?? 0)} Artikel${e.haendler ? ` · ${esc(e.haendler)}` : ""}</button>`;
+    const [auf, zu] = kopfKnopf(imKopf);
+    return `<${auf} class="chip kosten-chip" data-aktion="einkauf-oeffnen" data-dok="${esc(d.id)}" title="In peBs Einkäufe öffnen – Positionen, Kategorien und Preise"><ha-icon icon="mdi:cart-outline"></ha-icon>${esc(e.anzahl ?? 0)} Artikel${e.haendler ? ` · ${esc(e.haendler)}` : ""}</${zu}>`;
   }
 
-  _kostenChip(d) {
+  /* imKopf (ab 1.62.2): im Kopf eines Eintrags (button.d-kopf) als <span> – siehe kopfKnopf. */
+  _kostenChip(d, imKopf = false) {
     const k = this._kosten?.[d.id];
     if (!k || k.status === "aus") return "";
-    if (k.status === "offen") return `<button class="chip kosten-chip offen" data-aktion="kosten-oeffnen" data-dok="${esc(d.id)}" title="peBs Kostenaufstellung: noch keiner Gruppe zugeordnet – unter „Zu entscheiden“"><ha-icon icon="mdi:folder-alert-outline"></ha-icon>Kosten: zuordnen</button>`;
-    return `<button class="chip kosten-chip" data-aktion="kosten-oeffnen" data-dok="${esc(d.id)}" title="In der Kostenaufstellung öffnen (${esc(k.von === "claude" ? "von Claude zugeordnet" : k.von === "hand" ? "von dir zugeordnet" : "automatisch zugeordnet")})"><ha-icon icon="${esc(k.icon || "mdi:folder-outline")}"></ha-icon>${esc(k.gruppe_name)}${k.kategorie_name ? ` · ${esc(k.kategorie_name)}` : ""}</button>`;
+    const [auf, zu] = kopfKnopf(imKopf);
+    if (k.status === "offen") return `<${auf} class="chip kosten-chip offen" data-aktion="kosten-oeffnen" data-dok="${esc(d.id)}" title="peBs Kostenaufstellung: noch keiner Gruppe zugeordnet – unter „Zu entscheiden“"><ha-icon icon="mdi:folder-alert-outline"></ha-icon>Kosten: zuordnen</${zu}>`;
+    return `<${auf} class="chip kosten-chip" data-aktion="kosten-oeffnen" data-dok="${esc(d.id)}" title="In der Kostenaufstellung öffnen (${esc(k.von === "claude" ? "von Claude zugeordnet" : k.von === "hand" ? "von dir zugeordnet" : "automatisch zugeordnet")})"><ha-icon icon="${esc(k.icon || "mdi:folder-outline")}"></ha-icon>${esc(k.gruppe_name)}${k.kategorie_name ? ` · ${esc(k.kategorie_name)}` : ""}</${zu}>`;
   }
 
   _rechnungChip(d) {
@@ -5618,6 +5629,9 @@ class PebsAssistentKarte extends HTMLElement {
     const r = this.shadowRoot;
     this._entDoksEinsetzen();
     r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => {
+      // Nur das innerste Element mit data-aktion handelt (ab 1.62.2) – ein Chip im Kopf eines Eintrags springt, ohne
+      // dass der Kopf dabei auf- oder zuklappt.
+      if (ev.target instanceof Element && ev.target.closest("[data-aktion]") !== el) return;
       ev.preventDefault();
       this._klick = el; // was angetippt wurde, bleibt beim Neuzeichnen an seinem Platz (nur im selben Durchlauf)
       try { this._aktion(el); } finally { this._klick = null; }

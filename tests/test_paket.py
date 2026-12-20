@@ -157,3 +157,62 @@ def test_vorlage_enthaelt_den_kurzen_text():
     assert kurz in vorlage
     for platzhalter in ("<Name>", "<Bundesland>"):
         assert platzhalter in kurz
+
+
+def _karte_ohne_kommentare():
+    """Quelltext der Karte ohne Kommentare (die dürfen „<button>“ erwähnen)."""
+    text = re.sub(r"/\*.*?\*/", "", KARTE.read_text(), flags=re.S)
+    return re.sub(r"(?m)(^|\s)//\s.*$", r"\1", text)
+
+
+def _methoden(text):
+    """Methoden der Karten-Klassen: Name → (Parameter, Rumpf); gleichnamige aus mehreren Klassen zusammen."""
+    aus = {}
+    muster = r"^  (?:async |static |get )?(_\w+)\(([^)\n]*)\) \{(?:\n(.*?)^  \}$|([^\n]*)\}$)"
+    for m in re.finditer(muster, text, re.M | re.S):
+        name, param, rumpf, einzeilig = m.groups()
+        p, r = aus.get(name, ("", ""))
+        aus[name] = (f"{p} {param}", r + (rumpf if rumpf is not None else einzeilig))
+    return aus
+
+
+def _aufrufe(stueck):
+    """this._methode(…) in einem Stück Quelltext: [(Name, Argumente)]."""
+    aus = []
+    for m in re.finditer(r"this\.(_\w+)\(", stueck):
+        i, tiefe = m.end(), 1
+        while tiefe and i < len(stueck):
+            tiefe += {"(": 1, ")": -1}.get(stueck[i], 0)
+            i += 1
+        aus.append((m.group(1), stueck[m.end():i - 1]))
+    return aus
+
+
+def test_kein_knopf_im_knopf():
+    """Ein <button> in einem <button> beendet der Browser schon vor dem inneren Knopf: Im Kopf eines Eintrags
+    (button.d-kopf) rutschten so der Rest der Kopfzeile, der Pfeil und das Aufgeklappte aus dem Rahmen – „der Rahmen
+    geht nicht ganz herum“ (Chip der Kostenaufstellung, behoben in 1.62.2). Geprüft wird jeder Knopf der Karte samt
+    allem, was er (auch über weitere Methoden) hineinschreibt. Chips, die woanders Knöpfe sind, haben den Parameter
+    imKopf (Tags aus kopfKnopf) und werden in einem Knopf mit true aufgerufen."""
+    text = _karte_ohne_kommentare()
+    methoden = _methoden(text)
+    assert {"_dokHtml", "_mailHtml", "_kostenChip", "_einkaufChip"} <= set(methoden)
+    koepfe = 0
+    for m in re.finditer(r"<button\b", text):
+        ende = text.find("</button>", m.end())
+        block = text[m.end():ende]
+        zeile = text.count("\n", 0, m.start()) + 1
+        koepfe += 'class="d-kopf"' in block[:40]
+        assert "<button" not in block, f"Zeile {zeile}: <button> im <button>"
+        offen, gesehen = _aufrufe(block), set()
+        while offen:
+            name, args = offen.pop()
+            if name in gesehen or name not in methoden:
+                continue
+            gesehen.add(name)
+            param, rumpf = methoden[name]
+            if "imKopf" in param:
+                assert re.search(r"\btrue\s*$", args), f"Zeile {zeile}: this.{name}({args}) im Knopf ohne imKopf = true"
+            assert "<button" not in rumpf, f"Zeile {zeile}: this.{name}(…) baut einen <button> – im Knopf nicht erlaubt"
+            offen += _aufrufe(rumpf)
+    assert koepfe >= 2  # Kopf von Dokument und Mail
