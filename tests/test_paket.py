@@ -216,3 +216,10 @@ def test_kein_knopf_im_knopf():
             assert "<button" not in rumpf, f"Zeile {zeile}: this.{name}(…) baut einen <button> – im Knopf nicht erlaubt"
             offen += _aufrufe(rumpf)
     assert koepfe >= 2  # Kopf von Dokument und Mail
+
+
+def test_arbeitsanweisung_verweist_auf_aufgaben_anleitung():
+    """Ab 1.70.0: Die Regeln zu Ausnahmen und Alter stehen in logik.AUFGABEN_ANLEITUNG (kommt mit offene_dokumente und
+    offene_auftraege) – in der Arbeitsanweisung nur die Verweise (sie ist an der 20.000-Zeichen-Grenze)."""
+    voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8")
+    assert voll.count("aufgaben_anleitung") >= 2 and "„hat_sich_erledigt“" in voll and "personen" in voll

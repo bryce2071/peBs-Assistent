@@ -323,6 +323,79 @@ def person_von(dok: dict[str, Any]) -> dict[str, str]:
     return {"name": name, "von": "claude" if name else ""}
 
 
+# ---------------------------------------------------------------- Haushalt: Geburtsdaten und Alter (ab 1.70.0)
+
+GEBURT_MAX_JAHRE = 120  # älter ist ein Tippfehler
+
+
+def geburtsdatum_sauber(wert: Any, heute: date) -> str | None:
+    """Geburtsdatum aus der Karte: JJJJ-MM-TT (oder TT.MM.JJJJ) → JJJJ-MM-TT; "" = entfernen; None = ungültig
+    (kein echtes Datum, in der Zukunft oder mehr als GEBURT_MAX_JAHRE her)."""
+    s = str(wert or "").strip()
+    if not s:
+        return ""
+    if m := re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", s):
+        s = f"{m[3]}-{int(m[2]):02d}-{int(m[1]):02d}"
+    try:
+        tag = date.fromisoformat(s[:10]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s[:10]) else None
+    except ValueError:
+        tag = None
+    if tag is None or tag > heute or tag.year < heute.year - GEBURT_MAX_JAHRE:
+        return None
+    return tag.isoformat()
+
+
+def alter_in_jahren(geboren: Any, heute: date) -> int | None:
+    """Volle Jahre am Tag heute (der 29. Februar zählt in Jahren ohne ihn ab dem 1. März)."""
+    try:
+        tag = date.fromisoformat(str(geboren or "")[:10])
+    except ValueError:
+        return None
+    if tag > heute:
+        return None
+    return heute.year - tag.year - ((heute.month, heute.day) < (tag.month, tag.day))
+
+
+def geburtsdaten_sauber(roh: Any, heute: date) -> dict[str, str]:
+    """Gespeicherte Geburtsdaten (Name → JJJJ-MM-TT) – nur gültige Einträge."""
+    if not isinstance(roh, dict):
+        return {}
+    aus: dict[str, str] = {}
+    for name, wert in roh.items():
+        n, d = txt(name, 60), geburtsdatum_sauber(wert, heute)
+        if n and d:
+            aus[n] = d
+    return aus
+
+
+def personen_fuer_claude(haushalt: list[str], geburtsdaten: Any, heute: date) -> list[dict[str, Any]]:
+    """Für Claude (offene_dokumente, offene_auftraege → personen): je Person im Haushalt mit hinterlegtem
+    Geburtsdatum name, geboren und alter – Grundlage für Altersregeln in AUFGABEN_ANLEITUNG. Personen ohne Datum
+    fehlen (ihr Alter ist unbekannt)."""
+    daten = geburtsdaten_sauber(geburtsdaten, heute)
+    return [{"name": n, "geboren": daten[n], "alter": alter_in_jahren(daten[n], heute)} for n in haushalt if n in daten]
+
+
+AUFGABEN_ANLEITUNG = (
+    "Aufgaben nur für das, was für ihn bzw. die betroffene Person (fuer) wirklich gilt. personen nennt Geburtsdatum "
+    "und Alter der Personen im Haushalt (nur, wo er sie hinterlegt hat). Vor jeder Aufgabe prüfen: Nennt das Schreiben "
+    "eine Ausnahme oder Bedingung – Altersgrenze („Kinder und Jugendliche unter 18 sind befreit“, „ab 65“), Befreiung, "
+    "Einkommens- oder Verbrauchsgrenze, „nur bei Wechsel“, „nur für Neukunden“, „falls noch nicht geschehen“ –, und ist "
+    "nach personen oder dem Text klar, dass die Ausnahme für die Person gilt bzw. die Pflicht sie nicht trifft: keine "
+    "Aufgabe dafür. Bleibt dann nichts zu tun, handlung „nein“; handlung.text nennt den Grund in einem Satz (z. B. "
+    "„Gilt erst ab 18 – das Kind ist 9, daher nichts zu tun.“). Greift eine Altersgrenze erst später, "
+    "keine Aufgabe jetzt: in handlung.text sagen, ab wann sie gilt – mit Datum, wenn das Geburtsdatum bekannt ist. "
+    "Rundschreiben an alle Kunden, die für den Haushalt nichts ändern (neue AGB, allgemeine Hinweise): „nein“. Ist "
+    "unklar, ob die Bedingung zutrifft (Alter nicht hinterlegt, Einkommen unbekannt): die Aufgabe mit der Bedingung "
+    "vorne („Nur falls …: …“), stufe höchstens „sollte“ – nie eine Pflicht unterstellen. Rückfragen: Ergibt deine "
+    "Antwort, dass eine Aufgabe nicht nötig ist (Ausnahme greift, Frage geklärt, hat sich erledigt), schlag für sie "
+    "status „hat_sich_erledigt“ vor (nicht „erledigt“ – das hieße, er hat sie getan) und nenne den Grund in der notiz. "
+    "Übernimmt er alle Vorschläge, steht das Dokument bei „nichts zu tun“. Nennt er in der Frage ein Alter, das in "
+    "personen fehlt, rechne damit und sag in der Antwort, dass er das Geburtsdatum in der Karte unter Einstellungen › "
+    "Haushalt hinterlegen kann."
+)
+
+
 def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str, Any] | None:
     """Ein Dokument für peBs Kostenaufstellung: Betrag, Zahlung, Zuordnung durch Claude, erledigte Aufgaben – None,
     wenn es um kein Geld geht und Claude nichts zugeordnet hat."""
@@ -1525,8 +1598,10 @@ AUFGABE_STATUS_TEXT = {"offen": "offen", "zu_pruefen": "zu prüfen", "zu_klaeren
                        "abgelehnt": "nein – mache ich nicht", "ignoriert": "ignoriert"}
 AUFGABE_ABSCHLUSS = ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert")  # schließen die Aufgabe ab
 AUFGABE_NICHT_GEMACHT = ("hat_sich_erledigt", "abgelehnt", "ignoriert")  # abgeschlossen, ohne dass etwas getan wurde
-# Was die Claude-Aufgabe vorschlagen darf (Arbeitsanweisung) – abschließen ohne Tun entscheidet nur der Nutzer
-AUFGABE_STATUS_CLAUDE = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt")
+# Was die Claude-Aufgabe vorschlagen darf (Arbeitsanweisung). Ab 1.70.0 auch „hat sich erledigt“ – für eine Aufgabe,
+# die laut Rückfrage nicht nötig ist (AUFGABEN_ANLEITUNG); es bleibt ein Vorschlag, den der Nutzer übernimmt.
+# „Nein – mache ich nicht“ und „ignoriert“ entscheidet weiter nur er.
+AUFGABE_STATUS_CLAUDE = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt", "hat_sich_erledigt")
 _STATUS_ALIAS = {"wartet_auf_antwort": "wartet", "warten": "wartet", "klaeren": "zu_klaeren",
                  "pruefen": "zu_pruefen", "done": "erledigt", "open": "offen",
                  "nicht_noetig": "hat_sich_erledigt", "nicht_mehr_noetig": "hat_sich_erledigt",
@@ -1680,9 +1755,9 @@ def auftrag_antwort_pruefen(roh: Any, aufgaben: dict[str, str]) -> tuple[dict[st
         if aufgabe not in aufgaben:
             fehler.append(f"vorschlaege: unbekannte Aufgabe „{aufgabe}“ – nur Kennungen aus dokument.aufgaben nehmen.")
             continue
-        if status not in AUFGABE_STATUS_CLAUDE:  # unbekannt – oder ein Abschluss ohne Tun, den nur der Nutzer wählt
-            fehler.append(f"vorschlaege: unbekannter status „{v.get('status')}“ – erledigt, zu_pruefen, zu_klaeren, "
-                          "wartet oder offen.")
+        if status not in AUFGABE_STATUS_CLAUDE:  # unbekannt – oder abgelehnt/ignoriert, das nur der Nutzer wählt
+            fehler.append(f"vorschlaege: unbekannter status „{v.get('status')}“ – erledigt, hat_sich_erledigt, "
+                          "zu_pruefen, zu_klaeren, wartet oder offen.")
             continue
         vorschlaege.append({"aufgabe": aufgabe, "aufgabe_text": aufgaben[aufgabe], "status": status,
                             "notiz": maskieren(txt(v.get("notiz"), 300)), "uebernommen": None})

@@ -362,11 +362,13 @@ class Dokumentenimport:
         # zahlungen: Stand des Reiters Zahlungen (archiv_v: schon Bezahltes einmal archiviert, ab 1.42.0)
         # anzeige: je Home-Assistant-Benutzer {zu_tun: Standardansicht, gesehen: bis wann „Zu tun“ angesehen} (1.43.0)
         # weitergabe: {fahrtenbuch_abgleich: „Tankbeleg erkannt“ einmal im Fahrtenbuch nachgesehen (1.57.1)}
+        # haushalt: {geburtsdaten: Name → JJJJ-MM-TT} – Alter der Personen für Claudes Auswertung (1.70.0); bewusst
+        # hier und nicht in den Optionen (die stehen in der Diagnose, und Ändern lädt die Integration neu)
         self.daten: dict[str, Any] = {"dokumente": {}, "stapel": {}, "lauf": {}, "sofort": {}, "abgleich": {},
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
                                       "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {},
-                                      "steuer": {}, "verbund": {"log": [], "links": []}}
+                                      "steuer": {}, "verbund": {"log": [], "links": []}, "haushalt": {}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -641,6 +643,40 @@ class Dokumentenimport:
             if name and name not in namen:
                 namen.append(name)
         return sorted(namen)
+
+    def _geburtsdaten(self) -> dict[str, str]:
+        """Ab 1.70.0: hinterlegte Geburtsdaten (Name → JJJJ-MM-TT), nur gültige."""
+        return logik.geburtsdaten_sauber((self.daten.get("haushalt") or {}).get("geburtsdaten"), dt_util.now().date())
+
+    def _personen(self) -> list[dict[str, Any]]:
+        """Ab 1.70.0, für Claude: Personen im Haushalt mit Geburtsdatum und Alter (logik.personen_fuer_claude)."""
+        return logik.personen_fuer_claude(self._haushalt(), self._geburtsdaten(), dt_util.now().date())
+
+    def _geburtsdaten_setzen(self, roh: Any) -> tuple[bool, str]:
+        """Geburtsdaten aus der Karte übernehmen: Name → Datum ("" entfernt); nur Personen im Haushalt.
+        → (geändert, Fehlertext). Gespeichert in daten["haushalt"], nicht in den Optionen (kein Neuladen)."""
+        if not isinstance(roh, dict):
+            return False, "Geburtsdaten: Name → Datum (JJJJ-MM-TT)."
+        heute = dt_util.now().date()
+        haushalt = set(self._haushalt())
+        jetzt = dict(self._geburtsdaten())
+        neu = dict(jetzt)
+        for name, wert in roh.items():
+            n = txt(name, 60)
+            if n not in haushalt:
+                return False, f"„{n}“ ist keine Person in Home Assistant."
+            d = logik.geburtsdatum_sauber(wert, heute)
+            if d is None:
+                return False, f"Geburtsdatum für {n}: bitte ein Datum aus der Vergangenheit (TT.MM.JJJJ)."
+            if d:
+                neu[n] = d
+            else:
+                neu.pop(n, None)
+        if neu == jetzt:
+            return False, ""
+        self.daten.setdefault("haushalt", {})["geburtsdaten"] = neu
+        self._speichern()
+        return True, ""
 
     async def _namen(self, art: str, pl: Paperless, *, neu: bool = False) -> dict[str, int]:
         eintrag = self._cache.get(art)
@@ -1546,6 +1582,9 @@ class Dokumentenimport:
             "auftraege_offen": sum(1 for a, _d in self._auftraege() if self._auftrag_ist_faellig(a, jetzt)),
             "einsortieren": self.einsortieren,
             "haushalt": self._haushalt(),
+            # ab 1.70.0: Alter je Person (Karte › Einstellungen › Haushalt) und die Regeln für Ausnahmen (Schritt 2e)
+            "personen": self._personen(),
+            "aufgaben_anleitung": logik.AUFGABEN_ANLEITUNG,
             "ziele": self.post.ziele_fuer_auswertung(),
             "vergleich_anleitung": logik.VERGLEICH_ANLEITUNG,  # Schritt 2n und Rückfragen (Schritt 4)
             "rezept_anleitung": RL.REZEPT_ANLEITUNG,  # Schritt 2o: E-Rezepte in die Rezeptliste
@@ -2825,6 +2864,11 @@ class Dokumentenimport:
 
     @callback
     def _einstellungen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        haushalt_neu = False
+        if "geburtsdaten" in daten:  # ab 1.70.0: in daten["haushalt"], nicht in den Optionen (kein Neuladen)
+            haushalt_neu, fehler = self._geburtsdaten_setzen(daten["geburtsdaten"])
+            if fehler:
+                return {"ok": False, "fehler": fehler}
         neu = dict(self.entry.options or {})
         if daten.get("einsortieren") in EINSORTIEREN_ARTEN:
             neu[CONF_EINSORTIEREN] = daten["einsortieren"]
@@ -2868,7 +2912,7 @@ class Dokumentenimport:
                 return {"ok": False, "fehler": "Aufbewahren: 14, 30, 45, 90 oder 180 Tage."}
             neu[CONF_MAIL_AUFBEWAHREN] = tage
         if neu == dict(self.entry.options or {}):
-            return {"ok": True, "geaendert": False}
+            return {"ok": True, "geaendert": haushalt_neu}
         self.hass.config_entries.async_update_entry(self.entry, options=neu)
         return {"ok": True, "geaendert": True}
 
@@ -3164,6 +3208,9 @@ class Dokumentenimport:
         }
         if faellig:
             antwort["vergleich_anleitung"] = logik.VERGLEICH_ANLEITUNG
+            # ab 1.70.0: Alter je Person und „hat_sich_erledigt“ für Aufgaben, die laut Antwort nicht nötig sind
+            antwort["personen"] = self._personen()
+            antwort["aufgaben_anleitung"] = logik.AUFGABEN_ANLEITUNG
             # ab 1.66.0: Steuerliste – Fragen dazu beantworten, steuer eines Dokuments auf Wunsch ändern
             antwort["steuer_anleitung"] = SL.STEUER_ANLEITUNG
             antwort["steuer_uebersicht"] = SL.uebersicht(self.steuer_jahre())
@@ -5618,6 +5665,9 @@ class Dokumentenimport:
                 "rezepte_teilen": bool(self.opt.get(CONF_REZEPTE_TEILEN)),
                 "textebene": wahr(self.opt.get(CONF_TEXTEBENE, True)),
                 "haushalt": self._haushalt(),
+                # ab 1.70.0: Einstellungen › Haushalt – Geburtsdaten (Name → JJJJ-MM-TT) und das Alter daraus
+                "geburtsdaten": self._geburtsdaten(),
+                "personen": self._personen(),
             },
             "rezepte": self.rezepte_anzeige(),
             "pdf_passwoerter": self.schutz.anzeige(),

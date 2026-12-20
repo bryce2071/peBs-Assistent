@@ -289,7 +289,15 @@ German user interface.*
   folgt: Zahlungsaufgaben so abgeschlossen heißen „keine Zahlung“ (keine Suche nach der Buchung, kein „Buchung fehlt“,
   keine unsicheren Vorschläge); „Rezept einlösen“ löst dabei kein Rezept ein – es bleibt offen, steht aber nicht mehr
   unter „Zu tun“; sind alle Aufgaben eines Dokuments so abgeschlossen, steht dort „Nichts mehr zu tun“. Neu auswerten
-  behält den Abschluss. Vorschlagen kann Claude diese Zustände nicht – das entscheidest nur du.
+  behält den Abschluss. **Hat sich erledigt** kann Claude ab 1.70.0 in einer Rückfrage vorschlagen (wenn eine Aufgabe
+  laut Antwort nicht nötig ist, etwa weil eine Ausnahme greift) – übernommen wird erst mit deinem Tipp; **nein – mache
+  ich nicht** und **ignoriert** entscheidest nur du.
+- **Ausnahmen und Altersgrenzen** (ab 1.70.0): Einstellungen › **Haushalt – Geburtsdaten** – je Person aus Home
+  Assistant ein Geburtsdatum (Dienst `einstellungen` mit `geburtsdaten` {Name: JJJJ-MM-TT}, leer entfernt; gespeichert
+  in `.storage/pebs_assistent.daten`, nicht in den Optionen). Claude bekommt bei Auswertung und Rückfrage `personen`
+  (Name, Geburtsdatum, Alter) und die Regeln `aufgaben_anleitung`: Nennt ein Schreiben eine Ausnahme, die für die
+  Person gilt (z. B. Kinder unter 18 von Zuzahlungen befreit), gibt es keine Aufgabe, und das Dokument steht mit dem
+  Grund bei „nichts zu tun“; ist unklar, ob eine Bedingung zutrifft, beginnt die Aufgabe mit „Nur falls …“.
 - **Neues unter „Zu tun“ finden** (ab 1.43.0): Über der Liste schalten „Nach Frist“ und **„Neueste zuerst“** um – dann
   steht oben, was zuletzt dazukam (Heute, Gestern, Letzte 7 Tage, Älter; je Aufgabe Uhrzeit bzw. Tag des Eingangs).
   Die **Standardansicht** beim Öffnen merkt „Als Standard“ über der Liste oder Einstellungen › Liste „Zu tun“. Was seit

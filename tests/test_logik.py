@@ -1245,3 +1245,43 @@ def test_beleg_suchbegriffe():
     assert L.beleg_nummern("Rechnung 4711-0815 vom 20251209 Kd-Nr 123456 DE89370400440532013000") == [
         "4711-0815", "123456"]
     assert L.beleg_nummern("Summe 1.894,91 EUR", L.beleg_betraege(1894.91)) == []
+
+
+def test_geburtsdaten_und_alter():
+    """Ab 1.70.0: Geburtsdaten aus der Karte prüfen, Alter in vollen Jahren, Personen für Claude."""
+    heute = date(2026, 12, 20)
+    assert logik.geburtsdatum_sauber("2014-05-02", heute) == "2014-05-02"
+    assert logik.geburtsdatum_sauber("2.5.2014", heute) == "2014-05-02"
+    assert logik.geburtsdatum_sauber(" ", heute) == ""  # leer = entfernen
+    assert logik.geburtsdatum_sauber("2027-01-01", heute) is None  # in der Zukunft
+    assert logik.geburtsdatum_sauber("1890-01-01", heute) is None  # Tippfehler
+    assert logik.geburtsdatum_sauber("2014-02-30", heute) is None
+    assert logik.geburtsdatum_sauber("Mai 2014", heute) is None
+    assert logik.alter_in_jahren("2014-12-20", heute) == 12  # Geburtstag heute
+    assert logik.alter_in_jahren("2014-12-21", heute) == 11
+    assert logik.alter_in_jahren("2008-02-29", date(2026, 2, 28)) == 17
+    assert logik.alter_in_jahren("2008-02-29", date(2026, 3, 1)) == 18
+    assert logik.alter_in_jahren("kaputt", heute) is None
+    personen = logik.personen_fuer_claude(
+        ["Anna", "Ben", "Gast"], {"Ben": "2017-03-01", "Anna": "kaputt", "Fremd": "1980-01-01"}, heute)
+    assert personen == [{"name": "Ben", "geboren": "2017-03-01", "alter": 9}]  # nur gültige, nur aus dem Haushalt
+    assert logik.personen_fuer_claude(["Ben"], None, heute) == []
+
+
+def test_claude_darf_hat_sich_erledigt_vorschlagen():
+    """Ab 1.70.0: Ist eine Aufgabe laut Rückfrage nicht nötig, schlägt Claude „hat sich erledigt“ vor – „nein – mache
+    ich nicht“ und „ignoriert“ bleiben dem Nutzer vorbehalten."""
+    aufgaben = {"a1": "Befreiung bei der Krankenkasse prüfen"}
+    erg, fehler = logik.auftrag_antwort_pruefen(
+        {"antwort": "Nicht nötig – Kinder sind befreit.",
+         "vorschlaege": [{"aufgabe": "a1", "status": "hat_sich_erledigt", "notiz": "Kind unter 18"}]}, aufgaben)
+    assert not fehler and erg["vorschlaege"][0]["status"] == "hat_sich_erledigt"
+    erg, _ = logik.auftrag_antwort_pruefen(
+        {"antwort": "x", "vorschlaege": [{"aufgabe": "a1", "status": "nicht nötig"}]}, aufgaben)
+    assert erg["vorschlaege"][0]["status"] == "hat_sich_erledigt"
+    for status in ("abgelehnt", "ignoriert"):
+        erg, fehler = logik.auftrag_antwort_pruefen(
+            {"antwort": "x", "vorschlaege": [{"aufgabe": "a1", "status": status}]}, aufgaben)
+        assert fehler and not erg["vorschlaege"]
+    for wort in ("personen", "hat_sich_erledigt", "Nur falls", "handlung „nein“"):
+        assert wort in logik.AUFGABEN_ANLEITUNG

@@ -86,6 +86,22 @@
   „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist hier
   und in peBs Kontoauszüge 1.33.0 gleich; die übrigen peBs-Karten haben noch die Fassung ohne – beim nächsten Update
   dort mitziehen (ohne `erledigen` ändert sich für sie nichts). Test: `test_frage_claude_hakt_eintrag_ab`.
+- Haushalt und Ausnahmen ab 1.70.0 (Anlass: eine Aufgabe für ein Kind, obwohl das Schreiben selbst eine Ausnahme für
+  Minderjährige nennt – Claude kannte aus `haushalt` nur Namen): Geburtsdaten in
+  `daten["haushalt"]["geburtsdaten"]` (Name → JJJJ-MM-TT; bewusst nicht in den Optionen – Diagnose zeigt nur die
+  Anzahl, kein Neuladen), gesetzt über `einstellungen` mit `geburtsdaten` (`kern._geburtsdaten_setzen`: nur Namen aus
+  `_haushalt()`, `logik.geburtsdatum_sauber`, "" entfernt; Antwort `geaendert`). `kern._personen()` =
+  `logik.personen_fuer_claude` (name, geboren, alter – `alter_in_jahren`, täglich neu) geht als `personen` mit
+  `offene_dokumente` (auch für Mails) und `offene_auftraege`, dazu `aufgaben_anleitung` (`logik.AUFGABEN_ANLEITUNG`:
+  keine Aufgabe, wenn eine genannte Ausnahme für die Person gilt → handlung „nein“ mit Grund; unklar → „Nur falls …“,
+  höchstens „sollte“; Rückfrage „nicht nötig“ → Vorschlag `hat_sich_erledigt`, nach „Übernehmen“ ist
+  `handlung_gesamt` „nein“). In der Arbeitsanweisung nur Verweise (2e, Rahmendaten, vorschlaege in Schritt 4) –
+  dafür die Beispiele in Schritt 0, 2e und 7 gekürzt; sie steht jetzt bei 19.967 von 20.000 Zeichen.
+  `mail_logik.MAIL_ANLEITUNG` verweist ebenfalls darauf. Karte: `_haushaltHtml` (Einstellungen, vor „Auswertung durch
+  Claude“; ein Datumsfeld je Person, speichert beim Ändern, Erklärung zugeklappt über `_hilfe("haushalt", …)`),
+  Hilfe in „So funktioniert's“ (Einstellungen, Dokumente). Tests: `test_geburtsdaten_und_alter`,
+  `test_claude_darf_hat_sich_erledigt_vorschlagen` (logik), `test_geburtsdaten_alter_fuer_claude_und_hat_sich_erledigt`
+  (kern), `test_arbeitsanweisung_verweist_auf_aufgaben_anleitung` (paket).
 - Karte, Reiter „Zu tun“ (die zentrale Liste): Aufgaben (Zeile je Aufgabe, `_aufAufgabe` = `<Eintrag>:<Aufgabe>`) und
   „Rückfragen an Claude“ (`_rueckfragen()`, Zeile je Dokument, Mail oder Frage mit Rückfragen, `<Eintrag>:rueckfrage`).
   Aufgeklappt zeigen beide denselben Eintrag wie „Dokumente“ bzw. „E-Mails“ (`_dokHtml`/`_mailHtml` mit einbettung) –
@@ -100,8 +116,8 @@
   „keine“), Rezepte (`_rezepte_nach_aufgabe` löst nicht ein; `rezepte_anzeige` `aufgabe_zu` → nicht unter „Zu tun“),
   `kosten_beleg`, `handlung_gesamt` („nein“, wenn nichts getan). `aufgabe_aendern`: Wechsel zwischen Abschlüssen behält
   den Zeitpunkt, „erledigt“ nach einem Abschluss ohne Tun bekommt jetzt; `erledigt=True` (To-do-Liste beim Umbenennen)
-  lässt einen Abschluss ohne Tun stehen. Claude darf nur `AUFGABE_STATUS_CLAUDE` vorschlagen (Arbeitsanweisung
-  unverändert – dort ist kein Platz). Karte: `statusWahl` (Gruppen „noch zu tun“/„abschließen“), `STATUS_OHNE_TUN`
+  lässt einen Abschluss ohne Tun stehen. Claude darf nur `AUFGABE_STATUS_CLAUDE` vorschlagen – ab 1.70.0 mit
+  „hat_sich_erledigt“ (siehe „Haushalt und Ausnahmen“), abgelehnt/ignoriert weiter nicht. Karte: `statusWahl` (Gruppen „noch zu tun“/„abschließen“), `STATUS_OHNE_TUN`
   (Symbol), Meldung mit „Rückgängig“ (`status-zurueck`, `_statusZurueck`); Meldungen nach einem Tipp
   (`.meldung.fluechtig`) bleiben beim Rollen unter der Kopfleiste stehen. Neue Zustände: hier, in `services.yaml` und
   beiden Übersetzungen ergänzen.

@@ -40,6 +40,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
         "version": VERSION,
         "optionen": dict(entry.options),
         "pdf_passwoerter": kern.schutz.anzahl,  # nur wie viele – die Passwörter stehen nirgends sonst
+        "geburtsdaten": len(kern._geburtsdaten()),  # noqa: SLF001 – ab 1.70.0, nur wie viele, ohne Namen und Daten
         "sofort": kern.sofort_status(),
         "lauf": kern.daten.get("lauf"),
         "abgleich": {k: (kern.daten.get("abgleich") or {}).get(k)

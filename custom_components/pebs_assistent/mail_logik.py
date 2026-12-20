@@ -91,6 +91,7 @@ MAIL_ANLEITUNG = (
     "Sache in einem Anhang steckt, der übernommen werden soll: die Aufgaben gehen dann mit dem Dokument mit. Stehen "
     "unter als_dokument schon übernommene Dokumente, deren Aufgaben nicht noch einmal anlegen. Newsletter, Werbung, "
     "Benachrichtigungen und Versandinfos: handlung „nein“, keine Aufgaben, zusammenfassung ein Satz. "
+    "Ausnahmen und Altersgrenzen (z. B. Kinder befreit) wie bei Dokumenten nach aufgaben_anleitung mit personen. "
     "abstellen = wie er diese Art Post an der Quelle abstellt: {art, quelle, grund, schritte, geraet, app, name, "
     "link}. art: abmelden (Newsletter oder Werbung – der Abmelde-Weg reicht), einstellung (Benachrichtigung in einem "
     "Konto, einer App oder auf einer Website ausschalten), geraet (kommt von einem eigenen Gerät aus mail_geraete, "

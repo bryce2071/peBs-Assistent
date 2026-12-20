@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.69.0";
+const VERSION = "1.70.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -4899,6 +4899,27 @@ class PebsAssistentKarte extends HTMLElement {
     return html + `<div class="klein">Verschoben werden nur einzelne eigene Termine ohne Gäste und nur, wenn du in der Rückfrage darum bittest – Serientermine, Einladungen anderer und Termine mit Gästen nennt Claude dir nur. Niemand bekommt eine Nachricht. Jede Änderung steht unter der Antwort und lässt sich dort zurücknehmen.</div>`;
   }
 
+  /* ab 1.70: Haushalt – Geburtsdaten. Claude bekommt daraus das Alter (personen) und prüft Altersregeln selbst, etwa
+     „Kinder unter 18 von Zuzahlungen befreit“ – solche Schreiben kommen ohne Aufgabe als „nichts zu tun“. Jedes Feld
+     speichert beim Ändern (kein Speichern-Knopf: ein Neuzeichnen verliert so nichts). Die Erklärung ist zugeklappt. */
+  _haushaltHtml() {
+    const e = this._d?.einstellungen || {};
+    const namen = e.haushalt || [];
+    const daten = e.geburtsdaten || {};
+    const alter = Object.fromEntries((e.personen || []).map((p) => [p.name, p.alter]));
+    let html = `<h4 data-anker="e:haushalt"><ha-icon icon="mdi:account-group-outline"></ha-icon> Haushalt – Geburtsdaten für Claude</h4>
+      <div class="klein">Mit dem Alter prüft Claude Altersregeln selbst – etwa, dass Kinder unter 18 keine Zuzahlungen leisten. Solche Schreiben kommen dann ohne Aufgabe als „nichts zu tun“.</div>`;
+    if (!namen.length) return html + `<div class="klein">Keine Personen in Home Assistant gefunden (Einstellungen › Personen).</div>`;
+    html += `<div class="gd-liste">${namen.map((n) => `<label class="gd-zeile"><span class="gd-name">${esc(n)}</span><input class="feld" type="date" name="geburtsdatum" data-name="${esc(n)}" value="${esc(daten[n] || "")}" max="${heuteIso()}"><span class="klein gd-alter">${alter[n] != null ? `${alter[n]} Jahre` : "kein Datum"}</span></label>`).join("")}</div>`;
+    return html + this._hilfe("haushalt", "Wozu? So funktioniert's", [
+      `Claude kennt sonst nur die <b>Namen</b> der Personen in Home Assistant, nicht ihr Alter. Ein Schreiben, das für ein Kind gar nicht gilt – etwa zu Zuzahlungen, von denen Kinder und Jugendliche unter 18 befreit sind –, bekäme sonst eine Aufgabe wie für einen Erwachsenen.`,
+      `Mit Geburtsdatum bekommt Claude bei jeder Auswertung und jeder Rückfrage das <b>aktuelle Alter</b> – es rechnet sich jeden Tag neu, du musst nichts nachtragen. Nennt ein Schreiben eine Ausnahme oder Bedingung (Altersgrenze, Befreiung, „nur für Neukunden“ …), die für die Person gilt, gibt es dafür keine Aufgabe: Das Dokument steht bei „nichts zu tun“, und unter „Was ist zu tun?“ steht der Grund in einem Satz.`,
+      `Greift eine Altersgrenze erst später, sagt Claude, ab wann sie gilt (mit Datum). Ist unklar, ob eine Bedingung zutrifft – zum Beispiel ohne Geburtsdatum –, beginnt die Aufgabe mit „Nur falls …“ und ist höchstens „sollte“.`,
+      `<b>Speichern:</b> Jedes Feld speichert, sobald du ein Datum gewählt hast; Feld leeren entfernt es. Die Liste sind die Personen aus Home Assistant (Einstellungen › Personen). Die Geburtsdaten bleiben in Home Assistant – Claude bekommt nur Name, Geburtsdatum und Alter.`,
+      `Gilt für neue Auswertungen. Ein schon ausgewertetes Dokument mit so einer Aufgabe: „Neu auswerten“ – oder Claude fragen; schlägt Claude dann „hat sich erledigt“ vor, steht das Dokument nach „Übernehmen“ bei „nichts zu tun“.`,
+    ]);
+  }
+
   /* Scans ohne Texterkennung (ab 1.49.0): Text aus Paperless in die Datei in Drive übernehmen. */
   _textebeneHtml() {
     const e = this._d.einstellungen || {};
@@ -5136,6 +5157,8 @@ class PebsAssistentKarte extends HTMLElement {
       ${this._postfachHtml()}
 
       ${this._termineEinstellungHtml()}
+
+      ${this._haushaltHtml()}
 
       <h4 data-anker="e:claude"><ha-icon icon="mdi:robot-outline"></ha-icon> Auswertung durch Claude</h4>
       <div class="kacheln">
@@ -6344,6 +6367,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>PDFs mit Passwort</b> (neu in 1.57): Hinterlegte Passwörter probiert der Assistent bei jedem PDF mit Passwort, das ankommt – hochgeladen, im Import-Ordner, als Mail-Anhang oder direkt in Paperless. Passt eins, bekommen Drive und Paperless die Fassung ohne Passwort; lag die Datei schon im Import-Ordner, wird sie dort ersetzt, kam sie direkt in Paperless an, kommt die alte dort in den Papierkorb. Passt keins, wartet das Dokument mit einem Hinweis, bis du das Passwort hinterlegst. Die Passwörter werden verschlüsselt übertragen, liegen nur in Home Assistant und werden nirgends angezeigt – auch Claude bekommt sie nie.`,
       `<b>E-Rezepte</b>: Ist der Schalter an, kommt in die Rezeptliste (Reiter „Rezepte“), was du in der Home-Assistant-App aus der E-Rezept-App an Home Assistant teilst – oder was eine Rezept-ID bzw. einen Rezept-Link trägt. Alles andere, was du teilst (etwa Links für eigene Automationen), bleibt unberührt; der Zugangscode wird vorher entfernt.`,
       `<b>Weitergabe</b> zeigt, welche peBs-Integrationen Dokumente vom Assistenten bekommen (✓ = eingerichtet).`,
+      `<b>Haushalt – Geburtsdaten</b> (neu in 1.70): Je Person aus Home Assistant ein Geburtsdatum. Claude bekommt daraus das aktuelle Alter und prüft Altersregeln selbst – ein Schreiben, das für ein Kind gar nicht gilt (z. B. Zuzahlungen, von denen Kinder unter 18 befreit sind), kommt dann ohne Aufgabe als „nichts zu tun“, mit dem Grund. Mehr in der zugeklappten Erklärung im Abschnitt.`,
       `<b>Termine im Kalender</b> (neu in 1.60): Ist der Schalter an, darf Claude bei Rückfragen in deine Google-Kalender sehen – über die Google-Integration von Home Assistant, mit deren Anmeldung – und einen Termin verschieben, wenn du in der Frage ausdrücklich darum bittest („verschieb“, „verleg“, „änder“ … zusammen mit „Termin“ oder „Kalender“). Darunter wählst du, welche Kalender Claude sehen darf; „änderbar“ bzw. „nur lesen“ ist die Freigabe in Google. Geändert werden nur Beginn und Ende einzelner eigener Termine ohne Gäste, ohne Nachricht an andere; Serientermine, Einladungen anderer, Termine mit Gästen und Geburtstage nennt Claude dir nur. Jede Änderung steht unter der Antwort, mit Link in Google Kalender und „Rückgängig“ (nur solange niemand den Termin inzwischen anders geändert hat).`,
       `<b>E-Mail-Postfach</b>: Der Assistent nutzt den Zugang einer IMAP-Integration (bei Gmail mit App-Passwort) und holt alle 10 Minuten und bei jeder neuen Mail. Beim Einschalten kommen die Mails der letzten 3 Tage; „Ältere Mails dazuholen“ holt ab einem Tag deiner Wahl. Wann Claude neue Mails auswertet: sofort (10 Minuten sammeln), höchstens stündlich, höchstens alle 3 Stunden oder nur bei den geplanten Läufen – nachts und kurz vor einem geplanten Lauf nie extra; „Von Claude prüfen lassen“ im Reiter E-Mails startet auf Wunsch sofort. Anhänge, die Claude als Dokument vorschlägt, übernimmst du per Knopf oder automatisch. Im Postfach ändert der Assistent nur etwas auf deinen Knopfdruck: Label setzen, in den Papierkorb, in den Spam-Ordner.`,
       `<b>Anweisung für Claude</b>: In den Claude-Aufgaben steht nur ein kurzer, fester Text mit den Sicherheitsregeln (welche Dienste erlaubt sind, keine Mails, nichts bezahlen, keine persönlichen Daten ins Web). Die eigentliche Arbeitsanweisung holt Claude bei jedem Lauf mit dem Dienst „anweisung“ – sie kommt mit jedem Update der Integration, du musst nichts mehr einfügen. Verlangt sie etwas gegen die festen Regeln, tut Claude es nicht und meldet es. Hier steht sie zum Nachlesen, dazu, ob der letzte Lauf sie geholt hat. Gib den Aufgaben nur die Verbindung ha-mcp – ohne Gmail, Kalender und andere Verbindungen kann auch ein präpariertes Dokument Claude zu nichts anderem bringen.`,
@@ -6371,6 +6395,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Ablage &amp; Abschluss</b> (unten im aufgeklappten Dokument): Die Leiste zeigt den Ablauf – hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Darunter Ordner (passende vorhandene Ordner zum Antippen) und Dateiname, dann <b>Einsortieren &amp; abschließen</b>, <b>Nur einsortieren</b> oder <b>Nur abschließen</b>. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden.`,
       `Schon einsortiert: <b>Anderer Ordner / Name</b> verschiebt oder benennt um, <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig – dafür angelegte, jetzt leere Ordner werden gelöscht. Direkt danach geht das auch mit „Rückgängig“ in der Meldung oben. Ein eben abgeschlossenes Dokument bleibt sichtbar, bis du es zuklappst.`,
       this._d?.einstellungen?.einsortieren !== "aus" && `<b>Alle einsortieren</b> (oben in der Liste, solange Dokumente mit Ordner-Vorschlag im Import-Ordner liegen): Liste prüfen, einzelne abwählen, dann in einem Rutsch einsortieren – auf Wunsch gleich abgeschlossen, wenn nichts mehr zu tun ist (offene Aufgaben werden dabei nie abgehakt). <b>Vorschläge holen</b> lässt Claude die Dokumente ohne Ordner-Vorschlag noch einmal ansehen.`,
+      `<b>Ausnahmen und Altersgrenzen</b> (neu in 1.70): Nennt ein Schreiben eine Ausnahme, die für die Person gilt – etwa „Kinder unter 18 sind von Zuzahlungen befreit“ –, legt Claude dafür keine Aufgabe an; das Dokument steht bei „nichts zu tun“, der Grund unter „Was ist zu tun?“. Dafür braucht Claude das Alter: Einstellungen › „Haushalt – Geburtsdaten“. Ist unklar, ob eine Bedingung zutrifft, beginnt die Aufgabe mit „Nur falls …“. Ergibt eine <b>Rückfrage</b>, dass eine Aufgabe nicht nötig ist, schlägt Claude „hat sich erledigt“ vor (nicht „erledigt“ – das hieße, du hättest sie getan); nach „Übernehmen“ steht das Dokument bei „nichts zu tun“ und kommt bei „Alle abschließen“ mit.`,
       `<b>Alle mit „nichts zu tun“ abschließen</b> (neu in 1.65): Tragen Dokumente „nichts zu tun“, steht oben in der Liste, wie viele es sind. <b>Alle abschließen …</b> zeigt sie zum Prüfen – einzelne abwählen, dann mit „N Dokumente abschließen“ in einem Rutsch aus der Liste nehmen. Sie stehen danach unter „Abgeschlossen“ und in der Suche, mit Auswertung und Antworten; in Paperless und Drive ändert sich nichts (was im Import-Ordner liegt, bleibt dort), eine erwartete Lastschrift wird weiter gesucht. Direkt danach holt <b>Rückgängig</b> in der Meldung oben alle zurück, später „Wieder in die Liste“ im Dokument. Mit Suche oder im Filter „Im Import-Ordner“ gilt es nur für die Dokumente dieser Auswahl. Nicht dabei ist, was noch einen Blick braucht – das steht beim Abwählen darunter: eine Zahlung, die noch offen oder zu bestätigen ist, eine neue Antwort oder laufende Rückfrage an Claude, etwas „zu entscheiden“, ein Problem, ein Dokument in Arbeit und, solange Einsortieren an ist, was noch im Import-Ordner liegt (dafür „Alle einsortieren“ mit „danach abschließen“).`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen (ein abgeschlossenes kommt dabei zurück in die Liste), „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ löscht den Eintrag samt Auswertung, Aufgaben und Antworten aus der Liste – zum bloßen Wegräumen besser „Abschließen“. In Paperless oder Drive wird nur gelöscht, wenn du das dabei ankreuzt.`,
@@ -6420,6 +6445,14 @@ class PebsAssistentKarte extends HTMLElement {
     if (plEin) plEin.addEventListener("change", async () => { await this._dienst("einstellungen", { paperless_eingang: plEin.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const rzTeilen = r.querySelector("input[name=rezepte_teilen]");
     if (rzTeilen) rzTeilen.addEventListener("change", async () => { await this._dienst("einstellungen", { rezepte_teilen: rzTeilen.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
+    // ab 1.70: Geburtsdaten (Einstellungen › Haushalt) – je Feld beim Ändern speichern, leer = entfernen
+    r.querySelectorAll("input[name=geburtsdatum]").forEach((feld) => feld.addEventListener("change", async () => {
+      const erg = await this._dienst("einstellungen", { geburtsdaten: { [feld.dataset.name]: feld.value || "" } });
+      if (!erg) return;
+      if (erg.ok === false) { this._meldung(erg.fehler || "Nicht gespeichert.", true); return; }
+      this._meldung(feld.value ? `Geburtsdatum für ${feld.dataset.name} gespeichert.` : `Geburtsdatum für ${feld.dataset.name} entfernt.`);
+      setTimeout(() => this._laden(), 800);
+    }));
     const textebene = r.querySelector("input[name=textebene]");
     if (textebene) textebene.addEventListener("change", async () => { await this._dienst("einstellungen", { textebene: textebene.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const termine = r.querySelector("input[name=termine]");
@@ -8864,6 +8897,7 @@ class PebsAssistentKarte extends HTMLElement {
       .kachel { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; min-width: 0; }
       .k-titel { font-size: 12px; color: var(--ink2); } .k-wert { font-size: 20px; font-weight: 600; margin: 2px 0; } .k-unter { font-size: 11px; color: var(--ink2); overflow-wrap: anywhere; }
       details.token { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; margin: 8px 0; } details.token summary { cursor: pointer; font-size: 13px; }
+      .gd-liste { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; } .gd-zeile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .gd-zeile .gd-name { min-width: 90px; font-size: 13px; } .gd-zeile .feld { width: auto; min-width: 150px; margin: 0; padding: 5px 8px; border-radius: 8px; } .gd-zeile .gd-alter { color: var(--ink2); }
       .pw-zeile { display: flex; gap: 6px; align-items: center; } .pw-zeile .feld { flex: 1; } ul.pw-liste { list-style: none; padding-left: 0; } ul.pw-liste li { margin: 4px 0; } .pw-neu { margin: 6px 0; }
       ol.klein, ul.klein-liste { padding-left: 18px; margin: 6px 0; font-size: 12px; } ul.klein-liste { color: var(--ink); }
       .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }

@@ -216,6 +216,10 @@ einstellungen:
           min: 14
           max: 180
           mode: box
+    geburtsdaten:
+      example: '{"Peter": "1980-05-17"}'
+      selector:
+        object:
 verbindung_pruefen:
 schluessel_vorbereiten:
 schluessel_setzen:

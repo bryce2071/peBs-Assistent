@@ -550,6 +550,10 @@
         "mail_aufbewahren": {
           "name": "Keep mails (days)",
           "description": "14, 30, 45, 90 or 180 – mails with open tasks stay longer."
+        },
+        "geburtsdaten": {
+          "name": "Birth dates",
+          "description": "Since 1.70.0: name of a Home Assistant person → birth date (YYYY-MM-DD), empty = remove. Claude gets the age from it to check age rules (e.g. children exempt from co-payments)."
         }
       }
     },

@@ -2050,3 +2050,58 @@ async def test_ueberall_loeschen_fehler_und_rechte(hass, paperless, webdav):
     antwort = await dienst(hass, "ueberall_loeschen", user_id="admin", id=erg["id"])
     assert antwort["ok"] and antwort["drive"] == 0 and kern.daten["dokumente"] == {}
     assert pfad in antwort["text"] and "von Hand" in antwort["text"] and paperless.geloescht == [101]
+
+
+@pytest.mark.asyncio
+async def test_geburtsdaten_alter_fuer_claude_und_hat_sich_erledigt(hass, paperless, webdav):
+    """Ab 1.70.0: Geburtsdaten je Person (Einstellungen › Haushalt) – Claude bekommt Alter und aufgaben_anleitung bei
+    Auswertung und Rückfrage; schlägt Claude „hat sich erledigt“ vor, steht das Dokument nach „Übernehmen“ bei „nichts
+    zu tun“ (Anlass: Aufgabe für ein Kind, das laut Schreiben selbst befreit war)."""
+    kern = await einrichten(hass, paperless, webdav)  # Uhr: 07.12.2026 12:00
+    erg = await dienst(hass, "einstellungen", geburtsdaten={"Peter": "17.05.1980"})
+    assert erg == {"ok": True, "geaendert": True}
+    assert "geburtsdaten" not in kern.entry.options  # nicht in den Optionen (Diagnose, kein Neuladen)
+    assert kern.daten["haushalt"]["geburtsdaten"] == {"Peter": "1980-05-17"}
+    fremd = await dienst(hass, "einstellungen", geburtsdaten={"Fremd": "1990-01-01"})
+    assert fremd["ok"] is False and "keine Person" in fremd["fehler"]
+    zukunft = await dienst(hass, "einstellungen", geburtsdaten={"Gast": "2099-01-01"})
+    assert zukunft["ok"] is False and kern.daten["haushalt"]["geburtsdaten"] == {"Peter": "1980-05-17"}
+    assert (await dienst(hass, "einstellungen", geburtsdaten={"Peter": "1980-05-17"}))["geaendert"] is False
+    karte = kern.ergebnis()["einstellungen"]
+    assert karte["geburtsdaten"] == {"Peter": "1980-05-17"}
+    assert karte["personen"] == [{"name": "Peter", "geboren": "1980-05-17", "alter": 46}]
+
+    erg = await hochladen(kern, "Brief.pdf", inhalt=PDF + b"Brief")
+    offen = await dienst(hass, "offene_dokumente")
+    assert offen["personen"] == [{"name": "Peter", "geboren": "1980-05-17", "alter": 46}]
+    assert "hat_sich_erledigt" in offen["aufgaben_anleitung"] and "Nur falls" in offen["aufgaben_anleitung"]
+    brief = {k: v for k, v in AUSWERTUNG.items() if k not in ("zahlung", "eckdaten")}
+    brief.update(art="Brief", titel="Neue Regeln ab nächstem Jahr", fuer="Gast",
+                 handlung={"stufe": "sollte", "text": "Befreiung prüfen."},
+                 aufgaben=[{"text": "Befreiung bei der Krankenkasse prüfen", "stufe": "sollte"}])
+    assert (await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=brief))["ok"]
+    d = dok(kern, erg)
+    assert logik_handlung(d) == "sollte"
+
+    frage = await dienst(hass, "auftrag", id=d["id"], text="Muss das für das Kind überhaupt sein? Es ist 9.",
+                         wann="lauf")
+    fragen = await dienst(hass, "offene_auftraege")
+    assert fragen["personen"][0]["name"] == "Peter" and "hat_sich_erledigt" in fragen["aufgaben_anleitung"]
+    aufgabe = fragen["auftraege"][0]["dokument"]["aufgaben"][0]
+    gut = await dienst(hass, "auftrag_speichern", auftrag=frage["auftrag"],
+                       antwort="Nein – Kinder unter 18 sind laut Schreiben befreit.",
+                       vorschlaege=[{"aufgabe": aufgabe["id"], "status": "hat_sich_erledigt",
+                                     "notiz": "Kind unter 18 – befreit"}])
+    assert gut["ok"], gut
+    assert (await dienst(hass, "auftrag", auftrag=frage["auftrag"], aktion="uebernehmen", vorschlag=0))["ok"]
+    a = d["aufgaben"][0]
+    assert a["status"] == "hat_sich_erledigt" and a["erledigt"] and a["notiz"] == "Kind unter 18 – befreit"
+    assert logik_handlung(d) == "nein"  # „Nichts mehr zu tun“ statt „Erledigt“
+    eintrag = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])
+    assert eintrag["nichts_grund"] == ""  # kommt bei „Alle mit „nichts zu tun“ abschließen“ mit
+
+
+def logik_handlung(d):
+    from custom_components.pebs_assistent import logik  # noqa: PLC0415
+
+    return logik.handlung_gesamt(d)
