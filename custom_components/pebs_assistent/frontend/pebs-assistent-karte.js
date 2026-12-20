@@ -6,7 +6,7 @@
  * Je Dokument „Ablage & Abschluss“: Ablauf-Leiste, Ordner (mit vorhandenen Ordnern zum Antippen) und Dateiname,
  * Einsortieren & abschließen, Nur einsortieren, Nur abschließen, Anderer Ordner, Zurück in den Import-Ordner; abgeschlossene
  * Dokumente stehen unter dem Filter „Abgeschlossen“. Oben in der Liste: „Alle einsortieren“ (Dienste ablegen, abschliessen,
- * ordner).
+ * ordner) und ab 1.65.0 „Alle mit „nichts zu tun“ abschließen“ (Dienst abschliessen mit nichts_zu_tun, Feld nichts_grund).
  * Unter der Auswertung jedes Dokuments und jeder Antwort von Claude: Kopieren, Teilen (Android: Auswahl der App) und Als
  * Aufgabe in peBs Familienaufgaben (Baustein „Weitergeben“). Fragen aus anderen peBs-Karten (Knopf „Claude fragen“)
  * beantwortet dieselbe Claude-Aufgabe; sie stehen unter „Zu tun“ (Dienst frage, Websocket pebs_assistent/fragen).
@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.64.0";
+const VERSION = "1.65.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -132,6 +132,16 @@ const DOPPELT_KNOPF = ["offen", "ueberfaellig", "vorschlag", "erwartet", "markie
 const Z_GRAU = ["archiv", "doppelt", "vermutlich"]; // Gruppen im Reiter Zahlungen mit grauem Balken (Erledigtes)
 const ARCHIV_TAGE = 90; // so lange stehen Bezahlte unter „Bezahlt & archiviert“
 const IN_ARBEIT = ["neu", "drive", "paperless", "wartet"];
+// ab 1.65.0: warum ein Dokument mit „nichts zu tun“ bei „Alle abschließen“ in der Liste bleibt – nichts_grund von der
+// Integration (logik.nichts_zu_tun_grund), „entscheiden“ kennt nur die Karte; Text nach der Anzahl, in dieser Reihenfolge
+const NICHTS_GRUND = [
+  ["zahlung", "mit offener oder zu bestätigender Zahlung"],
+  ["rueckfrage", "mit neuer Antwort oder laufender Rückfrage an Claude"],
+  ["entscheiden", "mit etwas „zu entscheiden“"],
+  ["problem", "mit Problem"],
+  ["arbeit", "in Arbeit"],
+  ["einsortieren", "zum Einsortieren im Import-Ordner"],
+];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
 const WEITER_KLASSE = { ok: "gut", fehler: "fehler", hinweis: "sollte" };
@@ -2482,6 +2492,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._sammel = false; // „Alle einsortieren“ aufgeklappt
     this._sammelAus = new Set(); // dort abgewählt
     this._sammelAbschliessen = true;
+    this._nichts = false; // ab 1.65.0: „Alle mit „nichts zu tun“ abschließen“ aufgeklappt
+    this._nichtsAus = new Set(); // dort abgewählt
+    this._nichtsZurueck = null; // Kennungen, die „Rückgängig“ in der Meldung danach wieder in die Liste holt
     this._mailFilter = "alle"; // Reiter E-Mails
     this._mailSuche = "";
     this._mailAnzahl = 50;
@@ -2999,6 +3012,8 @@ class PebsAssistentKarte extends HTMLElement {
       if (z.fehler) teile.push(`<span class="rot">${z.fehler} mit Problem</span>`);
       unter = teile.join(" · ") || "Nichts Dringendes";
     }
+    // Listen mit eigenem Rollbalken (data-rollen, z. B. „Alle einsortieren“) bleiben beim Neuzeichnen, wo sie waren
+    const rollen = [...this.shadowRoot.querySelectorAll("[data-rollen]")].filter((el) => el.scrollTop > 0).map((el) => [el.dataset.rollen, el.scrollTop]);
     this.shadowRoot.innerHTML = `
       <style>${this._css()}</style>
       <ha-card>
@@ -3021,6 +3036,10 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}${nur ? ` · <button class="link" data-aktion="assistent-oeffnen">Persönlichen Assistenten öffnen</button>` : ""}</div>
       </ha-card>`;
+    for (const [k, top] of rollen) {
+      const el = this.shadowRoot.querySelector(`[data-rollen="${CSS.escape(k)}"]`);
+      if (el) el.scrollTop = top;
+    }
     this._verdrahten();
     this._ruhigNachher();
   }
@@ -3330,6 +3349,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
     html += this._sammelHtml();
+    html += this._nichtsHtml(liste);
     if (!liste.length) return html + `<div class="leer klein">${this._filter === "antworten" && !this._suche ? "Keine ungelesenen Antworten von Claude mehr." : this._filter === "abgeschlossen" && !this._suche ? "Noch nichts abgeschlossen." : this._filter === "rechnungen" ? "Keine Rechnungen für diese Auswahl." : "Keine Dokumente für diese Auswahl."}</div>`;
     html += `<div class="liste">${liste.slice(0, 150).map((d) => this._dokHtml(d)).join("")}</div>`;
     return html;
@@ -4333,10 +4353,55 @@ class PebsAssistentKarte extends HTMLElement {
     }).join("");
     return `<div class="sammel offen"><div class="sammel-kopf"><ha-icon icon="mdi:folder-multiple-outline"></ha-icon><b>Alle einsortieren</b></div>
       <div class="klein">Jedes Dokument kommt in den Ordner, den Claude vorschlägt${e.umbenennen ? ", mit dem vorgeschlagenen Namen" : ""}. Was du selbst einsortieren willst, hier abwählen.</div>
-      <div class="sammel-liste">${zeilen}</div>
+      <div class="sammel-liste" data-rollen="sammel">${zeilen}</div>
       <label class="schalter"><input type="checkbox" name="sammel-abschliessen" ${this._sammelAbschliessen ? "checked" : ""}><span>danach abschließen, wenn nichts mehr zu tun ist</span></label>
       <div class="knoepfe"><button class="knopf klein" data-aktion="sammel-los" ${gewaehlt ? "" : "disabled"}><ha-icon icon="mdi:folder-move-outline"></ha-icon>${gewaehlt === 1 ? "1 Dokument einsortieren" : `${gewaehlt} Dokumente einsortieren`}</button><button class="knopf klein flach" data-aktion="sammel-zu">Abbrechen</button></div>
       ${ohne.length ? `<div class="klein">${ohne.length === 1 ? "Ein Dokument hat" : `${ohne.length} Dokumente haben`} noch keinen Ordner-Vorschlag: <button class="link" data-aktion="sammel-vorschlag">Vorschläge holen</button></div>` : ""}</div>`;
+  }
+
+  /* Ab 1.65.0 – „Alle mit „nichts zu tun“ abschließen“: Dokumente der Auswahl mit „nichts zu tun“, getrennt in die, die
+     mitkommen (nichts_grund "" von der Integration – logik.nichts_zu_tun_grund – und nichts „zu entscheiden“, das kennt
+     nur die Karte), und die, die noch einen Blick brauchen (bleiben: Grund → Anzahl, Texte in NICHTS_GRUND). */
+  _nichtsTeilen(liste) {
+    const ents = new Set(this._entsOffen().filter((x) => x.e.paperless_id).map((x) => Number(x.e.paperless_id)));
+    const mit = [];
+    const bleiben = {};
+    for (const d of liste) {
+      if (d.abgeschlossen || typeof d.nichts_grund !== "string") continue; // null: trägt nicht „nichts zu tun“
+      const grund = d.nichts_grund || (d.paperless_id && ents.has(Number(d.paperless_id)) ? "entscheiden" : "");
+      if (grund) bleiben[grund] = (bleiben[grund] || 0) + 1;
+      else mit.push(d);
+    }
+    return { mit, bleiben };
+  }
+
+  _nichtsKnopfText(n) {
+    return `<ha-icon icon="mdi:archive-check-outline"></ha-icon>${n === 1 ? "1 Dokument abschließen" : `${n} Dokumente abschließen`}`;
+  }
+
+  /* Oben in der Liste (Filter „Alle“ und „Im Import-Ordner“, auch mit Suche – dann für die Dokumente dieser Auswahl):
+     zugeklappt die Zahl mit „Alle abschließen …“, aufgeklappt die Liste zum Abwählen wie bei „Alle einsortieren“. */
+  _nichtsHtml(liste) {
+    if (!["alle", "import"].includes(this._filter)) return "";
+    const { mit, bleiben } = this._nichtsTeilen(liste);
+    if (!mit.length) return "";
+    const auswahl = this._filter !== "alle" || this._suche.trim() ? " in dieser Auswahl" : "";
+    if (!this._nichts) {
+      return `<div class="sammel nichts" data-anker="nichts"><ha-icon icon="mdi:archive-check-outline"></ha-icon><div><div>${mit.length === 1 ? "1 Dokument" : `${mit.length} Dokumente`}${auswahl} mit „nichts zu tun“.</div><div class="knoepfe"><button class="knopf klein" data-aktion="nichts-auf"><ha-icon icon="mdi:archive-check-outline"></ha-icon>${mit.length === 1 ? "Abschließen …" : "Alle abschließen …"}</button></div></div></div>`;
+    }
+    const gewaehlt = mit.filter((d) => !this._nichtsAus.has(d.id)).length;
+    const zeilen = mit.map((d) => {
+      const a = d.auswertung || {};
+      const unter = [a.absender, a.datum ? datum(a.datum) : "", a.art].filter(Boolean).map(esc).join(" · ");
+      return `<label class="sammel-zeile"><input type="checkbox" name="nichts-dok" data-dok="${esc(d.id)}" ${this._nichtsAus.has(d.id) ? "" : "checked"}><span><b>${esc(this._titelVon(d))}</b>${unter ? `<small>${unter}</small>` : ""}</span></label>`;
+    }).join("");
+    const rest = NICHTS_GRUND.filter(([k]) => bleiben[k]).map(([k, t]) => `${bleiben[k]} ${t}`);
+    const zahl = Object.values(bleiben).reduce((s, n) => s + n, 0);
+    return `<div class="sammel nichts offen" data-anker="nichts"><div class="sammel-kopf"><ha-icon icon="mdi:archive-check-outline"></ha-icon><b>Alle mit „nichts zu tun“ abschließen</b></div>
+      <div class="klein">Sie kommen aus der Liste und stehen danach unter „Abgeschlossen“ – Auswertung und Antworten bleiben, in Paperless und Drive ändert sich nichts. Was noch in der Liste bleiben soll, hier abwählen.</div>
+      <div class="sammel-liste" data-rollen="nichts">${zeilen}</div>
+      ${rest.length ? `<div class="klein">${zahl === 1 ? "Bleibt in der Liste, weil es noch einen Blick braucht" : "Bleiben in der Liste, weil sie noch einen Blick brauchen"}: ${esc(rest.join(", "))}.</div>` : ""}
+      <div class="knoepfe"><button class="knopf klein" data-aktion="nichts-los" ${gewaehlt ? "" : "disabled"}>${this._nichtsKnopfText(gewaehlt)}</button><button class="knopf klein flach" data-aktion="nichts-zu">Abbrechen</button></div></div>`;
   }
 
   /* Einsortieren, Einsortieren & abschließen, Verschieben (schon einsortiert). erledigen: Antwort auf die Rückfrage. */
@@ -5547,6 +5612,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
+      `<b>Alles mit „nichts zu tun“ auf einmal abschließen (neu in 1.65):</b> Oben in der Dokumentenliste steht, wie viele Dokumente „nichts zu tun“ tragen. „Alle abschließen …“ zeigt sie zum Prüfen und Abwählen und nimmt sie dann in einem Rutsch aus der Liste – sie stehen unter „Abgeschlossen“, „Rückgängig“ in der Meldung holt sie zurück. Was noch einen Blick braucht, etwa eine offene Zahlung oder eine neue Antwort von Claude, bleibt in der Liste. Einzelheiten im Reiter Dokumente unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Rechnungen älter als die Kontoauszüge (neu in 1.64):</b> Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge – etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als vermutlich erledigt („Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden“) und steht im Reiter Zahlungen nicht unter „Zu überweisen“, sondern zugeklappt ganz unten. Gesucht wird jetzt in allen Kontoauszügen, nicht mehr nur in den letzten drei Jahren. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Rechnung an der Zahlung ansehen (neu in 1.62):</b> Im Reiter Zahlungen ist der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ein Knopf: Antippen zeigt das Dokument bzw. den Text der Mail direkt darunter – vor allem, um bei „Zahlung gefunden? Bitte bestätigen“ nachzusehen, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst. Im aufgeklappten Dokument geht das mit „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden“. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       `<b>Termine im Kalender (neu in 1.60):</b> Fragst du Claude in einer Rückfrage nach einem Termin – etwa „Prüf im Kalender, ob der Termin schon verlegt ist“ oder „Verschieb den Termin auf den 23.02. um 16:30“ –, sieht Claude in deinen Google-Kalendern nach (über die Google-Integration von Home Assistant) und verschiebt den Termin, wenn du ausdrücklich darum bittest. Unter der Antwort steht dann „Termin verschoben: … von … auf …“ bzw. „Termin geprüft: steht schon auf …“ mit einem Link in Google Kalender und <b>Rückgängig</b>. Gehört eine Aufgabe dazu – etwa „Termin im Kalender verlegen“ –, hakt Claude sie gleich ab; Rückgängig öffnet sie wieder. Verschoben werden nur einzelne eigene Termine ohne Gäste, nie Serientermine oder Einladungen anderer, und niemand bekommt eine Nachricht. Angelegt oder gelöscht wird nichts. Welche Kalender Claude sehen darf, stellst du unter Einstellungen › „Termine im Kalender“ ein.`,
@@ -5712,6 +5778,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Ablage &amp; Abschluss</b> (unten im aufgeklappten Dokument): Die Leiste zeigt den Ablauf – hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Darunter Ordner (passende vorhandene Ordner zum Antippen) und Dateiname, dann <b>Einsortieren &amp; abschließen</b>, <b>Nur einsortieren</b> oder <b>Nur abschließen</b>. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden.`,
       `Schon einsortiert: <b>Anderer Ordner / Name</b> verschiebt oder benennt um, <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig – dafür angelegte, jetzt leere Ordner werden gelöscht. Direkt danach geht das auch mit „Rückgängig“ in der Meldung oben. Ein eben abgeschlossenes Dokument bleibt sichtbar, bis du es zuklappst.`,
       this._d?.einstellungen?.einsortieren !== "aus" && `<b>Alle einsortieren</b> (oben in der Liste, solange Dokumente mit Ordner-Vorschlag im Import-Ordner liegen): Liste prüfen, einzelne abwählen, dann in einem Rutsch einsortieren – auf Wunsch gleich abgeschlossen, wenn nichts mehr zu tun ist (offene Aufgaben werden dabei nie abgehakt). <b>Vorschläge holen</b> lässt Claude die Dokumente ohne Ordner-Vorschlag noch einmal ansehen.`,
+      `<b>Alle mit „nichts zu tun“ abschließen</b> (neu in 1.65): Tragen Dokumente „nichts zu tun“, steht oben in der Liste, wie viele es sind. <b>Alle abschließen …</b> zeigt sie zum Prüfen – einzelne abwählen, dann mit „N Dokumente abschließen“ in einem Rutsch aus der Liste nehmen. Sie stehen danach unter „Abgeschlossen“ und in der Suche, mit Auswertung und Antworten; in Paperless und Drive ändert sich nichts (was im Import-Ordner liegt, bleibt dort), eine erwartete Lastschrift wird weiter gesucht. Direkt danach holt <b>Rückgängig</b> in der Meldung oben alle zurück, später „Wieder in die Liste“ im Dokument. Mit Suche oder im Filter „Im Import-Ordner“ gilt es nur für die Dokumente dieser Auswahl. Nicht dabei ist, was noch einen Blick braucht – das steht beim Abwählen darunter: eine Zahlung, die noch offen oder zu bestätigen ist, eine neue Antwort oder laufende Rückfrage an Claude, etwas „zu entscheiden“, ein Problem, ein Dokument in Arbeit und, solange Einsortieren an ist, was noch im Import-Ordner liegt (dafür „Alle einsortieren“ mit „danach abschließen“).`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen (ein abgeschlossenes kommt dabei zurück in die Liste), „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ löscht den Eintrag samt Auswertung, Aufgaben und Antworten aus der Liste – zum bloßen Wegräumen besser „Abschließen“. In Paperless oder Drive wird nur gelöscht, wenn du das dabei ankreuzt.`,
     ]);
@@ -5886,7 +5953,16 @@ class PebsAssistentKarte extends HTMLElement {
     }));
     const sa = r.querySelector("input[name=sammel-abschliessen]");
     if (sa) sa.addEventListener("change", () => { this._sammelAbschliessen = sa.checked; });
-    if (r.querySelector("input[data-ordner-feld]") || r.querySelector(".sammel.offen")) this._ordnerLaden();
+    // „Alle mit „nichts zu tun“ abschließen“ (ab 1.65.0): nur den Knopf anpassen – ohne Neuzeichnen bleiben die Liste
+    // und der Fokus, wo sie sind
+    r.querySelectorAll("input[name=nichts-dok]").forEach((el) => el.addEventListener("change", () => {
+      if (el.checked) this._nichtsAus.delete(el.dataset.dok); else this._nichtsAus.add(el.dataset.dok);
+      const n = [...r.querySelectorAll("input[name=nichts-dok]")].filter((x) => x.checked).length;
+      const knopf = r.querySelector("button[data-aktion=nichts-los]");
+      if (knopf) { knopf.disabled = !n; knopf.innerHTML = this._nichtsKnopfText(n); }
+    }));
+    // Ordner nur für „Alle einsortieren“ – nicht für „Alle mit „nichts zu tun“ abschließen“ (.nichts, ab 1.65.0)
+    if (r.querySelector("input[data-ordner-feld]") || r.querySelector(".sammel.offen:not(.nichts)")) this._ordnerLaden();
     if (this._tab === "dokumente" || (["zu_tun", "zahlungen"].includes(this._tab) && this._aufAufgabe)) this._vorschauenSignieren();
     if (this._entsOffen().some((x) => x.e.bild)) this._entBilderSignieren();
   }
@@ -6672,7 +6748,7 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "hoch-ziel-weg") { this._hochZiel = null; this._render(); return; }
-    if (a === "filter") { this._filter = el.dataset.wert; this._ebenZu.clear(); this._sammel = false; if (this._filter === "rechnungen") this._rechnungsGruppe = "alle"; this._render(); return; }
+    if (a === "filter") { this._filter = el.dataset.wert; this._ebenZu.clear(); this._sammel = false; this._nichts = false; if (this._filter === "rechnungen") this._rechnungsGruppe = "alle"; this._render(); return; }
     if (a === "rechnungs-gruppe") { this._rechnungsGruppe = el.dataset.wert; this._render(); return; }
     if (a === "rechnungen") {
       this._tab = "dokumente";
@@ -7081,6 +7157,41 @@ class PebsAssistentKarte extends HTMLElement {
         this._ladenBald();
         return r.ok ? true : fehler[0]?.fehler || "Nicht einsortiert.";
       }, { laeuft: "Wird einsortiert …", ok: "✓ Einsortiert", fehler: "✗ Nicht einsortiert" });
+      return;
+    }
+    if (a === "nichts-auf") { this._nichts = true; this._nichtsAus.clear(); this._render(); return; }
+    if (a === "nichts-zu") { this._nichts = false; this._render(); return; }
+    if (a === "nichts-los") { // ab 1.65.0: alle mit „nichts zu tun“ abschließen – die Integration prüft jedes noch einmal
+      const ids = this._nichtsTeilen(this._gefiltert()).mit.filter((d) => !this._nichtsAus.has(d.id)).map((d) => d.id);
+      if (!ids.length) return;
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("abschliessen", { ids, nichts_zu_tun: true });
+        if (!r) return false;
+        if (!r.ok) {
+          this._meldung(r.fehler || "Nichts abgeschlossen.", true);
+          this._ladenBald();
+          return r.fehler || "Nichts abgeschlossen.";
+        }
+        const n = r.anzahl || 0;
+        const ueber = r.uebersprungen || 0;
+        this._nichts = false;
+        this._nichtsAus.clear();
+        this._nichtsZurueck = r.ids || [];
+        this._meldung(`${n === 1 ? "1 Dokument" : `${n} Dokumente`} abgeschlossen – ${n === 1 ? "steht" : "stehen"} jetzt unter „Abgeschlossen“.${ueber ? ` ${ueber === 1 ? "Eins bleibt" : `${ueber} bleiben`} in der Liste, weil dort inzwischen etwas zu tun oder zu prüfen ist.` : ""}`, false, { name: "nichts-zurueck", dok: "", text: "Rückgängig" });
+        this._ladenBald();
+        return true;
+      }, { laeuft: "Wird abgeschlossen …", ok: "✓ Abgeschlossen", fehler: "✗ Nicht abgeschlossen" });
+      return;
+    }
+    if (a === "nichts-zurueck") { // „Rückgängig“ in der Meldung: genau die eben abgeschlossenen zurück in die Liste
+      const ids = this._nichtsZurueck || [];
+      this._nichtsZurueck = null;
+      this._hinweis = null;
+      if (!ids.length) { this._render(); return; }
+      const r = await this._dienst("abschliessen", { ids, wieder_oeffnen: true });
+      if (r?.ok) this._meldung(`${r.anzahl === 1 ? "1 Dokument" : `${r.anzahl} Dokumente`} wieder in der Liste.`);
+      else if (r) this._meldung(r.fehler || "Nicht zurückgeholt.", true);
+      this._ladenBald();
       return;
     }
     if (a === "sammel-vorschlag") {

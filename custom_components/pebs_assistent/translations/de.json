@@ -455,6 +455,10 @@
         "wieder_oeffnen": {
           "name": "Wieder in die Liste",
           "description": "Abschließen rückgängig machen."
+        },
+        "nichts_zu_tun": {
+          "name": "Nur „nichts zu tun“",
+          "description": "Nur Dokumente abschließen, die „nichts zu tun“ tragen und keinen Blick mehr brauchen (keine offene Zahlung, keine ungelesene Antwort, kein Problem) – die genannten, ohne Kennungen alle."
         }
       }
     },

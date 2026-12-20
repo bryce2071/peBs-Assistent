@@ -133,6 +133,9 @@ abschliessen:
     wieder_oeffnen:
       selector:
         boolean:
+    nichts_zu_tun:
+      selector:
+        boolean:
 ordner:
 wiederholen:
   fields:

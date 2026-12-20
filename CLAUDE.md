@@ -127,7 +127,19 @@
   peBs Ordnerstruktur ruft ihn nach jedem Lauf auf – ändern sich Dienst oder Felder, dort (`koordinator`,
   `_assistent_melden`) mitziehen.
 - Ablage & Abschluss: `dok["abgeschlossen"]` (Zeitpunkt oder leer) nimmt ein Dokument nur aus der Liste – Auswertung,
-  Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). `ablage.von` ist der Pfad im Import-Ordner vor
+  Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). Ab 1.65.0 „Alle mit „nichts zu tun“ abschließen“: Regel ohne HA
+  in `logik.nichts_zu_tun_grund(dok, zahlung_stand, einsortieren)` – None (trägt nicht „nichts zu tun“ oder schon
+  abgeschlossen), "" (kommt mit) oder ein Grund aus `NICHTS_ZU_TUN_GRUENDE` (arbeit, problem, rueckfrage, zahlung –
+  Stand in `ZAHLUNG_NOCH_OFFEN`, abgeschlossen hieße die Rechnung sonst „erledigt“ –, einsortieren – nur wenn Einsortieren
+  an ist und die Datei noch im Import-Ordner liegt). `kern._nichts_grund` setzt Zahlungsstand und Import-Ordner ein,
+  `ergebnis()` liefert je Dokument `nichts_grund`; Dienst `abschliessen` mit `nichts_zu_tun` (`_nichts_abschliessen`:
+  `ids` oder ohne alle, prüft jedes neu, hakt nie etwas ab; Antwort `ids` für Rückgängig, `uebersprungen`, `gruende` mit
+  „anders“ für Genanntes, das nicht mehr passt). `abschliessen` nimmt bis zu `MAX_ABSCHLUSS` Kennungen (nicht mehr
+  `MAX_SAMMEL`). Karte: `_nichtsTeilen` (dazu „entscheiden“ – offene Einträge unter „Zu entscheiden“ kennt nur die Karte),
+  `_nichtsHtml` (Kasten `.sammel.nichts` nur in den Filtern alle/import, gilt für die Auswahl samt Suche), Texte der
+  Gründe `NICHTS_GRUND`, Aktionen `nichts-auf|zu|los|zurueck` (Rückgängig über `_nichtsZurueck`); Abwählen zeichnet nicht
+  neu (nur der Knopf). Listen mit eigenem Rollbalken tragen `data-rollen` – `_render` behält ihren Rollstand. Neue
+  Gründe: hier, in `NICHTS_GRUND` und in „So funktioniert's“ (Dokumente) ergänzen. `ablage.von` ist der Pfad im Import-Ordner vor
   dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene
   löscht `_leere_ordner_weg` – nur diese, nur ganz leere. `ordner` listet Ordner nur, wenn Einsortieren an ist.
 - Zahlungsabgleich (jede Rechnung): Erkennen und Zuordnen in `logik.py` (`rechnung_aus_dokument`, `zahlung_finden`,

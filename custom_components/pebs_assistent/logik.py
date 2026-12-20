@@ -1047,6 +1047,39 @@ def handlung_gesamt(dok: dict[str, Any]) -> str:
     return "erledigt" if any(aufgabe_gemacht(a) for a in alle) else "nein"
 
 
+# Ab 1.65.0 – „Alle mit „nichts zu tun“ abschließen“ (Karte über der Liste, Dienst abschliessen mit nichts_zu_tun)
+STATUS_IN_ARBEIT = ("neu", "drive", "paperless", "wartet")  # wie IN_ARBEIT in der Karte
+RUECKFRAGE_OFFEN = ("geplant", "faellig", "laeuft")  # Claude ist noch dran (wie RF_OFFEN in der Karte)
+ZAHLUNG_NOCH_OFFEN = ("vorschlag", "fehlt", "ueberfaellig", "teilweise", "offen")  # Zahlung braucht noch dich
+NICHTS_ZU_TUN_GRUENDE = ("arbeit", "problem", "rueckfrage", "zahlung", "einsortieren")
+
+
+def nichts_zu_tun_grund(dok: dict[str, Any], zahlung_stand: str = "", einsortieren: bool = False) -> str | None:
+    """Ab 1.65.0: Kommt ein Dokument mit „nichts zu tun“ beim Abschließen in einem Rutsch mit? None – es trägt nicht
+    „nichts zu tun“ (Aufgaben offen oder erledigt, nicht ausgewertet) oder ist schon abgeschlossen; "" – es kommt mit;
+    sonst der Grund aus NICHTS_ZU_TUN_GRUENDE, warum es trotzdem in der Liste bleibt, weil es noch einen Blick braucht:
+    arbeit (wird gerade verarbeitet oder neu ausgewertet), problem (Fehler, Warnung, Ablage-Fehler – Filter „Probleme“),
+    rueckfrage (Claude ist noch dran oder die Antwort ist ungelesen), zahlung (``zahlung_stand`` in ZAHLUNG_NOCH_OFFEN –
+    zu überweisen, zu bestätigen, Buchung fehlt; abgeschlossen hieße die Rechnung sonst „erledigt“), einsortieren
+    (``einsortieren``: Einsortieren ist an und die Datei liegt noch im Import-Ordner – dafür gibt es „Alle einsortieren“
+    mit „danach abschließen“). Lastschriften, die noch erwartet werden, kommen mit: Abschließen ändert ihren Stand
+    nicht. Aufgaben werden dabei nie abgehakt – es gibt keine offenen."""
+    if dok.get("abgeschlossen") or dok.get("mail") or handlung_gesamt(dok) != "nein":
+        return None
+    if dok.get("status") in STATUS_IN_ARBEIT or dok.get("warte_auf_neu"):
+        return "arbeit"
+    if dok.get("status") == "fehler" or dok.get("warnung") or (dok.get("ablage") or {}).get("fehler"):
+        return "problem"
+    if any(a.get("status") in RUECKFRAGE_OFFEN or (a.get("status") == "beantwortet" and not a.get("gelesen"))
+           for a in dok.get("auftraege") or []):
+        return "rueckfrage"
+    if zahlung_stand in ZAHLUNG_NOCH_OFFEN:
+        return "zahlung"
+    if einsortieren:
+        return "einsortieren"
+    return ""
+
+
 def naechste_frist(dok: dict[str, Any]) -> str | None:
     fristen = sorted(a["bis"] for a in offene_aufgaben(dok) if a.get("bis"))
     return fristen[0] if fristen else None

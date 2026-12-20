@@ -455,6 +455,10 @@
         "wieder_oeffnen": {
           "name": "Back to the list",
           "description": "Undo closing."
+        },
+        "nichts_zu_tun": {
+          "name": "Only “nothing to do”",
+          "description": "Only close documents marked “nothing to do” that need no further look (no open payment, no unread answer, no problem) – the given ones, without ids all of them."
         }
       }
     },

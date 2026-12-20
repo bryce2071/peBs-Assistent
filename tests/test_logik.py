@@ -266,6 +266,42 @@ def test_aufgaben_zustaende_und_zeitpunkte():
     assert logik.zeit_text(datetime(2026, 12, 9, 7, 0, tzinfo=tz), jetzt) == "09.12. 07:00"
 
 
+def test_nichts_zu_tun_grund():
+    """Ab 1.65.0 – „Alle mit „nichts zu tun“ abschließen“: Wer kommt mit (""), wer trägt gar nicht „nichts zu tun“
+    (None), und warum bleibt der Rest in der Liste?"""
+    dok = {"id": "d1", "status": "ausgewertet", "auswertung": {"titel": "Info"}, "aufgaben": []}
+    assert logik.nichts_zu_tun_grund(dok) == ""
+    # nicht „nichts zu tun“: offene oder erledigte Aufgabe, nicht ausgewertet, schon abgeschlossen, eine Mail
+    assert logik.nichts_zu_tun_grund({**dok, "aufgaben": [{"id": "a1", "text": "Zahlen", "stufe": "muss"}]}) is None
+    gemacht = {"id": "a1", "text": "Zahlen", "erledigt": "2026-12-07T10:00:00+01:00", "status": "erledigt"}
+    assert logik.nichts_zu_tun_grund({**dok, "aufgaben": [gemacht]}) is None  # „erledigt“, nicht „nichts zu tun“
+    zurueck = {"id": "a1", "text": "Zahlen", "spaeter": "2027-01-15"}  # zurückgestellt ist weiter offen
+    assert logik.nichts_zu_tun_grund({**dok, "aufgaben": [zurueck]}) is None
+    assert logik.nichts_zu_tun_grund({**dok, "auswertung": None}) is None
+    assert logik.nichts_zu_tun_grund({**dok, "abgeschlossen": "2026-12-07T10:00:00+01:00"}) is None
+    assert logik.nichts_zu_tun_grund({**dok, "mail": True}) is None
+    # alle Aufgaben ohne Tun abgeschlossen („hat sich erledigt“): auch das ist „nichts zu tun“
+    ohne_tun = {**dok, "aufgaben": [{**gemacht, "status": "hat_sich_erledigt"}]}
+    assert logik.handlung_gesamt(ohne_tun) == "nein" and logik.nichts_zu_tun_grund(ohne_tun) == ""
+    # braucht noch einen Blick
+    assert logik.nichts_zu_tun_grund({**dok, "status": "wartet", "warte_auf_neu": True}) == "arbeit"
+    assert logik.nichts_zu_tun_grund({**dok, "status": "paperless"}) == "arbeit"
+    assert logik.nichts_zu_tun_grund({**dok, "status": "fehler"}) == "problem"
+    assert logik.nichts_zu_tun_grund({**dok, "warnung": "Weitergabe fehlgeschlagen"}) == "problem"
+    assert logik.nichts_zu_tun_grund({**dok, "ablage": {"fehler": "Ordner fehlt"}}) == "problem"
+    assert logik.nichts_zu_tun_grund({**dok, "auftraege": [{"id": "x1", "status": "laeuft"}]}) == "rueckfrage"
+    assert logik.nichts_zu_tun_grund({**dok, "auftraege": [{"id": "x1", "status": "beantwortet"}]}) == "rueckfrage"
+    gelesen = {"id": "x1", "status": "beantwortet", "gelesen": "2026-12-08T08:00:00+01:00"}
+    assert logik.nichts_zu_tun_grund({**dok, "auftraege": [gelesen]}) == ""
+    for stand in logik.ZAHLUNG_NOCH_OFFEN:  # zu überweisen, zu bestätigen, Buchung fehlt
+        assert logik.nichts_zu_tun_grund(dok, stand) == "zahlung", stand
+    for stand in ("erwartet", "bezahlt", "markiert", "erledigt", "vermutlich", "keine", "doppelt", "beleg", ""):
+        assert logik.nichts_zu_tun_grund(dok, stand) == "", stand  # erwartete Lastschriften kommen mit
+    assert logik.nichts_zu_tun_grund(dok, "", einsortieren=True) == "einsortieren"
+    assert set(logik.ZAHLUNG_NOCH_OFFEN) == {"vorschlag", "fehlt", "ueberfaellig", "teilweise", "offen"}
+    assert set(logik.NICHTS_ZU_TUN_GRUENDE) == {"arbeit", "problem", "rueckfrage", "zahlung", "einsortieren"}
+
+
 def test_antwort_auf_rueckfrage_pruefen():
     aufgaben = {"a1": "123,45 € überweisen"}
     aus, fehler = logik.auftrag_antwort_pruefen({

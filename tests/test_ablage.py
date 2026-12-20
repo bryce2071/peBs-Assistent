@@ -141,6 +141,89 @@ async def test_abschliessen_mit_aufgaben(hass, paperless, webdav):
 
 
 @pytest.mark.asyncio
+async def test_alle_mit_nichts_zu_tun_abschliessen(hass, paperless, webdav):
+    """Ab 1.65.0: „Alle mit „nichts zu tun“ abschließen“ – nur, was „nichts zu tun“ trägt und keinen Blick mehr braucht
+    (Feld nichts_grund für die Karte, Dienst abschliessen mit nichts_zu_tun); „Rückgängig“ über wieder_oeffnen."""
+    kern = await einrichten(hass, paperless, webdav)  # Einsortieren aus: auch was im Import-Ordner liegt, kommt mit
+    a = await ausgewertet(hass, kern, "a.pdf", OHNE_AUFGABEN, inhalt=PDF + b"a")
+    b = await ausgewertet(hass, kern, "b.pdf", OHNE_AUFGABEN, inhalt=PDF + b"b")
+    mit = await ausgewertet(hass, kern, "c.pdf", inhalt=PDF + b"c")  # Rechnung mit offenen Aufgaben
+    problem = await ausgewertet(hass, kern, "d.pdf", OHNE_AUFGABEN, inhalt=PDF + b"d")
+    problem["warnung"] = "Weitergabe fehlgeschlagen"
+    frage = await ausgewertet(hass, kern, "e.pdf", OHNE_AUFGABEN, inhalt=PDF + b"e")
+    frage["auftraege"] = [{"id": "x1", "status": "beantwortet", "text": "Und?", "antwort": "So."}]  # ungelesen
+    ohne_aufgabe = {**OHNE_AUFGABEN, "art": "Rechnung", "titel": "Rechnung Musterhandel",
+                    "zahlung": {"betrag": 55.0, "art": "ueberweisung", "faellig": "2026-12-28", "referenz": "R-1001"},
+                    "eckdaten": [{"name": "Betrag", "wert": "55,00 €"}, {"name": "Rechnungsnummer", "wert": "R-1001"}]}
+    offen = await ausgewertet(hass, kern, "f.pdf", ohne_aufgabe, inhalt=PDF + b"f")  # zu überweisen, ohne Aufgabe
+    abbuchung = {**ohne_aufgabe, "titel": "Beitrag Musterversicherung", "eckdaten": [],
+                 "zahlung": {"betrag": 19.87, "art": "lastschrift", "faellig": "2026-12-28", "referenz": "R-1002"}}
+    lastschrift = await ausgewertet(hass, kern, "g.pdf", abbuchung, inhalt=PDF + b"g")
+    assert karte(kern, offen["id"])["rechnung"]["stand"] == "offen"
+    assert karte(kern, lastschrift["id"])["rechnung"]["stand"] == "erwartet"
+    assert {x["id"]: x["nichts_grund"] for x in kern.ergebnis()["dokumente"]} == {
+        a["id"]: "", b["id"]: "", mit["id"]: None, problem["id"]: "problem", frage["id"]: "rueckfrage",
+        offen["id"]: "zahlung", lastschrift["id"]: ""}
+
+    ids = [a["id"], b["id"], mit["id"], problem["id"], frage["id"], offen["id"], lastschrift["id"]]
+    antwort = await dienst(hass, "abschliessen", ids=ids, nichts_zu_tun=True)
+    assert antwort["ok"] and antwort["anzahl"] == 3, antwort
+    assert set(antwort["ids"]) == {a["id"], b["id"], lastschrift["id"]}
+    assert antwort["gruende"] == {"anders": 1, "problem": 1, "rueckfrage": 1, "zahlung": 1}
+    assert antwort["uebersprungen"] == 4
+    assert all(d["abgeschlossen"] for d in (a, b, lastschrift))
+    assert not any(d.get("abgeschlossen") for d in (mit, problem, frage, offen))
+    assert not any(x["erledigt"] for x in mit["aufgaben"])  # Aufgaben werden nie abgehakt
+    assert a["drive_pfad"].startswith(IMPORT)  # verschoben wird nichts
+    assert karte(kern, lastschrift["id"])["rechnung"]["stand"] == "erwartet"  # die Lastschrift wird weiter gesucht
+    assert karte(kern, a["id"])["nichts_grund"] is None and kern.zaehler()["abgeschlossen"] == 3
+
+    # schon abgeschlossen bzw. inzwischen etwas zu tun: nichts mehr abzuschließen
+    antwort = await dienst(hass, "abschliessen", ids=[a["id"], mit["id"]], nichts_zu_tun=True)
+    assert not antwort["ok"] and antwort["anzahl"] == 0 and antwort["gruende"] == {"anders": 2}
+    assert "inzwischen" in antwort["fehler"]
+    assert not (await dienst(hass, "abschliessen", ids=["dunbekannt"], nichts_zu_tun=True))["ok"]
+
+    # „Rückgängig“: genau die eben abgeschlossenen zurück
+    antwort = await dienst(hass, "abschliessen", ids=[a["id"], b["id"], lastschrift["id"]], wieder_oeffnen=True)
+    assert antwort["ok"] and antwort["anzahl"] == 3 and not any(d["abgeschlossen"] for d in (a, b, lastschrift))
+
+    # ohne Kennungen: alle, die mitkommen – die Gründe zählen nur, was „nichts zu tun“ trägt
+    antwort = await dienst(hass, "abschliessen", nichts_zu_tun=True)
+    assert antwort["ok"] and set(antwort["ids"]) == {a["id"], b["id"], lastschrift["id"]}
+    assert antwort["gruende"] == {"problem": 1, "rueckfrage": 1, "zahlung": 1}
+    antwort = await dienst(hass, "abschliessen", nichts_zu_tun=True)
+    assert not antwort["ok"] and antwort["anzahl"] == 0 and "„nichts zu tun“" in antwort["fehler"]
+
+
+@pytest.mark.asyncio
+async def test_nichts_zu_tun_wartet_aufs_einsortieren(hass, paperless, webdav):
+    """Ab 1.65.0: Ist Einsortieren an, bleibt, was noch im Import-Ordner liegt – dafür gibt es „Alle einsortieren“ mit
+    „danach abschließen“; einsortiert kommt es mit."""
+    kern = await einrichten(hass, paperless, webdav, {"einsortieren": "vorschlag", "umbenennen": False})
+    d = await ausgewertet(hass, kern, "a.pdf", OHNE_AUFGABEN)
+    assert karte(kern, d["id"])["nichts_grund"] == "einsortieren"
+    antwort = await dienst(hass, "abschliessen", ids=[d["id"]], nichts_zu_tun=True)
+    assert not antwort["ok"] and antwort["gruende"] == {"einsortieren": 1} and not d.get("abgeschlossen")
+    assert (await dienst(hass, "ablegen", id=d["id"]))["ok"]
+    assert karte(kern, d["id"])["nichts_grund"] == ""
+    antwort = await dienst(hass, "abschliessen", ids=[d["id"]], nichts_zu_tun=True)
+    assert antwort["ok"] and antwort["ids"] == [d["id"]] and d["abgeschlossen"]
+
+
+@pytest.mark.asyncio
+async def test_abschliessen_mehr_als_200(hass, paperless, webdav):
+    """Ab 1.65.0: Abschließen (und Rückgängig) nimmt bis zu MAX_ABSCHLUSS Kennungen – nicht mehr nur 200 wie beim
+    Einsortieren; es setzt nur einen Zeitpunkt."""
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern, "a.pdf", OHNE_AUFGABEN)
+    viele = [f"d{i:010d}" for i in range(250)] + [d["id"]]  # der echte steht hinter 250 unbekannten
+    antwort = await dienst(hass, "abschliessen", ids=viele, nichts_zu_tun=True)
+    assert antwort["ok"] and antwort["ids"] == [d["id"]]
+    assert (await dienst(hass, "abschliessen", ids=viele, wieder_oeffnen=True))["ok"] and not d["abgeschlossen"]
+
+
+@pytest.mark.asyncio
 async def test_ordnerliste_nur_wenn_einsortieren_an(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     antwort = await dienst(hass, "ordner")

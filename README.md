@@ -427,6 +427,12 @@ German user interface.*
 - **Alle einsortieren**: Dokumente mit Ordner-Vorschlag im Import-Ordner in einem Rutsch einsortieren – vorher prüfen und
   abwählen, auf Wunsch gleich abschließen, wenn nichts mehr zu tun ist. „Vorschläge holen“ lässt Claude die Dokumente
   ohne Vorschlag noch einmal ansehen.
+- **Alle mit „nichts zu tun“ abschließen** (ab 1.65.0): Oben in der Liste (Filter „Alle“ und „Im Import-Ordner“, auch
+  mit Suche) steht, wie viele Dokumente „nichts zu tun“ tragen; „Alle abschließen …“ zeigt sie zum Prüfen und Abwählen
+  und schließt sie in einem Rutsch ab, „Rückgängig“ in der Meldung holt sie zurück. Aufgaben, Paperless und Drive
+  bleiben unverändert, erwartete Lastschriften werden weiter gesucht. In der Liste bleibt, was noch einen Blick braucht:
+  eine Zahlung, die offen oder zu bestätigen ist, eine neue Antwort oder laufende Rückfrage an Claude, etwas „zu
+  entscheiden“, ein Problem, ein Dokument in Arbeit und – solange Einsortieren an ist – was noch im Import-Ordner liegt.
 - **Paperless aufräumen** (ab 1.33.0): Gibt man Claude einen Befund wie „Ohne Korrespondent“ (etwa aus peBs
   Paperless-Ordnung), listet Claude die betroffenen Dokumente mit `pebs_assistent.paperless_liste` (Titel, Datum,
   Dateiname, Anfang des Textes ohne IBAN und lange Nummern) und trägt mit `pebs_assistent.paperless_aendern`
@@ -642,7 +648,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.aufgabe` | Aufgabe abhaken, Zustand (ab 1.59.0 auch abschließen ohne Tun: `hat_sich_erledigt`, `abgelehnt`, `ignoriert`), ab 1.61.0 `spaeter` (zurückstellen bis zu einem Tag), Frist/Text ändern, ausblenden |
 | `pebs_assistent.neu_auswerten` | Dokument(e) erneut auswerten lassen (`alle_im_import`, `nur_ohne_vorschlag`) |
 | `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner (oder, mit „/“ vorne, in einem weiteren Bereich aus peBs Ordnerstruktur) verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
-| `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück |
+| `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück; ab 1.65.0 mit `nichts_zu_tun` nur Dokumente, die „nichts zu tun“ tragen und keinen Blick mehr brauchen (die mit `ids` genannten, ohne `ids` alle – Antwort mit `ids` für Rückgängig, `uebersprungen` und `gruende`) |
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen; ab 1.57.0 mit `ohne_entsperren: true` ein PDF mit Passwort, zu dem kein Passwort passt, so verarbeiten, wie es ist |
 | `pebs_assistent.pdf_passwort` | ab 1.57.0: Passwort für PDFs mit Passwort hinterlegen – `aktion: neu` mit `id` und `wert` (Passwort als UTF-8 XOR Einmalschlüssel aus `schluessel_vorbereiten`, Base64, wie der Token) und `bezeichnung` – oder entfernen (`aktion: entfernen`, `kennung`). Antwort `passwoerter` (Kennung, Bezeichnung, seit, wie oft gepasst, zuletzt – nie das Passwort) und `versucht` (gesperrte Dokumente, die gleich noch einmal versucht werden); nur Administratoren |

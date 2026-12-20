@@ -169,6 +169,7 @@ from .const import (
     MAX_DATEI_BYTES,
     MAX_DRIVE_BYTES,
     MAX_ORDNER,
+    MAX_ABSCHLUSS,
     MAX_SAMMEL,
     MAX_SOFORT_JE_AUFTRAG,
     MAX_STAPEL_TEILE,
@@ -2523,9 +2524,14 @@ class Dokumentenimport:
 
     @callback
     def _abschliessen(self, daten: dict[str, Any]) -> dict[str, Any]:
-        """Dokumente aus der Liste nehmen (bleiben unter „Abgeschlossen“) oder mit ``wieder_oeffnen`` zurückholen."""
-        ids = logik.ids_sauber(daten.get("ids") or daten.get("id"), MAX_SAMMEL) or []
-        doks = [d for d in (self._dok(i) for i in ids) if d is not None]
+        """Dokumente aus der Liste nehmen (bleiben unter „Abgeschlossen“) oder mit ``wieder_oeffnen`` zurückholen. Ab
+        1.65.0 mit ``nichts_zu_tun``: nur, was „nichts zu tun“ trägt und keinen Blick mehr braucht
+        (_nichts_abschliessen)."""
+        roh = daten.get("ids") if daten.get("ids") not in (None, "", []) else daten.get("id")
+        ids = logik.ids_sauber(roh, MAX_ABSCHLUSS)
+        if wahr(daten.get("nichts_zu_tun")) and not wahr(daten.get("wieder_oeffnen")):
+            return self._nichts_abschliessen(ids)
+        doks = [d for d in (self._dok(i) for i in ids or []) if d is not None]
         if not doks:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
         if wahr(daten.get("wieder_oeffnen")):
@@ -2536,6 +2542,53 @@ class Dokumentenimport:
         ergebnisse = [self._abschluss(dok, daten) for dok in doks]
         return {"ok": True, "anzahl": len(doks), "aufgaben_erledigt": sum(e["aufgaben_erledigt"] for e in ergebnisse),
                 "aufgaben_offen": sum(e["aufgaben_offen"] for e in ergebnisse)}
+
+    def _nichts_grund(self, dok: dict[str, Any], heute: date, bis: str,
+                      rechnung: dict[str, Any] | None | bool = False) -> str | None:
+        """Ab 1.65.0: logik.nichts_zu_tun_grund mit dem Stand der Zahlung (``rechnung``: schon berechnet wie in
+        ergebnis(), sonst False) und „liegt noch zum Einsortieren im Import-Ordner“ (nur, wenn Einsortieren an ist)."""
+        if dok.get("abgeschlossen") or handlung_gesamt(dok) != "nein":
+            return None
+        if rechnung is False:
+            rechnung = self.zahlung_status(dok, heute, bis)
+        pfad = dok.get("drive_pfad") or ""
+        einsortieren = (self.einsortieren != EINSORTIEREN_AUS and bool(pfad) and ist_unter(pfad, self.import_ordner)
+                        and not (dok.get("ablage") or {}).get("erledigt"))
+        return logik.nichts_zu_tun_grund(dok, str((rechnung or {}).get("stand") or ""), einsortieren)
+
+    @callback
+    def _nichts_abschliessen(self, ids: list[str] | None) -> dict[str, Any]:
+        """Ab 1.65.0 – „Alle mit „nichts zu tun“ abschließen“ (Karte): die genannten Dokumente (``ids`` – was die Karte
+        zeigt und nicht abgewählt ist), ohne ``ids`` alle; abgeschlossen wird nur, was jetzt noch „nichts zu tun“ trägt
+        und keinen Blick mehr braucht (logik.nichts_zu_tun_grund). Aufgaben, Paperless und Drive bleiben, wie sie sind.
+        Antwort: anzahl, ids (für „Rückgängig“: abschliessen mit ids und wieder_oeffnen), uebersprungen und gruende
+        (Grund → Anzahl; „anders“ = genannt, aber inzwischen nicht mehr „nichts zu tun“ oder schon abgeschlossen)."""
+        heute = dt_util.now().date()
+        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
+        if ids is None:
+            doks = list(self.daten["dokumente"].values())
+        else:
+            doks = [d for d in (self._dok(i) for i in ids) if d is not None]
+            if not doks:
+                return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        jetzt = _iso()
+        zu: list[str] = []
+        gruende: dict[str, int] = {}
+        for dok in doks:
+            grund = self._nichts_grund(dok, heute, bis)
+            if grund == "":
+                dok["abgeschlossen"] = jetzt
+                zu.append(dok["id"])
+            elif grund or ids is not None:
+                gruende[grund or "anders"] = gruende.get(grund or "anders", 0) + 1
+        aus: dict[str, Any] = {"ok": bool(zu), "anzahl": len(zu), "ids": zu, "uebersprungen": sum(gruende.values()),
+                               "gruende": gruende}
+        if zu:
+            self._speichern()
+        else:
+            aus["fehler"] = ("Keins mehr abzuschließen – inzwischen gibt es bei allen etwas zu tun oder zu prüfen."
+                             if ids is not None else "Kein Dokument mit „nichts zu tun“, das sich abschließen lässt.")
+        return aus
 
     async def _ordner(self) -> dict[str, Any]:
         """Vorhandene Ordner unter der Ablage für die Auswahl in der Karte – nur, wenn Einsortieren an ist."""
@@ -4902,6 +4955,7 @@ class Dokumentenimport:
                 status_text = logik.paperless_status_text(pl_stand, reihe.get(dok["id"], 0))
             else:
                 status_text = STATUS_TEXT.get(dok.get("status") or "", dok.get("status") or "")
+            rechnung = self.zahlung_status(dok, heute, bis)
             eintrag.update(
                 status_text=status_text,
                 paperless_stand=pl_stand or "",
@@ -4915,8 +4969,11 @@ class Dokumentenimport:
                 drive_aus=bool((s.get("drive") or {}).get("aus")),
                 paperless_ok=bool((s.get("paperless") or {}).get("ok")),
                 im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
-                rechnung=self.zahlung_status(dok, heute, bis),
+                rechnung=rechnung,
                 person=logik.person_von(dok),
+                # ab 1.65.0: "" = kommt bei „Alle mit „nichts zu tun“ abschließen“ mit, sonst der Grund (None: trägt
+                # nicht „nichts zu tun“ oder ist schon abgeschlossen)
+                nichts_grund=self._nichts_grund(dok, heute, bis, rechnung),
             )
             eintrag.pop("zahlung_abgelehnt", None)
             if isinstance(dok.get("pdf_schutz"), dict):
