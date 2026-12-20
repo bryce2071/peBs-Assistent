@@ -42,7 +42,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
         "pdf_passwoerter": kern.schutz.anzahl,  # nur wie viele – die Passwörter stehen nirgends sonst
         "sofort": kern.sofort_status(),
         "lauf": kern.daten.get("lauf"),
-        "abgleich": {k: (kern.daten.get("abgleich") or {}).get(k) for k in ("zeit", "bis", "rechnungen", "vorschlaege")},
+        "abgleich": {k: (kern.daten.get("abgleich") or {}).get(k)
+                     for k in ("zeit", "bis", "ab", "rechnungen", "vorschlaege", "vermutlich")},
         "stapel": {k: {"anzahl": v.get("anzahl"), "teile": len(v.get("teile") or {})}
                    for k, v in (kern.daten.get("stapel") or {}).items()},
         "dokumente": dokumente,

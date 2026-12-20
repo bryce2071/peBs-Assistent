@@ -141,6 +141,28 @@
   Ab 1.62.1: Datum (auch mit Uhrzeit) und Geldbetrag sind nie eine Nummer (`_keine_nummer` für Werte, `_REFERENZ_NICHT_NAME`
   für Namen wie „Rechnungsdatum“/„Rechnungsbetrag“) – in `rechnung_aus_dokument` (Eckdaten, Aufgaben, `zahlung.referenz`)
   und `verwendungszweck`. Anlass: Kartenzahlungen tragen das Datum im Buchungstext.
+  Ab 1.64.0 – älter als die Kontoauszüge: `_abgleichen` fragt zuerst die erste Buchung ab (`_erste_buchung`: Dienst
+  `buchungen` mit `pro_seite: 1`, `sortierung: datum_auf`, ohne Filter – peBs Kontoauszüge liefert in `von` den
+  frühesten Tag aller Treffer) und merkt `abgleich.ab` = max(erste Buchung, heute − `ABGLEICH_MAX_TAGE`); ohne Antwort
+  bzw. ohne Buchungen bleibt der alte Tag. `logik.vor_kontoauszuegen(r, ab)` (Rechnungsdatum, sonst Fälligkeit, sonst
+  `hochgeladen` – bei Mails der Tag der Mail – vor `ab`) → `rechnung_status(…, ab=)` nach Gefunden/Vorschlag/„keine“:
+  `_vor_kontoauszug_status` – markiert/abgehakt/bestätigt bzw. abgeschlossen → `erledigt`, Beleg → `beleg`, sonst Stand
+  `vermutlich` (Text mit `VOR_KONTOAUSZUG_TEXT` „Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden“, Feld
+  `ab`); kein `fehlt`, kein `erwartet`. Unsichere Vorschläge für solche Rechnungen setzt `_abgleichen` nicht (und
+  nimmt alte weg); sichere Zahlungen zählen. `kern._kontoauszuege_ab()` gibt `ab` an alle Aufrufe von
+  `rechnung_status` (`zahlung_status`, Filter „Rechnungen“, Dokument für Claude). `ABGLEICH_MAX_TAGE` 10 Jahre (bis
+  1.62: 3) – gesucht wird ab der ersten Buchung. Übersicht/Sensor: `vermutlich`, `ab` (`kontoauszuege_ab`,
+  `vermutlich_erledigt`), `abgleich.vermutlich`. Karte: Stand `vermutlich` (`RECHNUNG_STAND`, Gruppe „Bezahlt“ im Filter),
+  Gruppe `vermutlich` ganz unten im Reiter Zahlungen (zugeklappt, grau über `Z_GRAU`, Knöpfe „Ist bezahlt“/„Keine
+  Zahlung nötig“), `_kontoauszugZeitraum` („Kontoauszüge vom … bis …“). `_bezahlt_markieren`/`_markierung_loesen`
+  sagen bei solchen Rechnungen nicht, dass die Buchung gesucht wird. peBs Kostenaufstellung zeigt den Stand roh
+  („Zahlung: vermutlich“). Offene Zahlungsaufgaben solcher Rechnungen bleiben unter „Zu tun“ (nicht automatisch
+  abgehakt).
+  Ab 1.64.0 schneller: `zahlung_finden` rechnet die Merkmale einer Buchung (`_Merkmale`, dict mit `__missing__`) erst,
+  wenn sie gebraucht werden, und prüft fremde Rechnungsnummern (`nicht_fremd`) erst bei Buchungen mit passendem Betrag –
+  bei alten Rechnungen kommen alle Buchungen in Frage, und `_empfaenger_passt` (SequenceMatcher) brauchte für 120 alte
+  Rechnungen gegen 7.800 Buchungen rund 27 s im Event-Loop (jetzt gut 1 s). Bedingungen in den Listen deshalb billige
+  zuerst; `test_zahlung_finden_prueft_nur_was_noetig_ist` zählt die Namensvergleiche.
 - Reiter Zahlungen ab 1.42.0: `logik.rechnung_status` kennt zusätzlich `markiert` (von Hand bezahlt bzw. alle
   Zahlungsaufgaben abgehakt – `logik.markierung`), `fehlt` (Kontoauszüge reichen `HAND_NACHFRIST_TAGE` weiter, keine
   Buchung; nur bis `HAND_WARNEN_TAGE`), `keine` (ab 1.42.1 auch: selbst abgeschlossen ohne offene Zahlungsaufgabe →

@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.63.0";
+const VERSION = "1.64.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -101,16 +101,18 @@ const RECHNUNG_STAND = {
   erwartet: [5, "", "mdi:timer-sand", "erwartet"],
   markiert: [6, "gut", "mdi:check-circle-outline", "als bezahlt markiert"],
   erledigt: [7, "", "mdi:check", "bezahlt, ohne Buchung"],
-  keine: [8, "", "mdi:cancel", "keine Zahlung nötig"],
-  doppelt: [8, "", "mdi:content-duplicate", "doppelt – aussortiert"], // ab 1.63: dieselbe Rechnung wie ein anderer Eintrag
-  beleg: [9, "", "mdi:receipt-text-check-outline", "laut Beleg bezahlt"],
-  bezahlt: [10, "gut", "mdi:bank-check", "bezahlt"],
+  // ab 1.64.0: älter als die erste Buchung in peBs Kontoauszüge, keine Zahlung gefunden – vermutlich erledigt
+  vermutlich: [8, "", "mdi:history", "vermutlich erledigt"],
+  keine: [9, "", "mdi:cancel", "keine Zahlung nötig"],
+  doppelt: [9, "", "mdi:content-duplicate", "doppelt – aussortiert"], // ab 1.63: dieselbe Rechnung wie ein anderer Eintrag
+  beleg: [10, "", "mdi:receipt-text-check-outline", "laut Beleg bezahlt"],
+  bezahlt: [11, "gut", "mdi:bank-check", "bezahlt"],
 };
 const RECHNUNG_GRUPPEN = [
   ["alle", "Alle", () => true],
   ["offen", "Offen", (st) => ["ueberfaellig", "offen", "erwartet", "teilweise", "fehlt"].includes(st)],
   ["bestaetigen", "Zu bestätigen", (st) => st === "vorschlag"],
-  ["bezahlt", "Bezahlt", (st) => ["bezahlt", "erledigt", "beleg", "markiert", "keine", "doppelt"].includes(st)],
+  ["bezahlt", "Bezahlt", (st) => ["bezahlt", "erledigt", "beleg", "markiert", "keine", "doppelt", "vermutlich"].includes(st)],
 ];
 // Reiter Zahlungen: Gruppen in dieser Reihenfolge – Schlüssel, Überschrift, Symbol, Stände, zugeklappt
 const ZL = "zahlung"; // aufgeklappte Zeile im Reiter Zahlungen: „<Eintrag>:zahlung“
@@ -122,9 +124,12 @@ const ZAHLUNGS_GRUPPEN = [
   ["erwartet", "Lastschriften & Gutschriften", "mdi:calendar-sync-outline", ["erwartet"], true],
   ["archiv", "Bezahlt & archiviert", "mdi:archive-check-outline", ["bezahlt", "erledigt", "beleg", "keine"], true],
   ["doppelt", "Doppelt – aussortiert", "mdi:content-duplicate", ["doppelt"], true], // ab 1.63
+  // ab 1.64.0: Rechnungen vor der ersten Buchung in peBs Kontoauszüge (etwa aus dem Altbestand) – nicht zu überweisen
+  ["vermutlich", "Vermutlich erledigt – älter als die Kontoauszüge", "mdi:history", ["vermutlich"], true],
 ];
 // ab 1.63: Stände, bei denen eine Zahlung von Hand als Doppel einer anderen aussortiert werden kann (Knopf „Doppelt“)
 const DOPPELT_KNOPF = ["offen", "ueberfaellig", "vorschlag", "erwartet", "markiert", "fehlt"];
+const Z_GRAU = ["archiv", "doppelt", "vermutlich"]; // Gruppen im Reiter Zahlungen mit grauem Balken (Erledigtes)
 const ARCHIV_TAGE = 90; // so lange stehen Bezahlte unter „Bezahlt & archiviert“
 const IN_ARBEIT = ["neu", "drive", "paperless", "wartet"];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
@@ -3320,7 +3325,7 @@ class PebsAssistentKarte extends HTMLElement {
     let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div><div class="pchips" data-anker="filter">${filter}</div>`;
     if (this._filter === "rechnungen") {
       html += this._rechnungenKopfHtml();
-      liste.sort((x, y) => (RECHNUNG_STAND[x.rechnung?.stand]?.[0] ?? 9) - (RECHNUNG_STAND[y.rechnung?.stand]?.[0] ?? 9)
+      liste.sort((x, y) => (RECHNUNG_STAND[x.rechnung?.stand]?.[0] ?? 99) - (RECHNUNG_STAND[y.rechnung?.stand]?.[0] ?? 99)
         || String(x.rechnung?.faellig || "9999").localeCompare(String(y.rechnung?.faellig || "9999")));
     }
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
@@ -3460,7 +3465,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (erwartet("aus")) teile.push(`${erwartet("aus")} ${erwartet("aus") === 1 ? "Lastschrift" : "Lastschriften"} erwartet`);
     if (erwartet("ein")) teile.push(`${erwartet("ein")} ${erwartet("ein") === 1 ? "Gutschrift" : "Gutschriften"} erwartet`);
     if (u.teilweise) teile.push(`${u.teilweise} teilweise bezahlt`);
-    const stand = ab.zeit ? `Abgleich ${esc(zeit(ab.zeit))}${ab.bis ? ` · Kontoauszüge bis ${esc(datum(ab.bis))}` : ""}` : "Noch kein Abgleich";
+    if (u.vermutlich) teile.push(`${u.vermutlich} vermutlich erledigt (älter als die Kontoauszüge)`);
+    const stand = ab.zeit ? `Abgleich ${esc(zeit(ab.zeit))}${ab.bis ? ` · ${this._kontoauszugZeitraum(ab)}` : ""}` : "Noch kein Abgleich";
     return `<div class="rechnungen-kopf" data-anker="rechnungen"><div><b>${u.anzahl || 0} ${u.anzahl === 1 ? "Rechnung" : "Rechnungen"}</b>${teile.length ? ` · ${teile.join(" · ")}` : ""}</div>
       <div class="klein">${stand}${this._d.einstellungen?.kontoauszuege ? "" : " · peBs Kontoauszüge ist nicht eingerichtet"}</div>
       <div class="pchips">${gruppen}${this._d.einstellungen?.kontoauszuege ? `<button class="knopf klein flach" data-aktion="abgleichen"><ha-icon icon="mdi:bank-transfer"></ha-icon>Jetzt abgleichen</button>` : ""}</div></div>`;
@@ -3502,7 +3508,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     const [, klasse, icon] = RECHNUNG_STAND[r.stand] || [];
     const betrag = r.betrag ? `${r.richtung === "ein" ? "Erwartet" : "Rechnung über"} ${esc(euro(r.betrag))}` : "Betrag nicht erkannt – abgeglichen wird erst mit Betrag";
-    const satz = {
+    const satz = r.ab ? "Die Kontoauszüge beginnen erst nach dem Rechnungsdatum – dort kann die Zahlung nicht stehen. Deshalb steht die Rechnung nicht unter „Zu überweisen“." : {
       markiert: "Die Buchung wird trotzdem in peBs Kontoauszüge gesucht – gefunden steht sie hier mit Datum.",
       fehlt: "Reichen die Kontoauszüge eine Woche weiter und die Überweisung ist nicht da, ist sie vielleicht nicht rausgegangen.",
       keine: "Es wird keine Buchung erwartet.",
@@ -3511,6 +3517,11 @@ class PebsAssistentKarte extends HTMLElement {
     }[r.stand] || (r.betrag ? "Der Assistent sucht nach jedem Import in peBs Kontoauszüge danach und hakt die Zahlung dann selbst ab." : "");
     const box = ["muss", "gut", "sollte"].includes(klasse) ? klasse : "";
     return `<div class="hinweis-box ${box}" data-anker="zahlung:${esc(d.id)}"><ha-icon icon="${icon || "mdi:cash-clock"}"></ha-icon><div><b>Zahlung: ${esc(r.text || "")}</b><div class="klein">${betrag}.${satz ? ` ${esc(satz)}` : ""}</div>${this._zahlungKnoepfe(d)}</div></div>`;
+  }
+
+  /* „Kontoauszüge vom 24.05.2022 bis 18.12.2026“ (ab 1.64.0 mit der ersten Buchung; ohne sie wie bisher nur „bis …“). */
+  _kontoauszugZeitraum(ab) {
+    return `Kontoauszüge ${ab?.ab ? `vom ${esc(datum(ab.ab))} ` : ""}bis ${esc(datum(ab?.bis))}`;
   }
 
   /* Suchtext für peBs Kontoauszüge: erstes Wort der Gegenpartei und der Betrag („stadtwerke 128,45“). */
@@ -3549,7 +3560,7 @@ class PebsAssistentKarte extends HTMLElement {
     const ka = (this._d.ziele || []).find((x) => x.ziel === "kontoauszuege");
     const alle = this._zahlungsEintraege();
     const grenze = new Date(Date.now() - ARCHIV_TAGE * 86400000).toISOString().slice(0, 10);
-    const stand = e.kontoauszuege ? `${ab.zeit ? `Abgleich ${esc(zeit(ab.zeit))}` : "Noch kein Abgleich"}${ab.bis ? ` · Kontoauszüge bis ${esc(datum(ab.bis))}` : ""}`
+    const stand = e.kontoauszuege ? `${ab.zeit ? `Abgleich ${esc(zeit(ab.zeit))}` : "Noch kein Abgleich"}${ab.bis ? ` · ${this._kontoauszugZeitraum(ab)}` : ""}`
       : "peBs Kontoauszüge ist nicht eingerichtet – abhaken geht trotzdem, geprüft wird dann nichts.";
     let html = `<div class="z-kopf" data-anker="z-kopf">
       <div class="z-summe"><span class="z-betrag">${esc(euro(u.summe || 0))}</span><span>${u.anzahl ? `zu überweisen${this._nurTab() ? "" : ` – ${u.anzahl} ${u.anzahl === 1 ? "Zahlung" : "Zahlungen"}${u.ueberfaellig ? `, <span class="rot">${u.ueberfaellig} überfällig</span>` : ""}`}${u.ohne_betrag ? ` (dazu ${u.ohne_betrag} ohne erkannten Betrag)` : ""}` : "nichts zu überweisen"}</span></div>
@@ -3571,9 +3582,10 @@ class PebsAssistentKarte extends HTMLElement {
       zahl += liste.length;
       liste.sort(ordnen[key] || ((a, b) => faellig(a).localeCompare(faellig(b))));
       const auf = !zu || this._zAuf.has(key);
-      const grau = ["archiv", "doppelt"].includes(key);
+      const grau = Z_GRAU.includes(key);
       if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: `${name} (${liste.length})`, grau });
       else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name} (${liste.length})</h4>`;
+      if (auf && key === "vermutlich") html += `<div class="klein z-erklaerung">Diese Rechnungen sind älter als die erste Buchung in peBs Kontoauszüge${ab.ab ? ` (${esc(datum(ab.ab))})` : ""} – die Zahlung kann dort nicht stehen. Deshalb gelten sie als vermutlich erledigt und stehen nicht unter „Zu überweisen“.</div>`;
       if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("") + (zu ? this._fussKnopf({ aktion: "z-gruppe", wert: key, text: `„${name}“ zuklappen`, grau }) : "");
     }
     if (!zahl) html += `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu überweisen.</div></div>`;
@@ -3701,6 +3713,10 @@ class PebsAssistentKarte extends HTMLElement {
     const id = esc(e.id);
     if (["ueberfaellig", "offen", "teilweise"].includes(r.stand) && r.richtung !== "ein") {
       k.push(`<button class="knopf klein" data-aktion="z-bezahlt" data-dok="${id}"><ha-icon icon="mdi:check"></ha-icon>Als bezahlt markieren</button>`);
+      k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
+    }
+    if (r.stand === "vermutlich") { // ab 1.64.0: bestätigen, was vermutlich erledigt ist – archiviert wie sonst auch
+      k.push(`<button class="knopf klein flach" data-aktion="z-bezahlt" data-dok="${id}" title="Als bezahlt markieren und archivieren"><ha-icon icon="mdi:check"></ha-icon>Ist bezahlt</button>`);
       k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
     }
     if (r.stand === "fehlt") {
@@ -5531,6 +5547,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
       `Der Assistent ist der <b>eine Posteingang</b> für die anderen peBs-Integrationen: Finanzguru-Exporte gehen direkt an peBs Kontoauszüge (nicht an Paperless und Claude), Tankbelege ans Fahrtenbuch, Unterlagen von Krankenkasse, Versicherungen und Strom &amp; Wasser an die passende Integration. Am Dokument steht, was daraus wurde.`,
+      e.kontoauszuege && `<b>Rechnungen älter als die Kontoauszüge (neu in 1.64):</b> Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge – etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als vermutlich erledigt („Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden“) und steht im Reiter Zahlungen nicht unter „Zu überweisen“, sondern zugeklappt ganz unten. Gesucht wird jetzt in allen Kontoauszügen, nicht mehr nur in den letzten drei Jahren. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Rechnung an der Zahlung ansehen (neu in 1.62):</b> Im Reiter Zahlungen ist der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ein Knopf: Antippen zeigt das Dokument bzw. den Text der Mail direkt darunter – vor allem, um bei „Zahlung gefunden? Bitte bestätigen“ nachzusehen, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst. Im aufgeklappten Dokument geht das mit „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden“. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       `<b>Termine im Kalender (neu in 1.60):</b> Fragst du Claude in einer Rückfrage nach einem Termin – etwa „Prüf im Kalender, ob der Termin schon verlegt ist“ oder „Verschieb den Termin auf den 23.02. um 16:30“ –, sieht Claude in deinen Google-Kalendern nach (über die Google-Integration von Home Assistant) und verschiebt den Termin, wenn du ausdrücklich darum bittest. Unter der Antwort steht dann „Termin verschoben: … von … auf …“ bzw. „Termin geprüft: steht schon auf …“ mit einem Link in Google Kalender und <b>Rückgängig</b>. Gehört eine Aufgabe dazu – etwa „Termin im Kalender verlegen“ –, hakt Claude sie gleich ab; Rückgängig öffnet sie wieder. Verschoben werden nur einzelne eigene Termine ohne Gäste, nie Serientermine oder Einladungen anderer, und niemand bekommt eine Nachricht. Angelegt oder gelöscht wird nichts. Welche Kalender Claude sehen darf, stellst du unter Einstellungen › „Termine im Kalender“ ein.`,
       `<b>Tankbeleg erkannt, aber keiner? (neu in 1.57.1):</b> Das Fahrtenbuch sieht sich jedes Dokument selbst an. Hält es eines für einen Tankbeleg, das laut Claudes Auswertung keiner ist, sieht der Assistent nach der Auswertung im Fahrtenbuch nach – ist der Vorschlag dort verworfen, verschwindet „Tankbeleg erkannt“ auch am Dokument. Seit Fahrtenbuch 1.13.1 zählen Lohnabrechnungen (Faktor 1,000) und Kassenbons mit „kg x €/kg“ dort ohnehin nicht mehr als Tankbeleg.`,
@@ -5592,9 +5609,10 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung. Schließt du sie dort mit „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ ab (neu in 1.59), steht sie unter „Bezahlt &amp; archiviert“ als „keine Zahlung“ – ohne Suche nach einer Buchung.`,
       `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, steht dabei „bis … nicht in den Kontoauszügen“.`,
       `<b>Bezahlt &amp; archiviert</b> (zugeklappt): alles der letzten ${ARCHIV_TAGE} Tage, neueste zuerst. Der Pfeil rechts klappt jeden Eintrag ganz auf – Dokument bzw. Mail mit Auswertung, Aufgaben, „Ansehen“ und „In den Kontoauszügen ansehen“.`,
+      `<b>Vermutlich erledigt – älter als die Kontoauszüge</b> (neu in 1.64, zugeklappt, ganz unten): Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge${this._d?.abgleich?.ab ? ` (bei dir der ${esc(datum(this._d.abgleich.ab))})` : ""} – etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Findet der Abgleich keine Zahlung, steht sie deshalb nicht unter „Zu überweisen“ und nicht bei den Lastschriften, sondern hier mit „Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden“; im Sensor zählt sie nicht mit, und es gibt weder „überfällig“ noch „Buchung fehlt“ oder unsichere Vorschläge dazu. Maßgeblich ist das Rechnungsdatum (ohne eines die Fälligkeit). Eine sicher gefundene Zahlung – etwa mit der Rechnungsnummer im Verwendungszweck – zählt trotzdem als bezahlt. „Ist bezahlt“ bzw. „Keine Zahlung nötig“ archivieren sie wie sonst; was du als bezahlt markiert oder abgehakt hast, steht als erledigt unter „Bezahlt &amp; archiviert“, ohne dass eine Buchung gesucht wird. Gesucht wird in allen Kontoauszügen ab der ersten Buchung (bis 1.62 nur in den letzten drei Jahren).`,
       `Ein Dokument, das du selbst abgeschlossen hast und an dem keine Zahlungsaufgabe mehr offen ist, gilt als erledigt („Abgeschlossen am … – keine Buchung gefunden“) und steht nicht unter „Zu überweisen“.`,
       `Den Betrag erkennt Claude bei der Auswertung. Fehlt er, steht „Betrag ?“ – dann wird nicht abgeglichen, abhaken geht trotzdem. Übernimmst du den Anhang einer Mail als Dokument, gehen ihre Aufgaben ans Dokument; dann steht hier nur noch das Dokument. Spam und Phishing stehen nie hier.`,
-      `Der Sensor <b>„peBs Assistent Zu überweisen“</b> zählt die offenen Zahlungen; Summe, nächste Fälligkeit, überfällige, zu bestätigende und fehlende Buchungen stehen in seinen Attributen – etwa für eine Kachel oder eine Erinnerung.`,
+      `Der Sensor <b>„peBs Assistent Zu überweisen“</b> zählt die offenen Zahlungen; Summe, nächste Fälligkeit, überfällige, zu bestätigende und fehlende Buchungen stehen in seinen Attributen – etwa für eine Kachel oder eine Erinnerung. Seit 1.64 auch, ab wann die Kontoauszüge reichen (kontoauszuege_ab) und wie viele Rechnungen vermutlich erledigt sind (vermutlich_erledigt).`,
       this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
@@ -5688,7 +5706,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Rückfrage an Claude</b>: Frage oder Auftrag eintippen und wählen, wann – sofort, in ein paar Stunden, heute Mittag oder Abend, morgen früh oder mit dem nächsten Lauf. Claude liest dafür bei Bedarf in peBs Kontoauszüge und Paperless (nur lesen) und antwortet hier; vorgeschlagene Zustände übernimmst du mit einem Tipp. <b>Termine</b> (seit 1.60): Claude sieht in deinen Google-Kalendern nach und verschiebt einen Termin, wenn du ausdrücklich darum bittest („Verschieb den Termin auf …“) – was geändert wurde, steht unter der Antwort, mit „Rückgängig“; eine dazugehörige Aufgabe hakt Claude ab.`,
       `<b>Kopieren, Teilen, Als Aufgabe</b> unter der Auswertung: mit Absender, Datum, Art, vorher → nachher, Zusammenfassung, was zu tun ist, allen Aufgaben (mit muss/sollte und Frist), Eckdaten, Hinweis und Zahlung. Als Aufgabe: Titel = Dokument und was zu tun ist, Notiz = alles davon, Tag #Dokumente.`,
       `Unter jeder <b>Antwort von Claude</b> dieselben Knöpfe: Kopieren nimmt nur die Antwort, Teilen und Als Aufgabe auch Dokument, Frage, Vorschläge und Quellen. Nach dem Anlegen steht in der Leiste „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät (die Aufgabe merkt sich in peBs Familienaufgaben ab 1.13.0, aus welchem Eintrag sie kommt; erledigt mit „erledigt“ dahinter, gelöscht ohne Hinweis; vorher angelegte nur auf dem Gerät, mit dem sie angelegt wurden).`,
-      `<b>Rechnungen</b> (Filter): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen zuerst, dann überfällig, offen, Lastschrift erwartet und bezahlt; darüber „Alle · Offen · Zu bestätigen · Bezahlt“, wann zuletzt abgeglichen wurde und bis wann die Kontoauszüge reichen. Als Rechnung zählt jedes ausgewertete Dokument mit Betrag, das eine Zahlung erwartet – auch ohne Aufgabe (Lastschrift, Beitragsrechnung, Kaufbeleg, Erstattung), nicht aber Preiserhöhungen oder reine Informationen.`,
+      `<b>Rechnungen</b> (Filter): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen zuerst, dann überfällig, offen, Lastschrift erwartet und bezahlt; darüber „Alle · Offen · Zu bestätigen · Bezahlt“, wann zuletzt abgeglichen wurde und welchen Zeitraum die Kontoauszüge abdecken. Rechnungen, die älter sind als die erste Buchung, ohne gefundene Zahlung zählen zu „Bezahlt“ als „vermutlich erledigt“ (neu in 1.64). Als Rechnung zählt jedes ausgewertete Dokument mit Betrag, das eine Zahlung erwartet – auch ohne Aufgabe (Lastschrift, Beitragsrechnung, Kaufbeleg, Erstattung), nicht aber Preiserhöhungen oder reine Informationen.`,
       `<b>Mögliche Zahlung prüfen (neu in 1.52):</b> Bei „Mögliche Zahlung gefunden – ist es diese?“ stehen das Rechnungsdatum (auch oben bei den Eckdaten), die Fälligkeit und der Empfänger der Rechnung, und jede mögliche Zahlung zeigt alles aus dem Kontoauszug: <b>Empfänger</b>, den ganzen Buchungstext, Konto, Art (z. B. SEPA-Lastschrift), Kategorie, Vertrag und Notiz. Bucht PayPal bei Bank oder Karte ab, ist der Empfänger dein PayPal-Konto („Empfänger: PayPal … (für …)“) – zuordnen gehört die Rechnung zur Zahlung, mit der der Empfänger das Geld bekommen hat, also zur Zahlung im PayPal-Konto. Deren Abbuchung bei der Bank ist eine Umbuchung und wird nie vorgeschlagen; nur wenn die Zahlung im PayPal-Konto in den Kontoauszügen fehlt, steht die Lastschrift von PayPal für sie (orange erklärt). Seit 1.62 zeigt „Dokument hier anzeigen“ im Kasten die Rechnung gleich dort, über den möglichen Zahlungen – nicht erst unten mit „Ansehen“ (bei einer Mail ihren Text).`,
       `<b>Zahlung im Dokument</b>: grün „Bezahlt am …“ mit Buchung, Konto und warum sie passt – bei abweichendem Betrag auch die Differenz (z. B. 3,50 € mehr durch eine Mahngebühr), bei Teilzahlungen „Teilweise bezahlt“. „In den Kontoauszügen ansehen“ springt zur Buchung in peBs Kontoauszüge, wo die Rechnung ebenfalls steht (mit Link hierher). „Zuordnung lösen“ nimmt eine falsche Zuordnung weg: automatisch abgehakte Aufgaben werden wieder offen, und diese Buchung wird der Rechnung nicht noch einmal zugeordnet. Unsichere Treffer stehen als „Mögliche Zahlung gefunden“ mit „Ja, das ist die Zahlung“ und „Nein“ da.`,
       `<b>Ablage &amp; Abschluss</b> (unten im aufgeklappten Dokument): Die Leiste zeigt den Ablauf – hochgeladen → Paperless → ausgewertet → Aufgaben → einsortiert → abgeschlossen. Darunter Ordner (passende vorhandene Ordner zum Antippen) und Dateiname, dann <b>Einsortieren &amp; abschließen</b>, <b>Nur einsortieren</b> oder <b>Nur abschließen</b>. Sind noch Aufgaben offen, fragt die Karte, ob sie mit abgehakt werden.`,
@@ -8137,6 +8155,7 @@ class PebsAssistentKarte extends HTMLElement {
       .z-oben { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
       .z-name { font-weight: 600; overflow-wrap: anywhere; }
       .z-wert { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; } .z-wert.rot { color: var(--rot); }
+      .z-erklaerung { margin: 2px 4px 8px; line-height: 1.4; }
       .z-stand { font-size: 12px; color: var(--ink2); margin-top: 2px; } .z-stand.muss { color: var(--rot); } .z-stand.gut { color: var(--gruen); }
       .z-zeile.doppelt .z-wert { text-decoration: line-through; color: var(--ink2); font-weight: 600; }
       .z-doppelt-info { color: var(--ink2); margin-top: 2px; }

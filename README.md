@@ -346,12 +346,26 @@ German user interface.*
   Ab 1.62.1 zählen Datum (auch mit Uhrzeit) und Geldbetrag nie als Nummer – weder aus Eckdaten wie „Rechnungsdatum“,
   „Bestelldatum“ oder „Rechnungsbetrag“ noch aus Aufgaben oder der Referenz der Auswertung (`logik._keine_nummer`,
   `_REFERENZ_NICHT_NAME`); sonst passte das Datum zu jeder Kartenzahlung dieses Tages.
+  - **Älter als die Kontoauszüge** (ab 1.64.0): Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge –
+    etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als **vermutlich
+    erledigt** („Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden (Kontoauszüge ab
+    …)“): nicht unter „Zu überweisen“ und nicht im Sensor, keine Lastschrift erwartet, kein „überfällig“, kein
+    „Buchung fehlt“ und keine unsicheren Vorschläge. Maßgeblich ist das Rechnungsdatum, ohne eines die Fälligkeit,
+    sonst der Eingang. Sicher gefundene Zahlungen zählen weiter; als bezahlt markiert, abgehakt oder selbst
+    abgeschlossen ist die Rechnung erledigt (ohne Suche nach einer Buchung), laut Beleg bezahlt bleibt sie das. Die
+    erste Buchung fragt jeder Abgleich bei peBs Kontoauszüge ab (`buchungen` ohne Filter, Feld `von`) und merkt sie
+    sich in `abgleich.ab`. Gesucht wird seitdem in allen Kontoauszügen ab der ersten Buchung (höchstens 10 Jahre zurück,
+    bis 1.62: 3 Jahre). Der Abgleich ist dafür schneller geworden: Empfänger (Ähnlichkeit der Namen) und fremde
+    Rechnungsnummern prüft er nur noch bei Buchungen, die sonst passen könnten – bei vielen alten Rechnungen stand Home
+    Assistant sonst einige Sekunden.
 - **Zahlungen** (Reiter „Zahlungen“, ab 1.42.0 – im Dashboard Finanzen als eigene Karte
   `custom:pebs-zahlungen-karte`, z. B. Ansicht „Zu überweisen“): alles, was zu überweisen ist, an einer Stelle – jede
   Rechnung aus Dokumenten und jede Mail mit Zahlungsaufgabe, nach Fälligkeit, mit Summe, Empfänger, Verwendungszweck
   (Rechnungs-, Kunden- oder Vertragsnummer) und „Kopieren“ für die Banking-App. Gruppen: Buchung fehlt, Zahlung
   gefunden? (bestätigen), Zu überweisen, Bezahlt – Buchung wird gesucht, Lastschriften & Gutschriften, Bezahlt &
-  archiviert (90 Tage), Doppelt – aussortiert (ab 1.63.0, 90 Tage).
+  archiviert (90 Tage), Doppelt – aussortiert (ab 1.63.0, 90 Tage) und ab 1.64.0 „Vermutlich erledigt – älter als die
+  Kontoauszüge“ (zugeklappt, mit „Ist bezahlt“ und „Keine Zahlung nötig“). Oben steht, welchen Zeitraum die
+  Kontoauszüge abdecken („vom … bis …“).
   - **Dokument gleich darunter** (ab 1.62.0): Der Chip, der sagt, woher eine Zahlung kommt („Rechnung vom …“,
     „E-Mail“), ist ein Knopf – er zeigt die Datei direkt unter der Zahlung (dieselbe Vorschau wie „Ansehen“: Seiten,
     Zoom, „Öffnen“), bei einer Mail ihren gespeicherten Text mit „In Gmail öffnen“. So lässt sich eine gefundene
@@ -383,10 +397,12 @@ German user interface.*
     zurück.
   - Sensor `sensor.pebs_assistent_zu_ueberweisen`: Anzahl offener Zahlungen; Attribute `summe`, `ohne_betrag`,
     `ueberfaellig`, `naechste_faelligkeit`, `zu_bestaetigen`, `buchung_fehlt`, `bezahlt_markiert`, `erwartet`,
-    `doppelt` (ab 1.63.0), `kontoauszuege_bis`, `liste` (nicht im Verlauf).
+    `doppelt` (ab 1.63.0), `kontoauszuege_bis`, ab 1.64.0 `kontoauszuege_ab` und `vermutlich_erledigt`, `liste` (nicht im
+    Verlauf).
 - **Rechnungen** (Filter im Reiter Dokumente): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen,
-  überfällig, offen, Lastschrift erwartet, teilweise oder bezahlt (mit Datum, Betrag und Differenz) –, wann zuletzt
-  abgeglichen wurde und bis wann die Kontoauszüge reichen. „In den Kontoauszügen ansehen“ springt zur Buchung.
+  überfällig, offen, Lastschrift erwartet, teilweise oder bezahlt (mit Datum, Betrag und Differenz), ab 1.64.0 auch
+  „vermutlich erledigt“ (unter „Bezahlt“) –, wann zuletzt abgeglichen wurde und welchen Zeitraum die Kontoauszüge
+  abdecken. „In den Kontoauszügen ansehen“ springt zur Buchung.
 - **Einsortieren in Synology Drive**: „aus“ (Standard – alles bleibt im Import-Ordner, die übrigen Ordner werden nicht
   angesehen), „vorschlag“ (Ordner wird vorgeschlagen, Ablegen per Knopf) oder „automatisch“.
 - **Zwei Ablagen**: Nennt peBs Ordnerstruktur einen weiteren Drive-Bereich (Dienst `pebs_ordnerstruktur.ablageorte`,

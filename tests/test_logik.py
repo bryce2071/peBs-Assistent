@@ -788,6 +788,106 @@ def test_zahlungsaufgabe_ohne_tun_abgeschlossen():
         "bezahlt"
 
 
+def test_rechnung_vor_den_kontoauszuegen():
+    """Ab 1.64.0: Rechnungen vor der ersten Buchung in peBs Kontoauszüge (ab) gelten ohne gefundene Zahlung als
+    vermutlich erledigt – nicht zu überweisen, keine Lastschrift erwartet, kein „fehlt“. Gefunden, Vorschläge und
+    „keine Zahlung nötig“ gehen vor; markiert, abgehakt oder abgeschlossen ist sie erledigt."""
+    heute = date(2026, 12, 20)
+    ab = "2022-05-24"
+    alt = rechnung(datum="2022-03-01", eckdaten=[{"name": "Betrag", "wert": "42,50 €"},
+                                                 {"name": "Zahlbar bis", "wert": "15.03.2022"}],
+                   aufgaben=[{"id": "a1", "text": "42,50 € überweisen"}])
+    r = logik.rechnung_aus_dokument(alt)
+    assert logik.vor_kontoauszuegen(r, ab) and not logik.vor_kontoauszuegen(r, "")
+    assert not logik.vor_kontoauszuegen(None, ab) and not logik.vor_kontoauszuegen(r, "2022-03-01")  # derselbe Tag
+    st = logik.rechnung_status(alt, r, heute, "2026-12-18", ab)
+    assert st["stand"] == "vermutlich" and st["ab"] == ab and not logik.zu_ueberweisen(st)
+    assert st["text"] == ("Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden "
+                          "(Kontoauszüge ab 24.05.2022)")
+    assert "vermutlich" in logik.ZAHLUNG_FERTIG
+    # ohne ab (noch kein Abgleich) und für Rechnungen nach der ersten Buchung wie bisher
+    assert logik.rechnung_status(alt, r, heute, "2026-12-18")["stand"] == "ueberfaellig"
+    assert logik.rechnung_status(alt, r, heute, "2026-12-18", "2022-02-01")["stand"] == "ueberfaellig"
+    # gefunden, unsichere Vorschläge und „keine Zahlung nötig“ gehen vor
+    assert logik.rechnung_status({**alt, "zahlung": {"datum": "2022-06-01", "betrag": 42.5}}, r, heute, "", ab)[
+        "stand"] == "bezahlt"
+    assert logik.rechnung_status({**alt, "zahlung_vorschlaege": [{"buchung": "fg:1"}]}, r, heute, "", ab)["stand"] == \
+        "vorschlag"
+    keine = {**alt, "zahlung_hand": {"datum": "2026-12-20", "art": "keine"}}
+    assert logik.rechnung_status(keine, r, heute, "", ab)["stand"] == "keine"
+    # von Hand als bezahlt markiert: erledigt – keine Suche, kein „fehlt“, auch wenn die Kontoauszüge weiter reichen
+    hand = {**alt, "zahlung_hand": {"zeit": "2026-12-20T10:00:00+01:00", "datum": "2026-12-20", "art": "ueberwiesen"}}
+    st = logik.rechnung_status(hand, r, date(2027, 1, 20), "2027-01-15", ab)
+    assert st["stand"] == "erledigt" and st["text"] == \
+        "Als bezahlt markiert am 20.12.2026 – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden"
+    bestaetigt = {**hand, "zahlung_hand": {**hand["zahlung_hand"], "bestaetigt": "2026-12-21"}}
+    assert logik.rechnung_status(bestaetigt, r, heute, "", ab)["text"].startswith(
+        "Von dir als bezahlt bestätigt am 21.12.2026 – Zahlungsdatensätze")
+    abgehakt = {**alt, "aufgaben": [{"id": "a1", "text": "42,50 € überweisen", "erledigt": "2026-12-19T08:00:00+01:00"}]}
+    st = logik.rechnung_status(abgehakt, logik.rechnung_aus_dokument(abgehakt), heute, "2026-12-30", ab)
+    assert st["stand"] == "erledigt" and st["text"].startswith("Abgehakt am 19.12.2026 – Zahlungsdatensätze")
+    # selbst abgeschlossen (ohne offene Zahlungsaufgabe) bzw. laut Beleg bezahlt
+    zu = {**alt, "aufgaben": [], "abgeschlossen": "2026-12-18T09:00:00+01:00"}
+    st = logik.rechnung_status(zu, logik.rechnung_aus_dokument(zu), heute, "", ab)
+    assert st["stand"] == "erledigt" and st["text"].startswith("Abgeschlossen am 18.12.2026 – Zahlungsdatensätze")
+    beleg = rechnung(art="Kaufbeleg", datum="2021-07-03", eckdaten=[{"name": "Summe", "wert": "9,99 €"}])
+    st = logik.rechnung_status(beleg, logik.rechnung_aus_dokument(beleg), heute, "", ab)
+    assert st["stand"] == "beleg" and st["text"].startswith("Laut Beleg bezahlt – Zahlungsdatensätze")
+    # Lastschrift und Gutschrift: nicht mehr „erwartet“
+    lastschrift = rechnung(art="Beitragsrechnung", datum="2022-01-10",
+                           eckdaten=[{"name": "Beitrag", "wert": "19,87 €"},
+                                     {"name": "Fälligkeit", "wert": "11.06.2022 (Lastschrift)"}])
+    r_l = logik.rechnung_aus_dokument(lastschrift)
+    assert r_l["art"] == "lastschrift"
+    assert logik.rechnung_status(lastschrift, r_l, heute, "2026-12-18", ab)["stand"] == "vermutlich"
+    gutschrift = rechnung(art="Gutschrift", datum="2022-02-02", eckdaten=[{"name": "Erstattung", "wert": "12,00 €"}])
+    r_g = logik.rechnung_aus_dokument(gutschrift)
+    assert r_g["richtung"] == "ein" and logik.rechnung_status(gutschrift, r_g, heute, "", ab)["stand"] == "vermutlich"
+    # ohne Rechnungsdatum zählt die Fälligkeit, ohne beide der Eingang (bei Mails der Tag der Mail)
+    ohne_datum = {**alt, "auswertung": {**alt["auswertung"], "datum": ""}}
+    r_o = logik.rechnung_aus_dokument(ohne_datum)
+    assert r_o["datum"] == "" and r_o["faellig"] == "2022-03-15" and logik.vor_kontoauszuegen(r_o, ab)
+    mail = {"id": "m1", "mail": True, "datum": "2021-11-30T08:00:00+01:00",
+            "aufgaben": [{"id": "a1", "text": "Mitgliedsbeitrag überweisen"}],
+            "auswertung": {"art": "Brief", "absender": "Musterverein", "datum": ""}}
+    r_m = logik.rechnung_oder_aufgabe(mail)
+    assert r_m["betrag"] is None and r_m["hochgeladen"] == "2021-11-30"
+    assert logik.rechnung_status(mail, r_m, heute, "", ab)["stand"] == "vermutlich"
+    neu_dok = {**ohne_datum, "auswertung": {**ohne_datum["auswertung"], "eckdaten": [
+        {"name": "Betrag", "wert": "42,50 €"}]}}  # ohne Datum und Fälligkeit: hochgeladen im Dezember 2026
+    assert not logik.vor_kontoauszuegen(logik.rechnung_aus_dokument(neu_dok), ab)
+
+
+def test_zahlung_finden_prueft_nur_was_noetig_ist(monkeypatch):
+    """Ab 1.64.0: Bei alten Rechnungen kommen alle Buchungen in Frage – Empfänger (Ähnlichkeit der Namen) und fremde
+    Nummern prüft zahlung_finden nur noch bei Buchungen, die sonst passen könnten. Das Ergebnis bleibt gleich."""
+    aufrufe = []
+    echt = logik._empfaenger_passt
+
+    def zaehlen(namen, b):
+        aufrufe.append(b["id"])
+        return echt(namen, b)
+
+    monkeypatch.setattr(logik, "_empfaenger_passt", zaehlen)
+    buchungen = [logik.buchung_vorbereiten({
+        "id": f"fg:{i}", "datum": f"2025-{1 + i % 12:02d}-{1 + i % 28:02d}", "betrag": -(10 + i * 0.37),
+        "gegenpartei": f"Musterladen Nummer {i}", "zweck": f"Einkauf {100000 + i}"}) for i in range(400)]
+    buchungen.append(logik.buchung_vorbereiten({"id": "fg:treffer", "datum": "2025-03-04", "betrag": -77.77,
+                                                "gegenpartei": "Stadtwerke Musterstadt", "zweck": "RE 2025-0815"}))
+    r = {"betrag": 77.77, "richtung": "aus", "art": "ueberweisung", "empfaenger": ["Stadtwerke Musterstadt"],
+         "referenzen": [{"wert": "20250815", "fest": True}], "datum": "2021-02-01", "faellig": "2021-02-15",
+         "hochgeladen": "2026-12-07", "aufgaben": [], "zahlungsaufgaben": []}
+    erg = logik.zahlung_finden(r, buchungen, vergeben=set(), abgelehnt=set(), haeufig=set(),
+                               fremde_nummern={f"{100000 + i}" for i in range(400)}, heute=date(2026, 12, 20))
+    assert erg["stand"] == "bezahlt" and [b["id"] for b in erg["buchungen"]] == ["fg:treffer"]
+    assert aufrufe == ["fg:treffer"]  # nur die Buchung mit der Rechnungsnummer
+    aufrufe.clear()
+    ohne = {**r, "referenzen": [], "betrag": 55.55}
+    assert logik.zahlung_finden(ohne, buchungen, vergeben=set(), abgelehnt=set(), haeufig=set(), fremde_nummern=set(),
+                                heute=date(2026, 12, 20))["stand"] == "keine"
+    assert len(aufrufe) < 20  # nur Buchungen mit ähnlichem Betrag (Mahngebühr, Skonto), nicht alle 401
+
+
 def test_auswertung_mit_zahlung():
     aus, fehler, _h = pruefen({**AUSWERTUNG, "zahlung": {"betrag": "123,45 €", "referenz": "4711", "art": "Überweisung",
                                                          "faellig": "20.12.2026"}})

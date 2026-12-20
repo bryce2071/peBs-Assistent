@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.63.0"
+VERSION = "1.64.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -366,7 +366,9 @@ ABGLEICH_PAUSE_S = 15  # nach einem Import oder einer Auswertung kurz sammeln, d
 ABGLEICH_ALLE_S = 6 * 3600  # spätestens so oft abgleichen
 ABGLEICH_START_S = 120  # nach dem Start (z. B. nach einem Update) einmal abgleichen
 ABGLEICH_VORLAUF_TAGE = 120  # Buchungen so weit vor der ältesten Rechnung mitlesen (wiederkehrende Nummern erkennen)
-ABGLEICH_MAX_TAGE = 3 * 365  # höchstens so weit zurück
+# höchstens so weit zurück (bis 1.62: 3 Jahre). Ab 1.64.0 bestimmt die erste Buchung in peBs Kontoauszüge, ab wann
+# gesucht wird; Rechnungen davor ohne gefundene Zahlung gelten als vermutlich erledigt (logik.vor_kontoauszuegen).
+ABGLEICH_MAX_TAGE = 10 * 365
 MAX_ABGELEHNT = 30  # verworfene Buchungen je Dokument
 
 # Rückfragen an Claude (Aufträge je Dokument)

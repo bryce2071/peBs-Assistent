@@ -2149,6 +2149,38 @@ def zahlung_angaben(b: dict[str, Any], grund: str = "") -> dict[str, Any]:
     }
 
 
+class _Merkmale(dict):
+    """Was eine Buchung mit einer Rechnung gemeinsam hat (für zahlung_finden): fest (die Rechnungsnummer, die im Text
+    steht), dauer (Kunden- bzw. Vertragsnummer), empf und aehnlich (Empfänger), nah (am Tag der Rechnung bzw. der
+    Fälligkeit), abstand (Tage bis zur Fälligkeit). Ab 1.64.0 wird jedes erst berechnet, wenn es gebraucht wird: Bei
+    Rechnungen aus dem Altbestand kommen alle Buchungen der Kontoauszüge in Frage, und der Vergleich der Namen
+    (SequenceMatcher) kostet – vorher brauchte der Abgleich dafür Sekunden, in denen Home Assistant stand."""
+
+    def __init__(self, b: dict[str, Any], r: dict[str, Any], fest: list[str], dauer: list[str],
+                 namen: tuple[set[str], set[str]], ziel: str) -> None:
+        super().__init__()
+        self._b, self._r, self._fest, self._dauer, self._namen, self._ziel = b, r, fest, dauer, namen, ziel
+
+    def __missing__(self, key: str) -> Any:
+        b = self._b
+        if key == "fest":
+            wert: Any = next((n for n in self._fest if _nummer_in(n, b)), "")
+        elif key == "dauer":
+            wert = any(_nummer_in(n, b) for n in self._dauer)
+        elif key in ("empf", "aehnlich"):
+            self["empf"], self["aehnlich"] = _empfaenger_passt(self._namen, b)
+            return self[key]
+        elif key == "nah":
+            wert = any(a is not None and a <= NAH_TAGE for a in (_abstand(b["datum"], self._r.get("datum")),
+                                                                  _abstand(b["datum"], self._r.get("faellig"))))
+        elif key == "abstand":
+            wert = _abstand(b["datum"], self._ziel) if self._ziel else None
+        else:
+            raise KeyError(key)
+        self[key] = wert
+        return wert
+
+
 def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeben: set[str], abgelehnt: set[str],
                    haeufig: set[str], fremde_nummern: set[str], dok_id: str = "", heute: date | None = None
                    ) -> dict[str, Any]:
@@ -2172,24 +2204,24 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
             return False
         if b["datum"] < start:
             return False
-        if any(x.get("quelle") == "pebs_assistent" and x.get("id") != dok_id for x in b.get("belege") or []):
-            return False  # schon einer anderen Rechnung zugeordnet
-        # Steht die Nummer einer anderen Rechnung im Text (und nicht die eigene), gehört die Zahlung dorthin
-        return not (any(n in b["_kompakt"] for n in fremd) and not any(_nummer_in(n, b) for n in fest))
+        # schon einer anderen Rechnung zugeordnet
+        return not any(x.get("quelle") == "pebs_assistent" and x.get("id") != dok_id for x in b.get("belege") or [])
+
+    fremd_merk: dict[str, bool] = {}
+
+    def nicht_fremd(b: dict[str, Any]) -> bool:
+        """Steht die Nummer einer anderen Rechnung im Text (und nicht die eigene), gehört die Zahlung dorthin. Ab 1.64.0
+        erst geprüft, wenn eine Buchung sonst passt (Betrag) – bei vielen Rechnungen sind das viele Nummern."""
+        if b["id"] not in fremd_merk:
+            fremd_merk[b["id"]] = any(_nummer_in(n, b) for n in fest) or not any(n in b["_kompakt"] for n in fremd)
+        return fremd_merk[b["id"]]
 
     kandidaten = [b for b in buchungen if frei(b)]
-    merk: dict[str, dict[str, Any]] = {}
+    merk: dict[str, _Merkmale] = {}
 
-    def m(b: dict[str, Any]) -> dict[str, Any]:
+    def m(b: dict[str, Any]) -> _Merkmale:
         if b["id"] not in merk:
-            passt, aehnlich = _empfaenger_passt(namen, b)
-            nr_fest = next((n for n in fest if _nummer_in(n, b)), "")
-            merk[b["id"]] = {
-                "fest": nr_fest, "dauer": any(_nummer_in(n, b) for n in dauer), "empf": passt, "aehnlich": aehnlich,
-                "nah": any(a is not None and a <= NAH_TAGE for a in (_abstand(b["datum"], r.get("datum")),
-                                                                      _abstand(b["datum"], r.get("faellig")))),
-                "abstand": _abstand(b["datum"], ziel) if ziel else None,
-            }
+            merk[b["id"]] = _Merkmale(b, r, fest, dauer, namen, ziel)
         return merk[b["id"]]
 
     def grund_von(x: dict[str, Any], exakt: bool = True) -> str:
@@ -2202,7 +2234,8 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
             teile.append("Kunden- bzw. Vertragsnummer im Text")
         return ", ".join(teile)
 
-    exakt = [b for b in kandidaten if abs(b["_betrag"] - betrag) <= 0.005]
+    exakt = [b for b in kandidaten if abs(b["_betrag"] - betrag) <= 0.005 and nicht_fremd(b)]
+    exakt_ids = {b["id"] for b in exakt}
     # Wiederkehrend (gleicher Betrag an denselben Empfänger mehrmals): nur die Zahlung nahe der Fälligkeit
     stark_alle = [b for b in buchungen if b["_richtung"] == r["richtung"] and abs(b["_betrag"] - betrag) <= 0.005
                   and (m(b)["empf"] or m(b)["dauer"]) and not m(b)["fest"]]
@@ -2237,6 +2270,7 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
         erste = nummer_exakt[0]
         return {"stand": "bezahlt", "buchungen": [erste], "grund": grund_von(m(erste)),
                 "hinweis": doppelt(nummer_exakt[1:])}
+    # (mit der eigenen Nummer im Text ist eine Buchung nie die einer anderen Rechnung – nicht_fremd braucht es hier nicht)
     mit_nummer = sorted((b for b in kandidaten if m(b)["fest"] and (m(b)["empf"] or len(m(b)["fest"]) >= 8)),
                         key=lambda b: b["datum"])
     if mit_nummer:
@@ -2285,8 +2319,8 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
         schwach, key=lambda b: (not m(b)["aehnlich"], not m(b)["nah"], m(b)["abstand"] or 0))]
     # 4. passender Empfänger, aber anderer Betrag (z. B. Mahngebühr ohne Rechnungsnummer im Verwendungszweck)
     if not wiederkehrend:
-        anders = [b for b in kandidaten if b not in exakt and (m(b)["empf"] or m(b)["dauer"])
-                  and untere <= b["_betrag"] <= obere and zeit_ok(b)]
+        anders = [b for b in kandidaten if untere <= b["_betrag"] <= obere and b["id"] not in exakt_ids and zeit_ok(b)
+                  and nicht_fremd(b) and (m(b)["empf"] or m(b)["dauer"])]
         vorschlaege += [_vorschlag(b, f"Empfänger passt, Betrag {euro_text(b['_betrag'])} statt {euro_text(betrag)}")
                         for b in sorted(anders, key=lambda b: (m(b)["abstand"] or 0))]
     if vorschlaege:
@@ -2315,8 +2349,22 @@ HAND_NACHFRIST_TAGE = 7
 HAND_WARNEN_TAGE = 60
 HAND_ARTEN = ("ueberwiesen", "keine")  # überwiesen (Buchung erwartet) bzw. keine Zahlung nötig (storniert, verrechnet)
 ZU_UEBERWEISEN = ("offen", "ueberfaellig", "teilweise")
-ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "keine", "doppelt")  # erledigt: abgehakt und bestätigt bzw. alt,
-# ohne Buchung; doppelt (ab 1.63.0): dieselbe Rechnung wie ein anderer Eintrag – bezahlt wird dort
+ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "keine", "doppelt", "vermutlich")  # erledigt: abgehakt und bestätigt
+# bzw. alt, ohne Buchung; doppelt (ab 1.63.0): dieselbe Rechnung wie ein anderer Eintrag – bezahlt wird dort;
+# vermutlich (ab 1.64.0): älter als die Kontoauszüge
+# Ab 1.64.0: Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge (z. B. aus dem Altbestand), kann ihre
+# Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als vermutlich erledigt – nicht unter „Zu überweisen“,
+# keine Lastschrift erwartet, kein Hinweis auf eine fehlende Buchung, keine unsicheren Vorschläge.
+VOR_KONTOAUSZUG_TEXT = "Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden"
+
+
+def vor_kontoauszuegen(r: dict[str, Any] | None, ab: str) -> bool:
+    """Liegt die Rechnung vor dem ersten Tag der Kontoauszüge (ab, JJJJ-MM-TT)? Maßgeblich ist das Rechnungsdatum,
+    ohne eines die Fälligkeit, sonst der Eingang (Mail bzw. Hochladen) – keins davon liegt vor dem Rechnungsdatum."""
+    if not r or not ab:
+        return False
+    bezug = str(r.get("datum") or r.get("faellig") or r.get("hochgeladen") or "")[:10]
+    return bool(_tag(bezug)) and bezug < ab
 
 
 def zahlungsaufgaben(dok: dict[str, Any], *, offen: bool = False) -> list[dict[str, Any]]:
@@ -2387,14 +2435,16 @@ def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "") -> dict[str, Any] | None:
+def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "", ab: str = ""
+                    ) -> dict[str, Any] | None:
     """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, doppelt (ab 1.63.0: dieselbe Rechnung wie ein
     anderer Eintrag – mit doppelt_von, doppelt_hand, doppelt_grund, doppelt_zeit), vorschlag, keine (von Hand: keine
     Zahlung nötig), markiert (von Hand als bezahlt markiert bzw. abgehakt – die Buchung wird noch gesucht), fehlt
     (markiert, aber die Kontoauszüge reichen eine Woche weiter und zeigen keine Buchung), erwartet (Lastschrift oder
     Gutschrift noch nicht da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (markiert und bestätigt oder
-    länger her – ohne Buchung), ueberfaellig oder offen – mit Text, Empfänger, Verwendungszweck und offenem Rest. bis:
-    Datum der neuesten Buchung in peBs Kontoauszüge."""
+    länger her – ohne Buchung), vermutlich (ab 1.64.0: älter als die Kontoauszüge, keine Zahlung gefunden – vermutlich
+    erledigt), ueberfaellig oder offen – mit Text, Empfänger, Verwendungszweck und offenem Rest. bis: Datum der neuesten
+    Buchung in peBs Kontoauszüge, ab: der ersten (vor_kontoauszuegen)."""
     z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else None
     if r is None and not z:
         return None
@@ -2446,6 +2496,8 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
             text = f"Keine Zahlung – {wer} am {datum_de(mark['datum'])} {wie}"
         status.update(stand="keine", text=text)
         return status
+    if vor_kontoauszuegen(r, ab):  # ab 1.64.0: die Zahlung kann nicht in den Kontoauszügen stehen
+        return _vor_kontoauszug_status(status, dok, r, mark, ab)
     if mark and mark["hand"]:
         return _markiert_status(status, mark, heute, bis)
     alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
@@ -2475,6 +2527,27 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
         status.update(stand="offen", text=f"Offen{faellig}")
     if bis and status["stand"] in ("offen", "ueberfaellig"):
         status["text"] += f" (Kontoauszüge bis {datum_de(bis)})"
+    return status
+
+
+def _vor_kontoauszug_status(status: dict[str, Any], dok: dict[str, Any], r: dict[str, Any],
+                            mark: dict[str, Any] | None, ab: str) -> dict[str, Any]:
+    """Rechnung vor der ersten Buchung der Kontoauszüge, keine Zahlung gefunden (ab 1.64.0): von Hand als bezahlt
+    markiert, abgehakt oder abgeschlossen ist sie erledigt, laut Beleg bezahlt bleibt „beleg“ – sonst „vermutlich“.
+    Gesucht wird keine Buchung mehr, deshalb gibt es auch kein „fehlt“."""
+    status["ab"] = ab
+    if mark:
+        wer = (f"Von dir als bezahlt bestätigt am {datum_de(mark['bestaetigt'])}" if mark.get("bestaetigt") else
+               f"{'Als bezahlt markiert' if mark['hand'] else 'Abgehakt'} am {datum_de(mark['datum'])}")
+        status.update(stand="erledigt", text=f"{wer} – {VOR_KONTOAUSZUG_TEXT}")
+    elif r.get("art") == "beleg":
+        status.update(stand="beleg", text=f"Laut Beleg bezahlt – {VOR_KONTOAUSZUG_TEXT}")
+    elif dok.get("abgeschlossen") and not dok.get("mail") and not r.get("aufgaben"):
+        status.update(stand="erledigt", text=f"Abgeschlossen am {datum_de(str(dok['abgeschlossen'])[:10])} – "
+                                             f"{VOR_KONTOAUSZUG_TEXT}")
+    else:
+        status.update(stand="vermutlich", text=f"Vermutlich erledigt – {VOR_KONTOAUSZUG_TEXT} (Kontoauszüge ab "
+                                               f"{datum_de(ab)})")
     return status
 
 

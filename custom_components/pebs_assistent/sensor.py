@@ -163,5 +163,6 @@ class ZuUeberweisenSensor(_Basis):
             "naechste_faelligkeit": u["naechste_faelligkeit"], "zu_bestaetigen": u["zu_bestaetigen"],
             "buchung_fehlt": u["buchung_fehlt"], "bezahlt_markiert": u["markiert"], "erwartet": u["erwartet"],
             "doppelt": u["doppelt"],  # ab 1.63.0: als doppelt aussortiert
-            "kontoauszuege_bis": u["bis"], "liste": u["liste"],
+            "kontoauszuege_bis": u["bis"], "kontoauszuege_ab": u["ab"], "vermutlich_erledigt": u["vermutlich"],
+            "liste": u["liste"],
         }

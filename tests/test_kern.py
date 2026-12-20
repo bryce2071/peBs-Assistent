@@ -872,10 +872,15 @@ async def test_paperless_titel(hass, paperless, webdav):
 
 
 class FakeKontoauszuege:
-    """peBs Kontoauszüge im Speicher: Dienste buchungen (suchen), buchung (Notiz) und – ab 1.10.0 – belege."""
+    """peBs Kontoauszüge im Speicher: Dienste buchungen (suchen), buchung (Notiz) und – ab 1.10.0 – belege.
 
-    def __init__(self, hass, buchungen, alt=False):
+    beginn: Tag der ersten Buchung im Konto – wie bei echten Kontoauszügen gibt es ältere Buchungen als die des
+    Tests; ohne Datumsfilter meldet „von“ diesen Tag (ab 1.64.0 gelten Rechnungen davor als vermutlich erledigt).
+    None: die erste Buchung der Liste."""
+
+    def __init__(self, hass, buchungen, alt=False, beginn="2026-01-02"):
         self.buchungen = buchungen
+        self.beginn = beginn
         self.notizen: list[dict] = []
         self.suchen: list[dict] = []
         self.belege: list[dict] = []  # alle Aufrufe des Dienstes belege (Einträge)
@@ -895,9 +900,15 @@ class FakeKontoauszuege:
                and (not f.get("von") or b["datum"] >= f["von"]) and (not f.get("bis") or b["datum"] <= f["bis"])
                and (not f.get("suche") or all(w in f"{b['gegenpartei']} {b['zweck']}".lower()
                                               for w in f["suche"].lower().split()))]
+        if f.get("sortierung") in ("datum_auf", "datum_ab"):
+            aus = sorted(aus, key=lambda b: b["datum"], reverse=f["sortierung"] == "datum_ab")
         pro, seite = int(f.get("pro_seite") or 100), int(f.get("seite") or 1)
         teil = aus[(seite - 1) * pro:seite * pro]
-        return {"anzahl": len(aus), "von": None, "bis": None, "seiten": max(1, -(-len(aus) // pro)),
+        # wie peBs Kontoauszüge: von/bis = frühester und spätester Tag aller Treffer (nicht nur dieser Seite)
+        tage = [b["datum"] for b in aus] + ([self.beginn] if self.beginn and not (set(f) - {"pro_seite", "seite",
+                                                                                           "sortierung"}) else [])
+        return {"anzahl": len(aus), "von": min(tage, default=None),
+                "bis": max((b["datum"] for b in aus), default=None), "seiten": max(1, -(-len(aus) // pro)),
                 "buchungen": [{**b, "belege": self.belege_von(b["id"])} for b in teil]}
 
     def belege_von(self, uid):
@@ -942,7 +953,10 @@ async def test_zahlungsabgleich_nach_import(hass, paperless, webdav):
     z = d["zahlung"]
     assert z["buchung"] == "fg:2" and z["buchungen"] == ["fg:2"] and z["beleg"] and z["im_kontoauszug"]
     assert "Rechnungsnummer" in z["grund"] and z["differenz"] == 0 and z["abgehakt"] == [a1["id"]]
-    assert ka.suchen[0]["umbuchungen"] is False and ka.notizen == []
+    # zuerst die erste Buchung überhaupt (ab 1.64.0), dann die Buchungen des Zeitraums ohne Umbuchungen
+    assert ka.suchen[0] == {"pro_seite": 1, "sortierung": "datum_auf"}
+    assert ka.suchen[1]["umbuchungen"] is False and ka.notizen == []
+    assert kern.daten["abgleich"]["ab"] == "2026-01-02"
     assert ka.belege == [{"buchung": "fg:2", "quelle": "pebs_assistent", "id": d["id"],
                           "titel": "Stromrechnung Dezember 2026", "art": "Rechnung", "datum": "2026-12-01",
                           "betrag": 123.45, "hinweis": ""}]
@@ -1040,6 +1054,76 @@ async def test_zahlungsabgleich_nur_wenn_eindeutig(hass, paperless, webdav):
     erg = await dienst(hass, "zahlungen_abgleichen")
     assert erg["ok"] and erg["bezahlt"] == ["Stromrechnung Dezember 2026"] and d["zahlung"]["buchung"] == "fg:1"
     assert "zahlung_vorschlaege" not in d
+
+
+def _rechnung_von(titel, absender, datum, eckdaten, aufgaben=(), zusammenfassung=""):
+    """Auswertung einer Rechnung für die Tests (frei erfunden)."""
+    return {**AUSWERTUNG, "titel": titel, "absender": absender, "datum": datum, "eckdaten": list(eckdaten),
+            "zusammenfassung": zusammenfassung or f"Rechnung von {absender}.", "aufgaben": list(aufgaben),
+            "handlung": {"stufe": "nein", "text": ""} if not aufgaben else AUSWERTUNG["handlung"],
+            "paperless": {**AUSWERTUNG["paperless"], "titel": titel, "korrespondent": absender, "datum": datum},
+            "ablage": {**AUSWERTUNG["ablage"], "dateiname": f"{datum} {absender}"}}
+
+
+@pytest.mark.asyncio
+async def test_rechnungen_vor_den_kontoauszuegen(hass, paperless, webdav):
+    """Ab 1.64.0: Rechnungen vor der ersten Buchung in peBs Kontoauszüge gelten ohne gefundene Zahlung als vermutlich
+    erledigt – nicht zu überweisen, keine Lastschrift erwartet, keine unsicheren Vorschläge. Eine sichere Zahlung zählt
+    trotzdem, und gesucht wird in allen Kontoauszügen ab der ersten Buchung (bis 1.62 nur drei Jahre zurück)."""
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [
+        buchung(1, "2022-06-15", -77.77, "Anderer Laden", "Kartenzahlung"),  # gleicher Betrag: wäre ein Vorschlag
+        buchung(2, "2023-02-01", -250.0, "Muster Versicherung AG", "Beitrag RE-2022-1234"),
+        buchung(3, "2026-12-05", -10.0, "Musterladen", "Kartenzahlung"),
+    ], beginn="2022-05-24")
+    a = await ausgewertet(hass, kern, name="A.pdf", auswertung=_rechnung_von(
+        "Rechnung Musterfirma Mai 2022", "Musterfirma", "2022-05-10",
+        [{"name": "Betrag", "wert": "77,77 €"}, {"name": "Zahlbar bis", "wert": "24.05.2022"}],
+        [{"text": "77,77 € an Musterfirma überweisen", "bis": "2022-05-24", "stufe": "muss"}]))
+    b = await ausgewertet(hass, kern, name="B.pdf", auswertung=_rechnung_von(
+        "Beitragsrechnung 2023", "Muster Versicherung AG", "2022-12-20",
+        [{"name": "Betrag", "wert": "250,00 €"}, {"name": "Rechnungsnummer", "wert": "RE-2022-1234"}]))
+    c = await ausgewertet(hass, kern, name="C.pdf", auswertung=_rechnung_von(
+        "Beitrag Musterverein 2021", "Musterverein", "2021-11-02",
+        [{"name": "Beitrag", "wert": "19,87 €"}, {"name": "Fälligkeit", "wert": "15.11.2021 (Lastschrift)"}]))
+    await hass.spaeter_ausloesen()  # nach der Auswertung wird abgeglichen
+    assert b["zahlung"]["buchung"] == "fg:2" and "Rechnungsnummer" in b["zahlung"]["grund"]
+    assert ka.suchen[-1]["von"] < "2023-01-01"  # nicht mehr nur drei Jahre zurück
+    erg = await dienst(hass, "zahlungen_abgleichen")
+    assert erg["ok"] and erg["geprueft"] == 2 and erg["vorschlaege"] == 0
+    abgl = kern.daten["abgleich"]
+    assert abgl["ab"] == "2022-05-24" and abgl["vermutlich"] == 2
+    assert "2 älter als die Kontoauszüge (vermutlich erledigt)" in abgl["text"]
+    assert abgl["text"].endswith("Kontoauszüge vom 24.05.2022 bis 05.12.2026")
+    heute = ha_attrappe.UHR.jetzt.date()
+    st_a = kern.zahlung_status(a, heute, abgl["bis"])
+    assert st_a["stand"] == "vermutlich" and "zahlung_vorschlaege" not in a  # kein unsicherer Vorschlag
+    assert st_a["text"] == ("Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden "
+                            "(Kontoauszüge ab 24.05.2022)")
+    assert kern.zahlung_status(c, heute, abgl["bis"])["stand"] == "vermutlich"  # keine Lastschrift erwartet
+    assert kern.zahlung_status(b, heute, abgl["bis"])["stand"] == "bezahlt"
+    u = kern.zahlungen_uebersicht(liste=True)
+    assert u["anzahl"] == 0 and u["liste"] == [] and u["vermutlich"] == 2 and u["ab"] == "2022-05-24"
+    assert u["erwartet"] == 0 and kern.rechnungen_uebersicht()["vermutlich"] == 2
+    karte = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == a["id"])
+    assert karte["rechnung"]["stand"] == "vermutlich" and kern.ergebnis()["abgleich"]["ab"] == "2022-05-24"
+
+    # „Ist bezahlt“: erledigt und archiviert – ohne Suche nach einer Buchung; zurücknehmen: wieder vermutlich erledigt
+    antwort = await dienst(hass, "zahlung", aktion="bezahlt", id=a["id"])
+    assert antwort["ok"] and antwort["text"] == "Als bezahlt markiert und archiviert." and a["abgeschlossen"]
+    assert a["aufgaben"][0]["notiz"] == "Von dir als bezahlt markiert (07.12.2026)"
+    st_a = kern.zahlung_status(a, heute, abgl["bis"])
+    assert st_a["stand"] == "erledigt" and st_a["text"] == \
+        "Als bezahlt markiert am 07.12.2026 – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden"
+    antwort = await dienst(hass, "zahlung", aktion="offen", id=a["id"])
+    assert antwort["ok"] and antwort["text"].startswith("Markierung zurückgenommen")
+    assert kern.zahlung_status(a, heute, abgl["bis"])["stand"] == "vermutlich" and not a["abgeschlossen"]
+
+    # ohne erste Buchung (peBs Kontoauszüge leer) bleibt der letzte bekannte Tag
+    ka.buchungen.clear()
+    ka.beginn = None
+    await dienst(hass, "zahlungen_abgleichen")
+    assert kern.daten["abgleich"]["ab"] == "2022-05-24"
 
 
 @pytest.mark.asyncio

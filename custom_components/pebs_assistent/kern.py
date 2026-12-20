@@ -3034,8 +3034,8 @@ class Dokumentenimport:
             "paperless_id": dok.get("paperless_id"),
             # Stand des automatischen Zahlungsabgleichs (z. B. „Bezahlt am 22.10.2026 · 46,00 €“)
             "zahlung": (logik.rechnung_status(dok, logik.rechnung_aus_dokument(dok), dt_util.now().date(),
-                                              str(self.daten.get("abgleich", {}).get("bis") or "")) or {}).get("text",
-                                                                                                                ""),
+                                              str(self.daten.get("abgleich", {}).get("bis") or ""),
+                                              self._kontoauszuege_ab()) or {}).get("text", ""),
         }
 
     async def _offene_auftraege(self, daten: dict[str, Any]) -> dict[str, Any]:
@@ -3747,10 +3747,15 @@ class Dokumentenimport:
             return None
         if e.get("mail") and not self._mail_zahlbar(e):
             return None
-        st = logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis)
+        st = logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis, self._kontoauszuege_ab())
         if st and st.get("stand") == "doppelt":  # ab 1.63.0: die behaltene Rechnung dazu (Karte: Text und Sprung)
             st["doppelt_zu"] = self._doppelt_zu(e, heute, bis)
         return st
+
+    def _kontoauszuege_ab(self) -> str:
+        """Ab 1.64.0: erster Tag, ab dem Zahlungen gesucht werden – die erste Buchung in peBs Kontoauszüge (vom letzten
+        Abgleich). Rechnungen davor ohne gefundene Zahlung gelten als vermutlich erledigt (logik.vor_kontoauszuegen)."""
+        return str(self.daten.get("abgleich", {}).get("ab") or "")
 
     @staticmethod
     def _doppelt(e: dict[str, Any]) -> bool:
@@ -3763,7 +3768,7 @@ class Dokumentenimport:
         h = self._eintrag((e.get("zahlung_doppelt") or {}).get("von"))
         if h is None or h is e:
             return None
-        st = logik.rechnung_status(h, logik.rechnung_oder_aufgabe(h), heute, bis) or {}
+        st = logik.rechnung_status(h, logik.rechnung_oder_aufgabe(h), heute, bis, self._kontoauszuege_ab()) or {}
         return {"id": h["id"], "mail": bool(h.get("mail")),
                 "titel": txt((h.get("auswertung") or {}).get("titel") or h.get("betreff") or h.get("name"), 120),
                 "empfaenger": st.get("empfaenger") or "", "stand": st.get("stand") or "", "text": st.get("text") or ""}
@@ -3788,6 +3793,13 @@ class Dokumentenimport:
     def _vollstaendig(dok: dict[str, Any]) -> bool:
         z = dok.get("zahlung")
         return isinstance(z, dict) and z.get("vollstaendig", True) is not False
+
+    async def _erste_buchung(self, heute: date) -> str:
+        """Ab 1.64.0: Tag der ersten Buchung in peBs Kontoauszüge – der Dienst buchungen gibt ohne Filter in „von“ den
+        frühesten Tag aller Buchungen zurück (sonst zählt die erste Buchung nach Datum); "" ohne Buchungen."""
+        erg = await self._buchungen({"pro_seite": 1, "sortierung": "datum_auf"})
+        tage = [erg.get("von")] + [b.get("datum") for b in erg.get("buchungen") or [] if isinstance(b, dict)]
+        return next((t for t in (datum_sauber(str(x or "")[:10], heute) for x in tage) if t), "")
 
     async def _alle_buchungen(self, von: str, bis: str) -> list[dict[str, Any]]:
         """Alle Buchungen eines Zeitraums aus peBs Kontoauszüge (seitenweise, ohne Umbuchungen)."""
@@ -3825,22 +3837,29 @@ class Dokumentenimport:
         starts = [s for s in starts if datum_sauber(s, heute)]
         buchungen: list[dict[str, Any]] = []
         bis = ""
-        if starts:
-            grenze = (heute - timedelta(days=ABGLEICH_MAX_TAGE)).isoformat()
-            von = max(grenze, (date.fromisoformat(min(starts)) - timedelta(days=ABGLEICH_VORLAUF_TAGE)).isoformat())
-            try:
+        grenze = (heute - timedelta(days=ABGLEICH_MAX_TAGE)).isoformat()
+        roh: list[dict[str, Any]] = []
+        try:
+            erste = await self._erste_buchung(heute)  # ab 1.64.0: ab wann es Buchungen gibt
+            if starts:
+                von = max(grenze, (date.fromisoformat(min(starts)) - timedelta(days=ABGLEICH_VORLAUF_TAGE)).isoformat())
                 roh = await self._alle_buchungen(von, heute.isoformat())
-            except Exception as err:  # noqa: BLE001 – peBs Kontoauszüge kann gerade starten oder fehlen
-                _LOGGER.warning("peBs Assistent: peBs Kontoauszüge nicht abfragbar: %s", err)
-                self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "zeit": _iso(),
-                                          "text": f"peBs Kontoauszüge nicht abfragbar: {err}"[:200]}
-                self._speichern()
-                return {"ok": False, "fehler": f"peBs Kontoauszüge: {err}"}
+        except Exception as err:  # noqa: BLE001 – peBs Kontoauszüge kann gerade starten oder fehlen
+            _LOGGER.warning("peBs Assistent: peBs Kontoauszüge nicht abfragbar: %s", err)
+            self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "zeit": _iso(),
+                                      "text": f"peBs Kontoauszüge nicht abfragbar: {err}"[:200]}
+            self._speichern()
+            return {"ok": False, "fehler": f"peBs Kontoauszüge: {err}"}
+        # Ab hier werden Zahlungen gesucht: die erste Buchung, höchstens ABGLEICH_MAX_TAGE zurück. Rechnungen davor ohne
+        # gefundene Zahlung gelten als vermutlich erledigt (logik.vor_kontoauszuegen). Ohne Buchungen bleibt der alte Tag.
+        ab = max(erste, grenze) if erste else self._kontoauszuege_ab()
+        if starts:
             buchungen = [b for b in (logik.buchung_vorbereiten(x) for x in roh) if b]
             bis = max((b["datum"] for b in buchungen), default="")
             if not buchungen:  # peBs Kontoauszüge startet noch oder hat keine Buchungen: Vorschläge nicht verwerfen
                 self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "zeit": _iso(),
-                                          "text": "peBs Kontoauszüge hat (noch) keine Buchungen für den Zeitraum"}
+                                          "text": "peBs Kontoauszüge hat (noch) keine Buchungen für den Zeitraum",
+                                          **({"ab": ab} if ab else {})}
                 self._speichern()
                 return {"ok": True, "geprueft": 0, "bezahlt": [], "teilweise": 0, "vorschlaege": 0, "unklar": 0,
                         "bis": "", "text": self.daten["abgleich"]["text"]}
@@ -3867,7 +3886,8 @@ class Dokumentenimport:
                     bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
                 else:
                     teilweise += 1
-            elif erg["stand"] == "vorschlag" and not self._keine_zahlung(dok):
+            elif erg["stand"] == "vorschlag" and not self._keine_zahlung(dok) and not logik.vor_kontoauszuegen(r, ab):
+                # (älter als die Kontoauszüge: vermutlich erledigt – unsichere Vorschläge wären dort meist falsch)
                 dok["zahlung_vorschlaege"] = [self._vorschlag_eintrag(v["buchung"], v["grund"])
                                               for v in erg["vorschlaege"]]
                 vorschlaege += 1
@@ -3892,7 +3912,7 @@ class Dokumentenimport:
                     bezahlt.append((m.get("auswertung") or {}).get("titel") or m.get("betreff") or "E-Mail")
                 else:
                     teilweise += 1
-            elif erg["stand"] == "vorschlag" and not self._keine_zahlung(m):
+            elif erg["stand"] == "vorschlag" and not self._keine_zahlung(m) and not logik.vor_kontoauszuegen(r, ab):
                 m["zahlung_vorschlaege"] = [self._vorschlag_eintrag(v["buchung"], v["grund"]) for v in erg["vorschlaege"]]
                 vorschlaege += 1
             else:
@@ -3904,7 +3924,11 @@ class Dokumentenimport:
             neu_belege += self._beleg_eintraege(dok, r, [nach_id.get(i) or {"id": i} for i in self._zahlung_ids(dok)])
         await self._belege_schreiben(neu_belege, nach_id)
         pruefen = pruefen + mails_pruefen
-        offen = sum(1 for d, _r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege"))
+        ohne = [(d, r) for d, r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege")]
+        # ab 1.64.0: älter als die Kontoauszüge – ohne Markierung vermutlich erledigt, mit ihr erledigt
+        alt = [(d, r) for d, r in ohne if logik.vor_kontoauszuegen(r, ab)]
+        vor = sum(1 for d, r in alt if (logik.rechnung_status(d, r, heute, bis, ab) or {}).get("stand") == "vermutlich")
+        offen = len(ohne) - len(alt)
         teile = [f"{len(pruefen)} offene Rechnung{'en' if len(pruefen) != 1 else ''} geprüft" if pruefen
                  else "keine offenen Rechnungen"]
         if bezahlt:
@@ -3915,11 +3939,14 @@ class Dokumentenimport:
             teile.append(f"{vorschlaege} mit möglicher Zahlung zum Bestätigen")
         if offen and pruefen:
             teile.append(f"{offen} noch ohne Zahlung")
+        if vor:
+            teile.append(f"{vor} älter als die Kontoauszüge (vermutlich erledigt)")
         if bis:
-            teile.append(f"Kontoauszüge bis {logik.datum_de(bis)}")
+            teile.append(f"Kontoauszüge {'vom ' + logik.datum_de(ab) + ' ' if ab else ''}bis {logik.datum_de(bis)}")
         self.daten["abgleich"] = {"zeit": _iso(), "text": ", ".join(teile), "bezahlt": bezahlt[-10:],
-                                  "bis": bis or self.daten.get("abgleich", {}).get("bis", ""),
-                                  "rechnungen": len(rechnungen) + len(mails), "vorschlaege": vorschlaege}
+                                  "bis": bis or self.daten.get("abgleich", {}).get("bis", ""), "ab": ab,
+                                  "rechnungen": len(rechnungen) + len(mails), "vorschlaege": vorschlaege,
+                                  "vermutlich": vor}
         self._speichern()
         if bezahlt:
             _LOGGER.info("peBs Assistent: %s Rechnungen in peBs Kontoauszüge bezahlt gefunden", len(bezahlt))
@@ -4141,8 +4168,11 @@ class Dokumentenimport:
         alt = e.get("zahlung_hand") if isinstance(e.get("zahlung_hand"), dict) else {}
         notizen = dict(alt.get("notizen") or {})
         abgehakt = list(alt.get("aufgaben") or [])
+        # ab 1.64.0: älter als die Kontoauszüge – dort wird keine Buchung gesucht
+        vor = logik.vor_kontoauszuegen(logik.rechnung_oder_aufgabe(e), self._kontoauszuege_ab())
         notiz = (f"Keine Zahlung nötig – von dir am {logik.datum_de(heute.isoformat())} markiert" if art == "keine" else
-                 f"Von dir als bezahlt markiert ({logik.datum_de(tag)}) – die Buchung wird in den Kontoauszügen gesucht")
+                 f"Von dir als bezahlt markiert ({logik.datum_de(tag)})" +
+                 ("" if vor else " – die Buchung wird in den Kontoauszügen gesucht"))
         for a in logik.zahlungsaufgaben(e, offen=True):
             notizen.setdefault(a["id"], a.get("notiz") or "")
             a.update(erledigt=jetzt, status="erledigt", notiz=notiz, mit_zahlung=True)
@@ -4157,7 +4187,7 @@ class Dokumentenimport:
         self._speichern(e)
         if not e.get("mail"):
             self._tags_abgleichen_planen(e["id"])
-        if art == "ueberwiesen":
+        if art == "ueberwiesen" and not vor:
             self._abgleich_planen()  # steht die Buchung schon in den Kontoauszügen, gleich finden
         archiv = e.get("zahlung_archiv") or {}
         abgelegt = archiv.get("abgeschlossen") or archiv.get("mail_erledigt")
@@ -4166,7 +4196,8 @@ class Dokumentenimport:
             text += " und archiviert"
         elif archiv.get("offen"):
             text += f" – {archiv['offen']} weitere {'Aufgabe bleibt' if archiv['offen'] == 1 else 'Aufgaben bleiben'} offen"
-        return {"ok": True, "text": text + ("." if art == "keine" else ". Die Buchung wird in den Kontoauszügen gesucht."),
+        return {"ok": True, "text": text + ("." if art == "keine" or vor else
+                                            ". Die Buchung wird in den Kontoauszügen gesucht."),
                 "archiviert": bool(abgelegt)}
 
     def _markierung_loesen(self, e: dict[str, Any]) -> dict[str, Any]:
@@ -4195,6 +4226,9 @@ class Dokumentenimport:
         self._speichern(e)
         if not e.get("mail"):
             self._tags_abgleichen_planen(e["id"])
+        if logik.vor_kontoauszuegen(r, self._kontoauszuege_ab()):  # ab 1.64.0
+            return {"ok": True, "text": "Markierung zurückgenommen – die Rechnung ist älter als die Kontoauszüge und "
+                                        "steht wieder unter „Vermutlich erledigt“.", "aufgaben": geoeffnet}
         return {"ok": True, "text": "Wieder offen – steht unter „Zu überweisen“.", "aufgaben": geoeffnet}
 
     def _markierung_bestaetigen(self, e: dict[str, Any]) -> dict[str, Any]:
@@ -4288,6 +4322,7 @@ class Dokumentenimport:
                     (e.get("mail") and not self._mail_zahlbar(e)):
                 continue
             if (r := logik.rechnung_aus_dokument(e)) is not None:
+                # ohne ab (1.64.0): auch Doppel von Rechnungen, die älter als die Kontoauszüge sind, werden erkannt
                 eintraege.append((e, r, logik.rechnung_status(e, r, heute, bis)))
         neu = logik.doppelte_rechnungen(eintraege)
         for kennung, info in neu.items():
@@ -4456,7 +4491,8 @@ class Dokumentenimport:
             "zu_bestaetigen": staende.get("vorschlag", 0), "buchung_fehlt": staende.get("fehlt", 0),
             "markiert": staende.get("markiert", 0), "erwartet": staende.get("erwartet", 0), "staende": staende,
             "doppelt": staende.get("doppelt", 0),  # ab 1.63.0: als doppelt aussortiert (zählen nicht mit)
-            "bis": bis or None,
+            "bis": bis or None, "ab": self._kontoauszuege_ab() or None,
+            "vermutlich": staende.get("vermutlich", 0),  # ab 1.64.0: älter als die Kontoauszüge
         }
         if liste:
             aus["liste"] = [{"titel": ((e.get("auswertung") or {}).get("titel") or e.get("betreff") or e.get("name")
@@ -4479,7 +4515,7 @@ class Dokumentenimport:
         for dok, r in self._rechnungen():
             if dok.get("abgeschlossen"):
                 continue
-            if st := logik.rechnung_status(dok, r, heute, bis):
+            if st := logik.rechnung_status(dok, r, heute, bis, self._kontoauszuege_ab()):
                 staende[st["stand"]] = staende.get(st["stand"], 0) + 1
         return {"anzahl": sum(staende.values()), **staende}
 
