@@ -666,6 +666,28 @@ def labor_beleg(dok: dict[str, Any]) -> dict[str, Any] | None:
             "abgeschlossen": bool(dok.get("abgeschlossen"))}
 
 
+def labor_nachtragen(dokumente: dict[str, dict[str, Any]], fragen: Any) -> int:
+    """Ab 1.74.2 (beim Laden): Laborwerte, die Claude über „Werte lesen“ gelesen hat, bevor sie ab 1.74.1 gleich am
+    Dokument stehen, an ihr Dokument schreiben – nur, wenn es noch keine trägt und seit dem Lesen nicht neu ausgewertet
+    wurde. Es zählt der neueste Lese-Auftrag. Rückgabe: Zahl der Dokumente."""
+    anzahl = 0
+    for f in fragen:
+        dok = dokumente.get(str(f.get("schluessel") or ""))
+        aus_ = (dok or {}).get("auswertung")
+        if not isinstance(aus_, dict) or not aus_ or isinstance(aus_.get("labor"), dict):
+            continue
+        for a in reversed(f.get("auftraege") or []):
+            lesen = a.get("lesen") or {}
+            if lesen.get("art") != "labor" or a.get("status") != "beantwortet":
+                continue
+            if isinstance(a.get("labor"), dict) and str(lesen.get("paperless_id")) == str(dok.get("paperless_id")) \
+                    and str(a.get("beantwortet") or "") >= str(aus_.get("stand") or ""):
+                aus_["labor"] = a["labor"]
+                anzahl += 1
+            break
+    return anzahl
+
+
 _LABOR_WORTE = re.compile(
     r"labor|blutbild|blutwert|blutentnahme|blutuntersuchung|hba1c|cholesterin|blutzucker|nüchternglukose|"
     r"schilddrüsenwert|nierenwert|leberwert|urinbefund|urinuntersuchung|blutfett|ferritin|vitamin[\s-]*d\b",

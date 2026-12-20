@@ -709,7 +709,9 @@
   Werte auch in die Auswertung des Dokuments, wenn der Auftrag zu einem Dokument hier gehört (Schlüssel = seine
   Kennung, dasselbe Paperless-Dokument, schon ausgewertet): Chip am Dokument, `labor_belege` liefert es, kein
   Kandidat fürs Nachholen mehr, und mit dem Dokument verschwinden die Werte in peBs Laborwerte. `labor.fuer` bleibt im
-  Feld – die Person des Dokuments (`auswertung.fuer`) wird nicht angefasst (zählt in peBs Kostenaufstellung). Ändern
+  Feld – die Person des Dokuments (`auswertung.fuer`) wird nicht angefasst (zählt in peBs Kostenaufstellung). Ab
+  1.74.2 holt `logik.labor_nachtragen` das beim Laden für Werte nach, die unter 1.74.0 gelesen wurden (nur ohne Werte
+  am Dokument und ohne neuere Auswertung). Ändern
   sich Felder, Dienste oder Antworten, in peBs Laborwerte (`quellen.py`, `kern._belege_uebernehmen`,
   `kern._lesen_uebernehmen`, `logik.befund_sauber`) mitziehen.
 - Überschriften ab 1.58.0 (Karte): Jede Überschrift ist ein Balken. `h3` = die Bereiche in „Zu tun“ (Zu entscheiden,

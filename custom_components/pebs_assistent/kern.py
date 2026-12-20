@@ -426,6 +426,8 @@ class Dokumentenimport:
             for a in f.get("auftraege") or []:
                 if a.get("lesen") and a.get("status") == "laeuft":
                     a["status"] = "faellig"
+        # unter 1.74.0 über „Werte lesen“ gelesene Laborwerte an ihr Dokument schreiben (ab 1.74.1 gleich beim Lesen)
+        logik.labor_nachtragen(self.daten["dokumente"], self.daten["fragen"].values())
         await self.mail.async_laden()
         self._steuer_umstellen()  # ab 1.66.0: Aufgaben „… vormerken“ übernimmt die Steuerliste – einmal für alle
         self.start = await async_start_daten_lesen(self.hass)

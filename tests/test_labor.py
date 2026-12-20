@@ -145,3 +145,35 @@ async def test_laborbefund_lesen_und_nachholen(hass, paperless, webdav):
     neu = await dienst(hass, "werte_lesen", aktion="neu", art="labor", herkunft="pebs_laborwerte",
                        schluessel=erg["id"], paperless_id=pid, titel="Laborbefund", hinweis="Wert prüfen.")
     assert neu["ok"]
+
+
+def test_labor_nachtragen():
+    """Ab 1.74.2: unter 1.74.0 gelesene Laborwerte kommen beim Laden an ihr Dokument – nicht, wenn es schon welche
+    trägt, seit dem Lesen neu ausgewertet wurde oder ein anderes Paperless-Dokument ist."""
+    lab = logik.labor_pruefen(LABOR, HEUTE)[0]
+
+    def welt(stand="2026-12-01T08:00:00+01:00", pid=12, labor=None, status="beantwortet"):
+        dokumente = {"d1234567890": {"id": "d1234567890", "paperless_id": 12,
+                                     "auswertung": {"art": "Laborbefund", "stand": stand,
+                                                    **({"labor": labor} if labor else {})}}}
+        fragen = [{"schluessel": "d1234567890", "herkunft": "pebs_laborwerte", "auftraege": [
+            {"status": "beantwortet", "beantwortet": "2026-12-10T07:00:00+01:00", "labor": {"werte": []},
+             "lesen": {"art": "labor", "paperless_id": pid}},
+            {"status": status, "beantwortet": "2026-12-20T22:39:00+01:00", "labor": lab,
+             "lesen": {"art": "labor", "paperless_id": pid}}]},
+            {"schluessel": "p401", "auftraege": [{"status": "beantwortet", "labor": lab,
+                                                  "lesen": {"art": "labor", "paperless_id": 401}}]}]
+        return dokumente, fragen
+
+    dokumente, fragen = welt()
+    assert logik.labor_nachtragen(dokumente, fragen) == 1
+    assert dokumente["d1234567890"]["auswertung"]["labor"] is lab
+    assert logik.labor_nachtragen(dokumente, fragen) == 0  # trägt schon Werte
+    for anders in (welt(stand="2026-12-21T09:00:00+01:00"), welt(pid=13), welt(labor={"werte": [1]})):
+        vorher = dict(anders[0]["d1234567890"]["auswertung"])
+        assert logik.labor_nachtragen(*anders) == 0 and anders[0]["d1234567890"]["auswertung"] == vorher
+    # der neueste Auftrag ist noch offen: der ältere beantwortete zählt
+    dokumente, fragen = welt(status="faellig")
+    assert logik.labor_nachtragen(dokumente, fragen) == 1
+    assert dokumente["d1234567890"]["auswertung"]["labor"] == {"werte": []}
+
