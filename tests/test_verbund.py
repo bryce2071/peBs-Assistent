@@ -228,3 +228,15 @@ def test_gleiche_sache_nur_zur_selben_zeit():
     assert VL.gleiche_sache(a, b)
     assert not VL.gleiche_sache(a, {**b, "datum": "2025-04-01"})
     assert VL.gleiche_sache(a, {**b, "datum": None})  # ohne Datum zählt es nicht
+
+
+async def test_derselbe_treffer_ueber_mehrere_bezuege_nur_einmal(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    Integration(hass, "pebs_kosten", "peBs Kosten", [], treffer=[
+        {"bezug": "buchung:b6", "art": "kosten", "id": "dok:d1", "titel": "Kosten: Benziner · Reifen"},
+        {"bezug": "paperless:101", "art": "kosten", "id": "dok:d1", "titel": "Kosten: Benziner · Reifen"},
+        {"bezug": "paperless:101", "art": "kosten", "id": "dok:d9", "titel": "Kosten: Haus · Strom"}])
+    anfrage = [{"ref": "v1", "herkunft": "pebs_konto", "id": "h1", "bezuege": ["buchung:b6", "paperless:101"]}]
+    voll = (await dienst(hass, "zusammenhang", eintraege=anfrage, voll=True))["eintraege"]["v1"]
+    kosten = [t["titel"] for g in voll["gruppen"] if g["domain"] == "pebs_kosten" for t in g["treffer"]]
+    assert kosten == ["Kosten: Benziner · Reifen", "Kosten: Haus · Strom"]

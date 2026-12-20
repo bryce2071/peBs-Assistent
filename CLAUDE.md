@@ -487,7 +487,11 @@
   Ab 1.73.0 (Karte): `_entVerbundHtml(a, e)` unter jedem nicht verworfenen Eintrag in „Zu entscheiden“ (nach
   `_entDetailsHtml`) – `PebsVerbund.html` mit herkunft = Domain der Integration, id = Kennung des Eintrags, Bezüge aus
   `e.bezuege` (neues, freiwilliges Feld in `assistent_offen`, README) und `paperless_id`/`dokument`. Nutzer von
-  `bezuege`: Fahrtenbuch ab 1.15.0 (`buchung:`, `paperless:`). Hilfe „Wichtig zu wissen“ und „So funktioniert's“ (Zu tun).
+  `bezuege`: Fahrtenbuch ab 1.15.0 (`buchung:`, `paperless:`), Kostenaufstellung ab 1.11.0. Hilfe „Wichtig zu wissen“
+  und „So funktioniert's“ (Zu tun).
+  Ab 1.73.1: `zusammenhang` nimmt je Eintrag und Integration einen Treffer (gleiche `art` + `id`) nur einmal – sonst
+  stand z. B. „Kosten: …“ dreimal unter einem Dokument (über `dokument:`, `paperless:` und `buchung:`). Test:
+  `test_derselbe_treffer_ueber_mehrere_bezuege_nur_einmal`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

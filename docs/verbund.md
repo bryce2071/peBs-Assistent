@@ -86,6 +86,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja | Abos und Käufe (bestellnr ohne „..N“) |
 | peBs Strom & Wasser | 1.20.0 | Hinweise (Thema „sw_<Bereich>“) | ja | – |
 | peBs Fahrtenbuch | 1.15.0 („Zu entscheiden“ mit `bezuege`) | – | – | Tankungen (paperless, buchung) |
+| peBs Kostenaufstellung | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Posten) | – | – | Posten (buchung, dokument, paperless; vertrag je Gruppe/Kategorie) |
 | übrige | folgen | | | |
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
@@ -113,4 +114,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
   (aus `assistent_offen` der Integration) und `paperless_id`/`dokument` des Eintrags. `herkunft` = Domain der
   Integration, `id` = Kennung des Eintrags – deren eigene Treffer zeigt die Zentrale dort nicht.
 - Integrationen geben `bezuege` mit, wenn sie mehr wissen als das Dokument (Fahrtenbuch ab 1.15.0: `buchung:` der
-  Tankzahlung bzw. der zum Tankbeleg passenden Abbuchung).
+  Tankzahlung bzw. der zum Tankbeleg passenden Abbuchung; Kostenaufstellung ab 1.11.0: Buchungen, Belege und Vertrag
+  aller Zahlungen eines Eintrags).
+- Ab 1.73.1 zeigt die Zentrale einen Treffer (gleiche `art` und `id`) je Eintrag nur einmal, auch wenn er über
+  mehrere Bezüge passt – `verbund_suchen` darf je passendem Bezug einen Treffer liefern.

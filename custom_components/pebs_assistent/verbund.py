@@ -331,7 +331,17 @@ class Verbund:
             for d, liste in treffer.items():
                 if d == e["herkunft"]:
                     continue
-                passend = [t for t in liste if t.get("bezug") in e["such"]]
+                passend, gesehen = [], set()
+                for t in liste:
+                    if t.get("bezug") not in e["such"]:
+                        continue
+                    # ab 1.73.1: derselbe Treffer über mehrere Bezüge (Buchung, Dokument, Paperless …) nur einmal
+                    k = (str(t.get("art") or ""), str(t.get("id"))) if t.get("id") not in (None, "") else None
+                    if k is not None and k in gesehen:
+                        continue
+                    if k is not None:
+                        gesehen.add(k)
+                    passend.append(t)
                 if passend:
                     gruppen.append({"domain": d, "name": self._name(d), "icon": "mdi:link-variant",
                                     "treffer": [{**{k: t.get(k) for k in ("art", "titel", "text", "datum", "betrag")},
