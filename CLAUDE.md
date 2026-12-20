@@ -81,10 +81,10 @@
   `a["erledigt"]` (ok, text, ziele, zeit, von) und bei ok `gelesen` – unter „Zu tun“ bleibt nichts. Ohne `erledigen`
   → Hinweis „nicht übernommen“. `auftrag` mit `aktion: erledigt_zurueck` (`_erledigt_zurueck`) ruft den Dienst mit
   `rueckgaengig` und `ziele` und setzt `erledigt.zurueck`/`zurueck_text`. Karte: `_erledigtHtml` (Stil `.termin`),
-  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.32.0 (offene Hinweise);
+  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.33.0 (offene Hinweise);
   ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
   „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist hier
-  und in peBs Kontoauszüge 1.32.0 gleich; die übrigen peBs-Karten haben noch die Fassung ohne – beim nächsten Update
+  und in peBs Kontoauszüge 1.33.0 gleich; die übrigen peBs-Karten haben noch die Fassung ohne – beim nächsten Update
   dort mitziehen (ohne `erledigen` ändert sich für sie nichts). Test: `test_frage_claude_hakt_eintrag_ab`.
 - Karte, Reiter „Zu tun“ (die zentrale Liste): Aufgaben (Zeile je Aufgabe, `_aufAufgabe` = `<Eintrag>:<Aufgabe>`) und
   „Rückfragen an Claude“ (`_rueckfragen()`, Zeile je Dokument, Mail oder Frage mit Rückfragen, `<Eintrag>:rueckfrage`).
