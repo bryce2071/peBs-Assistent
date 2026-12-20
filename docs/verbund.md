@@ -77,10 +77,13 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | Integration | ab Version | Einträge | Status | Suchen |
 |-------------|-----------|----------|--------|--------|
 | peBs Assistent (Zentrale) | 1.69.0 (Zeile unter Dokumenten/Mails ab 1.72.0) | – | – | eigene Dokumente/Mails |
-| peBs Kontoauszüge | 1.32.0 | Hinweise | ja | Buchungen, Verträge |
+| peBs Kontoauszüge | 1.32.0 (vertragsnr ab 1.35.0, Google-Bestellnummer ab 1.36.0) | Hinweise | ja | Buchungen, Verträge |
 | peBs Familienaufgaben | 1.18.0 | Aufgaben mit Verweis | ja (Verweis) | Aufgaben |
 | peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
 | peBs Versicherungen & Verträge | 1.25.0 | Befunde (Thema = Regel, „preis“ → „preiserhoehung“) | ja | Verträge (vertragsnr, paperless) |
+| peBs Garantieablaufliste | 1.2.0 | – | – | Garantien (bestellnr, paperless, dokument) |
+| peBs Einkäufe | 1.6.0 | – | – | Kassenzettel (dokument, paperless, buchung) |
+| peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja | Abos und Käufe (bestellnr ohne „..N“) |
 | übrige | folgen | | | |
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
