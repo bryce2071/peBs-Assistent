@@ -90,6 +90,9 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Gehaltsabrechnungen | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Monaten) | – | – | – (Gehaltsdaten bleiben dort) |
 | peBs Krankenkassenleistungen | 1.13.0 (Zeile unter Hinweisen und Dokumenten) | – | – | – (Gesundheitsdaten bleiben dort) |
 | peBs FRITZ!Box-Infos | 1.5.0 („Zu entscheiden“ mit `schluessel`) | – | meldet erledigt/ignoriert/offen je Anruf | – |
+| peBs Hausanalyse Live | 1.19.0 (Zeile unter Befunden) | – | meldet Antworten auf Befunde (Schlüssel aus „Weitergeben“) | – |
+| peBs Kaufwünsche | 1.11.0 | – | meldet gekauft / wieder aktiv (Schlüssel aller Bereiche) | – |
+| peBs Portainer-Updates | 1.16.0 | – | meldet installierte Version („Vor dem Update prüfen“) | – |
 | übrige | folgen | | | |
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
