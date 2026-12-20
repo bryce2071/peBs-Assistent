@@ -1284,6 +1284,106 @@ async def test_gefundene_zahlung_archiviert_nur_ohne_weitere_aufgaben(hass, pape
     assert zwei["zahlung_archiv"]["offen"] == 1 and not zwei["zahlung_archiv"]["abgeschlossen"]
 
 
+
+SCAN = {**NUR_ZAHLUNG, "absender": "Stadtwerke Musterstadt GmbH",
+        "aufgaben": [{"text": "123,45 € überweisen (Rechnung 4711)", "bis": "2026-12-20", "stufe": "muss"}]}
+
+
+@pytest.mark.asyncio
+async def test_doppelte_rechnung_wird_aussortiert(hass, paperless, webdav):
+    """Ab 1.63.0: dieselbe Rechnung zweimal (etwa direkt in Paperless und noch einmal über den Assistenten) – die zweite
+    wird aussortiert: Zahlungsaufgabe „hat sich erledigt“, archiviert, nicht in Summe, Sensor und Kostenaufstellung; die
+    Buchung bekommt die behaltene. „Nicht doppelt“ holt sie zurück – dann sortiert die Erkennung das Paar nicht wieder aus."""
+    kern = await einrichten(hass, paperless, webdav)
+    ka = FakeKontoauszuege(hass, [buchung(1, "2026-12-01", -50.0, "Stadtwerke Musterstadt", "Abschlag Dezember")])
+    a = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    ha_attrappe.UHR.vor(hours=2)
+    b = await ausgewertet(hass, kern, name="Scan.pdf", auswertung=SCAN)
+    await hass.spaeter_ausloesen()
+    d = b["zahlung_doppelt"]
+    assert d["von"] == a["id"] and not d["hand"]
+    assert d["grund"] == "gleiche Nummer, gleicher Betrag, gleiches Rechnungsdatum"
+    aufgabe = b["aufgaben"][0]
+    assert aufgabe["status"] == "hat_sich_erledigt" and aufgabe["erledigt"] and aufgabe["mit_doppelt"]
+    assert aufgabe["notiz"] == "Doppelt – dieselbe Zahlung wie „Stromrechnung Dezember 2026“ (bezahlt wird dort)"
+    assert b["abgeschlossen"] and b["zahlung_archiv"]["grund"] == "doppelt"
+    assert "zahlung_doppelt" not in a and not a["aufgaben"][0]["erledigt"] and not a.get("abgeschlossen")
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == b["id"])["rechnung"]
+    assert st["stand"] == "doppelt" and st["doppelt_von"] == a["id"] and st["doppelt_zu"]["id"] == a["id"]
+    assert st["text"] == ("Doppelt – dieselbe Zahlung wie „Stromrechnung Dezember 2026“ (Stadtwerke Musterstadt, "
+                          "123,45 €), automatisch aussortiert")
+    assert st["doppelt_zu"]["stand"] == "offen" and st["doppelt_zu"]["titel"] == "Stromrechnung Dezember 2026"
+    u = kern.zahlungen_uebersicht()
+    assert (u["anzahl"], u["summe"], u["doppelt"]) == (1, 123.45, 1)
+    sensor = hass.states.get("sensor.pebs_assistent_zu_ueberweisen")
+    assert sensor.state == "1" and sensor.attributes["summe"] == 123.45 and sensor.attributes["doppelt"] == 1
+    belege = await dienst(hass, "kosten_belege")
+    assert [x["id"] for x in belege["dokumente"]] == [a["id"]]  # zählt in der Kostenaufstellung nicht zweimal
+    assert not (await dienst(hass, "zahlung", aktion="bezahlt", id=b["id"]))["ok"]  # bezahlt wird die andere
+
+    # die Überweisung kommt: die Buchung bekommt die behaltene Rechnung, das Doppel bleibt aussortiert
+    ha_attrappe.UHR.vor(days=2)
+    ka.buchungen.append(buchung(2, "2026-12-08", -123.45, "Stadtwerke Musterstadt", "Rechnung 4711"))
+    hass.bus.async_fire("pebs_kontoauszuege_import", {"neu": 1})
+    await hass.spaeter_ausloesen()
+    assert a["zahlung"]["buchung"] == "fg:2" and "zahlung" not in b and b["zahlung_doppelt"]["von"] == a["id"]
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == b["id"])["rechnung"]
+    assert st["stand"] == "doppelt" and st["doppelt_zu"]["stand"] == "bezahlt"
+
+    # „Nicht doppelt“: zurück in die Liste, Aufgabe wieder offen (alte Notiz) – und es bleibt so
+    erg = await dienst(hass, "zahlung", aktion="nicht_doppelt", id=b["id"])
+    assert erg["ok"] and erg["aufgaben"] == 1 and erg["text"] == "Nicht doppelt – steht wieder unter „Zu überweisen“."
+    assert "zahlung_doppelt" not in b and b["doppelt_nein"] == [a["id"]] and not b["abgeschlossen"]
+    assert aufgabe["status"] == "offen" and not aufgabe["erledigt"] and aufgabe["notiz"] == ""
+    assert "mit_doppelt" not in aufgabe and "zahlung_archiv" not in b
+    await dienst(hass, "zahlungen_abgleichen")
+    assert "zahlung_doppelt" not in b and kern.zahlungen_uebersicht()["anzahl"] == 1
+
+    # von Hand als doppelt markieren (Knopf „Doppelt“ und die andere Zahlung wählen)
+    erg = await dienst(hass, "zahlung", aktion="doppelt", id=b["id"], von=a["id"])
+    assert erg["ok"] and erg["archiviert"] and erg["von"] == a["id"]
+    assert erg["text"] == "Als doppelt aussortiert und archiviert – bezahlt wird nur die andere."
+    assert b["zahlung_doppelt"]["hand"] and "doppelt_nein" not in b and b["abgeschlossen"]
+    st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == b["id"])["rechnung"]
+    assert st["text"].endswith("von dir aussortiert") and st["doppelt_grund"] == "von dir als doppelt markiert"
+    assert kern.zahlungen_uebersicht()["anzahl"] == 0
+    # nicht zu sich selbst, nicht die schon bezahlte, nicht ohne die andere, nicht im Kreis
+    assert not (await dienst(hass, "zahlung", aktion="doppelt", id=b["id"], von=b["id"]))["ok"]
+    assert not (await dienst(hass, "zahlung", aktion="doppelt", id=a["id"], von=b["id"]))["ok"]
+    assert not (await dienst(hass, "zahlung", aktion="doppelt", id=b["id"]))["ok"]
+    # die Aufgabe von Hand wieder öffnen: dann ist es auch nicht mehr doppelt (und bleibt es)
+    assert (await dienst(hass, "aufgabe", id=b["id"], aufgabe=aufgabe["id"], erledigt=False))["ok"]
+    assert "zahlung_doppelt" not in b and b["doppelt_nein"] == [a["id"]] and not b["abgeschlossen"]
+    # „Wieder offen“ bei einem Doppel heißt „Nicht doppelt“
+    assert (await dienst(hass, "zahlung", aktion="doppelt", id=b["id"], von=a["id"]))["ok"]
+    erg = await dienst(hass, "zahlung", aktion="offen", id=b["id"])
+    assert erg["ok"] and erg["text"].startswith("Nicht doppelt") and "zahlung_doppelt" not in b
+
+
+@pytest.mark.asyncio
+async def test_doppel_ohne_kontoauszuege_und_wenn_die_behaltene_fehlt(hass, paperless, webdav):
+    """Ohne peBs Kontoauszüge wird gleich nach der Auswertung aussortiert. Fehlt die behaltene Rechnung später
+    (entfernt), kommt das Doppel zurück; zeigt sie selbst auf eine andere, zeigt das Doppel dorthin."""
+    kern = await einrichten(hass, paperless, webdav)
+    a = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    ha_attrappe.UHR.vor(hours=2)
+    b = await ausgewertet(hass, kern, name="Scan.pdf", auswertung=SCAN)
+    assert b["zahlung_doppelt"]["von"] == a["id"] and b["abgeschlossen"]
+    assert kern.zahlungen_uebersicht()["anzahl"] == 1
+    # eine dritte, von Hand als Doppel von b markiert, zeigt nach dem nächsten Blick auf a
+    ha_attrappe.UHR.vor(hours=2)
+    c = await ausgewertet(hass, kern, name="Mail.pdf", auswertung={**SCAN, "datum": "2026-11-01"})
+    assert "zahlung_doppelt" not in c  # einen Monat früher: von selbst nicht
+    assert (await dienst(hass, "zahlung", aktion="doppelt", id=c["id"], von=b["id"]))["ok"]
+    assert c["zahlung_doppelt"]["von"] == a["id"]  # b ist selbst ein Doppel – es gilt die, die bleibt
+    # a wird entfernt: beide kommen zurück
+    assert (await dienst(hass, "entfernen", id=a["id"]))["ok"]
+    assert kern._doppelte_pruefen() == 0
+    for x in (b, c):
+        assert "zahlung_doppelt" not in x and not x["abgeschlossen"] and not x["aufgaben"][0]["erledigt"]
+        assert "doppelt_nein" not in x
+    assert kern.zahlungen_uebersicht()["anzahl"] == 2
+
 @pytest.mark.asyncio
 async def test_schon_bezahltes_wird_einmal_nachgezogen(hass, paperless, webdav):
     """Nach dem Update: was schon bezahlt ist und sonst nichts offen hat, wird einmal archiviert – danach nicht noch

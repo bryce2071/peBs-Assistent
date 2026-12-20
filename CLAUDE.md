@@ -163,6 +163,31 @@
   Nummern zählen für die anderen Mails als fremd). Gefunden: Aufgaben abgehakt, Mail erledigt – kein Beleg an der
   Buchung und keine Tags. Übernimmt ein Dokument die Aufgaben (`uebergeben`), fällt die Mail heraus. `zahlung` darf
   Claude ab 1.42.0 auch bei Mails liefern (`mail_logik.MAIL_ANLEITUNG`), nur wenn noch etwas zu zahlen ist.
+- Doppelte Rechnungen ab 1.63.0 (Regeln ohne HA in `logik.py`: `doppelt_merkmale`, `gleiche_rechnung`,
+  `doppelte_rechnungen`, `doppelt_text`, `DOPPELT_AUSSORTIERBAR`; Ablauf in `kern.py`: `_doppelte_pruefen`,
+  `_doppelt_markieren`, `_doppelt_aufheben`, `_doppelt_dienst`, `_nicht_doppelt`): dieselbe Rechnung zweimal (Anlass:
+  Scan direkt in Paperless und über den Assistenten, der Altbestand übernahm das Paperless-Exemplar ein zweites Mal).
+  Sicher dieselbe = gleiche Richtung, Betrag auf den Cent, gemeinsame feste Nummer (`referenzen` mit `fest`), Datum
+  höchstens `DOPPELT_TAGE` auseinander (sonst Fälligkeit; ohne beides nie von selbst), gemeinsames Empfängerwort;
+  verschiedene „Rechnungsnummer“-Eckdaten = zwei Rechnungen. Behalten (`_doppelt_vorrang`): bezahlt/teilweise,
+  markiert/fehlt/erledigt/beleg, offen – dann Dokument vor Mail, nicht `altbestand`, früher `hochgeladen`; „keine“
+  und „doppelt“ nie. Aussortiert wird nur `DOPPELT_AUSSORTIERBAR` (auch markiert/fehlt – sonst „Buchung fehlt“, weil
+  die Buchung der behaltenen gehört). Am Doppel: `zahlung_doppelt` (von, zeit, hand, grund, titel, empfaenger, betrag,
+  datum, aufgaben, notizen) – offene Zahlungsaufgaben und gleich lautende Aufgaben, die die behaltene auch hat
+  (`logik.aufgaben_texte`), „hat_sich_erledigt“ mit Marke `mit_doppelt`, archiviert mit grund „doppelt“. Stand
+  „doppelt“ in `rechnung_status` (nach einer gefundenen Zahlung, vor Vorschlägen und Markierungen; Felder
+  `doppelt_von`, `doppelt_hand`, `doppelt_grund`, `doppelt_zeit`, in `zahlung_status` dazu `doppelt_zu` mit Stand der
+  behaltenen). `_doppelte_pruefen` läuft am Anfang jedes `_abgleichen` (ohne Kontoauszüge aus `_abgleich_planen`),
+  holt Doppel zurück, deren behaltene fehlt (oder im Kreis), und zeigt Ketten auf die, die bleibt. Der Abgleich nimmt
+  Doppel nicht in `pruefen` und ihre Nummern nicht in `nummern`; `zahlungen_uebersicht` zählt sie in `doppelt`,
+  `_kosten_belege` gibt sie nicht an peBs Kostenaufstellung (sonst zählten sie dort zweimal). Dienst `zahlung`:
+  `doppelt` (id, von – folgt einer Kette, nie zu sich selbst, nicht für Einträge mit `zahlung`), `nicht_doppelt`
+  (merkt `doppelt_nein`, höchstens `DOPPELT_NEIN_MAX`); „offen“ heißt bei einem Doppel `nicht_doppelt`, „bezahlt“ geht
+  nicht. Wieder geöffnete Aufgabe mit `mit_doppelt` (`aufgabe_aendern`) hebt das Doppel ebenso auf. Karte: Gruppe
+  „doppelt“ in `ZAHLUNGS_GRUPPEN` (zugeklappt, grau, 90 Tage), `DOPPELT_KNOPF`, `_doppeltWahlHtml`/`_doppeltKandidaten`
+  (Zustand `_zDoppeltWahl`), `_doppelVon`, `_zGruppeVon`, `_doppeltInfoHtml`, Aktionen `z-doppelt-wahl|nein`,
+  `z-doppelt`, `z-nicht-doppelt`, `z-doppelt-zeigen`. Testdaten mit mehreren Rechnungen brauchen eigene Nummern (sonst
+  sind sie Doppel). Tests: `test_doppelte_rechnungen*`, `test_doppelt_im_stand` (logik), `test_doppel*` (kern).
 - Karte: Reiter `zahlungen` (`_zahlungenHtml`, Gruppen `ZAHLUNGS_GRUPPEN`, aufgeklappte Zeile `<Eintrag>:zahlung`
   mit `_dokHtml`/`_mailHtml` als Einbettung, Knöpfe `_zahlungKnoepfe` auch in der Zahlungsbox von Dokument und Mail).
   Kartentyp `custom:pebs-zahlungen-karte` (Klasse `PebsZahlungenKarte`, Option `nur_tab`): nur dieser Reiter, z. B.

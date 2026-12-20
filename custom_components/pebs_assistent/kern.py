@@ -1383,6 +1383,8 @@ class Dokumentenimport:
         for dok in self._sortiert():
             if dok.get("frage") or dok.get("mail"):
                 continue
+            if self._doppelt(dok):  # ab 1.63.0: dieselbe Rechnung wie ein anderes Dokument – zählt dort, nicht zweimal
+                continue
             try:
                 eintrag = logik.kosten_beleg(dok, self.zahlung_status(dok, heute, bis))
             except Exception:  # noqa: BLE001 – ein kaputtes Dokument soll die Liste nicht verhindern
@@ -2123,9 +2125,11 @@ class Dokumentenimport:
             if fehler:
                 return {"ok": False, "fehler": fehler}
         war_mit_zahlung = bool(aufgabe.get("mit_zahlung")) and bool(aufgabe.get("erledigt"))
+        war_mit_doppelt = bool(aufgabe.get("mit_doppelt")) and bool(aufgabe.get("erledigt"))
         if "status" in daten or "erledigt" in daten:
             aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
             aufgabe.pop("mit_zahlung", None)  # ebenso „Wieder offen“ im Reiter Zahlungen
+            aufgabe.pop("mit_doppelt", None)  # ebenso „Nicht doppelt“ (ab 1.63.0)
             aufgabe.pop("mit_termin", None)  # ebenso „Rückgängig“ einer Terminänderung (ab 1.60.0)
             if not self._rezept_sync:  # ebenso ein wieder offenes Rezept
                 aufgabe.pop("mit_rezept", None)
@@ -2176,6 +2180,10 @@ class Dokumentenimport:
             elif not any(logik.aufgabe_gemacht(a) for a in logik.zahlungsaufgaben(dok)):
                 # … oder jetzt ohne Tun abgeschlossen (ab 1.59.0): keine Zahlung nötig – es wird keine Buchung gesucht
                 dok["zahlung_hand"]["art"] = "keine"
+        if war_mit_doppelt and not aufgabe.get("erledigt") and self._doppelt(dok):
+            # Die Aufgabe, die das Aussortieren als Doppel abgeschlossen hat, ist wieder offen (ab 1.63.0): dann ist der
+            # Eintrag auch nicht mehr doppelt – und wird es nicht von selbst wieder
+            self._doppelt_aufheben(dok, merken=True)
         if ("status" in daten or "erledigt" in daten) and self._keine_zahlung(dok):
             dok.pop("zahlung_vorschlaege", None)  # nichts zu zahlen – unsichere Vorschläge braucht es nicht mehr
         self._speichern(dok)
@@ -3694,8 +3702,12 @@ class Dokumentenimport:
 
     @callback
     def _abgleich_planen(self) -> None:
-        """Kurz sammeln (mehrere Auswertungen oder ein Import), dann alle Rechnungen abgleichen."""
-        if self._stopp or self._abgleich_timer is not None or not self._kontoauszuege_da():
+        """Kurz sammeln (mehrere Auswertungen oder ein Import), dann alle Rechnungen abgleichen. Ohne peBs Kontoauszüge
+        werden ab 1.63.0 gleich die Doppel aussortiert (mit ihnen läuft das am Anfang jedes Abgleichs)."""
+        if self._stopp or self._abgleich_timer is not None:
+            return
+        if not self._kontoauszuege_da():
+            self._doppelte_pruefen()
             return
         self._abgleich_timer = async_call_later(self.hass, ABGLEICH_PAUSE_S, self._abgleich_ausloesen)
 
@@ -3735,7 +3747,26 @@ class Dokumentenimport:
             return None
         if e.get("mail") and not self._mail_zahlbar(e):
             return None
-        return logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis)
+        st = logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis)
+        if st and st.get("stand") == "doppelt":  # ab 1.63.0: die behaltene Rechnung dazu (Karte: Text und Sprung)
+            st["doppelt_zu"] = self._doppelt_zu(e, heute, bis)
+        return st
+
+    @staticmethod
+    def _doppelt(e: dict[str, Any]) -> bool:
+        """Ab 1.63.0: als doppelt aussortiert (dieselbe Rechnung wie ein anderer Eintrag)."""
+        return isinstance(e.get("zahlung_doppelt"), dict)
+
+    def _doppelt_zu(self, e: dict[str, Any], heute: date, bis: str) -> dict[str, Any] | None:
+        """Die behaltene Rechnung eines Doppels: Kennung, Titel, Empfänger, Stand und Text – None, wenn es sie nicht
+        mehr gibt (dann holt _doppelte_pruefen das Doppel zurück)."""
+        h = self._eintrag((e.get("zahlung_doppelt") or {}).get("von"))
+        if h is None or h is e:
+            return None
+        st = logik.rechnung_status(h, logik.rechnung_oder_aufgabe(h), heute, bis) or {}
+        return {"id": h["id"], "mail": bool(h.get("mail")),
+                "titel": txt((h.get("auswertung") or {}).get("titel") or h.get("betreff") or h.get("name"), 120),
+                "empfaenger": st.get("empfaenger") or "", "stand": st.get("stand") or "", "text": st.get("text") or ""}
 
     @staticmethod
     def _zahlung_ids(dok: dict[str, Any]) -> list[str]:
@@ -3779,11 +3810,12 @@ class Dokumentenimport:
             return await self._abgleichen()
 
     async def _abgleichen(self) -> dict[str, Any]:
+        self._doppelte_pruefen()  # ab 1.63.0: Doppel zuerst aussortieren – die Buchung gehört der behaltenen Rechnung
         heute = dt_util.now().date()
         rechnungen = self._rechnungen()
-        pruefen = [(d, r) for d, r in rechnungen if not self._vollstaendig(d)]
+        pruefen = [(d, r) for d, r in rechnungen if not self._vollstaendig(d) and not self._doppelt(d)]
         mails = self._rechnungen_mails()  # nach den Dokumenten – was ein Dokument hat, bekommt keine Mail
-        mails_pruefen = [(m, r) for m, r in mails if not self._vollstaendig(m)]
+        mails_pruefen = [(m, r) for m, r in mails if not self._vollstaendig(m) and not self._doppelt(m)]
         # schon zugeordnet, aber die Rechnung hängt noch nicht an der Buchung (z. B. aus 1.14 mit Notiz)
         hat_belege = self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege")
         belege_fehlen = [(d, r) for d, r in rechnungen if self._vollstaendig(d) and not d["zahlung"].get("beleg")
@@ -3815,7 +3847,7 @@ class Dokumentenimport:
         nach_id = {b["id"]: b for b in buchungen}
         haeufig = logik.haeufige_nummern([r for _d, r in rechnungen + mails], buchungen)
         nummern = {d["id"]: {x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in haeufig}
-                   for d, r in rechnungen}
+                   for d, r in rechnungen if not self._doppelt(d)}  # ein Doppel ist keine eigene Rechnung
         vergeben = {i for d, _r in rechnungen for i in self._zahlung_ids(d)}
         bezahlt: list[str] = []
         vorschlaege = teilweise = 0
@@ -3844,7 +3876,7 @@ class Dokumentenimport:
         # Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem nicht übernommenen Anhang) – ohne Beleg an der
         # Buchung, der gehört dem Dokument
         nummern_mails = {**nummern, **{m["id"]: {x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in
-                                                 haeufig} for m, r in mails}}
+                                                 haeufig} for m, r in mails if not self._doppelt(m)}}
         vergeben |= {i for m, _r in mails for i in self._zahlung_ids(m)}
         for m, r in sorted(mails_pruefen, key=lambda x: (not nummern_mails.get(x[0]["id"]), x[1]["datum"] or "9999")):
             eigene = set(self._zahlung_ids(m))
@@ -4021,7 +4053,8 @@ class Dokumentenimport:
         """Karte (und peBs Kontoauszüge): mögliche Zahlung bestätigen (zuordnen), verwerfen (ablehnen), eine
         Zuordnung lösen oder jetzt abgleichen (pruefen). Ab 1.42.0 (Reiter Zahlungen) auch: von Hand als bezahlt
         markieren (bezahlt; art keine = keine Zahlung nötig; datum = Tag der Überweisung), das zurücknehmen (offen) und
-        eine fehlende Buchung als bezahlt bestätigen (bestaetigen) – für Dokumente und Mails."""
+        eine fehlende Buchung als bezahlt bestätigen (bestaetigen) – für Dokumente und Mails. Ab 1.63.0: als doppelt
+        aussortieren (doppelt mit von = Kennung der behaltenen Rechnung) und das zurücknehmen (nicht_doppelt)."""
         aktion = str(daten.get("aktion") or "").strip().lower()
         if aktion == "pruefen":
             return await self._zahlungen_abgleichen()
@@ -4080,8 +4113,12 @@ class Dokumentenimport:
                 return self._markierung_loesen(dok)
             if aktion == "bestaetigen":
                 return self._markierung_bestaetigen(dok)
+            if aktion == "doppelt":
+                return self._doppelt_dienst(dok, daten)
+            if aktion == "nicht_doppelt":
+                return self._nicht_doppelt(dok)
         return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ (zuordnen, ablehnen, loesen, pruefen, bezahlt, "
-                                       f"offen, bestaetigen)."}
+                                       f"offen, bestaetigen, doppelt, nicht_doppelt)."}
 
     # ------------------------------------------------------------ Reiter Zahlungen: von Hand bezahlt, archivieren
 
@@ -4092,6 +4129,9 @@ class Dokumentenimport:
         Hinweis."""
         if self._vollstaendig(e):
             return {"ok": True, "text": "Schon bezahlt – die Zahlung steht in den Kontoauszügen."}
+        if self._doppelt(e):
+            return {"ok": False, "fehler": "Als doppelt aussortiert – bezahlt wird die andere. „Nicht doppelt“ holt "
+                                          "sie zurück."}
         art = str(daten.get("art") or "ueberwiesen").strip().lower()
         if art not in logik.HAND_ARTEN:
             return {"ok": False, "fehler": "Unbekannte Art (ueberwiesen oder keine)."}
@@ -4135,6 +4175,8 @@ class Dokumentenimport:
         if self._vollstaendig(e):
             return {"ok": False, "fehler": "Die Zahlung steht schon in den Kontoauszügen – zurücknehmen mit "
                                           "„Zuordnung lösen“."}
+        if self._doppelt(e):  # ab 1.63.0: bei einem Doppel heißt „Wieder offen“ „Nicht doppelt“
+            return self._nicht_doppelt(e)
         h = e.pop("zahlung_hand", None)
         h = h if isinstance(h, dict) else None
         r = logik.rechnung_oder_aufgabe(e) or {}
@@ -4211,6 +4253,160 @@ class Dokumentenimport:
             m["erledigt"] = None
             self.mail.speichern()
 
+    # ------------------------------------------------------------ Doppelte Rechnungen (ab 1.63.0)
+
+    @callback
+    def _doppelte_pruefen(self) -> int:
+        """Dieselbe Rechnung zweimal (zwei Dokumente oder Dokument und Mail): die zweite wird als doppelt aussortiert
+        (logik.doppelte_rechnungen, _doppelt_markieren). Gibt es die behaltene nicht mehr (entfernt, gelöscht), kommt
+        das Doppel zurück; ist sie selbst ein Doppel, zeigt es auf die, die bleibt. Läuft am Anfang jedes Abgleichs
+        (ohne peBs Kontoauszüge aus _abgleich_planen). Antwort: Zahl der neu aussortierten."""
+        alle = [*self.daten["dokumente"].values(), *self.mail.daten["mails"].values()]
+        nach_id = {str(e.get("id")): e for e in alle}
+        geaendert: set[str] = set()  # „dok“ und/oder „mail“ – was gespeichert werden muss
+        for e in alle:
+            d = e.get("zahlung_doppelt")
+            if not isinstance(d, dict):
+                continue
+            ziel, kette = nach_id.get(str(d.get("von") or "")), {e["id"]}
+            while ziel is not None and self._doppelt(ziel) and ziel["id"] not in kette:
+                kette.add(ziel["id"])
+                ziel = nach_id.get(str(ziel["zahlung_doppelt"].get("von") or ""))
+            if ziel is None or ziel["id"] in kette:  # die behaltene gibt es nicht mehr (oder im Kreis): wieder da
+                self._doppelt_aufheben(e, merken=False)
+                _LOGGER.info("peBs Assistent: %s ist nicht mehr doppelt – die behaltene Rechnung fehlt", e["id"])
+            elif ziel["id"] != d.get("von"):
+                d.update(self._doppelt_angaben(ziel), von=ziel["id"])
+            else:
+                continue
+            geaendert.add("mail" if e.get("mail") else "dok")
+        heute = dt_util.now().date()
+        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
+        eintraege = []
+        for e in alle:
+            if not e.get("auswertung") or e.get("warte_auf_neu") or e.get("frage") or \
+                    (e.get("mail") and not self._mail_zahlbar(e)):
+                continue
+            if (r := logik.rechnung_aus_dokument(e)) is not None:
+                eintraege.append((e, r, logik.rechnung_status(e, r, heute, bis)))
+        neu = logik.doppelte_rechnungen(eintraege)
+        for kennung, info in neu.items():
+            e = nach_id[kennung]
+            self._doppelt_markieren(e, nach_id[info["von"]], hand=False, grund=info["grund"], speichern=False)
+            geaendert.add("mail" if e.get("mail") else "dok")
+            _LOGGER.info("peBs Assistent: %s als doppelt zu %s aussortiert (%s)", kennung, info["von"], info["grund"])
+        if "dok" in geaendert:
+            self._speichern()
+        if "mail" in geaendert:
+            self.mail.speichern()
+        return len(neu)
+
+    @staticmethod
+    def _doppelt_angaben(haupt: dict[str, Any]) -> dict[str, Any]:
+        """Was ein Doppel von der behaltenen Rechnung für seinen Text braucht (bleibt, auch wenn sie später fehlt)."""
+        r = logik.rechnung_oder_aufgabe(haupt) or {}
+        return {"titel": txt((haupt.get("auswertung") or {}).get("titel") or haupt.get("betreff") or haupt.get("name"),
+                             120),
+                "empfaenger": txt((r.get("empfaenger") or [""])[0], 100), "betrag": r.get("betrag"),
+                "datum": r.get("datum") or ""}
+
+    def _doppelt_markieren(self, e: dict[str, Any], haupt: dict[str, Any], *, hand: bool, grund: str,
+                           speichern: bool = True) -> None:
+        """e ist dieselbe Rechnung wie haupt: offene Zahlungsaufgaben – und gleich lautende Aufgaben, die haupt auch hat –
+        mit „hat sich erledigt“ abschließen (Marke mit_doppelt, alte Notiz gemerkt), unsichere Vorschläge weg und, ist
+        sonst nichts offen, archivieren (_zahlung_archivieren mit grund „doppelt“). Gemerkt in zahlung_doppelt – „Nicht
+        doppelt“ (_doppelt_aufheben) holt genau das zurück."""
+        jetzt = _iso()
+        angaben = self._doppelt_angaben(haupt)
+        notiz = f"Doppelt – dieselbe Zahlung wie „{txt(angaben['titel'], 80)}“ (bezahlt wird dort)"
+        zahlung = {a["id"] for a in logik.zahlungsaufgaben(e, offen=True)}
+        gleich = logik.aufgaben_texte(haupt)
+        notizen: dict[str, str] = {}
+        zu: list[str] = []
+        for a in e.get("aufgaben") or []:
+            if a.get("erledigt") or a.get("geloescht"):
+                continue
+            if a.get("id") in zahlung or logik.aufgaben_texte({"aufgaben": [a]}) & gleich:
+                notizen[a["id"]] = a.get("notiz") or ""
+                a.update(erledigt=jetzt, status="hat_sich_erledigt", notiz=notiz, mit_doppelt=True)
+                a.pop("mit_mail", None)
+                zu.append(a["id"])
+        e["zahlung_doppelt"] = {"von": haupt["id"], "zeit": jetzt, "hand": hand, "grund": txt(grund, 120),
+                                **angaben, "aufgaben": zu, "notizen": notizen}
+        if haupt["id"] in (e.get("doppelt_nein") or []):  # von Hand doch doppelt
+            e["doppelt_nein"] = [x for x in e["doppelt_nein"] if x != haupt["id"]]
+            if not e["doppelt_nein"]:
+                e.pop("doppelt_nein")
+        e.pop("zahlung_vorschlaege", None)
+        self._zahlung_archivieren(e, "doppelt")
+        if speichern:
+            self._speichern(e)
+        if not e.get("mail"):
+            self._tags_abgleichen_planen(e["id"])
+
+    def _doppelt_aufheben(self, e: dict[str, Any], *, merken: bool) -> int:
+        """Gegenstück zu _doppelt_markieren: die dabei abgeschlossenen Aufgaben wieder öffnen (nur solche, die noch die
+        Marke mit_doppelt tragen – von Hand Geändertes bleibt), alte Notizen zurück, das Archivieren zurücknehmen.
+        merken (von Hand „Nicht doppelt“): dieses Paar sortiert die Erkennung nie wieder von selbst aus (doppelt_nein).
+        Antwort: Zahl der wieder geöffneten Aufgaben."""
+        d = e.pop("zahlung_doppelt", None)
+        if not isinstance(d, dict):
+            return 0
+        if merken and d.get("von"):
+            e["doppelt_nein"] = [*(x for x in e.get("doppelt_nein") or [] if x != d["von"]),
+                                 d["von"]][-logik.DOPPELT_NEIN_MAX:]
+        notizen = d.get("notizen") or {}
+        wieder = set(d.get("aufgaben") or [])
+        geoeffnet = 0
+        for a in e.get("aufgaben") or []:
+            if a.get("id") in wieder and a.get("mit_doppelt") and a.get("erledigt") and not a.get("geloescht"):
+                a.update(erledigt=None, status="offen", notiz=notizen.get(a["id"], ""))
+                a.pop("mit_doppelt", None)
+                geoeffnet += 1
+        if (e.get("zahlung_archiv") or {}).get("grund") == "doppelt":
+            self._archiv_loesen(e)
+        return geoeffnet
+
+    def _doppelt_dienst(self, e: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        """Knopf „Doppelt“ im Reiter Zahlungen: e ist dieselbe Rechnung wie von (Kennung d… oder m…) – e wird
+        aussortiert, bezahlt wird nur die andere. Ist die andere selbst ein Doppel, gilt die, auf die sie zeigt."""
+        haupt = self._eintrag(daten.get("von"))
+        if haupt is None or haupt["id"] == e["id"]:
+            return {"ok": False, "fehler": "Doppelt zu welcher Zahlung? (von = Kennung d… oder m… einer anderen)"}
+        if isinstance(e.get("zahlung"), dict):
+            return {"ok": False, "fehler": "Diese Zahlung steht schon in den Kontoauszügen – markiere die andere als "
+                                          "doppelt."}
+        kette: set[str] = set()
+        while self._doppelt(haupt) and haupt["id"] not in kette:
+            kette.add(haupt["id"])
+            von = str(haupt["zahlung_doppelt"].get("von") or "")
+            if von == e["id"]:
+                return {"ok": False, "fehler": "Die andere ist schon als Doppel dieser Zahlung aussortiert – dort steht "
+                                              "„Nicht doppelt“."}
+            if (weiter := self._eintrag(von)) is None:
+                break
+            haupt = weiter
+        if self._doppelt(e):  # war einer anderen zugeordnet
+            self._doppelt_aufheben(e, merken=False)
+        self._doppelt_markieren(e, haupt, hand=True, grund="von dir als doppelt markiert")
+        archiv = e.get("zahlung_archiv") or {}
+        abgelegt = (archiv.get("abgeschlossen") or archiv.get("mail_erledigt")) and archiv.get("grund") == "doppelt"
+        return {"ok": True, "von": haupt["id"], "archiviert": bool(abgelegt),
+                "text": f"Als doppelt aussortiert{' und archiviert' if abgelegt else ''} – bezahlt wird nur die andere."}
+
+    def _nicht_doppelt(self, e: dict[str, Any]) -> dict[str, Any]:
+        """„Nicht doppelt“: zurück in die Liste; dieses Paar sortiert die Erkennung nicht wieder aus."""
+        if not self._doppelt(e):
+            return {"ok": True, "text": "Nicht als doppelt aussortiert."}
+        geoeffnet = self._doppelt_aufheben(e, merken=True)
+        self._speichern(e)
+        if not e.get("mail"):
+            self._tags_abgleichen_planen(e["id"])
+        self._abgleich_planen()  # jetzt ist es wieder eine eigene Rechnung – vielleicht steht die Zahlung schon da
+        st = self.zahlung_status(e, dt_util.now().date(), str(self.daten.get("abgleich", {}).get("bis") or ""))
+        wo = "steht wieder unter „Zu überweisen“" if logik.zu_ueberweisen(st) else "steht wieder in der Liste"
+        return {"ok": True, "text": f"Nicht doppelt – {wo}.", "aufgaben": geoeffnet}
+
     @callback
     def _zahlungen_nachziehen(self) -> None:
         """Einmal ab 1.42.0: schon Bezahltes ablegen wie künftig jede Zahlung – Dokumente und Mails mit gefundener
@@ -4259,6 +4455,7 @@ class Dokumentenimport:
             "naechste_faelligkeit": next((st["faellig"] for _e, st in offen if st.get("faellig")), None),
             "zu_bestaetigen": staende.get("vorschlag", 0), "buchung_fehlt": staende.get("fehlt", 0),
             "markiert": staende.get("markiert", 0), "erwartet": staende.get("erwartet", 0), "staende": staende,
+            "doppelt": staende.get("doppelt", 0),  # ab 1.63.0: als doppelt aussortiert (zählen nicht mit)
             "bis": bis or None,
         }
         if liste:

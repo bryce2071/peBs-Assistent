@@ -15,10 +15,18 @@ def alt(kern):
     return [d for d in kern.daten["dokumente"].values() if d.get("altbestand")]
 
 
+def eigene_rechnung(nr):
+    """AUSWERTUNG mit eigener Rechnungsnummer – sonst wären alle alten Dokumente dieselbe Rechnung (ab 1.63.0
+    Doppel, die aussortiert werden)."""
+    return {**AUSWERTUNG, "eckdaten": [{"name": "Betrag", "wert": "123,45 €"},
+                                       {"name": "Rechnungsnummer", "wert": f"R-{nr}-2026"}]}
+
+
 async def auswerten(hass, kern):
     for d in alt(kern):
         if d.get("status") == "wartet":
-            assert (await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG))["ok"]
+            assert (await dienst(hass, "auswertung_speichern", id=d["id"],
+                                 auswertung=eigene_rechnung(d["paperless_id"])))["ok"]
 
 
 @pytest.mark.asyncio

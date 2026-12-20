@@ -2315,7 +2315,8 @@ HAND_NACHFRIST_TAGE = 7
 HAND_WARNEN_TAGE = 60
 HAND_ARTEN = ("ueberwiesen", "keine")  # überwiesen (Buchung erwartet) bzw. keine Zahlung nötig (storniert, verrechnet)
 ZU_UEBERWEISEN = ("offen", "ueberfaellig", "teilweise")
-ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "keine")  # erledigt: abgehakt und bestätigt bzw. alt, ohne Buchung
+ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "keine", "doppelt")  # erledigt: abgehakt und bestätigt bzw. alt,
+# ohne Buchung; doppelt (ab 1.63.0): dieselbe Rechnung wie ein anderer Eintrag – bezahlt wird dort
 
 
 def zahlungsaufgaben(dok: dict[str, Any], *, offen: bool = False) -> list[dict[str, Any]]:
@@ -2387,12 +2388,13 @@ def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "") -> dict[str, Any] | None:
-    """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, vorschlag, keine (von Hand: keine Zahlung nötig),
-    markiert (von Hand als bezahlt markiert bzw. abgehakt – die Buchung wird noch gesucht), fehlt (markiert, aber die
-    Kontoauszüge reichen eine Woche weiter und zeigen keine Buchung), erwartet (Lastschrift oder Gutschrift noch nicht
-    da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (markiert und bestätigt oder länger her – ohne
-    Buchung), ueberfaellig oder offen – mit Text, Empfänger, Verwendungszweck und offenem Rest. bis: Datum der neuesten
-    Buchung in peBs Kontoauszüge."""
+    """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, doppelt (ab 1.63.0: dieselbe Rechnung wie ein
+    anderer Eintrag – mit doppelt_von, doppelt_hand, doppelt_grund, doppelt_zeit), vorschlag, keine (von Hand: keine
+    Zahlung nötig), markiert (von Hand als bezahlt markiert bzw. abgehakt – die Buchung wird noch gesucht), fehlt
+    (markiert, aber die Kontoauszüge reichen eine Woche weiter und zeigen keine Buchung), erwartet (Lastschrift oder
+    Gutschrift noch nicht da), beleg (laut Beleg bezahlt, Buchung nicht gefunden), erledigt (markiert und bestätigt oder
+    länger her – ohne Buchung), ueberfaellig oder offen – mit Text, Empfänger, Verwendungszweck und offenem Rest. bis:
+    Datum der neuesten Buchung in peBs Kontoauszüge."""
     z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else None
     if r is None and not z:
         return None
@@ -2425,6 +2427,12 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
         status.update(stand="bezahlt" if vollstaendig else "teilweise", text=" · ".join(teile))
         if not vollstaendig and r.get("betrag"):
             status["rest"] = round(float(r["betrag"]) - float(z.get("betrag") or 0), 2)
+        return status
+    d = dok.get("zahlung_doppelt") if isinstance(dok.get("zahlung_doppelt"), dict) else None
+    if d:  # ab 1.63.0: dieselbe Rechnung wie ein anderer Eintrag – bezahlt wird nur dort
+        status.update(stand="doppelt", text=doppelt_text(d), doppelt_von=str(d.get("von") or ""),
+                      doppelt_hand=bool(d.get("hand")), doppelt_grund=txt(d.get("grund"), 120),
+                      doppelt_zeit=str(d.get("zeit") or "")[:10])
         return status
     if dok.get("zahlung_vorschlaege"):
         status.update(stand="vorschlag", text="Mögliche Zahlung gefunden – bitte bestätigen")
@@ -2512,6 +2520,131 @@ def hand_datum(wert: Any, heute: date) -> str:
     if not tag or tag > heute.isoformat() or tag < (heute - timedelta(days=366)).isoformat():
         return heute.isoformat()
     return tag
+
+
+# ---------------------------------------------------------------- Doppelte Rechnungen (ab 1.63.0)
+#
+# Dieselbe Rechnung kommt manchmal zweimal an – etwa als Scan direkt in Paperless und noch einmal über den Assistenten
+# (der Altbestand übernimmt das Paperless-Exemplar dann ein zweites Mal), oder als Mail und als Dokument. Ohne Erkennung
+# stünde sie im Reiter Zahlungen doppelt, die Summe zählte sie zweimal, und nach der Überweisung fände der Abgleich die
+# Buchung nur für eine – die andere bliebe offen und würde überfällig.
+#   Sicher dieselbe (von selbst aussortiert): gleiche Richtung, Betrag auf den Cent, eine gemeinsame feste Nummer
+#   (Rechnungs-, Vorgangs- oder Belegnummer – keine Kunden- oder Vertragsnummer), Rechnungsdatum höchstens DOPPELT_TAGE
+#   auseinander (fehlt es bei einer: die Fälligkeit) und – wenn beide einen Empfänger haben – ein gemeinsames Wort darin.
+#   Hat jede eine eigene „Rechnungsnummer“ (Eckdaten), die die andere nicht hat, sind es zwei Rechnungen.
+#   Das gilt auch für Rechnung und Bestellbestätigung derselben Bestellung (gleiche Bestellnummer): eine Zahlung.
+#   Aussortiert wird, was offen, erwartet oder nur von Hand als bezahlt markiert ist (DOPPELT_AUSSORTIERBAR – sonst
+#   meldete die zweite nach einer Woche „Buchung fehlt“, weil die Buchung der ersten gehört). Behalten wird die
+#   Rechnung, die schon bezahlt bzw. als bezahlt markiert ist, sonst das Dokument vor der Mail, das selbst Hochgeladene
+#   vor dem Altbestand, das ältere. „Keine Zahlung nötig“ taugt nicht zum Behalten: Wer eins der beiden schon so
+#   erledigt hat, bleibt dabei.
+
+DOPPELT_TAGE = 3
+DOPPELT_NEIN_MAX = 20  # so viele „nicht doppelt“ merkt sich ein Eintrag
+DOPPELT_AUSSORTIERBAR = ("offen", "ueberfaellig", "vorschlag", "erwartet", "markiert", "fehlt")  # nur solche von selbst
+_DOPPELT_NICHT_BEHALTEN = ("keine", "doppelt")
+_DOPPELT_BEZAHLT = ("bezahlt", "teilweise")
+_DOPPELT_MARKIERT = ("markiert", "fehlt", "erledigt", "beleg")
+_RECHNUNGSNUMMER_NAME = re.compile(r"rechnung", re.IGNORECASE)
+
+
+def doppelt_merkmale(e: dict[str, Any], r: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Was zwei Rechnungen als dieselbe erkennen lässt (für gleiche_rechnung) – None ohne Betrag."""
+    if not r or not r.get("betrag"):
+        return None
+    rechnungsnummern: set[str] = set()
+    for x in (e.get("auswertung") or {}).get("eckdaten") or []:
+        if not isinstance(x, dict):
+            continue
+        name = str(x.get("name") or "")
+        if _RECHNUNGSNUMMER_NAME.search(name) and not _REFERENZ_NICHT_NAME.search(name) \
+                and not _DAUER_NAME.search(name):
+            k = _kompakt(x.get("wert"))
+            if _gueltige_nummer(k) and not _keine_nummer(x.get("wert")):
+                rechnungsnummern.add(k)
+    return {
+        "id": str(e.get("id") or ""), "richtung": r.get("richtung") or "aus", "cent": round(float(r["betrag"]) * 100),
+        "nummern": {x["wert"] for x in r.get("referenzen") or [] if x.get("fest")},
+        "rechnungsnummern": rechnungsnummern, "datum": r.get("datum") or "", "faellig": r.get("faellig") or "",
+        "namen": _namen_woerter(r.get("empfaenger") or []),
+    }
+
+
+def gleiche_rechnung(a: dict[str, Any], b: dict[str, Any]) -> str:
+    """Grund, wenn zwei Rechnungen (doppelt_merkmale) sicher dieselbe sind – sonst „“."""
+    if a["richtung"] != b["richtung"] or a["cent"] != b["cent"] or not a["cent"] or not a["nummern"] & b["nummern"]:
+        return ""
+    if a["rechnungsnummern"] and b["rechnungsnummern"] and not a["rechnungsnummern"] & b["rechnungsnummern"]:
+        return ""  # jede hat ihre eigene Rechnungsnummer
+    if a["datum"] and b["datum"]:
+        tage, gleich, wann = _abstand(a["datum"], b["datum"]), "gleiches Rechnungsdatum", "Rechnungsdatum"
+    elif a["faellig"] and b["faellig"]:
+        tage, gleich, wann = _abstand(a["faellig"], b["faellig"]), "gleiche Fälligkeit", "Fälligkeit"
+    else:
+        return ""  # ohne Datum zu unsicher – dafür gibt es den Knopf „Doppelt“
+    if tage is None or tage > DOPPELT_TAGE:
+        return ""
+    (ba, la), (bb, lb) = a["namen"], b["namen"]
+    if (ba or la) and (bb or lb) and not (ba & bb or any(_aehnlich(x, y, 0.88) for x in la for y in lb)):
+        return ""  # ganz andere Empfänger
+    return "gleiche Nummer, gleicher Betrag, " + (
+        gleich if not tage else f"{wann} {tage} {'Tag' if tage == 1 else 'Tage'} auseinander")
+
+
+def _doppelt_vorrang(m: dict[str, Any]) -> tuple[Any, ...]:
+    """Reihenfolge beim Behalten (kleiner bleibt): bezahlt gefunden, als bezahlt markiert, offen – dann Dokument vor
+    Mail, selbst Hochgeladenes vor dem Altbestand, das zuerst angekommene."""
+    e, stand = m["e"], m["stand"]
+    stufe = 0 if stand in _DOPPELT_BEZAHLT else 1 if stand in _DOPPELT_MARKIERT else 2
+    return (stufe, 1 if e.get("mail") else 0, 1 if e.get("altbestand") else 0,
+            str(e.get("hochgeladen") or e.get("datum") or "9999"), m["id"])
+
+
+def doppelte_rechnungen(eintraege: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]]
+                        ) -> dict[str, dict[str, str]]:
+    """Welche Einträge dieselbe Rechnung wie ein anderer sind (aussortiert werden nur DOPPELT_AUSSORTIERBAR).
+    eintraege: (Dokument oder Mail, Rechnung aus rechnung_aus_dokument, Stand aus rechnung_status). Antwort: Kennung →
+    {von: Kennung der behaltenen Rechnung, grund}. Schon aussortierte Einträge und Paare, die von Hand „nicht doppelt“
+    sind (doppelt_nein), bleiben außen vor."""
+    merk: list[dict[str, Any]] = []
+    for e, r, st in eintraege:
+        if isinstance(e.get("zahlung_doppelt"), dict) or (m := doppelt_merkmale(e, r)) is None:
+            continue
+        m.update(e=e, stand=str((st or {}).get("stand") or ""), nein={str(x) for x in e.get("doppelt_nein") or []})
+        merk.append(m)
+    gruppen: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for m in merk:
+        gruppen.setdefault((m["richtung"], m["cent"]), []).append(m)
+    aus: dict[str, dict[str, str]] = {}
+    for liste in gruppen.values():
+        if len(liste) < 2:
+            continue
+        for haupt in sorted((m for m in liste if m["stand"] not in _DOPPELT_NICHT_BEHALTEN), key=_doppelt_vorrang):
+            if haupt["id"] in aus:
+                continue
+            for m in liste:
+                if m is haupt or m["id"] in aus or m["stand"] not in DOPPELT_AUSSORTIERBAR or haupt["id"] in m["nein"] \
+                        or m["id"] in haupt["nein"] or _doppelt_vorrang(m) < _doppelt_vorrang(haupt) \
+                        or isinstance(m["e"].get("zahlung"), dict):  # mit (Teil-)Zahlung bleibt es eine Rechnung
+                    continue
+                if grund := gleiche_rechnung(haupt, m):
+                    aus[m["id"]] = {"von": haupt["id"], "grund": grund}
+    return aus
+
+
+def aufgaben_texte(eintrag: dict[str, Any]) -> set[str]:
+    """Die Texte der (nicht ausgeblendeten) Aufgaben, vereinheitlicht wie in aufgaben_zusammenfuehren – auch in der
+    To-do-Liste umbenannte unter ihrem ersten Text. Für „gleich lautende Aufgabe“ beim Aussortieren eines Doppels."""
+    return {_norm(t) for a in eintrag.get("aufgaben") or [] if isinstance(a, dict) and not a.get("geloescht")
+            for t in (a.get("text"), a.get("text_original")) if t}
+
+
+def doppelt_text(d: dict[str, Any]) -> str:
+    """„Doppelt – dieselbe Zahlung wie „Titel“ (Empfänger, 30,00 €), automatisch aussortiert“."""
+    teile = [x for x in (txt(d.get("empfaenger"), 80), euro_text(d.get("betrag")) if d.get("betrag") else "") if x]
+    wie = f"„{txt(d.get('titel'), 100)}“" if d.get("titel") else "ein anderer Eintrag"
+    klammer = f" ({', '.join(teile)})" if teile else ""
+    return f"Doppelt – dieselbe Zahlung wie {wie}{klammer}, {'von dir' if d.get('hand') else 'automatisch'} aussortiert"
 
 
 # ---------------------------------------------------------------- Posteingang: Import-Ordner und Weitergabe

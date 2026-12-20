@@ -7,7 +7,9 @@ from conftest import AUSWERTUNG, dienst, einrichten, fertig
 
 PDF = b"%PDF-1.4\n% Testdokument\n"
 IMPORT = "/home/Drive/HA Dokumentenimport"
-OHNE_AUFGABEN = {**AUSWERTUNG, "handlung": {"stufe": "nein", "text": "Nur zur Info."}, "aufgaben": [],
+# Ein Info-Schreiben, keine Rechnung (ab 1.63.0 wären mehrere gleiche Rechnungen Doppel und würden aussortiert)
+OHNE_AUFGABEN = {**AUSWERTUNG, "art": "Information", "handlung": {"stufe": "nein", "text": "Nur zur Info."},
+                 "aufgaben": [],
                  "ablage": {"ordner": "Versicherungen", "neu": False, "dateiname": "2026-12-01 Info",
                             "grund": "Versicherung"}}
 

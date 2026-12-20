@@ -828,15 +828,19 @@
     },
     "zahlung": {
       "name": "Assign payment",
-      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), undo a match (loesen), reconcile now (pruefen), mark as paid by hand (bezahlt), undo that (offen) or confirm a missing booking as paid (bestaetigen). For documents and mails.",
+      "description": "Confirm a possible payment of an invoice (zuordnen), reject it (ablehnen), undo a match (loesen), reconcile now (pruefen), mark as paid by hand (bezahlt), undo that (offen), confirm a missing booking as paid (bestaetigen), set aside as a duplicate (doppelt) or undo that (nicht_doppelt). For documents and mails.",
       "fields": {
         "aktion": {
           "name": "Action",
-          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen or bestaetigen."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, doppelt or nicht_doppelt."
         },
         "id": {
           "name": "Entry",
           "description": "ID of the document (d…) or mail (m…)."
+        },
+        "von": {
+          "name": "Kept payment",
+          "description": "For doppelt: ID of the document (d…) or e-mail (m…) with the same invoice – it stays, this entry is set aside as a duplicate."
         },
         "buchung": {
           "name": "Booking",

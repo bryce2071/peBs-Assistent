@@ -557,6 +557,109 @@ def test_rechnung_status():
     assert logik.rechnung_status(rechnung(art="Information"), None, heute) is None
 
 
+
+def _zuzahlung(kennung, **mehr):
+    """Eine Zuzahlungsrechnung (frei erfunden) – Grundlage für die Doppel-Tests."""
+    auswertung = {"art": "Rechnung", "absender": "Musterkasse", "datum": "2026-12-04", "titel": "Zuzahlung Quartal",
+                  "zahlung": {"betrag": 30.0, "referenz": "77123-445566", "empfaenger": "Musterkasse Abrechnungsstelle",
+                              "faellig": "2026-12-28"},
+                  "eckdaten": [{"name": "Betrag", "wert": "30,00 €"}, {"name": "Rechnungsnummer", "wert": "77123-445566"}]}
+    aufgaben = [{"id": f"a{kennung}", "text": "30,00 € an Musterkasse überweisen (Rechnung 77123-445566)"}]
+    dok = {"id": kennung, "hochgeladen": "2026-12-07T15:00:00+01:00", "aufgaben": aufgaben, "auswertung": auswertung}
+    for k, v in mehr.items():
+        if k in ("datum", "absender", "titel", "eckdaten", "art"):
+            auswertung[k] = v
+        elif k == "zahlung":
+            auswertung["zahlung"] = {**auswertung["zahlung"], **v}
+        else:
+            dok[k] = v
+    return dok
+
+
+def _doppel(*doks, staende=None):
+    heute = date(2026, 12, 20)
+    eintraege = []
+    for d in doks:
+        r = logik.rechnung_aus_dokument(d)
+        st = {"stand": (staende or {}).get(d["id"])} if staende and d["id"] in staende else \
+            logik.rechnung_status(d, r, heute)
+        eintraege.append((d, r, st))
+    return logik.doppelte_rechnungen(eintraege)
+
+
+def test_doppelte_rechnungen():
+    """Ab 1.63.0: dieselbe Rechnung zweimal – etwa direkt in Paperless und noch einmal über den Assistenten. Die
+    zweite wird aussortiert; behalten wird die bezahlte bzw. markierte, sonst die zuerst angekommene."""
+    erst = _zuzahlung("d1")
+    alt = _zuzahlung("d2", hochgeladen="2026-12-18T20:21:11+01:00", altbestand=True,
+                     zahlung={"empfaenger": "Musterkasse GmbH"})
+    assert _doppel(erst, alt) == {"d2": {"von": "d1", "grund": "gleiche Nummer, gleicher Betrag, gleiches Rechnungsdatum"}}
+    assert _doppel(alt, erst) == _doppel(erst, alt)  # unabhängig von der Reihenfolge
+    # die schon bezahlte bleibt – auch wenn sie später kam; eine nur von Hand markierte wird mit aussortiert
+    assert _doppel(erst, alt, staende={"d2": "bezahlt"}) == {"d1": {"von": "d2", "grund": _doppel(erst, alt)["d2"]["grund"]}}
+    assert _doppel(erst, alt, staende={"d1": "bezahlt", "d2": "markiert"})["d2"]["von"] == "d1"
+    assert _doppel(erst, alt, staende={"d1": "markiert", "d2": "offen"})["d2"]["von"] == "d1"
+    # „Keine Zahlung nötig“ bei einer: wer das schon so erledigt hat, bleibt dabei – nichts wird aussortiert
+    assert _doppel(erst, alt, staende={"d1": "keine"}) == {} and _doppel(erst, alt, staende={"d2": "keine"}) == {}
+    # bezahlt oder bestätigt wird nie aussortiert (beide bezahlt: nichts zu tun)
+    assert _doppel(erst, alt, staende={"d1": "bezahlt", "d2": "bezahlt"}) == {}
+    assert _doppel(erst, alt, staende={"d1": "bezahlt", "d2": "erledigt"}) == {}
+    # von Hand „nicht doppelt“ (in beide Richtungen) und schon aussortierte zählen nicht
+    assert _doppel(erst, {**alt, "doppelt_nein": ["d1"]}) == {}
+    assert _doppel({**erst, "doppelt_nein": ["d2"]}, alt) == {}
+    assert _doppel(erst, {**alt, "zahlung_doppelt": {"von": "d9"}}) == {}
+    # mit einer (Teil-)Zahlung aus den Kontoauszügen bleibt es eine eigene Rechnung
+    teil = {**alt, "zahlung": {"vollstaendig": False, "betrag": 10.0, "buchungen": ["fg:1"]}}
+    assert _doppel(erst, teil, staende={"d1": "markiert", "d2": "markiert"}) == {}
+    # Rechnung und Bestellbestätigung derselben Bestellung einen Tag auseinander: eine Zahlung
+    best = _zuzahlung("d3", datum="2026-12-03", art="Bestellbestätigung", eckdaten=[{"name": "Bestellnummer",
+                                                                                   "wert": "77123-445566"}])
+    assert _doppel(erst, best)["d3"]["grund"] == "gleiche Nummer, gleicher Betrag, Rechnungsdatum 1 Tag auseinander"
+
+
+def test_doppelte_rechnungen_nur_wenn_sicher():
+    """Kein Doppel: anderer Betrag, andere Richtung, Datum zu weit auseinander, ganz andere Empfänger, keine gemeinsame
+    feste Nummer (Kundennummer zählt nicht) oder jede mit eigener Rechnungsnummer – und ohne Datum zu unsicher."""
+    erst = _zuzahlung("d1")
+    assert _doppel(erst, _zuzahlung("d2", zahlung={"betrag": 30.5}, eckdaten=[{"name": "Betrag", "wert": "30,50 €"},
+                                                                           {"name": "Rechnungsnummer",
+                                                                            "wert": "77123-445566"}])) == {}
+    assert _doppel(erst, _zuzahlung("d2", zahlung={"art": "Gutschrift"})) == {}
+    assert _doppel(erst, _zuzahlung("d2", datum="2026-12-08")) == {}  # 4 Tage: z. B. die nächste Rechnung
+    assert _doppel(erst, _zuzahlung("d2", absender="Elektro Beispiel",
+                                    zahlung={"empfaenger": "Elektro Beispiel KG"})) == {}
+    # jede hat ihre eigene Rechnungsnummer – die gemeinsame Kundennummer als Verwendungszweck macht sie nicht gleich
+    kunde = [{"name": "Betrag", "wert": "30,00 €"}, {"name": "Kundennummer", "wert": "K-998877"}]
+    eins = _zuzahlung("d5", zahlung={"referenz": "K-998877"}, eckdaten=[*kunde, {"name": "Rechnungsnummer",
+                                                                                 "wert": "R-1001-26"}])
+    zwei = _zuzahlung("d6", zahlung={"referenz": "K-998877"}, eckdaten=[*kunde, {"name": "Rechnungsnummer",
+                                                                                 "wert": "R-1002-26"}])
+    for d in (eins, zwei):
+        d["aufgaben"] = [{"id": f"a{d['id']}", "text": "30,00 € an Musterkasse überweisen"}]
+    assert _doppel(eins, zwei) == {}
+    ohne = [_zuzahlung(k, datum="", zahlung={"faellig": ""}) for k in ("d7", "d8")]
+    assert _doppel(*ohne) == {}  # ohne Datum und Fälligkeit nur von Hand
+    gleiche_frist = [_zuzahlung(k, datum="") for k in ("d7", "d8")]
+    assert _doppel(*gleiche_frist)["d8"]["grund"] == "gleiche Nummer, gleicher Betrag, gleiche Fälligkeit"
+
+
+def test_doppelt_im_stand():
+    """Ein aussortiertes Doppel steht auf „doppelt“ – vor Vorschlägen und Markierungen, nach einer gefundenen Zahlung."""
+    heute = date(2026, 12, 20)
+    d = _zuzahlung("d2", zahlung_doppelt={"von": "d1", "hand": False, "grund": "gleiche Nummer", "zeit":
+                                          "2026-12-20T10:00:00+01:00", "titel": "Zuzahlung Quartal",
+                                          "empfaenger": "Musterkasse Abrechnungsstelle", "betrag": 30.0},
+                  zahlung_vorschlaege=[{"buchung": "fg:1"}], zahlung_hand={"art": "ueberwiesen", "datum": "2026-12-10"})
+    st = logik.rechnung_status(d, logik.rechnung_aus_dokument(d), heute)
+    assert st["stand"] == "doppelt" and st["doppelt_von"] == "d1" and st["doppelt_zeit"] == "2026-12-20"
+    assert st["text"] == ("Doppelt – dieselbe Zahlung wie „Zuzahlung Quartal“ (Musterkasse Abrechnungsstelle, "
+                          "30,00 €), automatisch aussortiert")
+    assert not logik.zu_ueberweisen(st) and logik.offener_betrag(st) == 30.0
+    d["zahlung_doppelt"]["hand"] = True
+    assert logik.rechnung_status(d, logik.rechnung_aus_dokument(d), heute)["text"].endswith("von dir aussortiert")
+    bezahlt = {**d, "zahlung": {"datum": "2026-12-15", "betrag": 30.0, "buchungen": ["fg:2"]}}
+    assert logik.rechnung_status(bezahlt, logik.rechnung_aus_dokument(bezahlt), heute)["stand"] == "bezahlt"
+
 def test_zahlung_von_hand_und_ohne_betrag():
     heute = date(2026, 12, 16)
     dok = rechnung(eckdaten=[{"name": "Betrag", "wert": "42,50 €"}, {"name": "Kundennummer", "wert": "K 4455667"},

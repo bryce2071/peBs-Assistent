@@ -351,7 +351,7 @@ German user interface.*
   Rechnung aus Dokumenten und jede Mail mit Zahlungsaufgabe, nach Fälligkeit, mit Summe, Empfänger, Verwendungszweck
   (Rechnungs-, Kunden- oder Vertragsnummer) und „Kopieren“ für die Banking-App. Gruppen: Buchung fehlt, Zahlung
   gefunden? (bestätigen), Zu überweisen, Bezahlt – Buchung wird gesucht, Lastschriften & Gutschriften, Bezahlt &
-  archiviert (90 Tage).
+  archiviert (90 Tage), Doppelt – aussortiert (ab 1.63.0, 90 Tage).
   - **Dokument gleich darunter** (ab 1.62.0): Der Chip, der sagt, woher eine Zahlung kommt („Rechnung vom …“,
     „E-Mail“), ist ein Knopf – er zeigt die Datei direkt unter der Zahlung (dieselbe Vorschau wie „Ansehen“: Seiten,
     Zoom, „Öffnen“), bei einer Mail ihren gespeicherten Text mit „In Gmail öffnen“. So lässt sich eine gefundene
@@ -369,9 +369,21 @@ German user interface.*
   - **Mails**: Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem noch nicht übernommenen Anhang) stehen
     mit in der Liste und werden genauso abgeglichen – ohne Beleg an der Buchung (der gehört dem Dokument); Spam und
     Phishing nie. Übernimmst du den Anhang als Dokument, steht nur noch das Dokument da.
+  - **Doppelt** (ab 1.63.0): Dieselbe Rechnung zweimal – etwa als Scan direkt in Paperless und noch einmal über den
+    Assistenten (der Altbestand übernimmt dann beide), als Mail und als Dokument oder als Rechnung und
+    Bestellbestätigung derselben Bestellung – wird von selbst aussortiert: gleiche feste Nummer (Rechnungs-, Vorgangs-,
+    Bestellnummer – keine Kunden- oder Vertragsnummer), Betrag auf den Cent, Rechnungsdatum höchstens 3 Tage auseinander
+    (sonst die Fälligkeit), ein gemeinsames Wort im Empfänger; zwei verschiedene „Rechnungsnummer“-Eckdaten heißen zwei
+    Rechnungen. Behalten wird die bezahlte bzw. als bezahlt markierte, sonst Dokument vor Mail, selbst Hochgeladenes vor
+    dem Altbestand, das ältere; aussortiert wird, was offen, erwartet oder nur von Hand markiert ist – nie etwas mit
+    „Keine Zahlung nötig“. Das Doppel: Zahlungsaufgabe „hat sich erledigt“ (Notiz, Marke `mit_doppelt`), ohne weitere
+    offene Aufgaben archiviert, nicht in Summe, Sensor und `kosten_belege`, im Abgleich ohne eigene Buchung. Von Hand:
+    Dienst `zahlung` mit `aktion: doppelt`, `id` und `von` (die behaltene), zurück mit `aktion: nicht_doppelt` – das
+    Paar wird danach nie wieder von selbst aussortiert (`doppelt_nein`). Fehlt die behaltene später, kommt das Doppel
+    zurück.
   - Sensor `sensor.pebs_assistent_zu_ueberweisen`: Anzahl offener Zahlungen; Attribute `summe`, `ohne_betrag`,
     `ueberfaellig`, `naechste_faelligkeit`, `zu_bestaetigen`, `buchung_fehlt`, `bezahlt_markiert`, `erwartet`,
-    `kontoauszuege_bis`, `liste` (nicht im Verlauf).
+    `doppelt` (ab 1.63.0), `kontoauszuege_bis`, `liste` (nicht im Verlauf).
 - **Rechnungen** (Filter im Reiter Dokumente): alle Rechnungen mit dem Stand ihrer Zahlung – zu bestätigen,
   überfällig, offen, Lastschrift erwartet, teilweise oder bezahlt (mit Datum, Betrag und Differenz) –, wann zuletzt
   abgeglichen wurde und bis wann die Kontoauszüge reichen. „In den Kontoauszügen ansehen“ springt zur Buchung.

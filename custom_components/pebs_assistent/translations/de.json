@@ -828,15 +828,19 @@
     },
     "zahlung": {
       "name": "Zahlung zuordnen",
-      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen) oder eine fehlende Buchung als bezahlt bestätigen (bestaetigen). Für Dokumente und Mails.",
+      "description": "Mögliche Zahlung einer Rechnung bestätigen (zuordnen), verwerfen (ablehnen), eine Zuordnung lösen, jetzt abgleichen (pruefen), von Hand als bezahlt markieren (bezahlt), das zurücknehmen (offen), eine fehlende Buchung als bezahlt bestätigen (bestaetigen), als doppelt aussortieren (doppelt) oder das zurücknehmen (nicht_doppelt). Für Dokumente und Mails.",
       "fields": {
         "aktion": {
           "name": "Aktion",
-          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen oder bestaetigen."
+          "description": "zuordnen, ablehnen, loesen, pruefen, bezahlt, offen, bestaetigen, doppelt oder nicht_doppelt."
         },
         "id": {
           "name": "Eintrag",
           "description": "Kennung des Dokuments (d…) oder der Mail (m…)."
+        },
+        "von": {
+          "name": "Behaltene Zahlung",
+          "description": "Bei doppelt: Kennung des Dokuments (d…) oder der Mail (m…) mit derselben Rechnung – sie bleibt, dieser Eintrag wird aussortiert."
         },
         "buchung": {
           "name": "Buchung",
