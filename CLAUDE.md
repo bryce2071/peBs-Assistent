@@ -83,9 +83,10 @@
   `rueckgaengig` und `ziele` und setzt `erledigt.zurueck`/`zurueck_text`. Karte: `_erledigtHtml` (Stil `.termin`),
   Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.33.0 (offene Hinweise);
   ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
-  „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist hier
-  und in peBs Kontoauszüge 1.33.0 gleich; die übrigen peBs-Karten haben noch die Fassung ohne – beim nächsten Update
-  dort mitziehen (ohne `erledigen` ändert sich für sie nichts). Test: `test_frage_claude_hakt_eintrag_ab`.
+  „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist seit
+  20.12.2026 in allen peBs-Karten mit diesem Baustein gleich; `erledigen` gibt bisher nur peBs Kontoauszüge mit (ohne
+  ändert sich nichts). Versicherungen (ab 1.26.0) und Hausanalyse (ab 1.18.0) haben eigene Rückfragen – dort steht
+  „Antworten“ in deren Karte, die Antwort geht als neue Rückfrage zum selben Bezug (Claude bekommt `frueher`). Test: `test_frage_claude_hakt_eintrag_ab`.
 - Haushalt und Ausnahmen ab 1.70.0 (Anlass: eine Aufgabe für ein Kind, obwohl das Schreiben selbst eine Ausnahme für
   Minderjährige nennt – Claude kannte aus `haushalt` nur Namen): Geburtsdaten in
   `daten["haushalt"]["geburtsdaten"]` (Name → JJJJ-MM-TT; bewusst nicht in den Optionen – Diagnose zeigt nur die
