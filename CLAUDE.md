@@ -476,6 +476,10 @@
   Einträge, an die es weitergeht. Karte: `_verbundZeile(art, e)` unter `_auswertungWg`/`_mailWg` (Schlüssel wie in
   „Weitergeben“: `dok:<id>` bzw. `mail:<id>`). Tests: `test_weitergegeben_schliesst_auch_deren_fragen_und_aufgaben`,
   `test_zusammenhang_folgt_dem_ursprung_und_eigenen_dokumenten`.
+  Ab 1.72.2 findet `_urspruenge` hinter `eintrag:<Schlüssel>` auch Dokumente/Mails des Assistenten
+  (`_eigene_schluessel`: `verbund_logik.wg_schluessel(NAME, "dok:<id>"/"mail:<id>")` = PebsWeitergeben.schluessel) –
+  eine Aufgabe aus „Als Aufgabe“ an einem Dokument zeigt das Dokument und dessen Buchung. Test:
+  `test_aufgabe_aus_einem_dokument_zeigt_das_dokument`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

@@ -93,3 +93,6 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
   Nummern) bzw. `vertragsnr:` (Kunden-/Vertragsnummern) aus `logik.rechnung_oder_aufgabe`.
 - `verbund_status`: Geht ein Stand an dieselbe Sache in einer anderen Integration, schließen auch deren Claude-Fragen
   und Aufgaben (Verweis = ihr Schlüssel), nicht nur die des Eintrags, an dem geantwortet wurde.
+- Ab 1.72.2 auch, wenn der Ursprung ein Dokument oder eine Mail des Assistenten ist: Der Schlüssel aus „Weitergeben“
+  (`quelle` „peBs Assistent“, `id` „dok:<Kennung>“ bzw. „mail:<Kennung>“) wird zurückgerechnet
+  (`verbund_logik.wg_schluessel`, gleich wie `PebsWeitergeben.schluessel` in den Karten).

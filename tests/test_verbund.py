@@ -195,3 +195,24 @@ async def test_zusammenhang_folgt_dem_ursprung_und_eigenen_dokumenten(hass, pape
     assert "Abbuchung Stadtwerke Musterstadt" in titel and "Zahlung mit Rechnungsnummer" in titel
     assert not any(g["name"] == "Dokumente und Mails" for g in e["gruppen"])  # nicht sich selbst
     assert liste.such_aufrufe
+
+
+@pytest.mark.asyncio
+async def test_aufgabe_aus_einem_dokument_zeigt_das_dokument(hass, paperless, webdav):
+    """ab 1.72.2: Eine Aufgabe aus „Als Aufgabe“ an einem Dokument des Assistenten (Bezug „eintrag:<Schlüssel>“) zeigt
+    das Dokument und sucht mit dessen Bezügen (z. B. der Buchung der Zahlung)."""
+    kern = await einrichten(hass, paperless, webdav)
+    konto = Integration(hass, "pebs_konto", "peBs Konto", [], treffer=[
+        {"bezug": "buchung:b88", "art": "buchung", "titel": "Abbuchung Stadtwerke Musterstadt"}])
+    await kern.verbund.holen("pebs_konto")
+    assert VL.wg_schluessel("peBs Kontoauszüge", "hinweis:neu:777e94a5") == "w1hgpxyn"  # wie in den Karten
+    kern.daten["dokumente"]["d7"] = {
+        "id": "d7", "name": "abschlag.pdf", "status": "fertig", "zahlung": {"buchung": "b88"},
+        "auswertung": {"titel": "Abschlag Stadtwerke Musterstadt", "art": "Rechnung", "eckdaten": []}}
+    schl = VL.wg_schluessel("peBs Assistent", "dok:d7")
+    anfrage = [{"ref": "a7", "herkunft": "familienaufgaben", "id": "t7", "bezuege": [f"eintrag:{schl}"]}]
+    e = (await dienst(hass, "zusammenhang", eintraege=anfrage, voll=True))["eintraege"]["a7"]
+    titel = [t["titel"] for g in e["gruppen"] for t in g["treffer"]]
+    assert "Dokument: Abschlag Stadtwerke Musterstadt" in titel
+    assert "Abbuchung Stadtwerke Musterstadt" in titel
+    assert konto.such_aufrufe

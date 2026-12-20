@@ -116,3 +116,20 @@ def zusammenlegen(gruppen: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def anzahl(gruppen: list[dict[str, Any]]) -> int:
     return sum(len(g.get("treffer") or []) for g in gruppen)
+
+
+def wg_schluessel(quelle: str, eintrag_id: str) -> str:
+    """Schlüssel eines Eintrags wie PebsWeitergeben.schluessel in den Karten (FNV-1a über UTF-16, Basis 36) – damit
+    findet die Zentrale das Dokument bzw. die Mail des Assistenten hinter „eintrag:<Schlüssel>“ (ab 1.72.2)."""
+    h = 0x811C9DC5
+    roh = f"{quelle}|{eintrag_id}".encode("utf-16-le")
+    for i in range(0, len(roh), 2):
+        h ^= roh[i] | (roh[i + 1] << 8)
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    ziffern = "0123456789abcdefghijklmnopqrstuvwxyz"
+    aus = ""
+    while True:
+        h, r = divmod(h, 36)
+        aus = ziffern[r] + aus
+        if not h:
+            return f"w{aus}"

@@ -467,8 +467,30 @@ class Verbund:
 
     def _urspruenge(self, bezuege: list[str]) -> list[dict[str, Any]]:
         """Einträge, aus denen dieser entstanden ist (Bezug „eintrag:<Schlüssel>“, z. B. eine Aufgabe aus einem
-        Hinweis)."""
-        return [o for b in bezuege if b.startswith("eintrag:") and (o := self.eintrag_zu(b.split(":", 1)[1]))]
+        Hinweis) – ab 1.72.2 auch Dokumente und Mails des Assistenten (Schlüssel aus „Weitergeben“)."""
+        aus = []
+        for b in bezuege:
+            if not b.startswith("eintrag:"):
+                continue
+            schl = b.split(":", 1)[1]
+            o = self.eintrag_zu(schl)
+            if o is None and (eigen := self._eigene_schluessel().get(schl)):
+                o = {"herkunft": DOMAIN, "id": eigen, "schluessel": schl, "bezuege": self._eigene_bezuege(eigen)}
+            if o:
+                aus.append(o)
+        return aus
+
+    def _eigene_schluessel(self) -> dict[str, str]:
+        """Schlüssel aus „Weitergeben“ (Quelle „peBs Assistent“, „dok:<id>“ bzw. „mail:<id>“) → Kennung; neu
+        gerechnet, wenn Dokumente oder Mails dazukommen."""
+        doks = self.k.daten.get("dokumente", {})
+        mails = (getattr(self.k.mail, "daten", {}) or {}).get("mails", {})
+        stand = (len(doks), len(mails), next(reversed(doks), None), next(reversed(mails), None))
+        if getattr(self, "_schl_stand", None) != stand:
+            self._schl_index = {VL.wg_schluessel(NAME, f"dok:{i}"): i for i in doks}
+            self._schl_index.update({VL.wg_schluessel(NAME, f"mail:{i}"): i for i in mails})
+            self._schl_stand = stand
+        return self._schl_index
 
     def _such_bezuege(self, bezuege: list[str]) -> list[str]:
         """Gesucht wird auch mit den Bezügen des Ursprungs – eine Aufgabe aus einem Hinweis zeigt so dessen Buchung,
