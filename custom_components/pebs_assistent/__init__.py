@@ -132,6 +132,7 @@ from .const import (
     WS_ANWEISUNG,
     WS_ANZEIGE,
     WS_MAILS,
+    WS_MAILS_GMAIL,
     WS_ORT,
 )
 from .kern import Dokumentenimport, sofort_pfad
@@ -194,6 +195,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_ort)
     websocket_api.async_register_command(hass, ws_fragen)
     websocket_api.async_register_command(hass, ws_mails)
+    websocket_api.async_register_command(hass, ws_mails_gmail)
     websocket_api.async_register_command(hass, ws_mail_text)
     websocket_api.async_register_command(hass, ws_aehnliche)
     websocket_api.async_register_command(hass, ws_anweisung)
@@ -293,11 +295,13 @@ def ws_fragen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
 @websocket_api.websocket_command({
     vol.Required("type"): WS_MAILS, vol.Optional("filter"): str, vol.Optional("suche"): str,
     vol.Optional("anzahl"): int, vol.Optional("ab"): int, vol.Optional("mail"): str,  # „id“ ist die Nachrichtennummer
+    vol.Optional("auswahl"): bool,
 })
 @callback
 def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Reiter „E-Mails“: Mails mit Filter (alle, ungesehen, zu_tun, wichtig, wartet, werbung, zugeordnet, phishing,
-    ausgeblendet), Suche und Seiten – dazu die Zahl je Filter und der Stand des Postfachs."""
+    ausgeblendet), Suche und Seiten – dazu die Zahl je Filter und der Stand des Postfachs; mit auswahl (ab 1.75.0)
+    alle Treffer in Kurzform für „Alle in dieser Auswahl bearbeiten“."""
     kern = _geladen(hass)
     if kern is None:
         connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
@@ -308,7 +312,24 @@ def ws_mails(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
         return
     connection.send_result(msg["id"], kern.mail.liste(str(msg.get("filter") or "alle"), str(msg.get("suche") or ""),
                                                       int(msg.get("anzahl") or 50), int(msg.get("ab") or 0),
-                                                      str(msg.get("mail") or "")))
+                                                      str(msg.get("mail") or ""), bool(msg.get("auswahl"))))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_MAILS_GMAIL, vol.Required("suche"): str,
+                                  vol.Optional("max"): int})
+@websocket_api.async_response
+async def ws_mails_gmail(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+                         ) -> None:
+    """„Alle in dieser Auswahl bearbeiten“ mit „im ganzen Gmail-Konto suchen“ (ab 1.75.0): Mails mit allen
+    Suchwörtern, die nicht in der Liste stehen – nur lesend."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
+        return
+    connection.send_result(msg["id"], await kern.mail.gmail_suchen(msg["suche"], msg.get("max") or 0))
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_AEHNLICHE, vol.Required("mail"): str,

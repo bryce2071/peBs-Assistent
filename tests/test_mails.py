@@ -162,6 +162,23 @@ class FakePostfach:
                         "datum": "2026-10-01T05:00+02:00"})
         return {"mails": aus[:max_n], "mehr": len(aus) > max_n}
 
+    def gmail_suchen(self, zugang, *, woerter, ausser, max_n, max_suche, tz):
+        """Mails mit allen Suchwörtern in Absender oder Betreff, die nicht in der Liste stehen (wie
+        postfach.gmail_suchen – Gmail sucht dort auch im Text)."""
+        self.gmail_suchen_woerter = list(woerter)
+        aus = []
+        for u in sorted(self.mails, key=int, reverse=True):
+            roh, msgid, _k = self.mails[u]
+            msg = __import__("email").message_from_bytes(roh)
+            name, adr = ML.adresse(msg.get("From"))
+            betreff = ML.kopf(msg.get("Subject"))
+            heu = f"{name} {adr} {betreff}".lower()
+            if msgid in ausser or not all(w.lower() in heu for w in woerter):
+                continue
+            aus.append({"uid": u, "gm_msgid": msgid, "betreff": betreff, "von": adr, "von_name": name,
+                        "datum": "2026-10-01T05:00+02:00"})
+        return {"mails": aus[:max_n], "mehr": len(aus) > max_n}
+
     def suchen(self, zugang, *, gmail_abfrage, absender, ab, bekannte, max_n, text_len, tz, nur_uids=None,
                textart=""):
         self.textarten.append(textart)
@@ -211,7 +228,7 @@ class FakePostfach:
 def fach(monkeypatch) -> FakePostfach:
     f = FakePostfach()
     for name in ("abrufen", "roh_holen", "labels_lesen", "label_setzen", "suchen", "verschieben", "nachlesen",
-                 "labels_setzen", "aehnliche_suchen"):
+                 "labels_setzen", "aehnliche_suchen", "gmail_suchen"):
         monkeypatch.setattr(postfach, name, getattr(f, name))
     return f
 
@@ -1555,3 +1572,84 @@ def test_aehnliche_suchen_mit_stern_imap(monkeypatch):
     assert [x["uid"] for x in r["mails"]] == ["203", "201"]
     assert ("SEARCH", "X-GM-RAW", '"from:nas@example.org subject:(bericht vom laufwerksauslastung)"') in \
         FakeGmailSuche.letzte.befehle
+
+
+# ---------------------------------------------------------------- 1.75.0: Alle in dieser Auswahl bearbeiten
+
+def test_gmail_woerter():
+    assert ML.gmail_woerter('  Paket  "GLS" from:x OR \\ ') == ["Paket", "GLS", "from:x", "OR"]
+    assert ML.gmail_woerter("paket Paket PAKET") == ["paket"]  # doppelt zählt einmal
+    assert ML.gmail_woerter("") == [] and ML.gmail_woerter(None) == []
+    assert len(ML.gmail_woerter(" ".join(f"w{i}" for i in range(20)))) == 8  # wie die Suche der Liste
+    assert ML.gmail_woerter("x" * 100) == ["x" * 60]
+
+
+@pytest.mark.asyncio
+async def test_auswahl_der_suche_und_gmail(hass, paperless, webdav, fach):
+    for u, tag in (("110", 9), ("111", 10), ("112", 11)):
+        fach.mails[u] = (nas_bericht_mail(tag), f"17850000000000{u}", "")
+    fach.mails["113"] = (roh_mail("Muster-NAS <nas@example.org>", "Speicherpool beschädigt", "Bitte prüfen."),
+                         "1785000000000000113", "")
+    kern = await mit_postfach(hass, paperless, webdav)
+    await dienst(hass, "mails_abrufen")
+    await fertig(kern)
+    # Alle Treffer in Kurzform – auch die, die nicht auf der ersten Seite stehen
+    erg = kern.mail.liste("alle", "laufwerksauslastung", anzahl=1, auswahl=True)
+    assert len(erg["mails"]) == 1 and erg["gesamt"] == 3 and len(erg["auswahl"]) == 3 and erg["auswahl_max"] == 300
+    assert {x["betreff"][:11] for x in erg["auswahl"]} == {"Bericht vom"} and "auswahl" not in kern.mail.liste("alle")
+    eintrag = erg["auswahl"][0]
+    assert set(eintrag) >= {"id", "betreff", "von", "datum", "erledigt", "gesehen", "label", "abgelegt"}
+    assert eintrag["von"].endswith("<nas@example.org>")
+    # Die Auswahl folgt dem Filter: ungesehen
+    for x in erg["auswahl"]:
+        kern.mail.mail(x["id"])["gesehen"] = None
+    kern.mail.mail(eintrag["id"])["gesehen"] = "2026-12-20T10:00:00+01:00"
+    assert len(kern.mail.liste("ungesehen", "laufwerksauslastung", auswahl=True)["auswahl"]) == 2
+
+    # Im ganzen Gmail-Konto: nur, was nicht in der Liste steht
+    fach.mails["90"] = (nas_bericht_mail(1), "1785000000000000090", "")
+    fach.mails["91"] = (roh_mail("Muster-NAS <nas@example.org>", "Bericht vom 2.11.2026: Laufwerksauslastung", "x"),
+                        "1785000000000000091", "")
+    g = await kern.mail.gmail_suchen("  Laufwerksauslastung ")
+    assert g["ok"] and {x["gm_msgid"] for x in g["postfach"]} == {"1785000000000000090", "1785000000000000091"}, g
+    assert fach.gmail_suchen_woerter == ["Laufwerksauslastung"] and g["postfach"][0]["von"].endswith("<nas@example.org>")
+    assert not (await kern.mail.gmail_suchen("   "))["ok"]  # ohne Suchwort keine Suche
+    assert len((await kern.mail.gmail_suchen("Laufwerksauslastung", 1))["postfach"]) == 1
+
+    # Ausführen wie bei „ähnliche Mails“: Liste und Gmail zusammen
+    ids = [x["id"] for x in erg["auswahl"]]
+    r = await dienst(hass, "mail", aktion="ablegen", ids=ids, postfach=g["postfach"], label="NAS/Berichte",
+                     archivieren=False)
+    assert r["ok"] and r["anzahl"] == 5 and r["nur_gmail"] == 2, r
+    auswahl = kern.mail.liste("alle", "laufwerksauslastung", auswahl=True)["auswahl"]
+    assert all(x["abgelegt"] == "NAS/Berichte" and not x["label"] for x in auswahl)
+    r = await dienst(hass, "mail", aktion="erledigt", ids=ids, aufgaben_erledigen=True)
+    assert r["ok"] and r["anzahl"] == 3 and all(x["erledigt"] for x in kern.mail.liste(
+        "alle", "laufwerksauslastung", auswahl=True)["auswahl"])  # die Suche findet auch erledigte
+
+
+@pytest.mark.asyncio
+async def test_gmail_suche_ohne_gmail(hass, paperless, webdav, fach):
+    kern = await mit_postfach(hass, paperless, webdav)
+    kern.mail.daten["stand"]["gmail"] = False
+    r = await kern.mail.gmail_suchen("Paket")
+    assert not r["ok"] and "nur bei Gmail" in r["fehler"]
+
+
+def test_gmail_suchen_imap(monkeypatch):
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailSuche)
+    zugang = {"server": "imap.example.org", "port": 993, "benutzer": "max@example.org", "passwort": "x"}
+    r = postfach.gmail_suchen(zugang, woerter=["Bericht", 'Lauf"werks"auslastung'], ausser={"22"}, max_n=50,
+                              max_suche=600, tz=ha_attrappe.ZEITZONE)
+    assert [x["uid"] for x in r["mails"]] == ["204", "202", "201"] and not r["mehr"]  # 203 steht in der Liste
+    # jedes Wort in Anführungszeichen: Gmail nimmt es wörtlich
+    assert ("SEARCH", "X-GM-RAW", '"\\"Bericht\\" \\"Laufwerksauslastung\\""') in FakeGmailSuche.letzte.befehle
+    r = postfach.gmail_suchen(zugang, woerter=["Bericht"], ausser=set(), max_n=2, max_suche=600,
+                              tz=ha_attrappe.ZEITZONE)
+    assert [x["uid"] for x in r["mails"]] == ["204", "203"] and r["mehr"]  # neueste zuerst
+    assert postfach.gmail_suchen(zugang, woerter=['"', "  "], ausser=set(), max_n=5, max_suche=5,
+                                 tz=ha_attrappe.ZEITZONE) == {"mails": [], "mehr": False}
+    monkeypatch.setattr(postfach.imaplib, "IMAP4_SSL", FakeGmailOhneAlle)
+    with pytest.raises(postfach.PostfachFehler, match="ausgeblendet"):
+        postfach.gmail_suchen(zugang, woerter=["Bericht"], ausser=set(), max_n=5, max_suche=5,
+                              tz=ha_attrappe.ZEITZONE)

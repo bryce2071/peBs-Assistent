@@ -369,6 +369,29 @@
   lesend, mit subject:-Wörtern, ohne Mails der Liste). Ausführen über den Dienst `mail` mit `ids` und `postfach` ([{uid, gm_msgid}],
   Schlüssel `p<msgid>`, `kern._nur_postfach`): `ablegen` (`postfach.labels_setzen`, je 100 auf einmal), `loeschen`/
   `spam` (`postfach.verschieben`, jetzt mit `_echte_uids` und je 100), `erledigt`, `uebernehmen` (`_zuordnen_viele`).
+- Alle in dieser Auswahl bearbeiten ab 1.75.0 (Anlass: der Nutzer suchte „Paket“ unter „Ungesehen“ und wollte mit
+  den Treffern dasselbe tun wie bei „Ähnliche Mails“): Websocket `pebs_assistent/mails` mit `auswahl` liefert dazu
+  `auswahl` (alle Treffer von Filter und Suche in Kurzform über `Mailkorb._auswahl_eintrag` – id, betreff, von, datum,
+  erledigt, gesehen, nicht_in_gmail, `label` = Claudes Vorschlag solange nicht abgelegt, `abgelegt`; höchstens
+  `MAIL_AEHNLICHE_MAX`) und `auswahl_max`. `pebs_assistent/mails_gmail` (suche, max) → `Mailkorb.gmail_suchen` →
+  `postfach.gmail_suchen` (nur lesend, „Alle Nachrichten“ nötig wie bei `aehnliche_suchen`; Wörter aus
+  `mail_logik.gmail_woerter`, je Wort in Anführungszeichen – Gmail nimmt sie wörtlich, ganze Wörter auch im Text; ohne
+  Mails der Liste). Ausgeführt wird wie bei „Ähnliche Mails“ über den Dienst `mail` mit `ids`/`postfach` – kein neuer
+  Dienst. Karte: `_mSammel` (aus = abgewählt, frage, gmail …), `_mSammelHtml` (Kasten `.sammel.m-sammel`, nur mit
+  Suche oder Filter ≠ „Alle“ – `_mSammelMoeglich`; Gmail nur mit Suchwort und „Alle“ – `_mSammelGmailMoeglich`),
+  Label/Archivieren/Ziel in `_mailWahl["*auswahl"]` (dieselben Felder `m-label`, `m-archiv`, `m-ziel` wie in der Mail),
+  `_mSammelKnoepfeNeu` (Abwählen und Label-Tippen ohne Neuzeichnen), `_mSammelNeu` (Suche/Filter geändert: alles
+  wieder angehakt), Aktionen `msammel-auf|zu|alle|frage|nein|ja`, Hilfe zugeklappt im Kasten und in „So
+  funktioniert's“. Tests: `test_auswahl_der_suche_und_gmail`, `test_gmail_suchen_imap`, `test_gmail_woerter`.
+- Suchfelder behalten den Fokus ab 1.75.0 (Anlass: auf dem Tablet des Nutzers verschwand nach jedem Buchstaben die
+  Schreibmarke – `_render` ersetzte mit innerHTML auch das Feld, das neue bekam den Fokus nur per `focus()`, und die
+  Tastatur ging zu): `_render` setzt über `_einsetzen` ein – ist ein Feld mit `data-feld-bleibt` ausgewählt, bleiben es
+  und seine Vorfahren stehen, nur alles daneben wird ersetzt (Merkmale übernommen, nie `value`; bei eigenen Elementen
+  wie `ha-card` nichts entfernt); passt der Aufbau nicht, wie bisher. Solche Felder (`mail-suche`, `suche`) verdrahtet
+  `_verdrahten` nur einmal (`__pebsSuche`, auch der allgemeine blur-Hörer `__pebsBlur`), das ✕ steht immer da und wird
+  beim Tippen nur ein- und ausgeblendet. `_renderSchonend` zeichnet bei solchen Feldern neu (bei anderen weiter erst
+  nach dem Verlassen), `_sucheZeichnen` wählt das Feld nur neu aus, wenn es doch ersetzt wurde. Neue Suchfelder
+  ebenso bauen. Prüfen lässt sich das nur im Browser: dasselbe Element nach der Suche (nicht nur `activeElement`).
 - Integrationen mit eigener Mail-Auswertung: `const.MAIL_ZIELE` (derzeit Dexcom: ab 1.41.0
   `pebs_medikamente.dexcom_mails_uebernehmen` – den Dienst gibt es nur, solange der Dexcom-Teil von peBs Medikamente
   läuft –, sonst `frueher` `dexcom_bestand.mails_uebernehmen` der früheren Integration peBs Dexcom Sensorbestand;

@@ -68,7 +68,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.74.2";
+const VERSION = "1.75.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -2803,6 +2803,9 @@ class PebsAssistentKarte extends HTMLElement {
     this._mailFrage = null; // Rückfrage vor Erledigt (mit offenen Aufgaben), Löschen, Spam: {id, art} – id "*" = alle in der Liste
     this._labels = null; // Gmail-Labels, falls die Mail-Liste noch nicht geladen ist (Mail in „Zu tun“ aufgeklappt)
     this._aehnlich = null; // „Ähnliche Mails“ einer Mail: {mail, art, postfach, laedt, daten, fehler, aus: Set, frage}
+    // ab 1.75.0: „Alle in dieser Auswahl bearbeiten“ (Suche und Filter im Reiter E-Mails) aufgeklappt –
+    // {aus: Set (abgewählt), frage, gmail (auch im ganzen Gmail-Konto), gmailDaten, gmailLaedt, gmailFehler, gmailSuche, gmailNr}
+    this._mSammel = null;
     this._nas = {}; // Berichte der NAS je Mail: {laedt} | {liste} | {fehler}
     this._nasFrage = null; // Rückfrage vor dem Schalten eines NAS-Berichts: {mail, id, aktion}
     this._rezeptForm = null; // Rezept eintragen bzw. ändern: {id ("neu" oder r…), werte}
@@ -2938,10 +2941,11 @@ class PebsAssistentKarte extends HTMLElement {
     this._renderSchonend();
   }
 
-  /* Nicht neu zeichnen, während in ein Feld der Karte getippt wird – sonst gingen Eingaben verloren. */
+  /* Nicht neu zeichnen, während in ein Feld der Karte getippt wird – sonst gingen Eingaben verloren. Ausnahme ab 1.75.0:
+     Suchfelder (data-feld-bleibt) bleiben beim Neuzeichnen stehen (_einsetzen) – dort darf die Liste darunter neu. */
   _renderSchonend() {
     const aktiv = this.shadowRoot.activeElement;
-    if (aktiv && ["INPUT", "TEXTAREA", "SELECT"].includes(aktiv.tagName) && aktiv.type !== "checkbox") {
+    if (aktiv && ["INPUT", "TEXTAREA", "SELECT"].includes(aktiv.tagName) && aktiv.type !== "checkbox" && !aktiv.dataset?.feldBleibt) {
       this._spaeter = true;
       return;
     }
@@ -3310,7 +3314,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     // Listen mit eigenem Rollbalken (data-rollen, z. B. „Alle einsortieren“) bleiben beim Neuzeichnen, wo sie waren
     const rollen = [...this.shadowRoot.querySelectorAll("[data-rollen]")].filter((el) => el.scrollTop > 0).map((el) => [el.dataset.rollen, el.scrollTop]);
-    this.shadowRoot.innerHTML = `
+    this._einsetzen(`
       <style>${this._css()}</style>
       <ha-card>
         <div class="kopf" data-anker="kopf">
@@ -3331,13 +3335,68 @@ class PebsAssistentKarte extends HTMLElement {
         }).join("")}</div>`}
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._tab === "steuer" ? this._steuerHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
         <div class="fuss">peBs Assistent ${VERSION}${nur ? ` · <button class="link" data-aktion="assistent-oeffnen">Persönlichen Assistenten öffnen</button>` : ""}</div>
-      </ha-card>`;
+      </ha-card>`);
     for (const [k, top] of rollen) {
       const el = this.shadowRoot.querySelector(`[data-rollen="${CSS.escape(k)}"]`);
       if (el) el.scrollTop = top;
     }
     this._verdrahten();
     this._ruhigNachher();
+  }
+
+  /* Inhalt einsetzen (ab 1.75.0). Wird gerade in ein Suchfeld getippt (data-feld-bleibt), bleiben das Feld und seine
+     Vorfahren stehen, und nur alles daneben wird ersetzt: Mit innerHTML verlor das Feld nach jedem Buchstaben den Fokus –
+     auf Tablet und Handy schloss sich die Tastatur, und man musste für jeden Buchstaben neu hineintippen. Merkmale des
+     neuen Felds und der Vorfahren werden übernommen, der getippte Text nicht. Passt der Aufbau nicht (z. B. anderer
+     Reiter), wie bisher alles ersetzen. */
+  _einsetzen(html) {
+    const w = this.shadowRoot;
+    const feld = w.activeElement;
+    const name = feld?.localName === "input" ? feld.dataset.feldBleibt : "";
+    let vorlage = null;
+    let neu = null;
+    if (name && feld.isConnected) {
+      vorlage = document.createElement("template");
+      vorlage.innerHTML = html;
+      neu = vorlage.content.querySelector(`input[data-feld-bleibt="${CSS.escape(name)}"]`);
+    }
+    const kette = (el, wurzel) => { const k = []; for (let n = el; n && n !== wurzel; n = n.parentNode) k.unshift(n); return k; };
+    const alt = neu ? kette(feld, w) : [];
+    const ziel = neu ? kette(neu, vorlage.content) : [];
+    if (!neu || !alt.length || alt.length !== ziel.length || alt.some((n, i) => n.localName !== ziel[i].localName)) {
+      w.innerHTML = html;
+      return;
+    }
+    let eltern = w;
+    let neueEltern = vorlage.content;
+    alt.forEach((bleibt, i) => {
+      const ersatz = ziel[i];
+      for (const n of [...eltern.childNodes]) if (n !== bleibt) n.remove();
+      const kinder = [...neueEltern.childNodes];
+      const stelle = kinder.indexOf(ersatz);
+      for (const n of kinder.slice(0, stelle)) eltern.insertBefore(n, bleibt);
+      for (const n of kinder.slice(stelle + 1)) eltern.appendChild(n);
+      // Merkmale übernehmen – im Feld nicht „value“ (dort steht, was getippt wird); bei eigenen Elementen wie ha-card
+      // nichts entfernen (sie setzen Merkmale auch selbst)
+      const ohneWert = (a) => bleibt === feld && a === "value";
+      if (!bleibt.localName.includes("-")) for (const a of [...bleibt.attributes]) if (!ersatz.hasAttribute(a.name) && !ohneWert(a.name)) bleibt.removeAttribute(a.name);
+      for (const a of [...ersatz.attributes]) if (!ohneWert(a.name) && bleibt.getAttribute(a.name) !== a.value) bleibt.setAttribute(a.name, a.value);
+      eltern = bleibt;
+      neueEltern = ersatz;
+    });
+  }
+
+  /* Nach einer Suche neu zeichnen: Das Feld bleibt dabei stehen (data-feld-bleibt, _einsetzen) und behält Fokus und
+     Tastatur; nur falls es doch ersetzt wurde (Text markiert, Aufbau anders), das neue wieder auswählen. */
+  _sucheZeichnen(feld) {
+    const fokus = this.shadowRoot.activeElement === feld;
+    const pos = feld.selectionStart;
+    this._render();
+    const neu = this.shadowRoot.querySelector(`input[name="${CSS.escape(feld.name)}"]`);
+    if (fokus && neu && neu !== feld) {
+      neu.focus();
+      try { neu.setSelectionRange(pos, pos); } catch (_e) { /* nicht auswählbar */ }
+    }
   }
 
   /* Im Sprung „entscheiden“ steht die Liste gleich unter dem Hinweis – hochladen nur für einen Eintrag. */
@@ -3637,7 +3696,7 @@ class PebsAssistentKarte extends HTMLElement {
     const zu = this._dokumente().filter((d) => d.abgeschlossen).length;
     const zeigen = (k) => (k === "import" ? this._d.einstellungen?.webdav : k === "antworten" ? antworten || this._filter === k : k === "abgeschlossen" ? zu || this._filter === k : k === "rechnungen" ? (this._d.rechnungen?.anzahl || 0) > 0 || this._filter === k : true);
     const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : k === "abgeschlossen" ? `<ha-icon icon="mdi:archive-check-outline"></ha-icon>${n} (${zu})` : n}</button>`).join("");
-    let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div><div class="pchips" data-anker="filter">${filter}</div>`;
+    let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" data-feld-bleibt="suche" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}" autocomplete="off"><button class="x" data-aktion="suche-leer" ${this._suche ? "" : "hidden"}><ha-icon icon="mdi:close"></ha-icon></button></div><div class="pchips" data-anker="filter">${filter}</div>`;
     if (this._filter === "rechnungen") {
       html += this._rechnungenKopfHtml();
       liste.sort((x, y) => (RECHNUNG_STAND[x.rechnung?.stand]?.[0] ?? 99) - (RECHNUNG_STAND[y.rechnung?.stand]?.[0] ?? 99)
@@ -5622,7 +5681,7 @@ class PebsAssistentKarte extends HTMLElement {
   async _mailsLaden(zeigen = null) {
     if (!this._hass) return;
     try {
-      this._mailListe = await this._hass.callWS({ type: `${DOMAIN}/mails`, filter: this._mailFilter, suche: this._mailSuche.trim(), anzahl: this._mailAnzahl, ...(zeigen ? { mail: zeigen } : {}) });
+      this._mailListe = await this._hass.callWS({ type: `${DOMAIN}/mails`, filter: this._mailFilter, suche: this._mailSuche.trim(), anzahl: this._mailAnzahl, ...(zeigen ? { mail: zeigen } : {}), ...(this._mSammel ? { auswahl: true } : {}) });
       this._mailFehler = null;
     } catch (err) {
       this._mailFehler = err?.message || String(err);
@@ -5634,6 +5693,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._tab = "mails";
     this._mailFilter = "alle";
     this._mailSuche = "";
+    this._mSammel = null;
     this._mailAuf = id;
     this._aufAufgabe = null;
     await this._mailsLaden(id);
@@ -5685,7 +5745,7 @@ class PebsAssistentKarte extends HTMLElement {
       <span class="m-knoepfe">${pruefKnopf}<button class="knopf klein flach" data-aktion="mails-abrufen" data-pebs-ak data-pebs-ak-text="Wird abgerufen …|Abgerufen|Nicht abgerufen"><ha-icon icon="mdi:refresh"></ha-icon>Mails holen</button></span></div>`;
     if (pf.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(pf.fehler)}<div class="klein">${esc(zeit(pf.fehler_zeit))}</div></div></div>`;
     if (this._mailFehler) html += `<div class="meldung fehler">${esc(this._mailFehler)}</div>`;
-    html += `<div class="suchzeile" data-anker="m-suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="mail-suche" data-pebs-x="aus" placeholder="Suchen (Absender, Betreff, Inhalt, Label)" value="${esc(this._mailSuche)}">${this._mailSuche ? `<button class="x" data-aktion="mail-suche-leer"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>`;
+    html += `<div class="suchzeile" data-anker="m-suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="mail-suche" data-pebs-x="aus" data-feld-bleibt="mail-suche" placeholder="Suchen (Absender, Betreff, Inhalt, Label)" value="${esc(this._mailSuche)}" autocomplete="off"><button class="x" data-aktion="mail-suche-leer" ${this._mailSuche ? "" : "hidden"}><ha-icon icon="mdi:close"></ha-icon></button></div>`;
     const sichtbar = MAIL_FILTER.filter(([k]) => ["alle", "ungesehen", "zu_tun", "wichtig"].includes(k) || zahlen[k] || this._mailFilter === k);
     html += `<div class="pchips" data-anker="m-filter">${sichtbar.map(([k, n]) => `<button class="pchip ${this._mailFilter === k ? "an" : ""} ${k === "spam" ? "rot-chip" : ""} ${k === "abmelden" ? "akzent-chip" : ""}" data-aktion="mail-filter" data-wert="${k}">${n}${zahlen[k] != null ? ` <span class="pz">${zahlen[k]}</span>` : ""}</button>`).join("")}</div>`;
     if (!l) return html + `<div class="leer klein">Lade …</div>`;
@@ -5698,9 +5758,171 @@ class PebsAssistentKarte extends HTMLElement {
       if (spam.length) html += `<div class="knoepfe rechts"><button class="knopf klein rot-voll" data-aktion="mail-frage" data-wert="spam_alle" data-mail="*"><ha-icon icon="mdi:alert-octagon-outline"></ha-icon>${spam.length === 1 ? "In den Spam-Ordner" : `Alle ${spam.length} in den Spam-Ordner`}</button></div>`;
       if (this._mailFrage?.art === "spam_alle") html += this._mailFrageHtml({ id: "*", alle: spam });
     }
+    html += this._mSammelHtml(l);
     if (zahlen.ungesehen && !["ausgeblendet", "erledigt"].includes(this._mailFilter)) html += `<div class="knoepfe rechts"><button class="knopf klein flach" data-aktion="mails-gesehen"><ha-icon icon="mdi:email-open-multiple-outline"></ha-icon>Alle als gesehen markieren</button></div>`;
     html += `<div class="liste">${l.mails.map((m) => this._mailHtml(m)).join("")}</div>`;
     if (l.gesamt > l.mails.length) html += `<div class="knoepfe"><button class="knopf klein flach" data-aktion="mail-mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere laden (${l.gesamt - l.mails.length} älter)</button></div>`;
+    return html;
+  }
+
+  // ------------------------------------------------------------------ Alle in dieser Auswahl bearbeiten (ab 1.75.0)
+  // Für die Treffer von Suche und Filter dasselbe wie bei „Ähnliche Mails“: erst alle Treffer in Kurzform
+  // (pebs_assistent/mails mit auswahl, höchstens 300, neueste zuerst) – mit Suchwort und Filter „Alle“ auf Wunsch dazu,
+  // was nur noch in Gmail liegt (pebs_assistent/mails_gmail) –, einzelne abwählbar; dann ablegen, erledigt, als
+  // Dokument, löschen oder Spam für alle angehakten, jeweils mit Rückfrage – über den Dienst mail mit ids (und postfach)
+  // wie „Ähnliche Mails“. Label, „aus dem Posteingang nehmen“ und Ziel stehen in _mailWahl["*auswahl"].
+
+  /* Eine Auswahl gibt es nur mit Suche oder einem anderen Filter als „Alle“ – sonst wären es alle Mails. */
+  _mSammelMoeglich() { return !!this._mailSuche.trim() || this._mailFilter !== "alle"; }
+
+  /* Im ganzen Gmail-Konto: nur mit Suchwort und Filter „Alle“ (ungesehen, wichtig … kennt nur die Liste). */
+  _mSammelGmailMoeglich() { return !!this._pf().gmail && !!this._mailSuche.trim() && this._mailFilter === "alle"; }
+
+  /* Suche oder Filter haben sich geändert: wieder alles angehakt, keine Rückfrage, Gmail-Treffer neu holen (der Aufrufer
+     startet das nach dem Laden der Liste). Ohne Auswahl geht die Box zu. */
+  _mSammelNeu() {
+    const s = this._mSammel;
+    if (!s) return;
+    if (!this._mSammelMoeglich()) { this._mSammel = null; return; }
+    s.aus.clear();
+    Object.assign(s, { frage: null, gmailDaten: null, gmailSuche: "", gmailFehler: "" });
+  }
+
+  _mSammelStand() {
+    const s = this._mSammel || { aus: new Set() };
+    const liste = this._mailListe?.auswahl || [];
+    const mitGmail = !!s.gmail && this._mSammelGmailMoeglich();
+    const gmail = mitGmail && s.gmailSuche === this._mailSuche.trim() ? s.gmailDaten?.postfach || [] : [];
+    const an = (k) => !s.aus.has(k);
+    return { s, liste, gmail, mitGmail, an, nL: liste.filter((x) => an(x.id)).length, nG: gmail.filter((x) => an(`p${x.gm_msgid}`)).length };
+  }
+
+  /* Ist der Knopf für diese Aktion gesperrt? Erledigt und als Dokument nur für Mails der Liste, Ablegen nur mit Label. */
+  _mSammelGesperrt(aktion, st, label) {
+    if (aktion === "ablegen") return !label || !(st.nL + st.nG);
+    return ["erledigt", "uebernehmen"].includes(aktion) ? !st.nL : !(st.nL + st.nG);
+  }
+
+  _mSammelZahl(st) {
+    const max = this._mailListe?.auswahl_max || 300;
+    const mehr = (this._mailListe?.gesamt || 0) > st.liste.length || (st.mitGmail && !!st.s.gmailDaten?.postfach_mehr);
+    return `<b>${st.nL + st.nG} ${st.nL + st.nG === 1 ? "Mail" : "Mails"}</b> ausgewählt${st.mitGmail ? ` – ${st.nL} in der Liste, ${st.nG} nur in Gmail` : ""}${mehr ? ` (es gibt weitere – höchstens ${max} auf einmal)` : ""}`;
+  }
+
+  /* Nach dem Abwählen bzw. Label-Tippen: Zahl, Knöpfe und „Alle abwählen“ anpassen – ohne neu zu zeichnen. */
+  _mSammelKnoepfeNeu() {
+    const r = this.shadowRoot;
+    if (!this._mSammel || !r.querySelector('[data-anker="m-sammel"]')) return;
+    const st = this._mSammelStand();
+    const label = (this._mailWahlVon({ id: "*auswahl" }).label || "").trim();
+    const zahl = r.querySelector("[data-msammel-zahl]");
+    if (zahl) zahl.innerHTML = this._mSammelZahl(st);
+    r.querySelectorAll("button[data-aktion=msammel-frage]").forEach((b) => { b.disabled = this._mSammelGesperrt(b.dataset.wert, st, label); });
+    const link = r.querySelector("button[data-aktion=msammel-alle]");
+    if (link) {
+      const alle = !st.s.aus.size;
+      link.dataset.wert = alle ? "aus" : "an";
+      link.textContent = alle ? "Alle abwählen" : "Alle auswählen";
+    }
+  }
+
+  /* Häufigster Label-Vorschlag von Claude unter den Treffern (noch nicht abgelegte) – zum Antippen. */
+  _mSammelVorschlag(liste) {
+    const zahl = new Map();
+    for (const x of liste) if (x.label) zahl.set(x.label, (zahl.get(x.label) || 0) + 1);
+    let best = null;
+    for (const [label, anzahl] of zahl) if (!best || anzahl > best.anzahl) best = { label, anzahl };
+    return best;
+  }
+
+  async _mSammelGmailLaden() {
+    const s = this._mSammel;
+    if (!s) return;
+    if (!s.gmail || !this._mSammelGmailMoeglich()) {
+      Object.assign(s, { gmailDaten: null, gmailLaedt: false, gmailFehler: "", gmailSuche: "" });
+      this._renderSchonend();
+      return;
+    }
+    const suche = this._mailSuche.trim();
+    const nr = ++s.gmailNr;
+    Object.assign(s, { gmailLaedt: true, gmailFehler: "" });
+    this._renderSchonend();
+    let daten = null;
+    let fehler = "";
+    try {
+      const frei = Math.max(1, (this._mailListe?.auswahl_max || 300) - (this._mailListe?.auswahl?.length || 0));
+      daten = await this._hass.callWS({ type: `${DOMAIN}/mails_gmail`, suche, max: frei });
+      if (daten && daten.ok === false) { fehler = daten.fehler || "Nicht gesucht."; daten = null; }
+    } catch (err) {
+      fehler = `Gmail nicht durchsucht: ${err?.message || err}`;
+    }
+    if (this._mSammel !== s || s.gmailNr !== nr) return; // inzwischen anders gesucht
+    Object.assign(s, { gmailLaedt: false, gmailDaten: daten, gmailFehler: fehler, gmailSuche: suche });
+    this._renderSchonend();
+  }
+
+  _mSammelHtml(l) {
+    if (!this._mSammelMoeglich() || !l?.gesamt) return "";
+    const n = l.gesamt;
+    const filterName = MAIL_FILTER.find(([k]) => k === this._mailFilter)?.[1] || this._mailFilter;
+    const wo = [this._mailFilter !== "alle" ? `unter „${esc(filterName)}“` : "", this._mailSuche.trim() ? `mit „${esc(this._mailSuche.trim())}“` : ""].filter(Boolean).join(" ");
+    if (!this._mSammel) {
+      return `<div class="sammel m-sammel" data-anker="m-sammel"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon><div><div>${n === 1 ? "1 Mail" : `${n} Mails`} ${wo} – ablegen, erledigt, als Dokument, löschen oder Spam für alle auf einmal.</div><div class="knoepfe"><button class="knopf klein" data-aktion="msammel-auf"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon>${n === 1 ? "Bearbeiten …" : `Alle ${n} bearbeiten …`}</button></div></div></div>`;
+    }
+    const pf = this._pf();
+    const st = this._mSammelStand();
+    const { s } = st;
+    let html = `<div class="sammel m-sammel offen" data-anker="m-sammel"><div class="sammel-kopf"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon><b>Alle in dieser Auswahl bearbeiten</b></div>`;
+    html += `<div class="klein">Alle Mails ${wo} – die Auswahl folgt der Suche und dem Filter oben. Was nicht dazugehören soll, hier abwählen; dann ein Knopf für alle angehakten, jeweils mit Rückfrage.</div>`;
+    html += this._hilfe("m-sammel", "So geht's", [
+      `Ändert sich die Suche oder der Filter, ist wieder alles angehakt. Gezeigt werden bis zu 300 Treffer, neueste zuerst.`,
+      pf.gmail && `<b>Auch im ganzen Gmail-Konto suchen</b> (nur mit Suchwort und Filter „Alle“): dazu Mails mit allen Suchwörtern, die nicht (mehr) in der Liste stehen – Posteingang, Archiv, alle Labels, nicht Papierkorb und Spam. Gmail sucht ganze Wörter, auch im Text der Mail; ablegen, löschen und Spam gelten auch für sie.`,
+      pf.gmail && `<b>Ablegen</b>: Label eintippen (die passenden vorhandenen erscheinen zum Antippen) oder Claudes häufigsten Vorschlag antippen, dann „Alle ablegen“ – fehlt das Label, wird es angelegt; auf Wunsch kommen die Mails dabei aus dem Posteingang.`,
+      `<b>Alle erledigt</b> hakt offene Aufgaben mit ab, <b>Alle als Dokument</b> übernimmt je Mail, was Claude vorschlägt (sonst die Dokument-Anhänge, sonst den Mailtext als PDF) – mit dem Ziel darüber. Beides gilt nur für Mails in der Liste.`,
+      `<b>Alle im Postfach löschen</b> legt sie in den Papierkorb (Gmail hebt sie dort 30 Tage auf), <b>Alle in den Spam</b> verschiebt sie in den Spam-Ordner – danach sind sie sofort aus der Liste weg.`,
+    ]);
+    if (this._mSammelGmailMoeglich()) html += `<label class="schalter"><input type="checkbox" name="msammel-gmail" ${s.gmail ? "checked" : ""}><span>auch im ganzen Gmail-Konto suchen – Posteingang, Archiv, alle Labels (ohne Papierkorb und Spam)</span></label>`;
+    else if (pf.gmail && this._mailSuche.trim()) html += `<div class="klein">Im ganzen Gmail-Konto suchen geht mit dem Filter „Alle“.</div>`;
+    if (!this._mailListe?.auswahl) return html + `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird geladen …</div></div>`;
+    if (st.mitGmail) {
+      if (s.gmailLaedt) html += `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Gmail wird durchsucht …</div>`;
+      else if (s.gmailFehler) html += `<div class="klein rot">${esc(s.gmailFehler)}</div>`;
+      else if (s.gmailDaten?.postfach_fehler) html += `<div class="klein orange-text">${esc(s.gmailDaten.postfach_fehler)}</div>`;
+    }
+    html += `<div class="aehnlich-zahl" data-msammel-zahl>${this._mSammelZahl(st)}</div>`;
+    const zeile = (k, x, nurGmail) => `<label class="aehnlich-zeile"><input type="checkbox" data-msammel="${esc(k)}" ${st.an(k) ? "checked" : ""}><span class="ae-datum">${esc(datum(x.datum))}</span><span class="ae-text"><span class="ae-betreff">${esc(x.betreff || "(ohne Betreff)")}</span><span class="ae-von">${esc(x.von || "")}${nurGmail ? " · nur in Gmail" : ""}${x.erledigt ? " · erledigt" : ""}${x.abgelegt ? ` · unter ${esc(x.abgelegt)}` : ""}${x.nicht_in_gmail ? " · nicht mehr in Gmail" : ""}</span></span></label>`;
+    html += `<div class="aehnlich-liste" data-rollen="m-sammel">${st.liste.map((x) => zeile(x.id, x, false)).join("")}${st.gmail.map((x) => zeile(`p${x.gm_msgid}`, x, true)).join("")}</div>`;
+    html += `<div class="knoepfe"><button class="link" data-aktion="msammel-alle" data-wert="${s.aus.size ? "an" : "aus"}">${s.aus.size ? "Alle auswählen" : "Alle abwählen"}</button></div>`;
+    const w = this._mailWahlVon({ id: "*auswahl" });
+    const label = (w.label || "").trim();
+    if (pf.gmail) {
+      html += `<div class="ms-teil"><ha-icon icon="mdi:tag-outline"></ha-icon>In Gmail ablegen</div>`;
+      html += `<div class="ablage-zeile"><input class="feld" name="m-label" data-mail="*auswahl" data-label-feld="*auswahl" value="${esc(w.label)}" placeholder="Label suchen oder neu, z. B. Finanzen/Versicherungen" autocomplete="off" spellcheck="false"><button class="knopf klein" data-aktion="msammel-frage" data-wert="ablegen" ${this._mSammelGesperrt("ablegen", st, label) ? "disabled" : ""}><ha-icon icon="mdi:tag-arrow-right-outline"></ha-icon>Alle ablegen</button></div>`;
+      html += `<div class="ordner-info" data-label-info="*auswahl">${this._labelInfo(w.label, "*auswahl")}</div>`;
+      const vorschlag = this._mSammelVorschlag(st.liste);
+      if (vorschlag) html += `<div class="klein ms-vorschlag">Claude schlägt bei ${vorschlag.anzahl} von ${st.liste.length} vor: <button type="button" class="chip ordner-chip" data-label-wahl="${esc(vorschlag.label)}" data-mail="*auswahl"><ha-icon icon="mdi:tag-outline"></ha-icon>${esc(vorschlag.label)}</button></div>`;
+      html += `<label class="schalter"><input type="checkbox" name="m-archiv" data-mail="*auswahl" ${w.archivieren ? "checked" : ""}><span>dabei aus dem Posteingang nehmen (archivieren)</span></label>`;
+    }
+    const ziele = this._mailZiele();
+    const ziel = ziele.find((z) => z.wert === w.ziel) || ziele[ziele.length - 1];
+    html += `<div class="ms-teil"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon>Für alle angehakten</div>`;
+    if (ziele.length > 1) html += `<div class="ms-ziel"><span class="klein">Als Dokument mit Ziel</span><select class="feld" name="m-ziel" data-mail="*auswahl">${ziele.map((z) => `<option value="${esc(z.wert)}" ${ziel?.wert === z.wert ? "selected" : ""}>${esc(z.name)}</option>`).join("")}</select></div>`;
+    const knopf = (aktion, icon, text, klasse = "") => `<button class="knopf klein ${klasse}" data-aktion="msammel-frage" data-wert="${aktion}" ${this._mSammelGesperrt(aktion, st, label) ? "disabled" : ""}><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
+    html += `<div class="knoepfe">${knopf("erledigt", "mdi:check", "Alle erledigt", "flach")}${knopf("uebernehmen", "mdi:file-move-outline", ziel && ziel.wert !== "dokument" ? `Alle an ${esc(ziel.name)}` : "Alle als Dokument", "flach")}${knopf("loeschen", "mdi:trash-can-outline", "Alle im Postfach löschen", "flach rot")}${knopf("spam", "mdi:alert-octagon-outline", "Alle in den Spam", "flach rot")}</div>`;
+    if (s.frage) {
+      const nurListe = s.frage === "erledigt" || s.frage === "uebernehmen";
+      const nn = nurListe ? st.nL : st.nL + st.nG;
+      const was = {
+        ablegen: `unter „${esc(label)}“ ablegen${w.archivieren ? " und aus dem Posteingang nehmen" : ""}`,
+        erledigt: "als erledigt markieren – offene Aufgaben werden mit abgehakt",
+        uebernehmen: `${ziel && ziel.wert !== "dokument" ? `an ${esc(ziel.name)} geben` : "als Dokument übernehmen"} – je Mail, was Claude vorschlägt, sonst die Dokument-Anhänge, sonst der Mailtext als PDF`,
+        loeschen: "im Postfach löschen – in den Papierkorb, Gmail hebt sie dort 30 Tage auf",
+        spam: "in den Spam-Ordner verschieben",
+      }[s.frage];
+      const rot = s.frage === "loeschen" || s.frage === "spam";
+      html += `<div class="frage" data-anker="m-sammel-frage"><b>${nn} ${nn === 1 ? "Mail" : "Mails"} ${was}?</b>${nurListe && st.nG ? `<div class="klein">Nur die ${st.nL} in der Liste – die ${st.nG} nur in Gmail bleiben, wie sie sind.</div>` : ""}<div class="knoepfe"><button class="knopf klein ${rot ? "rot-voll" : ""}" data-aktion="msammel-ja">Ja, bei ${nn} ${nn === 1 ? "Mail" : "Mails"}</button><button class="knopf klein flach" data-aktion="msammel-nein">Abbrechen</button></div></div>`;
+    }
+    html += `<div class="knoepfe rechts"><button class="knopf klein flach" data-aktion="msammel-zu"><ha-icon icon="mdi:chevron-up"></ha-icon>Schließen</button></div></div>`;
     return html;
   }
 
@@ -6130,6 +6352,7 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   _labelInfoNeu(mailId) {
+    if (mailId === "*auswahl") this._mSammelKnoepfeNeu(); // „Alle in dieser Auswahl bearbeiten“: „Alle ablegen“ frei?
     const r = this.shadowRoot;
     const feld = [...r.querySelectorAll("input[data-label-feld]")].find((x) => x.dataset.labelFeld === mailId);
     const ziel = [...r.querySelectorAll("[data-label-info]")].find((x) => x.dataset.labelInfo === mailId);
@@ -6378,6 +6601,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Dexcom</b> (in peBs Medikamente, früher peBs Dexcom Sensorbestand) bekommt seine Mails (Dexcom, Dexcom-Support, DHL zu Dexcom-Sendungen) automatisch – sie brauchen Claude nicht; an der Mail steht, was Dexcom erkannt hat. Andere Mails kannst du ihm über „Zuordnen“ geben. Läuft der Dexcom-Teil von peBs Medikamente noch nicht, gehen sie an peBs Dexcom Sensorbestand.`,
       `<b>In Gmail ablegen</b>: Claude schlägt ein Label vor (vorhandene bevorzugt). Zum <b>Suchen</b> einfach ins Feld tippen – darunter erscheinen die passenden vorhandenen Labels zum Antippen (Teile reichen, Reihenfolge egal, z. B. „vers kfz“); steht ein Label fest, siehst du seine Unterlabels. Grün heißt vorhanden, orange neu. „Ablegen“ setzt es – fehlt es, wird es angelegt –, auf Wunsch nimmt es die Mail aus dem Posteingang.`,
       `<b>Ähnliche Mails</b> (unten in jeder Mail): „Ähnliche Mails suchen“ zeigt alle Mails vom selben Absender mit gleichem Betreff – Zahlen und Datum dürfen sich unterscheiden – oder auf Wunsch alles von diesem Absender. Mit <b>„Eigener Betreff mit *“</b> steht der Betreff der Mail in einem Feld: ändere ihn und setze <b>*</b> für alles, was sich ändern darf (z. B. „… Container * in Container Manager wurde unerwartet beendet“), dann „Suchen“ oder Enter. Gesucht wird im ganzen Gmail-Konto – Posteingang, Archiv und alle Labels; Papierkorb und Spam nicht, dort liegen sie ja schon (höchstens 300 auf einmal, neueste zuerst). Du siehst Datum, Betreff, Absender und die Anzahl und kannst einzelne abwählen. Erst dann: <b>alle ablegen</b> (unter dem Label, das oben bei „In Gmail ablegen“ steht – samt „aus dem Posteingang nehmen“), <b>alle erledigt</b>, <b>alle als Dokument</b> (mit dem Ziel aus „Zuordnen“), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Erledigt und als Dokument gibt es nur für Mails in der Liste.`,
+      `<b>Alle in dieser Auswahl bearbeiten</b> (neu in 1.75): Hast du gesucht oder einen Filter gewählt – etwa „Paket“ unter „Ungesehen“ –, steht über der Liste „Alle N bearbeiten …“. Aufgeklappt siehst du alle Treffer (bis 300, neueste zuerst) mit Datum, Betreff und Absender und kannst einzelne abwählen oder „Alle abwählen“. Mit Suchwort und Filter „Alle“ holt „auch im ganzen Gmail-Konto suchen“ dazu, was nicht (mehr) in der Liste steht – Gmail sucht dabei ganze Wörter, auch im Text. Dann wie bei „Ähnliche Mails“: <b>Label</b> eintippen oder Claudes häufigsten Vorschlag antippen und <b>„Alle ablegen“</b> (auf Wunsch aus dem Posteingang), <b>alle erledigt</b>, <b>alle als Dokument</b> (Ziel darüber), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Ändert sich Suche oder Filter, ist wieder alles angehakt.`,
       `<b>Rückfrage an Claude</b> und <b>Kopieren, Teilen, Als Aufgabe</b> funktionieren wie bei Dokumenten – etwa „Ist das schon bezahlt?“.`,
       `„Ganzen Text anzeigen“ zeigt den gespeicherten Text (Links nur als Adresse der Seite, damit nichts versehentlich angetippt wird); „In Gmail öffnen“ zeigt die Original-Mail. „Neu auswerten“ lässt Claude noch einmal ran – auf Wunsch auch sofort und nachts.`,
       `<b>Noch in Gmail?</b> Bei jedem Abruf sieht der Assistent nach, ob jede Mail der Liste noch in Gmail liegt – alle 10 Minuten von selbst und sofort mit „Mails holen“ oder ⟳ oben (im Reiter E-Mails). Liegt sie im <b>Papierkorb</b>, im <b>Spam-Ordner</b> oder ist sie <b>endgültig gelöscht</b>, heißt der Knopf unten „In Gmail nicht zu öffnen, da …“ mit dem Grund; oben in der Mail steht derselbe Grund, bei Papierkorb und Spam mit einem Link zu diesem Ordner in Gmail, und in der Liste ein Hinweis wie „im Gmail-Papierkorb“. Solche Mails wertet Claude nicht mehr aus. Holst du eine in Gmail zurück, ist „In Gmail öffnen“ beim nächsten Abruf wieder da. Wann zuletzt nachgesehen wurde, steht klein unten an der Mail.`,
@@ -6466,17 +6690,18 @@ class PebsAssistentKarte extends HTMLElement {
     if (zus) zus.addEventListener("change", () => { this._zusammen = zus.checked; this._render(); });
     const titel = r.querySelector("input[name=titel]");
     if (titel) titel.addEventListener("input", () => { this._titel = titel.value; });
+    // Suchfelder bleiben beim Neuzeichnen stehen (ab 1.75.0, data-feld-bleibt) – deshalb nur einmal verdrahten
     const suche = r.querySelector("input[name=suche]");
-    if (suche) suche.addEventListener("input", () => {
-      this._suche = suche.value;
-      clearTimeout(this._st);
-      this._st = setTimeout(() => {
-        const pos = suche.selectionStart;
-        this._render();
-        const neu = this.shadowRoot.querySelector("input[name=suche]");
-        if (neu) { neu.focus(); neu.setSelectionRange(pos, pos); }
-      }, 250);
-    });
+    if (suche && !suche.__pebsSuche) {
+      suche.__pebsSuche = true;
+      suche.addEventListener("input", () => {
+        this._suche = suche.value;
+        const x = suche.parentElement?.querySelector("button.x");
+        if (x) x.hidden = !suche.value;
+        clearTimeout(this._st);
+        this._st = setTimeout(() => this._sucheZeichnen(suche), 250);
+      });
+    }
     const umb = r.querySelector("input[name=umbenennen]");
     if (umb) umb.addEventListener("change", async () => { await this._dienst("einstellungen", { umbenennen: umb.checked }, false); this._ladenBald(); });
     const beob = r.querySelector("input[name=beobachten]");
@@ -6534,17 +6759,21 @@ class PebsAssistentKarte extends HTMLElement {
     // „später …“ (ab 1.61.0): eigener Tag – übersteht das Neuzeichnen
     r.querySelectorAll('input[name="spaeter-datum"]').forEach((el) => ["input", "change"].forEach((art) => el.addEventListener(art, () => { if (this._spaeterForm) this._spaeterForm.tag = el.value; })));
     const mSuche = r.querySelector("input[name=mail-suche]");
-    if (mSuche) mSuche.addEventListener("input", () => {
-      this._mailSuche = mSuche.value;
-      clearTimeout(this._mst);
-      this._mst = setTimeout(async () => {
-        await this._mailsLaden();
-        const pos = mSuche.selectionStart;
-        this._render();
-        const neu = this.shadowRoot.querySelector("input[name=mail-suche]");
-        if (neu) { neu.focus(); neu.setSelectionRange(pos, pos); }
-      }, 350);
-    });
+    if (mSuche && !mSuche.__pebsSuche) {
+      mSuche.__pebsSuche = true;
+      mSuche.addEventListener("input", () => {
+        this._mailSuche = mSuche.value;
+        const x = mSuche.parentElement?.querySelector("button.x");
+        if (x) x.hidden = !mSuche.value;
+        clearTimeout(this._mst);
+        this._mst = setTimeout(async () => {
+          this._mSammelNeu(); // „Alle in dieser Auswahl bearbeiten“: neue Auswahl
+          await this._mailsLaden();
+          if (this._mSammel?.gmail) this._mSammelGmailLaden();
+          this._sucheZeichnen(mSuche);
+        }, 350);
+      });
+    }
     const wahl = (el) => this._mailWahlVon(this._mailFinden(el.dataset.mail) || { id: el.dataset.mail });
     r.querySelectorAll("select[name=m-ziel]").forEach((el) => el.addEventListener("change", () => { wahl(el).ziel = el.value; el.blur(); this._render(); }));
     r.querySelectorAll("input[name=m-anhang]").forEach((el) => el.addEventListener("change", () => { const w = wahl(el); if (el.checked) w.anhaenge.add(Number(el.value)); else w.anhaenge.delete(Number(el.value)); }));
@@ -6557,6 +6786,23 @@ class PebsAssistentKarte extends HTMLElement {
       el.addEventListener("focus", () => { this._labelsLaden(); neu(); });
     });
     this._labelChipsVerdrahten(r);
+    // ab 1.75.0: „Alle in dieser Auswahl bearbeiten“ – Abwählen ändert nur Zahl und Knöpfe (ohne Neuzeichnen bleiben
+    // Liste, Rollstand und Fokus, wo sie sind)
+    r.querySelectorAll("input[data-msammel]").forEach((el) => el.addEventListener("change", () => {
+      const s = this._mSammel;
+      if (!s) return;
+      if (el.checked) s.aus.delete(el.dataset.msammel); else s.aus.add(el.dataset.msammel);
+      if (s.frage) { s.frage = null; this._render(); return; }
+      this._mSammelKnoepfeNeu();
+    }));
+    const msGmail = r.querySelector("input[name=msammel-gmail]");
+    if (msGmail) msGmail.addEventListener("change", () => {
+      const s = this._mSammel;
+      if (!s) return;
+      s.gmail = msGmail.checked;
+      s.frage = null;
+      this._mSammelGmailLaden();
+    });
     r.querySelectorAll("input[data-aehnlich]").forEach((el) => el.addEventListener("change", () => {
       const s = this._aehnlich;
       if (!s) return;
@@ -6603,7 +6849,11 @@ class PebsAssistentKarte extends HTMLElement {
     });
     r.querySelectorAll("textarea[name=frage]").forEach((el) => el.addEventListener("input", () => { (this._entwurf[el.dataset.dok] ||= {}).text = el.value; }));
     r.querySelectorAll("select[name=wann]").forEach((el) => el.addEventListener("change", () => { (this._entwurf[el.dataset.dok] ||= {}).wann = el.value; }));
-    r.querySelectorAll("input, textarea, select").forEach((el) => el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); }));
+    r.querySelectorAll("input, textarea, select").forEach((el) => {
+      if (el.__pebsBlur) return; // Suchfelder bleiben beim Neuzeichnen stehen – nur einmal
+      el.__pebsBlur = true;
+      el.addEventListener("blur", () => { if (this._spaeter) setTimeout(() => { if (!["INPUT", "TEXTAREA", "SELECT"].includes(this.shadowRoot.activeElement?.tagName)) this._render(); }, 200); });
+    });
     r.querySelectorAll("[data-feld]").forEach((el) => el.addEventListener(el.type === "checkbox" ? "change" : "input", () => {
       (this._form[el.dataset.key] ||= {})[el.dataset.feld] = el.type === "checkbox" ? el.checked : el.value;
     }));
@@ -7118,7 +7368,14 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "zeige-mail") { this._mailZeigen(dok); return; }
-    if (a === "mail-filter") { this._mailFilter = el.dataset.wert; this._mailAnzahl = 50; this._mailAuf = null; this._mailFrage = null; await this._mailsLaden(); this._render(); return; }
+    if (a === "mail-filter") {
+      this._mailFilter = el.dataset.wert; this._mailAnzahl = 50; this._mailAuf = null; this._mailFrage = null;
+      this._mSammelNeu();
+      await this._mailsLaden();
+      if (this._mSammel?.gmail) this._mSammelGmailLaden();
+      this._render();
+      return;
+    }
     if (a === "mails-pruefen-lassen") {
       // Animierter Knopf: alle noch nicht auf Spam geprüften Mails sofort an Claude
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
@@ -7171,6 +7428,67 @@ class PebsAssistentKarte extends HTMLElement {
         await this._laden();
         return true;
       }, aktion === "loeschen" ? { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" } : { laeuft: "Wird verschoben …", ok: "✓ Verschoben", fehler: "✗ Nicht verschoben" });
+      return;
+    }
+    // ------------------------------------------------------ Alle in dieser Auswahl bearbeiten (ab 1.75.0)
+    if (a === "msammel-auf") {
+      this._mSammel = { aus: new Set(), frage: null, gmail: false, gmailDaten: null, gmailLaedt: false, gmailFehler: "", gmailSuche: "", gmailNr: 0 };
+      this._zielSetzen('[data-anker="m-sammel"]');
+      await this._mailsLaden();
+      this._render();
+      return;
+    }
+    if (a === "msammel-zu") { this._mSammel = null; this._zielSetzen('[data-anker="m-sammel"]'); await this._mailsLaden(); this._render(); return; }
+    if (a === "msammel-alle") {
+      const st = this._mSammelStand();
+      if (!this._mSammel) return;
+      if (el.dataset.wert === "aus") [...st.liste.map((x) => x.id), ...st.gmail.map((x) => `p${x.gm_msgid}`)].forEach((k) => st.s.aus.add(k));
+      else st.s.aus.clear();
+      st.s.frage = null;
+      this._render();
+      return;
+    }
+    if (a === "msammel-frage" || a === "msammel-nein") {
+      if (!this._mSammel) return;
+      if (a === "msammel-frage" && el.dataset.wert === "ablegen" && !(this._mailWahlVon({ id: "*auswahl" }).label || "").trim()) { this._meldung("Bitte erst ein Label eintragen oder antippen.", true); return; }
+      this._mSammel.frage = a === "msammel-frage" ? el.dataset.wert : null;
+      if (this._mSammel.frage) this._zielSetzen('[data-anker="m-sammel-frage"]');
+      this._render();
+      return;
+    }
+    if (a === "msammel-ja") {
+      const s = this._mSammel;
+      if (!s?.frage) return;
+      const st = this._mSammelStand();
+      const ids = st.liste.filter((x) => st.an(x.id)).map((x) => x.id);
+      const postfach = st.gmail.filter((x) => st.an(`p${x.gm_msgid}`)).map((x) => ({ uid: x.uid, gm_msgid: x.gm_msgid, betreff: x.betreff }));
+      const w = this._mailWahlVon({ id: "*auswahl" });
+      const aktion = s.frage;
+      const daten = { aktion, ids };
+      if (["ablegen", "loeschen", "spam"].includes(aktion)) daten.postfach = postfach;
+      if (aktion === "ablegen") Object.assign(daten, { label: (w.label || "").trim(), archivieren: !!w.archivieren });
+      if (aktion === "erledigt") daten.aufgaben_erledigen = true;
+      if (aktion === "uebernehmen") daten.ziel = w.ziel || "dokument";
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("mail", daten);
+        if (!r?.ok) return r?.fehler || this._letzterFehler || false;
+        const n = r.anzahl ?? ids.length;
+        const mails = `${n} ${n === 1 ? "Mail" : "Mails"}`;
+        const gmail = r.nur_gmail ? ` (davon ${r.nur_gmail} nur in Gmail)` : "";
+        const text = {
+          ablegen: `${mails} unter „${r.label}“ abgelegt${gmail}${r.archiviert ? ", aus dem Posteingang genommen" : ""}.`,
+          erledigt: `${mails} als erledigt markiert.`,
+          uebernehmen: `${mails} übernommen – sie werden jetzt als Dokument ausgewertet.`,
+          loeschen: `${mails} in den Papierkorb gelegt${gmail}.`,
+          spam: `${mails} in den Spam-Ordner verschoben${gmail}.`,
+        }[aktion];
+        this._meldung(`${text}${r.fehlte ? ` ${r.fehlte} waren im Postfach nicht mehr da.` : ""}${r.fehler ? ` Nicht geklappt: ${r.fehler}` : ""}`, !!r.fehler);
+        s.frage = null;
+        if ((aktion === "loeschen" || aktion === "spam") && ids.includes(this._mailAuf)) this._mailAuf = null;
+        await this._laden();
+        if (s.gmail && this._mSammel === s && ["ablegen", "loeschen", "spam"].includes(aktion)) this._mSammelGmailLaden(); // Gmail hat sich geändert
+        return true;
+      }, { laeuft: "Wird ausgeführt …", ok: "✓ Ausgeführt", fehler: "✗ Nicht ausgeführt" });
       return;
     }
     if (a === "aehnlich-suchen" || a === "aehnlich-art" || a === "aehnlich-muster-suchen") {
@@ -7260,7 +7578,7 @@ class PebsAssistentKarte extends HTMLElement {
       }, { laeuft: "Wird abgemeldet …", ok: "✓ Abgemeldet", fehler: "✗ Nicht abgemeldet" });
       return;
     }
-    if (a === "mail-suche-leer") { this._mailSuche = ""; await this._mailsLaden(); this._render(); return; }
+    if (a === "mail-suche-leer") { this._mailSuche = ""; this._mSammelNeu(); await this._mailsLaden(); this._render(); return; }
     if (a === "mail-mehr") { this._mailAnzahl += 50; await this._mailsLaden(); this._render(); return; }
     if (a === "mails-abrufen") {
       // Animierter Knopf: ⟳ dreht sich, bis das Postfach angesehen ist, danach ✓ bzw. Grund
@@ -8892,7 +9210,10 @@ class PebsAssistentKarte extends HTMLElement {
       .aufklapp { border: 0; background: none; color: var(--ink2); font: inherit; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 4px; padding: 10px 0 4px; }
       .suchzeile { display: flex; align-items: center; gap: 6px; border: 1px solid var(--rand); border-radius: 20px; padding: 2px 6px 2px 10px; margin: 4px 0; }
       .suchzeile ha-icon { --mdc-icon-size: 18px; color: var(--ink2); } .suchzeile input { border: 0; flex: 1; background: transparent; padding: 7px 2px; outline: none; color: var(--ink); font: inherit; font-size: 13px; }
-      .x { border: 0; background: none; cursor: pointer; color: var(--ink2); padding: 2px; }
+      .x { border: 0; background: none; cursor: pointer; color: var(--ink2); padding: 2px; } .x[hidden] { display: none; }
+      .ms-teil { display: flex; align-items: center; gap: 6px; font-weight: 600; margin: 12px 0 4px; } .ms-teil ha-icon { --mdc-icon-size: 18px; color: var(--akzent); }
+      .ms-ziel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; } .ms-ziel select { flex: 1; min-width: 200px; }
+      .ms-vorschlag { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 4px; }
       .pchips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
       .pchip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 16px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
       .pchip.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); font-weight: 600; }

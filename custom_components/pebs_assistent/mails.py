@@ -1522,7 +1522,9 @@ class Mailkorb:
         return all(w in heu for w in woerter)
 
     def liste(self, filter_: str = "alle", suche: str = "", anzahl: int = 50, ab: int = 0,
-              mail_id: str = "") -> dict[str, Any]:
+              mail_id: str = "", auswahl: bool = False) -> dict[str, Any]:
+        """Reiter „E-Mails“. auswahl (ab 1.75.0, „Alle in dieser Auswahl bearbeiten“): dazu alle Treffer in Kurzform
+        (höchstens MAIL_AEHNLICHE_MAX, neueste zuerst) – die Liste zum Abwählen vor einer Aktion für alle."""
         filter_ = filter_ if filter_ in FILTER else "alle"
         woerter = [w for w in str(suche or "").lower().split() if w][:8]
         alle = self.neueste_zuerst()
@@ -1536,8 +1538,53 @@ class Mailkorb:
         gesucht = self.mail(mail_id) if mail_id else None
         if gesucht is not None and gesucht not in seite:  # Sprung zu einer Mail: oben dazu
             seite = [gesucht, *seite]
-        return {"mails": [self.fuer_karte(m) for m in seite], "gesamt": len(treffer), "zahlen": zahlen,
-                "postfach": self.status(), "labels": list(self.daten.get("labels") or [])}
+        aus = {"mails": [self.fuer_karte(m) for m in seite], "gesamt": len(treffer), "zahlen": zahlen,
+               "postfach": self.status(), "labels": list(self.daten.get("labels") or [])}
+        if auswahl:
+            aus["auswahl"] = [self._auswahl_eintrag(m) for m in treffer[:MAIL_AEHNLICHE_MAX]]
+            aus["auswahl_max"] = MAIL_AEHNLICHE_MAX
+        return aus
+
+    @staticmethod
+    def _auswahl_eintrag(m: dict[str, Any]) -> dict[str, Any]:
+        """Kurzform einer Mail für die Liste zum Abwählen (wie bei „ähnliche Mails“) – mit Claudes Label-Vorschlag,
+        solange die Mail noch nicht abgelegt ist."""
+        ab = m.get("ablage") or {}
+        return {"id": m["id"], "betreff": m.get("betreff") or "", "von": _absender(m), "datum": m.get("datum") or "",
+                "erledigt": bool(m.get("erledigt")), "gesehen": bool(m.get("gesehen")),
+                "nicht_in_gmail": bool(ML.stand_im_postfach(m)),
+                "label": "" if ab.get("erledigt") else str(ab.get("label") or ""),
+                "abgelegt": str(ab.get("label") or "") if ab.get("erledigt") else ""}
+
+    async def gmail_suchen(self, suche: str, max_n: int = MAIL_AEHNLICHE_MAX) -> dict[str, Any]:
+        """„Alle in dieser Auswahl bearbeiten“ mit „im ganzen Gmail-Konto suchen“ (ab 1.75.0): Mails mit allen
+        Suchwörtern, die nicht in der Liste stehen – nur lesend (postfach.gmail_suchen). Aktionen dafür wie bei „ähnliche
+        Mails“ über den Dienst mail mit postfach ([{uid, gm_msgid}])."""
+        woerter = ML.gmail_woerter(suche)
+        aus: dict[str, Any] = {"ok": True, "woerter": woerter, "postfach": [], "postfach_mehr": False,
+                               "postfach_fehler": "", "max": MAIL_AEHNLICHE_MAX}
+        if not woerter:
+            return {**aus, "ok": False, "fehler": "Bitte oben erst einen Suchbegriff eingeben."}
+        if not self.daten["stand"].get("gmail"):
+            return {**aus, "ok": False, "fehler": "Das ganze Postfach lässt sich nur bei Gmail durchsuchen."}
+        zugang = self.zugang()
+        if zugang is None:
+            return {**aus, "ok": False, "fehler": "Kein Postfach eingerichtet."}
+        try:
+            max_n = max(1, min(MAIL_AEHNLICHE_MAX, int(max_n or MAIL_AEHNLICHE_MAX)))
+        except (TypeError, ValueError):
+            max_n = MAIL_AEHNLICHE_MAX
+        ausser = {str(x.get("gm_msgid")) for x in self.daten["mails"].values() if x.get("gm_msgid")}
+        try:
+            r = await self.hass.async_add_executor_job(partial(
+                postfach.gmail_suchen, zugang, woerter=woerter, ausser=ausser, max_n=max_n,
+                max_suche=MAIL_AEHNLICHE_SUCHE, tz=dt_util.now().tzinfo))
+            aus["postfach"] = [{**x, "von": f"{x['von_name']} <{x['von']}>" if x.get("von_name") else x["von"]}
+                               for x in r.get("mails") or []]
+            aus["postfach_mehr"] = bool(r.get("mehr"))
+        except Exception as err:  # noqa: BLE001
+            aus["postfach_fehler"] = f"Gmail gerade nicht durchsuchbar ({txt(err, 120) or type(err).__name__})."
+        return aus
 
     def fuer_zu_tun(self) -> list[dict[str, Any]]:
         """Mails mit Aufgaben oder Rückfragen – für den Reiter „Zu tun“ (die Liste selbst kommt über den Websocket)."""

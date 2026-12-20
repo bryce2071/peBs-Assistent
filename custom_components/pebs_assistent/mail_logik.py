@@ -630,6 +630,19 @@ def muster_woerter(muster: Any) -> list[str]:
     return aus[:12]
 
 
+def gmail_woerter(suche: Any) -> list[str]:
+    """Suchwörter der Liste (wie ``Mailkorb.liste``: höchstens 8, durch Leerzeichen getrennt) für die Suche im ganzen
+    Gmail-Konto (ab 1.75.0, Sammelaktionen der Suche): ohne Anführungszeichen, Backslash und Steuerzeichen, je höchstens
+    60 Zeichen – ``postfach.gmail_suchen`` setzt jedes in Anführungszeichen, damit Gmail es wörtlich nimmt (kein
+    „from:“, „OR“ oder „-“ aus der Suche)."""
+    aus: list[str] = []
+    for wort in str(suche or "").split()[:8]:
+        sauber = re.sub(r'["\\\x00-\x1f\x7f]', "", wort).strip()[:60]
+        if sauber and sauber.lower() not in (x.lower() for x in aus):
+            aus.append(sauber)
+    return aus
+
+
 def abstellen_pruefen(roh: Any, *, von: str = "", echtheit: dict[str, Any] | None = None
                       ) -> tuple[dict[str, Any], list[str]]:
     """Wie stellt er diese Art Post an der Quelle ab? art (ABSTELL_ARTEN), quelle, grund, schritte (höchstens 6),

@@ -155,6 +155,16 @@ German user interface.*
     ohne Papierkorb und Spam; höchstens 300 auf einmal). Erst die Liste mit
     Datum, Betreff, Absender und Anzahl (einzelne abwählbar), dann für alle: ablegen (Label), erledigt, als Dokument
     bzw. an das gewählte Ziel, im Postfach löschen, Spam – jeweils nach einer Rückfrage.
+  - **Alle in dieser Auswahl bearbeiten** (ab 1.75.0): Mit Suche oder Filter (z. B. „Paket“ unter „Ungesehen“) steht
+    über der Liste „Alle N bearbeiten …“ – dasselbe wie bei „Ähnliche Mails“ für die Treffer: alle Treffer in Kurzform
+    (Websocket `pebs_assistent/mails` mit `auswahl`, höchstens 300, neueste zuerst), einzelne abwählbar; mit Suchwort
+    und Filter „Alle“ auf Wunsch auch Mails, die nur noch in Gmail liegen (`pebs_assistent/mails_gmail`: jedes
+    Suchwort wörtlich, nur lesend). Dann Label (Claudes häufigster Vorschlag zum Antippen) und „Alle ablegen“, alle
+    erledigt, alle als Dokument bzw. an das gewählte Ziel, alle im Postfach löschen, alle in den Spam – jeweils nach
+    einer Rückfrage, über den Dienst `mail` mit `ids` (und `postfach`).
+  - **Suchfelder behalten den Fokus** (ab 1.75.0): Beim Tippen in die Suche (E-Mails, Dokumente) zeichnet die Karte
+    die Liste neu, ohne das Feld anzufassen – vorher schloss sich auf Tablet und Handy nach jedem Buchstaben die
+    Tastatur.
   - **Noch in Gmail?** Bei jedem Abruf (alle 10 Minuten, sofort mit „Mails holen“ oder ⟳ im Reiter E-Mails) sieht der
     Assistent nach, ob jede Mail der Liste noch in „Alle Nachrichten“ liegt (ein `UID FETCH` je 200 Mails). Fehlt eine,
     sucht er sie über ihre Nachrichtenkennung im Papierkorb und im Spam-Ordner (nur lesend). Dann heißt der Knopf

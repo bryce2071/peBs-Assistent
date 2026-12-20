@@ -600,6 +600,33 @@ def aehnliche_suchen(zugang: dict[str, Any], *, von: str, muster: str, art: str,
         return {"mails": aus[:max_n], "mehr": mehr or len(aus) > max_n}
 
 
+def gmail_suchen(zugang: dict[str, Any], *, woerter: list[str], ausser: set[str], max_n: int, max_suche: int,
+                 tz: Any) -> dict[str, Any]:
+    """Für die Sammelaktionen der Suche (ab 1.75.0): Mails im ganzen Gmail-Konto („Alle Nachrichten“: Posteingang,
+    Archiv, alle Labels – ohne Papierkorb und Spam) mit allen Suchwörtern, die nicht in der Liste stehen (ausser: deren
+    Nachrichtenkennungen). Jedes Wort steht in Anführungszeichen – Gmail nimmt es wörtlich und sucht es in Absender,
+    Betreff und Text (ganze Wörter). Nur lesend, neueste zuerst, höchstens max_suche angesehen und max_n geliefert. Ist
+    „Alle Nachrichten“ per IMAP ausgeblendet, wird nicht gesucht (sonst fände sich nur der Posteingang). Antwort
+    {"mails": [{uid, gm_msgid, betreff, von, von_name, datum}], "mehr"}."""
+    teile = [f'"{w}"' for w in (str(x).replace('"', "").replace("\\", "").strip() for x in woerter or []) if w][:8]
+    if not teile:
+        return {"mails": [], "mehr": False}
+    with Sitzung(zugang) as s:
+        if not s.gmail:
+            raise PostfachFehler("Das ganze Postfach lässt sich nur bei Gmail durchsuchen.")
+        if s.sonderordner("\\All") != s.ordner:
+            raise PostfachFehler("„Alle Nachrichten“ ist per IMAP ausgeblendet – in Gmail unter Einstellungen › Labels "
+                                 "„In IMAP anzeigen“ einschalten, dann wird das ganze Konto durchsucht")
+        uids = sorted(s.suchen(" ".join(teile)), key=lambda u: int(u) if u.isdigit() else 0, reverse=True)
+        aus: list[dict[str, Any]] = []
+        for start in range(0, min(len(uids), max_suche), 100):
+            aus += [e for e in s.kopf_kurz(uids[start:start + 100], tz) if e["gm_msgid"] not in ausser]
+            if len(aus) > max_n:
+                break
+        aus.sort(key=lambda e: int(e["uid"]) if str(e["uid"]).isdigit() else 0, reverse=True)  # neueste zuerst
+        return {"mails": aus[:max_n], "mehr": len(uids) > max_suche or len(aus) > max_n}
+
+
 def _echte_uids(s: Sitzung, eintraege: list[dict[str, Any]], uidvalidity: str = "") -> dict[str, str | None]:
     """UID je Kennung in dieser Sitzung – für viele Mails: bei Gmail erst alle gespeicherten UIDs mit einem Befehl je
     200 gegen die Nachrichtenkennung prüfen, nur die übrigen einzeln suchen (``_echte_uid``)."""
