@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.68.1"
+VERSION = "1.69.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -313,6 +313,17 @@ DIENST_ZAHLUNGEN_ABGLEICHEN = "zahlungen_abgleichen"  # alle Rechnungen mit peBs
 DIENST_ZAHLUNG = "zahlung"  # Karte: Zahlung bestätigen (zuordnen), Vorschlag ablehnen, Zuordnung lösen
 DIENST_CLAUDE_STARTEN = "claude_starten"  # andere peBs-Integrationen: Aufgabe für ihre Rückfragen sofort starten
 DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Start möglich, Plan, Lauf unterwegs
+# peBs-Verbund (ab 1.69.0): Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen (verbund.py,
+# docs/verbund.md) – verbund_status von den Integrationen, zusammenhang für den Baustein „Verbund“ in allen Karten
+DIENST_VERBUND_STATUS = "verbund_status"
+DIENST_ZUSAMMENHANG = "zusammenhang"
+VERBUND_EREIGNIS = "pebs_verbund_geaendert"  # Integrationen nach jeder Änderung ihrer Einträge (herkunft)
+VERBUND_HOLEN_S = 15 * 60  # Einträge aller Integrationen spätestens so oft neu holen
+VERBUND_ORTE_S = 15 * 60  # Orte der Karten in den Dashboards (für Links) so lange merken
+VERBUND_SUCHEN_S = 90  # Treffer einer Integration zu denselben Bezügen so lange merken
+VERBUND_ZEITLIMIT_S = 20  # höchstens so lange auf eine Integration warten
+VERBUND_LOG_MAX = 300  # gemerkte Stand-Wechsel (Karte, Einstellungen)
+FAMILIENAUFGABEN_DOMAIN = "familienaufgaben"
 DIENST_FRAGE = "frage"  # andere peBs-Karten: Frage an Claude zu einem ihrer Einträge (Buchung, Hinweis …)
 DIENST_VERGLEICH = "vergleich"  # Vergleich vorher → nachher eines Dokuments von Hand setzen oder entfernen
 DIENST_ANWEISUNG = "anweisung"  # Claude-Aufgabe (kurzer Text): Arbeitsanweisung dieser Version holen
@@ -364,7 +375,7 @@ NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIE
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
-               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_BELEG_SUCHEN)
+               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_BELEG_SUCHEN, DIENST_ZUSAMMENHANG)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 MAX_ABSCHLUSS = 5000  # Dokumente je „abschliessen“ – nur ein Zeitpunkt je Dokument (ab 1.65.0, vorher MAX_SAMMEL)
 

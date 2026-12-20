@@ -1,0 +1,125 @@
+"""peBs-Verbund (ab 1.68.0): Zentrale mit erfundenen Integrationen – Stand weitergeben, Zusammenhang, Fragen."""
+
+import pytest
+
+from conftest import dienst, einrichten
+
+from custom_components.pebs_assistent import verbund_logik as VL
+
+
+class Integration:
+    """Eine erfundene peBs-Integration mit den Verbund-Diensten."""
+
+    def __init__(self, hass, domain, name, eintraege, treffer=None):
+        self.domain, self.name, self.eintraege, self.treffer = domain, name, eintraege, treffer or []
+        self.status_aufrufe = []
+        self.such_aufrufe = []
+        hass.services.async_register(domain, "verbund_eintraege", self._eintraege)
+        hass.services.async_register(domain, "verbund_status", self._status)
+        hass.services.async_register(domain, "verbund_suchen", self._suchen)
+
+    async def _eintraege(self, call):
+        return {"ok": True, "name": self.name, "karte": f"custom:{self.domain}-karte", "eintraege": self.eintraege}
+
+    async def _status(self, call):
+        self.status_aufrufe.append(dict(call.data))
+        for e in self.eintraege:
+            if e["id"] == call.data["id"]:
+                e["status"] = call.data["status"]
+        return {"ok": True}
+
+    async def _suchen(self, call):
+        self.such_aufrufe.append(list(call.data["bezuege"]))
+        return {"ok": True, "name": self.name, "treffer": [t for t in self.treffer
+                                                           if t["bezug"] in call.data["bezuege"]]}
+
+
+def test_bezuege_sauber_und_gleiche_sache():
+    assert VL.bezuege_sauber(["Bestellnr: 302-111 ", "buchung:abc", "kaputt", "x:y z", "Haendler:AMAZON"]) == [
+        "bestellnr:302-111", "buchung:abc", "haendler:amazon"]
+    a = {"herkunft": "a", "id": "1", "thema": "erstattung", "bezuege": ["bestellnr:302-1"], "schluessel": "wa"}
+    b = {"herkunft": "b", "id": "2", "thema": "erstattung", "bezuege": ["bestellnr:302-1", "haendler:x"]}
+    c = {"herkunft": "b", "id": "3", "thema": "garantie", "bezuege": ["bestellnr:302-1"]}
+    d = {"herkunft": "a", "id": "4", "thema": "erstattung", "bezuege": ["bestellnr:302-1"]}
+    e = {"herkunft": "c", "id": "5", "thema": "aufgabe", "bezuege": ["eintrag:wa"]}
+    assert VL.gleiche_sache(a, b) and not VL.gleiche_sache(a, c) and VL.verwandt(a, c)
+    assert not VL.gleiche_sache(a, d)  # in derselben Integration nie
+    assert VL.gleiche_sache(a, e)  # aus dem Eintrag entstanden
+    assert VL.gleiche_sache(a, c, {frozenset(("a|1", "b|3"))})  # von Hand verknüpft
+    assert VL.status_text("erledigt", "peBs Bestellliste", "2026-12-20T10:00:00") == \
+        "erledigt in peBs Bestellliste am 20.12.2026"
+    assert VL.kurz([{"name": "peBs Bestellliste", "treffer": [1, 2]}, {"name": "Claude-Fragen", "treffer": [1]},
+                    {"name": "leer", "treffer": []}]) == "Bestellliste 2 · Claude-Fragen"
+
+
+@pytest.mark.asyncio
+async def test_erledigt_an_einer_stelle_ueberall(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    konto = Integration(hass, "pebs_konto", "peBs Konto", [
+        {"id": "h1", "thema": "erstattung", "titel": "Rückzahlung fehlt", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001", "buchung:b1"], "schluessel": "wkonto1"}])
+    liste = Integration(hass, "pebs_liste", "peBs Liste", [
+        {"id": "x9", "thema": "erstattung", "titel": "Erstattung offen", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001"]},
+        {"id": "x8", "thema": "garantie", "titel": "Garantie läuft ab", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001"]}])
+    # Claude-Frage und Aufgabe zum Eintrag
+    kern.daten["fragen"]["f1"] = {"id": "f1", "frage": True, "herkunft": "peBs Konto", "schluessel": "wkonto1",
+                                  "auftraege": [{"id": "q1", "text": "Was ist das?", "status": "faellig"},
+                                                {"id": "q2", "text": "Und das?", "status": "beantwortet",
+                                                 "antwort": "Eine Erstattung."}]}
+    aufgaben = []
+
+    async def fa_status(call):
+        aufgaben.append(dict(call.data))
+        return {"ok": True, "geaendert": 1}
+
+    hass.services.async_register("familienaufgaben", "verbund_status", fa_status)
+    await kern.verbund.holen("pebs_konto")
+    await kern.verbund.holen("pebs_liste")
+
+    erg = await dienst(hass, "verbund_status", herkunft="pebs_konto", id="h1", status="erledigt", schluessel="wkonto1")
+    assert erg["ok"] and erg["weiter"] == ["pebs_liste:x9"] and erg["fragen"] == 2 and erg["aufgaben"] == 1
+    # nur dieselbe Sache (gleiches Thema), nicht die Garantie
+    assert [a["id"] for a in liste.status_aufrufe] == ["x9"]
+    assert liste.status_aufrufe[0] == {"id": "x9", "status": "erledigt", "von": "pebs_konto", "von_name": "peBs Konto"}
+    f = kern.daten["fragen"]["f1"]["auftraege"]
+    assert f[0]["status"] == "abgebrochen" and f[1]["gelesen"]
+    assert aufgaben == [{"verweis": "wkonto1", "status": "erledigt", "von": "pebs_konto", "von_name": "peBs Konto"}]
+    assert kern.daten["verbund"]["log"][-1]["weiter"] == ["pebs_liste:x9"]
+    # wieder offen: auch dort wieder offen
+    erg = await dienst(hass, "verbund_status", herkunft="pebs_konto", id="h1", status="offen")
+    assert erg["weiter"] == ["pebs_liste:x9"] and liste.eintraege[0]["status"] == "offen"
+    assert not (await dienst(hass, "verbund_status", herkunft="x", id="", status="erledigt"))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_zusammenhang_kurzzeile_und_alles(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    Integration(hass, "pebs_konto", "peBs Konto", [
+        {"id": "h1", "thema": "neu", "titel": "Neu erkannt", "status": "offen",
+         "bezuege": ["bestellnr:302-0000001-0000001"], "schluessel": "wkonto1"}])
+    liste = Integration(hass, "pebs_liste", "peBs Liste", [
+        {"id": "x9", "thema": "neu", "titel": "Bestellung ohne Zahlung", "status": "erledigt",
+         "bezuege": ["bestellnr:302-0000001-0000001"], "link": {"karte": "custom:pebs-liste-karte",
+                                                                "parameter": {"pebs_eintrag": "x9"}}}],
+        treffer=[{"bezug": "bestellnr:302-0000001-0000001", "art": "bestellung", "titel": "Muster Socken",
+                  "text": "Bestellt am 16.11.2026", "link": {"karte": "custom:pebs-liste-karte",
+                                                             "parameter": {"pebs_suche": "302"}}}])
+    await kern.verbund.holen("pebs_konto")
+    await kern.verbund.holen("pebs_liste")
+    kern.verbund.orte = {"pebs-liste-karte": {"pfad": "/einkauf/liste", "titel": "Liste"}}
+    kern.verbund._orte_zeit = 10 ** 12
+    anfrage = [{"ref": "v1", "herkunft": "pebs_konto", "id": "h1", "schluessel": "wkonto1",
+                "bezuege": ["bestellnr:302-0000001-0000001"]}]
+    erg = await dienst(hass, "zusammenhang", eintraege=anfrage)
+    e = erg["eintraege"]["v1"]
+    assert e["anzahl"] == 2 and e["kurz"] == "Liste 2" and "gruppen" not in e
+    # dieselbe Sache ist dort schon erledigt
+    assert e["erledigt"]["text"].startswith("Erledigt in peBs Liste")
+    voll = (await dienst(hass, "zusammenhang", eintraege=anfrage, voll=True))["eintraege"]["v1"]
+    links = [t["link"]["pfad"] for g in voll["gruppen"] for t in g["treffer"]]
+    assert all(p.startswith("/einkauf/liste?") for p in links)
+    assert any("pebs_eintrag=x9" in p for p in links)
+    # die Suche fragt die Integration, aus der der Eintrag kommt, nicht
+    assert liste.such_aufrufe and all("bestellnr:302-0000001-0000001" in s for s in liste.such_aufrufe)

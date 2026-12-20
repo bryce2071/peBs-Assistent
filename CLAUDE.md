@@ -407,6 +407,24 @@
   `<Eintrag>:steuer:<Posten>` und `_dokHtml`-Einbettung, `_steuerBoxHtml` unter „Für“, Formular `_steuerFormHtml` an genau
   einem Ort `_steuerForm.ort`, gelesen mit `_steuerFormLesen` im Formular des Knopfs; `_steuerText`, `_steuerCsv`), Hilfe
   „So funktioniert's“ im Reiter und „Steuer – so geht's“ im Kasten. Tests: `tests/test_steuer.py`.
+- peBs-Verbund ab 1.69.0 (Beschreibung für alle Repos: `docs/verbund.md`): Der Assistent ist die Zentrale für
+  Meldungen, Aufgaben und Fragen aller peBs-Integrationen. `verbund_logik.py` (ohne HA: `bezuege_sauber`, `stark`,
+  `gleiche_sache` – nie in derselben Integration; gleiches `thema` + gemeinsamer starker Bezug, „eintrag:<Schlüssel>“
+  oder bestätigtes Paar in `daten["verbund"]["links"]` –, `verwandt`, `status_text`, `kurz`, `zusammenlegen`),
+  `verbund.py` (Klasse `Verbund` am Kern als `verbund`: holt `<domain>.verbund_eintraege` nach dem Ereignis
+  `pebs_verbund_geaendert`, 75 s nach dem Start und alle `VERBUND_HOLEN_S`; Dienst `verbund_status` → gleiche Sache in
+  anderen Integrationen über deren `verbund_status`, `fragen_schliessen` (offene Rückfragen abbrechen, beantwortete
+  gelesen – ohne `_ausser`), `familienaufgaben.verbund_status` mit `verweis`; Verlauf `daten["verbund"]["log"]`;
+  Dienst `zusammenhang` (NUR_ANTWORT, für den Baustein `PebsVerbund` in allen Karten) → je `ref` anzahl, kurz,
+  erledigt, mit `voll` gruppen: verwandte Einträge, `verbund_suchen` aller Integrationen (ein Aufruf je Domain,
+  `VERBUND_SUCHEN_S` gemerkt), eigene Dokumente/Mails (`_intern_suchen`: paperless, buchung über `_zahlung_ids`,
+  Nummern in Titel/Eckdaten/Zusammenfassung), Claude-Fragen, Aufgaben (`familienaufgaben.verweise`). Links:
+  `link.karte` + `parameter` → `_pfad` mit dem ersten Dashboard, das den Kartentyp zeigt (`_orte_laden`,
+  `VERBUND_ORTE_S`). Abhaken durch Claude läuft über `erledigen`/`eintrag_erledigt` (ab 1.68.0, siehe dort) – die
+  Integration meldet es wie eine eigene Antwort an `verbund_status`. Karte: Baustein `PebsVerbund`
+  nach „Weitergeben“ (gleich in allen peBs-Karten), `_verbundHtml` in den Einstellungen, Hilfe „Wichtig zu wissen“.
+  Tests: `tests/test_verbund.py` (erfundene Integrationen). Neue Integrationen im Verbund: in `docs/verbund.md` unter
+  „Stand der Integrationen“ nachtragen.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

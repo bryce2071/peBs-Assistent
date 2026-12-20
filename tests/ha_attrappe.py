@@ -218,6 +218,12 @@ class Dienste:
     def has_service(self, domain: str, dienst: str) -> bool:
         return (domain, dienst) in self.registriert
 
+    def async_services(self) -> dict[str, dict[str, Any]]:
+        aus: dict[str, dict[str, Any]] = {}
+        for (domain, dienst), (handler, _antwort) in self.registriert.items():
+            aus.setdefault(domain, {})[dienst] = handler
+        return aus
+
     def async_register(self, domain: str, dienst: str, handler: Callable[..., Any], schema: Any = None,
                        supports_response: Any = None) -> None:
         self.registriert[(domain, dienst)] = (handler, supports_response)

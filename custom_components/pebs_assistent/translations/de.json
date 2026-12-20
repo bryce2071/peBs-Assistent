@@ -1483,6 +1483,50 @@
           "description": "Auch Dokumente mit schon vorhandenem Eintrag (von Hand Gesetztes bleibt immer)"
         }
       }
+    },
+    "verbund_status": {
+      "name": "Verbund: Stand melden",
+      "description": "Eine peBs-Integration meldet, dass ein Eintrag erledigt, ignoriert, später oder wieder offen ist – die Zentrale setzt denselben Stand bei derselben Sache in den anderen Integrationen, bei Claude-Fragen und Aufgaben dazu.",
+      "fields": {
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Domain der Integration."
+        },
+        "id": {
+          "name": "Eintrag",
+          "description": "Kennung des Eintrags dort."
+        },
+        "status": {
+          "name": "Stand",
+          "description": "offen, erledigt, ignoriert oder spaeter."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Titel des Eintrags (für die Übersicht)."
+        },
+        "schluessel": {
+          "name": "Schlüssel",
+          "description": "Schlüssel des Eintrags im Baustein Weitergeben (Claude-Fragen, Aufgaben)."
+        },
+        "bezuege": {
+          "name": "Bezüge",
+          "description": "Liste art:wert, z. B. buchung:…, bestellnr:…"
+        }
+      }
+    },
+    "zusammenhang": {
+      "name": "Verbund: Zusammenhang",
+      "description": "Was die anderen peBs-Integrationen zu Einträgen wissen – für den Baustein „Dazu in anderen Integrationen“ in den Karten.",
+      "fields": {
+        "eintraege": {
+          "name": "Einträge",
+          "description": "Liste mit ref, herkunft, id, schluessel und bezuege."
+        },
+        "voll": {
+          "name": "Alles",
+          "description": "Alle Treffer statt nur der Kurzzeile."
+        }
+      }
     }
   }
 }

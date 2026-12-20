@@ -1,0 +1,83 @@
+# peBs-Verbund – Meldungen, Aufgaben und Fragen über alle peBs-Integrationen
+
+Ab peBs Assistent 1.69.0. Ziel (Wunsch des Nutzers, Dez 2026): Bei jeder Meldung, Aufgabe oder Frage in einer
+peBs-Integration steht, was die anderen Integrationen dazu wissen – und was an einer Stelle erledigt oder beantwortet
+wird, ist überall erledigt und steht nicht mehr offen da.
+
+Entscheidungen des Nutzers:
+
+- Zentrale ist der **peBs Assistent** (Dienste `verbund_status` und `zusammenhang`, Code in `verbund.py`,
+  Regeln ohne Home Assistant in `verbund_logik.py`).
+- Erledigt an einer Stelle heißt **überall erledigt** – dort mit „erledigt in <Integration> am …“ und „Wieder zeigen“.
+- **Dieselbe Sache** = gleiche Art der Meldung (`thema`) und mindestens ein gemeinsamer starker Bezug (gleiche Buchung,
+  Bestellnummer, dasselbe Dokument, dieselbe Mail …) in verschiedenen Integrationen; dazu, was aus einem Eintrag
+  entstanden ist (Claude-Fragen, Aufgaben). Was Claude darüber hinaus findet, kommt nur als Vorschlag zum Bestätigen
+  (bestätigte Paare in `daten["verbund"]["links"]`; Vorschläge folgen).
+- Anzeige: **eingeklappt mit Kurzzeile** („Dazu in anderen Integrationen: Bestellliste 2 · Dokumente · Claude-Fragen“),
+  antippen zeigt alles.
+
+## Bezüge
+
+Texte `art:wert`, in allen Integrationen gleich. Stark (zählen für „dieselbe Sache“):
+
+| Art | Wert | Wer kennt es |
+|-----|------|--------------|
+| `buchung` | uid einer Buchung in peBs Kontoauszüge (wie in deren Dienst `buchungen`, `belege`) | Kontoauszüge, Assistent (Zahlungsabgleich), Einkäufe, Fahrtenbuch, Kostenaufstellung, Google Play |
+| `vertrag` | Kennung eines Vertrags in peBs Kontoauszüge | Kontoauszüge |
+| `bestellnr` | Bestellnummer (groß, ohne Leerzeichen), z. B. `302-1234567-1234567`, `D01-…` | Bestellliste, Kontoauszüge, Garantien, Assistent (Mails/Dokumente) |
+| `vertragsnr` | Vertrags-, Versicherungs- oder Kundennummer | Versicherungen, Kontoauszüge, Assistent |
+| `rechnungsnr` | Rechnungsnummer | Assistent, Kontoauszüge |
+| `paperless` | Kennung in Paperless-ngx | Assistent, Versicherungen, Gehaltsabrechnungen, Einkäufe … |
+| `dokument` / `mail` | Kennung eines Dokuments bzw. einer Mail im Assistenten | Assistent |
+| `aufgabe` | Kennung einer Aufgabe in peBs Familienaufgaben | Familienaufgaben |
+| `eintrag` | Schlüssel eines Eintrags aus dem Baustein „Weitergeben“ (`w…`) – „ist daraus entstanden“ | alle |
+
+Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `konto:<Name>`, `person:<Name>`,
+`betrag:<Cent>`, `produkt:<Name>`.
+
+## Was eine Integration anbietet
+
+1. **`<domain>.verbund_eintraege`** (nur Antwort): `{ok, name, karte, eintraege: [...]}` – je Eintrag
+   `id` (fest), `art` (hinweis | aufgabe | frage | entscheidung …), `thema` (Art der Meldung, z. B. `neu`,
+   `preiserhoehung`, `erstattung`; gleiche Sache nur bei gleichem Thema), `titel`, `text`, `status`
+   (offen | erledigt | ignoriert | spaeter), `datum`, `zeit` (der letzten Antwort), `bezuege`, `schluessel` (Schlüssel
+   aus „Weitergeben“, `PebsWeitergeben.schluessel` mit Quelle = Name der Karte und der id, die die Karte dort nutzt),
+   `verbund` (falls aus der Zentrale: {von, von_name, status, zeit}), `link` ({karte: Kartentyp, parameter: {...}} –
+   den Weg zum Dashboard kennt die Zentrale).
+2. **`<domain>.verbund_status`**: `{id, status, von, von_name, notiz}` – Stand aus einer anderen Integration setzen
+   (mit Vermerk woher) und **nicht** an die Zentrale zurückmelden. Antwort `{ok}`.
+3. **`<domain>.verbund_suchen`** (nur Antwort): `{bezuege: [...]}` → `{ok, name, karte, treffer: [{art, id, titel,
+   text, datum, betrag, bezug, stark, link}]}` – Daten der Integration zu Bezügen anderer (Bestellungen, Buchungen,
+   Verträge, Garantien …). `bezug` = welcher gesuchte Bezug passte (genau wie angefragt).
+4. Eigene Antwort des Nutzers (Erledigt, Ignorieren, Wieder zeigen …) an **`pebs_assistent.verbund_status`** melden:
+   `{herkunft: <domain>, id, status, titel, schluessel, bezuege}` – nur, wenn es den Dienst gibt; Fehler schlucken.
+5. Nach jeder Änderung der Einträge das Ereignis **`pebs_verbund_geaendert`** mit `{herkunft: <domain>}` feuern – die
+   Zentrale holt dann neu (sonst spätestens alle 15 Minuten).
+6. In der Karte unter jedem Eintrag den Baustein **`PebsVerbund`** (gleich in allen peBs-Karten, direkt nach
+   „Weitergeben“): `PebsVerbund.html(this, {herkunft: DOMAIN, id, schluessel, bezuege})`. Bei Einträgen, die über die
+   Zentrale erledigt wurden, die Marke „erledigt in <von_name> am <Datum>“ zeigen.
+7. In der Karte die neuen Funktionen in den zugeklappten Erklärungen beschreiben (Wunsch des Nutzers).
+
+## Was die Zentrale tut
+
+- Holt Einträge (`verbund_eintraege`) nach dem Ereignis, 75 s nach dem Start und alle 15 Minuten.
+- `verbund_status`: setzt den Stand bei derselben Sache in anderen Integrationen (deren `verbund_status`; „später“
+  bleibt, wo es gewählt wurde), schließt Claude-Fragen zum Schlüssel (offene abgebrochen, beantwortete gelesen) und ruft
+  `familienaufgaben.verbund_status` mit `verweis` = Schlüssel (Aufgaben aus „Als Aufgabe“). Verlauf in
+  `daten["verbund"]["log"]` (Karte des Assistenten, Einstellungen).
+- `zusammenhang`: `{eintraege: [{ref, herkunft, id, schluessel, bezuege}], voll}` → je `ref` `{anzahl, kurz,
+  erledigt, gruppen}`; fragt jede Integration mit `verbund_suchen` einmal mit allen Bezügen (90 s gemerkt), dazu
+  verwandte Einträge, eigene Dokumente und Mails, Claude-Fragen und Aufgaben (`familienaufgaben.verweise`).
+- Claude hakt Einträge ab (ab Assistent 1.68.0, eigener Weg: Karte schickt `erledigen` mit der Frage, Claude setzt
+  `erledigt`, der Assistent ruft `<domain>.eintrag_erledigt`). Die Integration meldet das Abhaken wie eine eigene
+  Antwort an `pebs_assistent.verbund_status` – so ist dieselbe Sache auch woanders erledigt.
+
+## Stand der Integrationen
+
+| Integration | ab Version | Einträge | Status | Suchen |
+|-------------|-----------|----------|--------|--------|
+| peBs Assistent (Zentrale) | 1.69.0 | – | – | eigene Dokumente/Mails |
+| peBs Kontoauszüge | 1.32.0 | Hinweise | ja | Buchungen, Verträge |
+| peBs Familienaufgaben | 1.18.0 | Aufgaben mit Verweis | ja (Verweis) | Aufgaben |
+| peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
+| übrige | folgen | | | |

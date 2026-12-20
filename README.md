@@ -204,6 +204,11 @@ German user interface.*
   Kostenaufstellung (ab 1.3.0) – dort hat jede Person eine Gruppe (Arzt, Zahnarzt, Kleidung, Mittagessen …). Die Box
   zeigt daneben die Zuordnung in der Kostenaufstellung; Claude kann Belege direkt der Gruppe einer Person zuordnen
   (`kosten_anleitung`).
+- **peBs-Verbund** (ab 1.69.0): Der Assistent ist die Zentrale für Meldungen, Aufgaben und Fragen aller
+  peBs-Integrationen. Was an einer Stelle erledigt, ignoriert oder wieder geöffnet wird, gilt überall, wo dieselbe Sache
+  steht – mit „erledigt in … am …“ und „Wieder zeigen“; Claude-Fragen dazu werden abgelegt, Aufgaben aus „Als Aufgabe“
+  abgehakt. Unter jedem Eintrag in den peBs-Karten steht zugeklappt „Dazu in anderen Integrationen: …“. Aufbau und
+  Dienste für die Integrationen: [docs/verbund.md](docs/verbund.md).
 - **Zu entscheiden** (im Reiter „Zu tun“): Einträge aller peBs-Integrationen, die die Dienste `assistent_offen` und
   `assistent_entscheiden` anbieten – derzeit das Fahrtenbuch mit Tankbelegen ohne Tankung und Tankzahlungen laut
   peBs Kontoauszüge ohne Eintrag: eintragen (fehlende Werte wie km-Stand oder Liter), verwerfen, wiederherstellen.

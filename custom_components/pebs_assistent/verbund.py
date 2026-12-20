@@ -1,0 +1,465 @@
+"""peBs-Verbund (ab 1.69.0): die Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen.
+
+- Einträge holen: jede Integration mit dem Dienst ``verbund_eintraege`` (nach ihrem Ereignis
+  ``pebs_verbund_geaendert``, kurz nach dem Start und alle ``VERBUND_HOLEN_S``).
+- Stand weitergeben (Dienst ``verbund_status`` hier): erledigt, ignoriert oder wieder offen an einer Stelle → an den
+  Einträgen derselben Sache in den anderen Integrationen (deren ``verbund_status``), an den Claude-Fragen zum Eintrag
+  (offene werden abgebrochen, beantwortete als gelesen markiert) und an Aufgaben in peBs Familienaufgaben, die aus dem
+  Eintrag angelegt wurden (dort ``verbund_status`` mit ``verweis``).
+- Zusammenhang (Dienst ``zusammenhang`` für den Baustein „Verbund“ in allen peBs-Karten): je Eintrag, was die
+  anderen Integrationen dazu wissen – deren ``verbund_suchen`` mit den Bezügen, verwandte Einträge, eigene Dokumente
+  und Mails, Claude-Fragen und Aufgaben. Links bauen sich aus dem Kartentyp der Integration und dem Dashboard, in dem
+  die Karte steht.
+
+Regeln ohne Home Assistant in ``verbund_logik.py``; Beschreibung für alle Repos in ``docs/verbund.md``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+import logging
+import re
+import time
+from typing import Any
+from urllib.parse import urlencode
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from . import verbund_logik as VL
+from .const import (
+    DOMAIN,
+    FAMILIENAUFGABEN_DOMAIN,
+    NAME,
+    ORT_ASSISTENT,
+    VERBUND_EREIGNIS,
+    VERBUND_HOLEN_S,
+    VERBUND_LOG_MAX,
+    VERBUND_ORTE_S,
+    VERBUND_SUCHEN_S,
+    VERBUND_ZEITLIMIT_S,
+)
+from .posteingang import _kartentypen
+
+_LOGGER = logging.getLogger(__name__)
+_NUMMER = re.compile(r"[^a-z0-9]")
+
+
+def _norm(t: Any) -> str:
+    return _NUMMER.sub("", str(t or "").lower())
+
+
+class Verbund:
+    """Zentrale am Kern (``kern.verbund``)."""
+
+    def __init__(self, kern: Any) -> None:
+        self.k = kern
+        self.hass: HomeAssistant = kern.hass
+        self.quellen: dict[str, dict[str, Any]] = {}  # Domain → {name, karte, zeit, eintraege: {id: Eintrag}}
+        self.orte: dict[str, dict[str, str]] = {}  # Kartentyp (ohne custom:) → {pfad, titel}
+        self._orte_zeit = 0.0
+        self._suche_cache: dict[tuple[str, tuple[str, ...]], tuple[float, list[dict[str, Any]]]] = {}
+        self._holen_timer: dict[str, Any] = {}
+        self._sperre = asyncio.Lock()
+
+    # ------------------------------------------------------------------ Lebenszyklus
+
+    def starten(self) -> list[Any]:
+        """Hörer und Zeitpläne – die Rückgaben meldet der Kern beim Stoppen ab."""
+        return [
+            self.hass.bus.async_listen(VERBUND_EREIGNIS, self._ereignis),
+            async_call_later(self.hass, 75, self._alle_holen),
+            async_track_time_interval(self.hass, self._alle_holen, timedelta(seconds=VERBUND_HOLEN_S)),
+        ]
+
+    @property
+    def _daten(self) -> dict[str, Any]:
+        return self.k.daten.setdefault("verbund", {"log": [], "links": []})
+
+    @callback
+    def _ereignis(self, ev: Any) -> None:
+        herkunft = str((ev.data or {}).get("herkunft") or "")
+        if not re.fullmatch(r"[a-z0-9_]{2,60}", herkunft) or herkunft == DOMAIN:
+            return
+        alt = self._holen_timer.pop(herkunft, None)
+        if alt:
+            alt()
+
+        async def holen(_jetzt: Any = None) -> None:
+            self._holen_timer.pop(herkunft, None)
+            await self.holen(herkunft)
+
+        self._holen_timer[herkunft] = async_call_later(self.hass, 5, holen)
+
+    def _domains(self, dienst: str) -> list[str]:
+        return sorted(d for d, s in self.hass.services.async_services().items() if dienst in s and d != DOMAIN)
+
+    async def _rufen(self, domain: str, dienst: str, daten: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.hass.services.has_service(domain, dienst):
+            return None
+        try:
+            async with asyncio.timeout(VERBUND_ZEITLIMIT_S):
+                r = await self.hass.services.async_call(domain, dienst, daten, blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001 – eine Integration darf die Zentrale nicht stören
+            _LOGGER.debug("peBs-Verbund: %s.%s fehlgeschlagen: %s", domain, dienst, err)
+            return None
+        return r if isinstance(r, dict) else None
+
+    async def _alle_holen(self, _jetzt: Any = None) -> None:
+        for d in self._domains("verbund_eintraege"):
+            await self.holen(d)
+
+    async def holen(self, domain: str) -> None:
+        r = await self._rufen(domain, "verbund_eintraege", {})
+        if not r or not r.get("ok"):
+            return
+        eintraege: dict[str, dict[str, Any]] = {}
+        for e in r.get("eintraege") or []:
+            if not isinstance(e, dict) or not e.get("id"):
+                continue
+            eid = str(e["id"])[:120]
+            eintraege[eid] = {
+                "herkunft": domain, "id": eid, "art": str(e.get("art") or "")[:30],
+                "thema": str(e.get("thema") or "")[:40], "titel": str(e.get("titel") or "")[:200],
+                "text": str(e.get("text") or "")[:600], "status": e.get("status") if e.get("status") in VL.STATUS
+                else "offen", "datum": e.get("datum"), "zeit": e.get("zeit"), "schluessel": str(
+                    e.get("schluessel") or "")[:40], "bezuege": VL.bezuege_sauber(e.get("bezuege")),
+                "verbund": e.get("verbund") if isinstance(e.get("verbund"), dict) else None,
+                "link": e.get("link") if isinstance(e.get("link"), dict) else None,
+            }
+        self.quellen[domain] = {"name": str(r.get("name") or domain)[:60], "karte": str(r.get("karte") or "")[:80],
+                                "zeit": time.monotonic(), "eintraege": eintraege}
+
+    def _alle(self) -> list[dict[str, Any]]:
+        return [e for q in self.quellen.values() for e in q["eintraege"].values()]
+
+    def _name(self, domain: str) -> str:
+        if domain == DOMAIN:
+            return NAME
+        if domain == FAMILIENAUFGABEN_DOMAIN:
+            return "peBs Familienaufgaben"
+        return (self.quellen.get(domain) or {}).get("name") or domain
+
+    def _links(self) -> set[frozenset[str]]:
+        return {frozenset(x) for x in self._daten.get("links") or [] if isinstance(x, list) and len(x) == 2}
+
+    # ------------------------------------------------------------------ Orte der Karten (für Links)
+
+    async def _orte_laden(self) -> None:
+        if self.orte and time.monotonic() - self._orte_zeit < VERBUND_ORTE_S:
+            return
+        gefunden: dict[str, dict[str, str]] = {}
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            dashboards = getattr(lovelace, "dashboards", None)
+            if dashboards is None and isinstance(lovelace, dict):
+                dashboards = lovelace.get("dashboards")
+            for url_path, dash in list((dashboards or {}).items()):
+                try:
+                    cfg = await dash.async_load(False)
+                except Exception:  # noqa: BLE001 – leeres oder fehlerhaftes Dashboard
+                    continue
+                if not isinstance(cfg, dict):
+                    continue
+                basis = url_path or "lovelace"
+                for nr, ansicht in enumerate(cfg.get("views") or []):
+                    if not isinstance(ansicht, dict):
+                        continue
+                    for typ in _kartentypen(ansicht):
+                        t = str(typ).removeprefix("custom:")
+                        if t not in gefunden:
+                            gefunden[t] = {"pfad": f"/{basis}/{ansicht.get('path') or nr}",
+                                           "titel": str(ansicht.get("title") or "")}
+        except Exception:  # noqa: BLE001 – ohne Orte gibt es keine Links
+            _LOGGER.debug("peBs-Verbund: Karten in den Dashboards nicht gefunden", exc_info=True)
+        self.orte = gefunden
+        self._orte_zeit = time.monotonic()
+
+    def _pfad(self, link: Any) -> str:
+        if not isinstance(link, dict):
+            return ""
+        pfad = str(link.get("pfad") or "")
+        if not pfad and link.get("karte"):
+            pfad = (self.orte.get(str(link["karte"]).removeprefix("custom:")) or {}).get("pfad") or ""
+        if not pfad.startswith("/") or len(pfad) > 200:
+            return ""
+        par = link.get("parameter")
+        if isinstance(par, dict) and par:
+            sauber = {str(k)[:40]: str(v)[:200] for k, v in list(par.items())[:6] if v not in (None, "")}
+            pfad += ("&" if "?" in pfad else "?") + urlencode({**sauber, "pebs_t": str(int(time.time()))})
+        return pfad
+
+    # ------------------------------------------------------------------ Stand weitergeben
+
+    async def status(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst ``verbund_status``: eine Integration meldet eine Antwort ihres Nutzers."""
+        herkunft = str(daten.get("herkunft") or "").strip()
+        eid = str(daten.get("id") or "").strip()[:120]
+        stand = str(daten.get("status") or "").strip()
+        if not re.fullmatch(r"[a-z0-9_]{2,60}", herkunft) or not eid or stand not in VL.STATUS:
+            return {"ok": False, "fehler": "herkunft, id und status (offen, erledigt, ignoriert, spaeter) angeben."}
+        async with self._sperre:
+            q = self.quellen.setdefault(herkunft, {"name": herkunft, "karte": "", "zeit": 0.0, "eintraege": {}})
+            e = q["eintraege"].get(eid)
+            if e is None:
+                e = q["eintraege"][eid] = {"herkunft": herkunft, "id": eid, "art": "", "thema": "",
+                                           "titel": str(daten.get("titel") or "")[:200], "text": "",
+                                           "schluessel": str(daten.get("schluessel") or "")[:40],
+                                           "bezuege": VL.bezuege_sauber(daten.get("bezuege")), "link": None}
+            elif daten.get("bezuege"):
+                e["bezuege"] = VL.bezuege_sauber(daten.get("bezuege")) or e.get("bezuege") or []
+            e["status"] = stand
+            jetzt = dt_util.now().isoformat(timespec="seconds")
+            e["zeit"] = jetzt
+            name = self._name(herkunft)
+            weiter: list[str] = []
+            links = self._links()
+            for z in self._alle():
+                if z is e or z.get("status") == stand or not VL.gleiche_sache(e, z, links):
+                    continue
+                if stand == "spaeter":
+                    continue  # „später“ gilt nur dort, wo es gewählt wurde
+                r = await self._rufen(z["herkunft"], "verbund_status", {
+                    "id": z["id"], "status": stand, "von": herkunft, "von_name": name})
+                if r and r.get("ok"):
+                    z["status"] = stand
+                    z["verbund"] = {"von": herkunft, "von_name": name, "status": stand, "zeit": jetzt}
+                    weiter.append(f"{z['herkunft']}:{z['id']}")
+            fragen = self.fragen_schliessen(e.get("schluessel") or "", name, set(daten.get("_ausser") or ())) \
+                if stand in VL.GESCHLOSSEN else 0
+            aufgaben = 0
+            if e.get("schluessel") and stand in ("erledigt", "ignoriert", "offen"):
+                r = await self._rufen(FAMILIENAUFGABEN_DOMAIN, "verbund_status", {
+                    "verweis": e["schluessel"], "status": stand, "von": herkunft, "von_name": name})
+                aufgaben = int((r or {}).get("geaendert") or 0)
+            log = self._daten.setdefault("log", [])
+            log.append({"zeit": jetzt, "herkunft": herkunft, "id": eid, "status": stand,
+                        "titel": e.get("titel") or "", "weiter": weiter, "fragen": fragen, "aufgaben": aufgaben})
+            del log[:-VERBUND_LOG_MAX]
+            self.k._speichern()
+        return {"ok": True, "weiter": weiter, "fragen": fragen, "aufgaben": aufgaben}
+
+    def fragen_schliessen(self, schluessel: str, von_name: str, ausser: set[str] | None = None) -> int:
+        """Claude-Fragen zu einem erledigten Eintrag: offene abbrechen, beantwortete als gelesen markieren (ohne
+        ``ausser`` – z. B. die Antwort, mit der Claude den Eintrag erledigt hat)."""
+        if not schluessel:
+            return 0
+        jetzt = dt_util.now().isoformat(timespec="seconds")
+        n = 0
+        for f in self.k.daten.get("fragen", {}).values():
+            if f.get("schluessel") != schluessel:
+                continue
+            for a in f.get("auftraege") or []:
+                if ausser and a.get("id") in ausser:
+                    continue
+                if a.get("status") in ("geplant", "faellig"):
+                    a.update(status="abgebrochen", beendet=jetzt, grund=f"Eintrag in {von_name} erledigt")
+                    n += 1
+                elif a.get("status") != "laeuft" and not a.get("gelesen"):
+                    a["gelesen"] = jetzt
+                    n += 1
+        return n
+
+    # ------------------------------------------------------------------ Zusammenhang
+
+    async def zusammenhang(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst ``zusammenhang``: je Eintrag (ref, herkunft, id, schluessel, bezuege) Kurzzeile und – mit
+        ``voll`` – alle Treffer nach Integration."""
+        anfrage = [x for x in (daten.get("eintraege") or [])[:150] if isinstance(x, dict) and x.get("ref")]
+        voll = bool(daten.get("voll"))
+        if not anfrage:
+            return {"ok": True, "eintraege": {}}
+        await self._orte_laden()
+        eintraege = []
+        for x in anfrage:
+            herkunft = str(x.get("herkunft") or "")[:60]
+            eid = str(x.get("id") or "")[:120]
+            bekannt = (self.quellen.get(herkunft) or {}).get("eintraege", {}).get(eid) or {}
+            bez = VL.bezuege_sauber(x.get("bezuege")) or bekannt.get("bezuege") or []
+            eintraege.append({"ref": str(x["ref"])[:40], "herkunft": herkunft, "id": eid,
+                              "schluessel": str(x.get("schluessel") or bekannt.get("schluessel") or "")[:40],
+                              "bezuege": bez, "thema": bekannt.get("thema") or "",
+                              "status": bekannt.get("status") or "offen"})
+        treffer = await self._suchen_bei_allen(eintraege)
+        aufgaben = await self._aufgaben([e["schluessel"] for e in eintraege if e["schluessel"]])
+        links = self._links()
+        aus: dict[str, Any] = {}
+        for e in eintraege:
+            gruppen: list[dict[str, Any]] = []
+            erledigt = None
+            # dieselbe Sache bzw. verwandte Einträge in anderen Integrationen
+            verw: dict[str, list[dict[str, Any]]] = {}
+            for z in self._alle():
+                if z["herkunft"] == e["herkunft"]:
+                    continue
+                gleich = VL.gleiche_sache(e, z, links)
+                if not gleich and not VL.verwandt(e, z):
+                    continue
+                if gleich and z.get("status") in VL.GESCHLOSSEN and e["status"] not in VL.GESCHLOSSEN:
+                    t = VL.status_text(z["status"], self._name(z["herkunft"]), z.get("zeit"))
+                    erledigt = {"von": z["herkunft"], "von_name": self._name(z["herkunft"]), "status": z["status"],
+                                "zeit": z.get("zeit"), "text": t[:1].upper() + t[1:]}
+                zst = z.get("status") or "offen"
+                verb = z.get("verbund") or {}
+                verw.setdefault(z["herkunft"], []).append({
+                    "art": "eintrag", "titel": z.get("titel") or "", "text": z.get("text") or "",
+                    "status": zst, "status_text": VL.status_text(zst, verb.get("von_name") or "", verb.get("zeit")
+                                                                 or z.get("zeit")),
+                    "gleich": gleich, "link": {"pfad": self._pfad(z.get("link"))}})
+            for d, liste in verw.items():
+                gruppen.append({"domain": d, "name": self._name(d), "icon": "mdi:alert-circle-outline",
+                                "treffer": liste[:10]})
+            # Treffer aus den Integrationen (Buchungen, Bestellungen …)
+            for d, liste in treffer.items():
+                if d == e["herkunft"]:
+                    continue
+                passend = [t for t in liste if t.get("bezug") in e["bezuege"]]
+                if passend:
+                    gruppen.append({"domain": d, "name": self._name(d), "icon": "mdi:link-variant",
+                                    "treffer": [{**{k: t.get(k) for k in ("art", "titel", "text", "datum", "betrag")},
+                                                 "link": {"pfad": self._pfad(t.get("link"))}} for t in passend[:12]]})
+            # eigene Dokumente und Mails
+            if e["herkunft"] != DOMAIN:
+                docs = self._intern_suchen(e["bezuege"])
+                if docs:
+                    gruppen.append({"domain": DOMAIN, "name": "Dokumente und Mails", "kurz": "Dokumente",
+                                    "icon": "mdi:file-document-outline", "treffer": docs})
+            # Claude-Fragen und Aufgaben, die aus dem Eintrag entstanden sind
+            fr = self._fragen(e["schluessel"])
+            if fr:
+                gruppen.append({"domain": DOMAIN, "name": "Claude-Fragen", "icon": "mdi:chat-question-outline",
+                                "treffer": fr})
+            au = aufgaben.get(e["schluessel"]) or []
+            if au:
+                gruppen.append({"domain": FAMILIENAUFGABEN_DOMAIN, "name": "Aufgaben", "icon":
+                                "mdi:clipboard-check-outline", "treffer": au})
+            gruppen = VL.zusammenlegen(gruppen)
+            eintrag: dict[str, Any] = {"anzahl": VL.anzahl(gruppen), "kurz": VL.kurz(gruppen), "erledigt": erledigt}
+            if voll:
+                eintrag["gruppen"] = gruppen
+            aus[e["ref"]] = eintrag
+        return {"ok": True, "eintraege": aus}
+
+    async def _suchen_bei_allen(self, eintraege: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        """Je Integration mit ``verbund_suchen`` ein Aufruf mit den Bezügen aller Einträge (gemerkt kurze Zeit)."""
+        aus: dict[str, list[dict[str, Any]]] = {}
+        for d in self._domains("verbund_suchen"):
+            bez = sorted({b for e in eintraege if e["herkunft"] != d for b in e["bezuege"]})
+            if not bez:
+                continue
+            schluessel = (d, tuple(bez))
+            alt = self._suche_cache.get(schluessel)
+            if alt and time.monotonic() - alt[0] < VERBUND_SUCHEN_S:
+                aus[d] = alt[1]
+                continue
+            gesammelt: list[dict[str, Any]] = []
+            for i in range(0, len(bez), 250):
+                r = await self._rufen(d, "verbund_suchen", {"bezuege": bez[i:i + 250]})
+                if r and r.get("ok"):
+                    gesammelt += [t for t in r.get("treffer") or [] if isinstance(t, dict)]
+                    if r.get("name"):
+                        self.quellen.setdefault(d, {"name": r["name"], "karte": r.get("karte") or "", "zeit": 0.0,
+                                                    "eintraege": {}})
+            self._suche_cache[schluessel] = (time.monotonic(), gesammelt)
+            if len(self._suche_cache) > 200:
+                for k in list(self._suche_cache)[:100]:
+                    self._suche_cache.pop(k, None)
+            aus[d] = gesammelt
+        return aus
+
+    async def _aufgaben(self, schluessel: list[str]) -> dict[str, list[dict[str, Any]]]:
+        if not schluessel:
+            return {}
+        r = await self._rufen(FAMILIENAUFGABEN_DOMAIN, "verweise", {"verweise": sorted(set(schluessel))})
+        aus: dict[str, list[dict[str, Any]]] = {}
+        for v, a in ((r or {}).get("verweise") or {}).items():
+            if isinstance(a, dict):
+                erledigt = a.get("status") == "erledigt"
+                aus.setdefault(v, []).append({
+                    "art": "aufgabe", "titel": a.get("titel") or "Aufgabe", "status": "erledigt" if erledigt else "offen",
+                    "status_text": "erledigt" if erledigt else "offen",
+                    "link": {"pfad": a.get("link") if str(a.get("link") or "").startswith("/") else ""}})
+        return aus
+
+    def _fragen(self, schluessel: str) -> list[dict[str, Any]]:
+        if not schluessel:
+            return []
+        aus = []
+        for f in self.k.daten.get("fragen", {}).values():
+            if f.get("schluessel") != schluessel:
+                continue
+            for a in (f.get("auftraege") or [])[-5:]:
+                if a.get("lesen"):
+                    continue
+                st = a.get("status") or ""
+                antwort = str(a.get("antwort") or "")
+                aus.append({"art": "frage", "titel": str(a.get("text") or "")[:200],
+                            "text": (antwort[:300] + ("…" if len(antwort) > 300 else "")) if antwort else "",
+                            "status": "offen" if st in ("geplant", "faellig", "laeuft") else "erledigt",
+                            "status_text": {"geplant": "geplant", "faellig": "wartet auf Claude", "laeuft": "läuft",
+                                            "beantwortet": "beantwortet", "abgebrochen": "abgebrochen"}.get(st, st),
+                            "link": {"pfad": ""}})
+        return aus
+
+    def _intern_suchen(self, bezuege: list[str]) -> list[dict[str, Any]]:
+        """Dokumente und Mails des Assistenten zu Bezügen: Paperless-Kennung, Buchung (Zahlung zugeordnet),
+        Bestell-, Rechnungs- oder Vertragsnummer im Titel, in den Eckdaten oder in der Zusammenfassung."""
+        paperless = {b.split(":", 1)[1] for b in bezuege if b.startswith("paperless:")}
+        buchungen = {b.split(":", 1)[1] for b in bezuege if b.startswith("buchung:")}
+        nummern = {_norm(b.split(":", 1)[1]) for b in bezuege
+                   if b.split(":", 1)[0] in ("bestellnr", "rechnungsnr", "vertragsnr")}
+        nummern = {n for n in nummern if len(n) >= 5}
+        dok_ids = {b.split(":", 1)[1] for b in bezuege if b.split(":", 1)[0] in ("dokument", "mail")}
+        if not (paperless or buchungen or nummern or dok_ids):
+            return []
+        ort = (getattr(self.k.post, "orte", None) or {}).get(ORT_ASSISTENT)
+        aus = []
+        quellen = list(self.k.daten.get("dokumente", {}).values())
+        quellen += list((getattr(self.k.mail, "daten", {}) or {}).get("mails", {}).values())
+        for d in quellen:
+            ausw = d.get("auswertung") or {}
+            grund = ""
+            if str(d.get("id")) in dok_ids:
+                grund = "dokument"
+            elif d.get("paperless_id") is not None and str(d.get("paperless_id")) in paperless:
+                grund = "paperless"
+            elif buchungen and buchungen & set(self.k._zahlung_ids(d)):
+                grund = "buchung"
+            elif nummern:
+                text = _norm(" ".join([str(ausw.get("titel") or ""), str(d.get("betreff") or ""),
+                                       str(ausw.get("zusammenfassung") or "")]
+                                      + [str(x.get("wert") or "") for x in ausw.get("eckdaten") or []
+                                         if isinstance(x, dict)]))
+                if any(n in text for n in nummern):
+                    grund = "nummer"
+            if not grund:
+                continue
+            titel = ausw.get("titel") or d.get("betreff") or d.get("name") or "Dokument"
+            pfad = ""
+            if ort and ort.get("pfad") and not d.get("mail"):
+                pfad = f"{ort['pfad']}?{urlencode({'pebs': 'dokument', 'pebs_dok': d['id']})}"
+            aus.append({"art": "mail" if d.get("mail") else "dokument", "titel": f"{'Mail' if d.get('mail') else 'Dokument'}: "
+                        f"{str(titel)[:150]}", "text": str(ausw.get("zusammenfassung") or "")[:300],
+                        "datum": ausw.get("datum") or str(d.get("hochgeladen") or d.get("datum") or "")[:10],
+                        "link": {"pfad": pfad}})
+            if len(aus) >= 12:
+                break
+        return aus
+
+    def eintrag_zu(self, schluessel: str) -> dict[str, Any] | None:
+        """Eintrag einer Integration zum Schlüssel aus „Weitergeben“ (Claude-Fragen hängen daran)."""
+        if not schluessel:
+            return None
+        return next((x for x in self._alle() if x.get("schluessel") == schluessel), None)
+
+    # ------------------------------------------------------------------ Anzeige in der Karte des Assistenten
+
+    def uebersicht(self) -> dict[str, Any]:
+        return {
+            "quellen": [{"domain": d, "name": q["name"], "eintraege": len(q["eintraege"]),
+                         "offen": sum(1 for e in q["eintraege"].values() if e.get("status") == "offen")}
+                        for d, q in sorted(self.quellen.items())],
+            "log": list(reversed((self._daten.get("log") or [])[-30:])),
+        }

@@ -1483,6 +1483,50 @@
           "description": "Also documents that already have an entry (entries set by hand always stay)"
         }
       }
+    },
+    "verbund_status": {
+      "name": "Network: report status",
+      "description": "A peBs integration reports that an entry is done, ignored, later or open again – the hub sets the same status for the same matter in the other integrations, Claude questions and tasks.",
+      "fields": {
+        "herkunft": {
+          "name": "Origin",
+          "description": "Domain of the integration."
+        },
+        "id": {
+          "name": "Entry",
+          "description": "ID of the entry there."
+        },
+        "status": {
+          "name": "Status",
+          "description": "offen, erledigt, ignoriert or spaeter."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Title of the entry (for the overview)."
+        },
+        "schluessel": {
+          "name": "Key",
+          "description": "Key of the entry in the Weitergeben block (Claude questions, tasks)."
+        },
+        "bezuege": {
+          "name": "References",
+          "description": "List of art:wert, e.g. buchung:…, bestellnr:…"
+        }
+      }
+    },
+    "zusammenhang": {
+      "name": "Network: related",
+      "description": "What the other peBs integrations know about entries – for the block “Dazu in anderen Integrationen” in the cards.",
+      "fields": {
+        "eintraege": {
+          "name": "Entries",
+          "description": "List with ref, herkunft, id, schluessel and bezuege."
+        },
+        "voll": {
+          "name": "All",
+          "description": "All hits instead of the short line."
+        }
+      }
     }
   }
 }

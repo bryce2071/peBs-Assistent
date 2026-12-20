@@ -127,6 +127,8 @@ from .const import (
     DIENST_PERSON,
     DIENST_STEUER,
     DIENST_STEUER_NACHTRAGEN,
+    DIENST_VERBUND_STATUS,
+    DIENST_ZUSAMMENHANG,
     DIENST_EINKAUF_BELEGE,
     DIENST_EINKAUF_NACHHOLEN,
     EINKAUF_DOMAIN,
@@ -265,6 +267,7 @@ from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_
 from .werte_lesen import WerteLesen
 from . import termin_logik as TL
 from .termine import Termine
+from .verbund import Verbund
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -363,7 +366,7 @@ class Dokumentenimport:
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
                                       "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {},
-                                      "steuer": {}}
+                                      "steuer": {}, "verbund": {"log": [], "links": []}}
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -394,6 +397,7 @@ class Dokumentenimport:
         self.altbestand = Altbestand(self)  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (in Schüben)
         self.schutz = Entsperren(self)  # PDFs mit Passwort entsperren (ab 1.57.0)
         self.termine = Termine(self)  # ab 1.60.0: Termine im Kalender für Rückfragen (prüfen, auf Wunsch verschieben)
+        self.verbund = Verbund(self)  # ab 1.69.0: Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -460,6 +464,7 @@ class Dokumentenimport:
                                                         timedelta(seconds=PAPERLESS_EINGANG_S)))
         self._abmelden.append(async_call_later(self.hass, 60, self.pl_eingang.pruefen))
         self.mail.starten()  # Postfach: alle 10 Minuten und bei jeder neuen Mail laut IMAP-Integration
+        self._abmelden += self.verbund.starten()  # peBs-Verbund: Einträge der Integrationen holen (ab 1.69.0)
         # E-Rezepte aus dem Teilen-Menü der Home-Assistant-App (andere Freigaben bleiben unberührt)
         if self.opt.get(CONF_REZEPTE_TEILEN):
             self._abmelden.append(self.hass.bus.async_listen(TEILEN_EREIGNIS, self._geteilt))
@@ -1276,6 +1281,10 @@ class Dokumentenimport:
                 return {"ok": False, "fehler": "Für Mails: Dienst „mail“ (zuordnen, ablegen)."}
         if name == DIENST_OFFENE:
             return await self._offene(daten)
+        if name == DIENST_VERBUND_STATUS:
+            return await self.verbund.status(daten)
+        if name == DIENST_ZUSAMMENHANG:
+            return await self.verbund.zusammenhang(daten)
         if name == DIENST_AUSWERTUNG:
             if isinstance(daten.get("auswertungen"), list):  # mehrere auf einmal (vor allem Mails)
                 ergebnisse = [await self._auswertung_speichern(x if isinstance(x, dict) else {})
@@ -5629,4 +5638,5 @@ class Dokumentenimport:
             "dokumente": doks,
             "fragen": [self._frage_anzeige(f) for f in reversed(self._fragen())],
             "steuer": self.steuer_anzeige(heute),  # ab 1.66.0: Reiter „Steuer“
+            "verbund": self.verbund.uebersicht(),  # ab 1.69.0: Zentrale (Einstellungen)
         }

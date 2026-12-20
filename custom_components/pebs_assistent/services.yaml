@@ -1166,3 +1166,42 @@ beleg_suchen:
       example: "Finanzamt Musterstadt Erstatt.12345/67890 Eink.st 2025"
       selector:
         text:
+
+verbund_status:
+  fields:
+    herkunft:
+      required: true
+      selector:
+        text:
+    id:
+      required: true
+      selector:
+        text:
+    status:
+      required: true
+      selector:
+        select:
+          options:
+            - "offen"
+            - "erledigt"
+            - "ignoriert"
+            - "spaeter"
+    titel:
+      selector:
+        text:
+    schluessel:
+      selector:
+        text:
+    bezuege:
+      selector:
+        object:
+
+zusammenhang:
+  fields:
+    eintraege:
+      required: true
+      selector:
+        object:
+    voll:
+      selector:
+        boolean:
