@@ -3630,12 +3630,15 @@ class Dokumentenimport:
     def _steuer_planen(self, ids: list[str] | None = None) -> None:
         """Tag und Feld in Paperless nachziehen – ids, sonst alle offenen (höchstens STEUER_JE_TAKT) – im Hintergrund,
         nacheinander (unter der Sperre der Tags)."""
+        nach_aenderung = ids is not None
         if ids is None:
             heute = dt_util.now().date()
             ids = [d["id"] for d in self.daten["dokumente"].values() if self._steuer_offen(d, heute)][:STEUER_JE_TAKT]
         for kennung in ids:
-            if (dok := self._dok(kennung)) is not None and (dok.get("steuer_paperless") or {}).get("fehler"):
-                dok["steuer_paperless"]["versuche"] = 0  # nach einer Änderung wieder versuchen
+            # nach einer Änderung wieder von vorn versuchen – im Takt nicht (sonst nie Schluss nach fünf Fehlern)
+            if nach_aenderung and (dok := self._dok(kennung)) is not None and (dok.get("steuer_paperless") or {}).get(
+                    "fehler"):
+                dok["steuer_paperless"]["versuche"] = 0
             self._steuer_warte.add(kennung)
         if not self._steuer_warte or self._steuer_laeuft or self._stopp or self._paperless() is None:
             return

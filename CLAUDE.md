@@ -356,7 +356,8 @@
   Paperless: Tag `STEUER_TAG` und Feld `STEUER_FELD` (`Paperless.felder`/`feld_anlegen`/`steuer_setzen` – PATCH mit der
   ganzen Feldliste, Paperless ersetzt sie) über `_steuer_planen` (nach Auswertung, Dienst, Rückfrage, Nachtrag; im Takt
   höchstens `STEUER_JE_TAKT`) → `_steuer_abgleichen` unter `_tag_sperre`; Stand in `dok["steuer_paperless"]` (tag,
-  tag_vorher, jahr, feld, fehler, versuche – nach 5 Fehlern erst nach einer Änderung wieder). Zurückgenommen wird nur,
+  tag_vorher, jahr, feld, fehler, versuche – nach 5 Fehlern erst nach einer Änderung wieder; ab 1.66.1 setzt nur
+  `_steuer_planen(ids)` nach einer Änderung `versuche` zurück, der Takt nicht). Zurückgenommen wird nur,
   was der Assistent gesetzt hat. Aufbewahren: `SL.behalten` hält Dokumente (Takt) und Mails (`Mailkorb.behalten`) bis Ende
   des übernächsten Jahres nach dem Steuerjahr. Karte: Reiter `steuer` (`_steuerHtml`, `_steuerZeileHtml` mit Schlüssel
   `<Eintrag>:steuer:<Posten>` und `_dokHtml`-Einbettung, `_steuerBoxHtml` unter „Für“, Formular `_steuerFormHtml` an genau

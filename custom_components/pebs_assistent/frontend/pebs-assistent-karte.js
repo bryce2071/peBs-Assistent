@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.66.0";
+const VERSION = "1.66.1";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -4984,7 +4984,9 @@ class PebsAssistentKarte extends HTMLElement {
     if (!e) {
       inhalt = kopf("noch nicht geprüft") + (form || `<div class="knoepfe">${knopf("steuer-form", "mdi:plus", "Als steuerrelevant eintragen")}${knopf("steuer-nein", "mdi:close-circle-outline", "Nicht steuerrelevant")}</div>`);
     } else if (!e.relevant) {
-      inhalt = kopf(`nicht steuerrelevant · ${esc(e.von_text || "")}`) + (form || `<div class="knoepfe">${knopf("steuer-form", "mdi:pencil-outline", "Doch steuerrelevant")}${auto}</div>`);
+      inhalt = kopf(`nicht steuerrelevant · ${esc(e.von_text || "")}`)
+        + (e.hinweis ? `<div class="r-notiz"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(e.hinweis)}</div>` : "")
+        + (form || `<div class="knoepfe">${knopf("steuer-form", "mdi:pencil-outline", "Doch steuerrelevant")}${auto}</div>`);
     } else {
       const posten = (e.posten || []).map((p) => `<div class="st-posten"><span>${esc(p.name)}${p.anteil ? ` (${esc(p.anteil)} %)` : ""}</span> <b>${typeof p.betrag === "number" ? esc(euro(p.betrag)) : "ohne Betrag"}</b>${p.hinweis ? ` <span class="klein">– ${esc(p.hinweis)}</span>` : ""}</div>`).join("");
       inhalt = kopf(`${e.jahr ? `Steuerjahr ${esc(e.jahr)}` : "Steuerjahr offen"}${e.jahr_text ? ` · ${esc(e.jahr_text)}` : ""} · ${esc(e.von_text || "")}`) + posten

@@ -304,3 +304,22 @@ async def test_mails_in_der_steuerliste(hass, paperless, webdav):
     assert [e["id"] for e in liste] == ["m1a2b3c4d5e6f7081"] and liste[0]["mail"]
     assert kern.mail.behalten(kern.mail.daten["mails"]["m1a2b3c4d5e6f7081"],
                               datetime(2026, 12, 7, tzinfo=ha_attrappe.ZEITZONE) + timedelta(days=200))
+
+
+@pytest.mark.asyncio
+async def test_paperless_fehler_nach_fuenf_versuchen_ruhe(hass, paperless, webdav):
+    """Ab 1.66.1: Der Takt versucht ein Dokument höchstens fünfmal; erst eine Änderung setzt die Versuche zurück."""
+    kern = await einrichten(hass, paperless, webdav)
+    d, _ = await ausgewertet(hass, kern, {**UNFALL, "steuer": {"relevant": False}})
+    paperless.nicht_erreichbar = True
+    assert (await dienst(hass, "steuer", aktion="setzen", id=d["id"], posten=[{"bereich": "sonstiges"}]))["ok"]
+    await fertig(kern)
+    assert d["steuer_paperless"]["fehler"] and d["steuer_paperless"]["versuche"] == 1
+    for _ in range(8):  # wie der Takt alle 5 Minuten
+        kern._steuer_planen()  # noqa: SLF001
+        await fertig(kern)
+    assert d["steuer_paperless"]["versuche"] == 5 and not kern._steuer_offen(d, HEUTE)  # noqa: SLF001
+    paperless.nicht_erreichbar = False
+    kern._steuer_planen([d["id"]])  # noqa: SLF001 – nach einer Änderung
+    await fertig(kern)
+    assert not d["steuer_paperless"]["fehler"] and d["steuer_paperless"]["tag"]
