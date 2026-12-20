@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.73.3"
+VERSION = "1.74.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -154,6 +154,9 @@ KOSTEN_GRUPPEN = "gruppen"
 # peBs Einkäufe (ab 1.51.0): Kategorien für das Feld „einkauf“ eines Kassenbons (Positionen für den Preisvergleich)
 EINKAUF_DOMAIN = "pebs_einkaeufe"
 EINKAUF_KATEGORIEN = "kategorien"
+# peBs Laborwerte (ab 1.74.0): bekannte Werte für das Feld „labor“ eines Laborbefunds (Claude schreibt sie gleich)
+LABOR_DOMAIN = "pebs_laborwerte"
+LABOR_NAMEN = "namen"
 
 # Weitergabe an andere peBs-Integrationen (Schlüssel → Integration, Dienst und Karte zum Finden im Dashboard)
 WEITERGABE_PAUSE_S = 30  # kurz sammeln, damit mehrere Dokumente eine Integration nur einmal anstoßen
@@ -347,6 +350,8 @@ STEUER_JE_TAKT = 25  # so viele Dokumente gleicht der Takt höchstens mit Paperl
 STEUER_NACHTRAGEN_MAX = 300  # Einträge je Aufruf von steuer_nachtragen
 DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Positionen (Feld „einkauf“, ab 1.51.0)
 DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
+DIENST_LABOR_BELEGE = "labor_belege"  # peBs Laborwerte: Laborbefunde mit Werten (Feld „labor“, ab 1.74.0)
+DIENST_LABOR_NACHHOLEN = "labor_nachholen"  # peBs Laborwerte: Laborbefunde, die schon da sind, lesen lassen
 DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Paperless suchen (Karte, nur lesen)
 # ab 1.54.0: ein Dokument überall löschen – Paperless (Papierkorb), Einträge im Assistenten samt der hier abgelegten
 # Datei in Synology Drive, offene Aufträge „Werte lesen“; für Knöpfe anderer peBs-Karten, nie für die Claude-Aufgabe
@@ -369,13 +374,15 @@ LESEN_TEXT_MAX = 6000  # Zeichen Texterkennung, die Claude zu den Bildern bekomm
 LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rückfragen gelten eine Stunde als in Arbeit)
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
-             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN,
+             DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_LABOR_NACHHOLEN,
+             DIENST_BELEG_SUCHEN,
              DIENST_UEBERALL_LOESCHEN, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
              DIENST_STEUER_NACHTRAGEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
-               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_BELEG_SUCHEN, DIENST_ZUSAMMENHANG)
+               DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_LABOR_BELEGE, DIENST_BELEG_SUCHEN,
+               DIENST_ZUSAMMENHANG)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 MAX_ABSCHLUSS = 5000  # Dokumente je „abschliessen“ – nur ein Zeitpunkt je Dokument (ab 1.65.0, vorher MAX_SAMMEL)
 

@@ -313,6 +313,8 @@ class Altbestand:
                 ziele[name] = ziele.get(name, 0) + 1
             if a.get("einkauf"):
                 ziele["Einkäufe"] = ziele.get("Einkäufe", 0) + 1
+            if a.get("labor"):
+                ziele["Laborwerte"] = ziele.get("Laborwerte", 0) + 1
             if a.get("kosten"):
                 ziele["Kostenaufstellung"] = ziele.get("Kostenaufstellung", 0) + 1
             aufgaben += sum(1 for x in d.get("aufgaben") or [] if not x.get("erledigt"))

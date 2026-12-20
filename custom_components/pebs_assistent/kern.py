@@ -131,8 +131,12 @@ from .const import (
     DIENST_ZUSAMMENHANG,
     DIENST_EINKAUF_BELEGE,
     DIENST_EINKAUF_NACHHOLEN,
+    DIENST_LABOR_BELEGE,
+    DIENST_LABOR_NACHHOLEN,
     EINKAUF_DOMAIN,
     EINKAUF_KATEGORIEN,
+    LABOR_DOMAIN,
+    LABOR_NAMEN,
     DIENST_PAPERLESS_AUFTRAG,
     DIENST_WERTE_LESEN,
     DIENST_PFADE,
@@ -1433,6 +1437,10 @@ class Dokumentenimport:
             return self._einkauf_belege()
         if name == DIENST_EINKAUF_NACHHOLEN:
             return await self._einkauf_nachholen(daten)
+        if name == DIENST_LABOR_BELEGE:
+            return self._labor_belege()
+        if name == DIENST_LABOR_NACHHOLEN:
+            return await self._labor_nachholen(daten)
         if name == DIENST_PERSON:
             return self._person_setzen(daten)
         if name == DIENST_STEUER:
@@ -1556,6 +1564,100 @@ class Dokumentenimport:
         return {"einkauf_anleitung": logik.EINKAUF_ANLEITUNG, "einkauf_kategorien": kat["kategorien"],
                 "einkauf_konto": kat["konto"]}
 
+    # ------------------------------------------------------------ Laborbefunde für peBs Laborwerte (ab 1.74.0)
+
+    def _labor_belege(self) -> dict[str, Any]:
+        """Für peBs Laborwerte: alle Laborbefunde mit dem Feld „labor“ (Werte, die Claude gelesen hat). Nur lesen."""
+        aus = []
+        for dok in self._sortiert():
+            if dok.get("frage") or dok.get("mail"):
+                continue
+            try:
+                eintrag = logik.labor_beleg(dok)
+            except Exception:  # noqa: BLE001 – ein kaputtes Dokument soll die Liste nicht verhindern
+                _LOGGER.debug("Laborbefund %s nicht lesbar", dok.get("id"), exc_info=True)
+                continue
+            if eintrag:
+                aus.append(eintrag)
+        return {"ok": True, "anzahl": len(aus), "dokumente": aus}
+
+    async def _labor_namen(self) -> list[dict[str, Any]] | None:
+        """Bekannte Werte aus peBs Laborwerte (Name, Einheit) – None ohne die Integration."""
+        if not self.hass.services.has_service(LABOR_DOMAIN, LABOR_NAMEN):
+            return None
+        try:
+            r = await self.hass.services.async_call(LABOR_DOMAIN, LABOR_NAMEN, {}, blocking=True, return_response=True)
+        except Exception:  # noqa: BLE001 – ohne peBs Laborwerte geht die Auswertung genauso
+            _LOGGER.debug("peBs Laborwerte: Namen nicht lesbar", exc_info=True)
+            return None
+        if not isinstance(r, dict):
+            return None
+        return [x for x in r.get("namen") or [] if isinstance(x, dict)]
+
+    def _labor_kontext(self, namen: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"labor_anleitung": logik.LABOR_ANLEITUNG, "labor_namen": namen}
+
+    async def _labor_nachholen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Für peBs Laborwerte: Laborbefunde, die schon da sind, von Claude lesen lassen – je Dokument ein Auftrag
+        „Werte lesen“ mit art labor (höchstens max auf einmal). Zuerst Dokumente hier, die vor 1.74.0 ausgewertet
+        wurden und nach einem Laborbefund aussehen (logik.labor_kandidat; Schlüssel = Kennung des Dokuments), dann
+        Dokumente nur in Paperless mit einem Dokumenttyp wie „Laborbefund“ oder „Befund“ (Schlüssel p<Kennung>).
+        bekannte (Paperless-Kennungen) und bekannte_dokumente (Kennungen hier) hat peBs Laborwerte schon."""
+        herkunft = txt(daten.get("herkunft"), 60) or LABOR_DOMAIN
+        try:
+            maximal = max(1, min(20, int(daten.get("max") or 6)))
+        except (TypeError, ValueError):
+            maximal = 6
+        bekannte = set(logik.zahlen_sauber(daten.get("bekannte"), 5000) or [])
+        bekannte_dok = set(logik.ids_sauber(daten.get("bekannte_dokumente"), 5000) or [])
+        for f in self._fragen():  # schon beauftragt (offen oder beantwortet) zählt wie bekannt
+            if f.get("herkunft") != herkunft:
+                continue
+            for a in f.get("auftraege") or []:
+                lesen = a.get("lesen") or {}
+                if lesen.get("art") == "labor" and a.get("status") not in ("abgebrochen", "gescheitert"):
+                    bekannte.add(int(lesen.get("paperless_id") or 0))
+                    bekannte_dok.add(str(f.get("schluessel") or ""))
+        kandidaten: list[tuple[str, int, str]] = []
+        hier: set[int] = set()
+        for dok in self._sortiert():
+            pid = dok.get("paperless_id")
+            if isinstance(pid, int) and not isinstance(pid, bool):
+                hier.add(pid)
+            if dok["id"] in bekannte_dok or pid in bekannte or not logik.labor_kandidat(dok):
+                continue
+            kandidaten.append((dok["id"], int(pid), txt((dok.get("auswertung") or {}).get("titel"), 120)
+                               or f"Dokument {dok['id']}"))
+        hinweis = ""
+        pl = self._paperless()
+        if pl is not None:
+            try:
+                typen = await self._namen("document_types", pl)
+                nummern = [nr for name, nr in typen.items() if re.search(r"labor|befund", name, re.IGNORECASE)]
+                for nr in nummern[:5]:
+                    _gesamt, liste = await pl.liste(filter={"document_type__id": nr}, seite=1, anzahl=100)
+                    for x in liste:
+                        pid = int(x["id"])
+                        if pid in bekannte or pid in hier or any(k[1] == pid for k in kandidaten):
+                            continue
+                        kandidaten.append((f"p{pid}", pid, txt(x.get("title"), 120) or f"Paperless {pid}"))
+            except QuellenFehler as err:
+                hinweis = f"Paperless nicht lesbar: {err}"
+        neu: list[int] = []
+        auftraege: list[dict[str, Any]] = []
+        for schluessel, pid, titel in kandidaten[:maximal]:
+            erg = await self.lesen.dienst({
+                "aktion": "neu", "art": "labor", "herkunft": herkunft, "schluessel": schluessel, "paperless_id": pid,
+                "titel": titel, "hinweis": "Älterer Laborbefund – zuerst text lesen, bei Lücken die Bilder. Ist es "
+                                           "kein Laborbefund, labor weglassen und das in antwort sagen.",
+                "wann": daten.get("wann") or "lauf"})
+            if erg.get("ok") and not erg.get("schon"):
+                neu.append(pid)
+                auftraege.append({"schluessel": schluessel, "auftrag": erg.get("auftrag"), "paperless_id": pid})
+        return {"ok": True, "gefunden": len(kandidaten), "neu": neu, "neu_auftraege": auftraege,
+                "rest": max(0, len(kandidaten) - len(neu)),
+                "hinweis": hinweis or ("" if kandidaten else "Keine weiteren Laborbefunde gefunden.")}
+
     async def _offene(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für die geplante Claude-Aufgabe: Dokumente, die auf die Auswertung warten, mit Text und Rahmendaten – dazu
         wartende Mails (mails_offen, mails[] mit mail_ziele, mail_labels und mail_kategorien)."""
@@ -1598,6 +1700,8 @@ class Dokumentenimport:
             antwort["kosten_anleitung"] = logik.KOSTEN_ANLEITUNG
         if wartend and (kat := await self._einkauf_kategorien()):  # Schritt 2q: Kassenbons für peBs Einkäufe
             antwort.update(self._einkauf_kontext(kat))
+        if wartend and (labor := await self._labor_namen()) is not None:  # Schritt 2s: Laborbefunde (ab 1.74.0)
+            antwort.update(self._labor_kontext(labor))
         if mails_wartend and max_mails:
             antwort["mails"] = await self.mail.fuer_claude(max_mails)
             antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG
@@ -1847,6 +1951,11 @@ class Dokumentenimport:
         dok.pop("einkauf_versuche", None)
         if einkauf is not None:
             aus["einkauf"] = einkauf
+        # Laborbefund für peBs Laborwerte (ab 1.74.0): Werte wie gedruckt – ohne gültige Werte bleibt das Feld weg
+        labor, l_hinweise = logik.labor_pruefen(roh.get("labor"), heute)
+        hinweise += l_hinweise
+        if labor is not None:
+            aus["labor"] = labor
         rezepte, r_hinweise = RL.rezepte_pruefen(roh.get("rezepte"), heute)
         hinweise += r_hinweise
         aus["rezepte"] = rezepte
@@ -3436,6 +3545,8 @@ class Dokumentenimport:
         benachrichtigen."""
         if a["lesen"].get("art") == "einkauf":
             return self._einkauf_lesen_speichern(a, f, daten)
+        if a["lesen"].get("art") == "labor":
+            return self._labor_lesen_speichern(a, f, daten)
         werte, unsicher, fehler = self.lesen.pruefen(a, daten)
         if fehler:
             a["werte_fehler"] = int(a.get("werte_fehler") or 0) + 1
@@ -3476,6 +3587,24 @@ class Dokumentenimport:
         self._speichern()
         self.lesen.beantwortet(a, f)
         return {**erg, "positionen": len((einkauf or {}).get("positionen") or []),
+                **({"hinweise": hinweise} if hinweise else {})}
+
+    @callback
+    def _labor_lesen_speichern(self, a: dict[str, Any], f: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        """auftrag_speichern bei „Laborbefund lesen“ (ab 1.74.0): Feld labor prüfen, speichern, peBs Laborwerte
+        benachrichtigen. Steht der Befund versehentlich unter werte, wird er auch genommen. Ohne labor (kein
+        Laborbefund) zählt nur die Antwort."""
+        roh = daten.get("labor") if isinstance(daten.get("labor"), dict) else None
+        if roh is None and isinstance(daten.get("werte"), dict) and isinstance(daten["werte"].get("werte"), list):
+            roh = daten["werte"]
+        labor, hinweise = logik.labor_pruefen(roh, dt_util.now().date())
+        erg = self._auftrag_speichern(daten)
+        if not erg.get("ok"):
+            return erg
+        a.update(labor=labor, gelesen=a.get("beantwortet"))
+        self._speichern()
+        self.lesen.beantwortet(a, f)
+        return {**erg, "laborwerte": len((labor or {}).get("werte") or []),
                 **({"hinweise": hinweise} if hinweise else {})}
 
     @callback
@@ -5691,6 +5820,11 @@ class Dokumentenimport:
                 eintrag["auswertung"] = {**dok["auswertung"], "einkauf": {
                     "haendler": ek.get("haendler") or "", "summe": ek.get("summe"),
                     "anzahl": sum(1 for p in ek.get("positionen") or [] if (p.get("typ") or "ware") == "ware")}}
+            lab = (dok.get("auswertung") or {}).get("labor")
+            if isinstance(lab, dict):  # Laborbefund (ab 1.74.0): die Werte zeigt peBs Laborwerte – hier nur kurz
+                eintrag["auswertung"] = {**(eintrag.get("auswertung") or dok["auswertung"]), "labor": {
+                    "labor": lab.get("labor") or "", "datum": lab.get("datum") or "",
+                    "anzahl": len(lab.get("werte") or [])}}
             s = dok.get("schritte") or {}
             pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
             if dok.get("warte_auf_neu") and dok.get("status") == "wartet":

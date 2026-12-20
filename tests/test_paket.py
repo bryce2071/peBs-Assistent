@@ -223,3 +223,13 @@ def test_arbeitsanweisung_verweist_auf_aufgaben_anleitung():
     offene_auftraege) – in der Arbeitsanweisung nur die Verweise (sie ist an der 20.000-Zeichen-Grenze)."""
     voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8")
     assert voll.count("aufgaben_anleitung") >= 2 and "„hat_sich_erledigt“" in voll and "personen" in voll
+
+
+def test_arbeitsanweisung_verweist_auf_labor_anleitung():
+    """Ab 1.74.0: Die Regeln für Laborbefunde stehen in logik.LABOR_ANLEITUNG (kommt mit offene_dokumente, wenn es peBs
+    Laborwerte gibt) – in der Arbeitsanweisung nur der Verweis in Schritt 2s; Claude braucht keinen neuen Dienst."""
+    voll = (ANWEISUNG / "arbeitsanweisung.md").read_text(encoding="utf-8")
+    assert "s) **labor**" in voll and "labor_anleitung" in voll
+    kurz = (ANWEISUNG / "aufgabe.md").read_text(encoding="utf-8")
+    assert "labor_belege" not in kurz and "labor_nachholen" not in kurz  # nur für peBs Laborwerte, nicht für Claude
+

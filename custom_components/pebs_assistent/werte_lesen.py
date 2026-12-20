@@ -137,10 +137,11 @@ class WerteLesen:
         if pid <= 0:
             return {"ok": False, "fehler": "paperless_id fehlt – welches Dokument soll Claude lesen?"}
         art = txt(daten.get("art"), 20).lower()
-        if art not in ("", "werte", "einkauf"):
-            return {"ok": False, "fehler": "art: werte (Standard) oder einkauf (Kassenzettel für peBs Einkäufe)."}
+        if art not in ("", "werte", "einkauf", "labor"):
+            return {"ok": False, "fehler": "art: werte (Standard), einkauf (Kassenzettel für peBs Einkäufe) oder labor "
+                                           "(Laborbefund für peBs Laborwerte)."}
         felder = logik.werte_felder_sauber(daten.get("felder"))
-        if not felder and art != "einkauf":
+        if not felder and art not in ("einkauf", "labor"):
             return {"ok": False, "fehler": "felder fehlt – Liste mit key, name, typ (zahl, text, datum, monat, jahr)."}
         hinweis = mehrzeilig(daten.get("hinweis"), 2000)
         jetzt = dt_util.now()
@@ -150,8 +151,8 @@ class WerteLesen:
             return {"ok": False, "fehler": fehler}
         f = self.kern.frage_holen(werte)
         lesen = {"paperless_id": pid, "felder": felder, "hinweis": hinweis}
-        if art == "einkauf":  # ab 1.51.0: einen ganzen Kassenzettel lesen (Feld „einkauf“ statt Werten)
-            lesen["art"] = "einkauf"
+        if art in ("einkauf", "labor"):  # ganzer Kassenzettel (ab 1.51.0) bzw. Laborbefund (ab 1.74.0) statt Werten
+            lesen["art"] = art
         offen = next((a for a in reversed(f["auftraege"]) if a.get("lesen") and a.get("status") in OFFEN), None)
         if offen is not None:  # schon beauftragt: nur die Angaben auffrischen
             offen["lesen"] = lesen
@@ -159,6 +160,8 @@ class WerteLesen:
             return {"ok": True, "frage": f["id"], "auftrag": offen["id"], "schon": True}
         text = txt(daten.get("text"), 300) or (txt(f"Kassenzettel lesen: {txt(daten.get('titel'), 120)}", 300)
                                                if art == "einkauf" else
+                                               txt(f"Laborbefund lesen: {txt(daten.get('titel'), 120)}", 300)
+                                               if art == "labor" else
                                                txt(f"Werte lesen: {', '.join(x['name'] for x in felder)}", 300))
         a = self.kern.auftrag_neu(text, wann, zeitpunkt)
         a["lesen"] = lesen
@@ -182,10 +185,12 @@ class WerteLesen:
         # Kassenzettel, die auch als Dokument im Assistenten liegen (ab 1.51.1): Kennung mitgeben, damit peBs Einkäufe
         # und peBs Kontoauszüge den Kassenzettel hier öffnen können (statt nur über Paperless)
         dok_zu_pl: dict[int, str] = {}
+        person_zu_pl: dict[int, str] = {}  # ab 1.74.0 für Laborbefunde: für wen das Dokument hier ist
         for d in (self.kern.daten.get("dokumente") or {}).values():
             pid = d.get("paperless_id")
             if isinstance(pid, int) and not isinstance(pid, bool) and d.get("id"):
                 dok_zu_pl.setdefault(pid, str(d["id"]))
+                person_zu_pl.setdefault(pid, logik.person_von(d)["name"])
         for f in self.kern._fragen():  # noqa: SLF001
             if f.get("herkunft") != herkunft or (nur and f.get("schluessel") not in nur):
                 continue
@@ -202,6 +207,9 @@ class WerteLesen:
                 **({"art": "einkauf", "einkauf": a.get("einkauf"), "einkauf_pruefung": a.get("einkauf_pruefung"),
                     "dok": dok_zu_pl.get(a["lesen"].get("paperless_id"), "")}
                    if a["lesen"].get("art") == "einkauf" else {}),
+                **({"art": "labor", "labor": a.get("labor"), "dok": dok_zu_pl.get(a["lesen"].get("paperless_id"), ""),
+                    "person": person_zu_pl.get(a["lesen"].get("paperless_id"), "")}
+                   if a["lesen"].get("art") == "labor" else {}),
             })
         return {"ok": True, "eintraege": eintraege, "sofort": self.kern.start.aktiv,
                 "naechster_lauf": self.kern.naechster_lauf_iso()}
@@ -295,6 +303,12 @@ class WerteLesen:
             aus["haushalt"] = self.kern._haushalt()  # noqa: SLF001
             if kat := await self.kern._einkauf_kategorien():  # noqa: SLF001
                 aus["einkauf_kategorien"], aus["einkauf_konto"] = kat["kategorien"], kat["konto"]
+        elif lesen.get("art") == "labor":  # ein Laborbefund für peBs Laborwerte (ab 1.74.0)
+            aus.pop("felder", None)
+            aus["anleitung"] = logik.LABOR_LESEN_ANLEITUNG
+            aus["labor_anleitung"] = logik.LABOR_ANLEITUNG
+            aus["haushalt"] = self.kern._haushalt()  # noqa: SLF001
+            aus["labor_namen"] = await self.kern._labor_namen() or []  # noqa: SLF001
         return aus
 
     @staticmethod
@@ -311,4 +325,5 @@ class WerteLesen:
         self.hass.bus.async_fire(EREIGNIS_WERTE, {
             "herkunft": f.get("herkunft") or "", "schluessel": f.get("schluessel") or "", "auftrag": a["id"],
             "anzahl": len((a.get("einkauf") or {}).get("positionen") or []) if a["lesen"].get("art") == "einkauf"
+            else len((a.get("labor") or {}).get("werte") or []) if a["lesen"].get("art") == "labor"
             else sum(1 for v in (a.get("werte") or {}).values() if v is not None)})

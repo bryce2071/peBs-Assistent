@@ -1036,6 +1036,7 @@ werte_lesen:
           options:
             - "werte"
             - "einkauf"
+            - "labor"
     hinweis:
       example: "Monatswerte, nicht die Jahreswerte."
       selector:
@@ -1087,6 +1088,37 @@ einkauf_nachholen:
           options:
             - "lauf"
             - "sofort"
+labor_belege:
+
+labor_nachholen:
+  fields:
+    herkunft:
+      example: "pebs_laborwerte"
+      selector:
+        text:
+    bekannte:
+      example: "[512, 513]"
+      selector:
+        object:
+    bekannte_dokumente:
+      example: "[\"d1a2b3c4d5e\"]"
+      selector:
+        object:
+    max:
+      example: "6"
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    wann:
+      example: "lauf"
+      selector:
+        select:
+          options:
+            - "lauf"
+            - "sofort"
+
 altbestand:
   fields:
     aktion:

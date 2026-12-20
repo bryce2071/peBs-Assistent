@@ -1315,7 +1315,7 @@
         },
         "art": {
           "name": "Art",
-          "description": "werte (Felder lesen, Standard) oder einkauf (ganzer Kassenzettel für peBs Einkäufe, ohne Felder)."
+          "description": "werte (Felder lesen, Standard), einkauf (ganzer Kassenzettel für peBs Einkäufe) oder labor (ganzer Laborbefund für peBs Laborwerte) – die beiden ohne Felder."
         }
       }
     },
@@ -1533,6 +1533,37 @@
         "voll": {
           "name": "Alles",
           "description": "Alle Treffer statt nur der Kurzzeile."
+        }
+      }
+    },
+    "labor_belege": {
+      "name": "Laborbefunde für peBs Laborwerte",
+      "description": "Für peBs Laborwerte: alle ausgewerteten Laborbefunde mit den Werten, die Claude gelesen hat (Feld labor; nur lesen, nur Antwort).",
+      "fields": {}
+    },
+    "labor_nachholen": {
+      "name": "Ältere Laborbefunde lesen lassen",
+      "description": "Für peBs Laborwerte: Laborbefunde, die schon hier (vor 1.74.0 ausgewertet) oder nur in Paperless liegen, von Claude lesen lassen – je Dokument ein Auftrag „Werte lesen“ mit art labor (nur Administratoren).",
+      "fields": {
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Domain der Integration, die die Befunde bekommt."
+        },
+        "bekannte": {
+          "name": "Bekannte",
+          "description": "Paperless-Kennungen, die die Integration schon hat."
+        },
+        "bekannte_dokumente": {
+          "name": "Bekannte Dokumente",
+          "description": "Kennungen von Dokumenten hier, die die Integration schon hat."
+        },
+        "max": {
+          "name": "Höchstens",
+          "description": "So viele Befunde auf einmal (1–20)."
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "lauf (mit dem nächsten geplanten Lauf) oder sofort."
         }
       }
     }

@@ -687,6 +687,26 @@
   „Kassenzettel“) solche Aufträge an – ohne `bekannte` und schon beauftragte. Kassenbons bleiben im Zahlungsabgleich
   ein „beleg“ wie bisher. Ändern sich Felder, Dienste oder Antworten, in peBs Einkäufe (`quellen.py`,
   `kern._belege_uebernehmen`, `kern._lesen_uebernehmen`, `logik.bon_sauber`) mitziehen.
+- peBs Laborwerte ab 1.74.0 (Repo peBs-ha-laborwerte): Feld `labor` der Auswertung eines Laborbefunds (auch Arzt-
+  oder Entlassbrief mit Laborwerten) – `logik.labor_pruefen` (Werte bleiben Text wie gedruckt, name/wert Pflicht,
+  einheit, referenz, markierung nur hoch|niedrig, datum je Wert, `fuer` aus „Werte lesen“; Namen und Labor maskiert;
+  ohne gültige Werte fällt das Feld weg, die Auswertung geht trotzdem), Regeln `logik.LABOR_ANLEITUNG`, kommen mit
+  `offene_dokumente` als `labor_anleitung` zusammen mit `labor_namen` aus `pebs_laborwerte.namen` – nur, wenn es den
+  Dienst gibt (`kern._labor_namen`, `_labor_kontext`); Schritt 2s der Arbeitsanweisung verweist nur darauf (sie steht
+  jetzt bei 19.995 von 20.000 Zeichen), kein neuer Dienst für Claude. Dienst `labor_belege` (`logik.labor_beleg`,
+  nur Antwort) liefert peBs Laborwerte alle Befunde (id, paperless_id, titel, datum = Abnahme › Dokument › Hochladen,
+  person = `person_von`, stand, labor, abgeschlossen) – anders als `einkauf_beleg` auch während `warte_auf_neu` (die
+  Werte gelten bis zur neuen Auswertung). Werte lesen kennt `art: labor` (ohne `felder`; `kontext` gibt
+  `LABOR_LESEN_ANLEITUNG`, `labor_anleitung`, `haushalt`, `labor_namen`; `_labor_lesen_speichern` prüft `labor` –
+  auch unter `werte` –, ohne `labor` zählt nur die Antwort; `stand` liefert `labor`, `dok` und `person` des Dokuments
+  mit derselben Paperless-Kennung; Ereignis mit `anzahl` = Zahl der Werte). `labor_nachholen` (NUR_ADMIN): zuerst
+  Dokumente hier ohne Feld `labor`, die laut `logik.labor_kandidat` (Art, Titel, Dokumenttyp, Zusammenfassung)
+  nach Laborbefund aussehen (Schlüssel = Kennung des Dokuments), dann Paperless-Dokumente mit Dokumenttyp „…labor…“
+  oder „…befund…“, die nicht hier liegen (Schlüssel `p<Kennung>`); ohne `bekannte`, `bekannte_dokumente` und schon
+  Beauftragte; Antwort mit `neu_auftraege`. Karte: Kurzform in `ergebnis()` (labor, datum, anzahl), Chip
+  „N Laborwerte“ (`_laborChip`, Sprung `window.pebsLaborwerte.oeffnen` mit `dokument`), Punkt in „Wichtig zu wissen“.
+  Altbestand zählt Laborbefunde in der Übersicht mit. Ändern sich Felder, Dienste oder Antworten, in peBs Laborwerte
+  (`quellen.py`, `kern._belege_uebernehmen`, `kern._lesen_uebernehmen`, `logik.befund_sauber`) mitziehen.
 - Überschriften ab 1.58.0 (Karte): Jede Überschrift ist ein Balken. `h3` = die Bereiche in „Zu tun“ (Zu entscheiden,
   Rückfragen an Claude, Rezepte einlösen, Aufgaben – kräftig, Streifen links), `h4` = Gruppen und Abschnitte (hell;
   `h4.ueberfaellig`, `h4.z-gruppe.fehlt` rot, `.neue-antworten h4` grün). Zugeklappte Bereiche baut `_bereichKnopf`

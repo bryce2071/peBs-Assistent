@@ -1315,7 +1315,7 @@
         },
         "art": {
           "name": "Kind",
-          "description": "werte (read fields, default) or einkauf (whole receipt for peBs Einkäufe, no fields)."
+          "description": "werte (read fields, default), einkauf (whole receipt for peBs Einkäufe) or labor (whole lab report for peBs Laborwerte) – the latter two without fields."
         }
       }
     },
@@ -1533,6 +1533,37 @@
         "voll": {
           "name": "All",
           "description": "All hits instead of the short line."
+        }
+      }
+    },
+    "labor_belege": {
+      "name": "Lab reports for peBs Laborwerte",
+      "description": "For peBs Laborwerte: all evaluated lab reports with the values Claude has read (field labor; read only, response only).",
+      "fields": {}
+    },
+    "labor_nachholen": {
+      "name": "Have older lab reports read",
+      "description": "For peBs Laborwerte: have Claude read lab reports that are already here (evaluated before 1.74.0) or only in Paperless – one value reading job with art labor per document (administrators only).",
+      "fields": {
+        "herkunft": {
+          "name": "Origin",
+          "description": "Domain of the integration that receives the reports."
+        },
+        "bekannte": {
+          "name": "Known",
+          "description": "Paperless IDs the integration already has."
+        },
+        "bekannte_dokumente": {
+          "name": "Known documents",
+          "description": "IDs of documents here that the integration already has."
+        },
+        "max": {
+          "name": "At most",
+          "description": "This many reports at once (1–20)."
+        },
+        "wann": {
+          "name": "When",
+          "description": "lauf (with the next scheduled run) or sofort."
         }
       }
     }

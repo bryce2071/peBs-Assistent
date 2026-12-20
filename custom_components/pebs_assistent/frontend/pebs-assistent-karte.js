@@ -54,6 +54,8 @@
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
  * - Ab 1.51: Kassenbons mit Positionen (Feld einkauf) tragen den Chip „N Artikel“ – er springt mit
  *   window.pebsEinkaeufe.oeffnen in die Karte von peBs Einkäufe.
+ * - Ab 1.74: Laborbefunde mit Werten (Feld labor) tragen den Chip „N Laborwerte“ – er springt mit
+ *   window.pebsLaborwerte.oeffnen in die Karte von peBs Laborwerte (je Person der neueste Stand jedes Werts).
  * - Ab 1.53: „Beleg suchen“ an Zahlungen ohne Datei (Dienst beleg_suchen), oben nur Dringendes (Zahlen an den Reitern,
  *   Aufteilung oben im Reiter Zu tun), Ablage mit „Von:“/„Nach:“/„Name:“ kompakt.
  * - Ab 1.52: Datei überall im Eintrag – Feld dokument (Kennung im Assistenten) vor paperless_id und datei, auch je Zeile
@@ -66,7 +68,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.73.3";
+const VERSION = "1.74.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -3668,7 +3670,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
             <div class="d-unter">${zeile2}</div>
-            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d, true)}${this._einkaufChip(d, true)}${d.steuer?.relevant ? `<span class="chip" title="Steht in der Steuerliste (Reiter Steuer)"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon>Steuer${d.steuer.jahr ? ` ${esc(d.steuer.jahr)}` : ""}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
+            <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d, true)}${this._einkaufChip(d, true)}${this._laborChip(d, true)}${d.steuer?.relevant ? `<span class="chip" title="Steht in der Steuerliste (Reiter Steuer)"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon>Steuer${d.steuer.jahr ? ` ${esc(d.steuer.jahr)}` : ""}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
         </button>
@@ -3739,6 +3741,15 @@ class PebsAssistentKarte extends HTMLElement {
     if (!e || !this._hass?.services?.pebs_einkaeufe) return "";
     const [auf, zu] = kopfKnopf(imKopf);
     return `<${auf} class="chip kosten-chip" data-aktion="einkauf-oeffnen" data-dok="${esc(d.id)}" title="In peBs Einkäufe öffnen – Positionen, Kategorien und Preise"><ha-icon icon="mdi:cart-outline"></ha-icon>${esc(e.anzahl ?? 0)} Artikel${e.haendler ? ` · ${esc(e.haendler)}` : ""}</${zu}>`;
+  }
+
+  /* Laborbefund mit Werten (ab 1.74.0): Chip springt in peBs Laborwerte zu diesem Befund.
+     imKopf: im Kopf eines Eintrags (button.d-kopf) als <span> – siehe kopfKnopf. */
+  _laborChip(d, imKopf = false) {
+    const l = d.auswertung?.labor;
+    if (!l || !this._hass?.services?.pebs_laborwerte) return "";
+    const [auf, zu] = kopfKnopf(imKopf);
+    return `<${auf} class="chip kosten-chip" data-aktion="labor-oeffnen" data-dok="${esc(d.id)}" title="In peBs Laborwerte öffnen – je Person der neueste Stand jedes Werts"><ha-icon icon="mdi:test-tube"></ha-icon>${esc(l.anzahl ?? 0)} Laborwerte</${zu}>`;
   }
 
   /* imKopf (ab 1.62.2): im Kopf eines Eintrags (button.d-kopf) als <span> – siehe kopfKnopf. */
@@ -6229,6 +6240,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
+      this._hass?.services?.pebs_laborwerte && `<b>Laborbefunde (neu in 1.74):</b> Ist ein Dokument ein Laborbefund – oder ein Arztbrief mit Laborwerten –, liest Claude bei der Auswertung jeden Wert mit Einheit, Referenzbereich und Datum der Abnahme. peBs Laborwerte zeigt daraus je Person den neuesten Stand jedes Werts (ein neuerer Wert ersetzt den alten); am Dokument springt der Chip „N Laborwerte“ dorthin. Für wen der Befund ist, kommt aus „Für“ – änderst du es hier, gilt es auch dort. Ist es unklar, steht der Befund unter „Zu entscheiden“.`,
       `<b>Bar bezahlt (neu in 1.71):</b> Steht in der Auswertung, dass bar bezahlt wurde – etwa „Zahlart: bar“ oder „Bar bezahlt“ –, gilt die Rechnung als bezahlt: Sie steht nie unter „Zu überweisen“, und der Assistent sucht keine Buchung dafür (kein „Buchung wird gesucht“, kein „Buchung fehlt“). Erkennt er es nicht, tippst du an der Zahlung auf <b>Bar bezahlt</b> – auch dann, wenn du sie schon als bezahlt markiert hast. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Nochmals suchen (neu in 1.67):</b> Steht eine Zahlung noch offen, obwohl sie raus ist, tippe an ihr auf „Nochmals suchen“ – im Reiter Zahlungen oder im Kasten „Zahlung“ des Dokuments. Der Assistent gleicht sofort ab und sucht für diese Rechnung weiter gefasst; was er findet, steht zum Bestätigen da. Findet er nichts, beendet „Keine Zahlung gefunden – trotzdem erledigt“ die Sache: abgehakt, archiviert, kein „Buchung fehlt“ mehr. Außerdem erkennt der Abgleich jetzt Zahlungen, deren Rechnungsnummer auch in einer Zahlung nach Mahnung oder einer Rückzahlung steht. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       `<b>Steuer (neu in 1.66):</b> Was für die Steuererklärung zählt, erkennt Claude bei der Auswertung und der Assistent sammelt es im Reiter „Steuer“ – je Jahr nach Bereichen mit Summen, mit dem Steuerjahr nach dem Tag der Abbuchung und den Bescheinigungen, die noch fehlen; in Paperless mit Tag „Steuer“ und Feld „Steuerjahr“. Vormerken musst du nichts mehr.`,
@@ -6951,6 +6963,11 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "einkauf-oeffnen" && dok) {
       const ok = await window.pebsEinkaeufe?.oeffnen?.(this._hass, { bon: dok });
       if (!ok) this._meldung("Die Karte von peBs Einkäufe steht auf keinem Dashboard.", true);
+      return;
+    }
+    if (a === "labor-oeffnen" && dok) {
+      const ok = await window.pebsLaborwerte?.oeffnen?.(this._hass, { dokument: dok });
+      if (!ok) this._meldung("Die Karte von peBs Laborwerte steht auf keinem Dashboard.", true);
       return;
     }
     if (a === "kosten-oeffnen" && dok) {

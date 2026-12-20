@@ -570,6 +570,122 @@ def einkauf_beleg(dok: dict[str, Any]) -> dict[str, Any] | None:
             "abgeschlossen": bool(dok.get("abgeschlossen"))}
 
 
+# ---------------------------------------------------------------- Laborbefunde für peBs Laborwerte (ab 1.74.0)
+
+LABOR_MAX_WERTE = 300
+
+LABOR_ANLEITUNG = (
+    "labor (nur bei einem Laborbefund mit Messwerten – Blutbild, Blutzucker und HbA1c, Blutfette, Leber-, Nieren-, "
+    "Schilddrüsenwerte, Elektrolyte, Vitamine, Hormone, Gerinnung, Entzündungswerte, Antikörper, Urin –, auch bei einem "
+    "Arzt- oder Entlassbrief, der Laborwerte als Tabelle oder Liste nennt): setz labor = {datum, labor, werte, "
+    "sicherheit, hinweis}. datum: Tag der Probenentnahme (Entnahme, Abnahme, Eingang der Probe), sonst Datum des Befunds "
+    "(JJJJ-MM-TT). labor: Labor oder Praxis ohne Rechtsform. werte: jeder Messwert (höchstens 300) als {name, wert, "
+    "einheit, referenz, markierung, datum}. name: gebräuchlicher deutscher Name ohne Material und Methode („HbA1c“, "
+    "„Glukose nüchtern“, „LDL-Cholesterin“, „TSH“, „Kreatinin“, „eGFR“, „Vitamin D“); steht derselbe Wert schon in "
+    "labor_namen, genau diesen Namen nehmen – nur dann ersetzt der neue Wert den alten. Ein Wert in einer anderen, nicht "
+    "gleichen Einheit bekommt einen eigenen Namen („HbA1c (IFCC)“ für mmol/mol), Werte aus dem Urin „… im Urin“. wert: "
+    "genau wie gedruckt als Text („6,8“, „<0,5“, „negativ“, „++“) – nie umrechnen oder runden. einheit wie gedruckt "
+    "(„%“, „mg/dl“, „mmol/l“, „/nl“). referenz: Referenz- bzw. Normbereich wie gedruckt („4,0–6,0“, „<200“, "
+    "„negativ“), sonst weglassen. markierung: „hoch“ oder „niedrig“, wenn der Befund den Wert markiert (H, L, +, −, *, "
+    "↑, ↓, fett) – sonst weglassen. datum nur, wenn dieser Wert an einem anderen Tag abgenommen wurde (Verlaufstabellen: "
+    "jeden Wert mit seinem Tag). Keine Werte erfinden, keine Kommentare, Diagnosen oder Befundtexte als Wert, berechnete "
+    "Werte nur, wenn sie dastehen. Für wen: bei c) fuer die Person aus haushalt, deren Probe es ist (Patient). Für einen "
+    "reinen Laborbefund sonst: art „Laborbefund“, paperless.dokumenttyp ein vorhandener passender Typ (z. B. "
+    "„Laborbefund“, „Befund“), sonst „Laborbefund“; handlung „nein“ – außer der Befund verlangt etwas (Kontrolle, "
+    "Rückruf, Termin); keine Aufgabe nur für Werte außerhalb der Referenz. sicherheit hoch, mittel oder niedrig; hinweis: "
+    "was unklar ist (z. B. Seite fehlt, Wert unleserlich)."
+)
+
+LABOR_LESEN_ANLEITUNG = (
+    "Laborbefund lesen für peBs Laborwerte: 1. Lies text (Texterkennung aus Paperless, oft fehlerhaft – Kommas, Ziffern, "
+    "Spalten). Ist text lückenhaft, lässt sich ein Wert nicht sicher seiner Zeile zuordnen oder verlangt hinweis es: sieh "
+    "dir jedes Bild aus bilder an – mit dem Werkzeug ha_get_camera_image der Home-Assistant-Verbindung (nur lesend; laden "
+    "mit ToolSearch select:mcp__ha-mcp__ha_get_camera_image), entity_id = bild; die Bilder gehen vor. 2. Lies den Befund "
+    "genau nach labor_anleitung (bekannte Werte in labor_namen, Personen in haushalt) und setz zusätzlich labor.fuer = "
+    "Name aus haushalt, deren Probe es ist (sonst leer). 3. Speichern: auftrag_speichern mit labor (das ganze Objekt) und "
+    "antwort (1–2 Sätze: Labor, Datum, Zahl der Werte – ohne die Werte selbst). Ist es gar kein Laborbefund oder nicht "
+    "lesbar: labor weglassen und das in antwort sagen. Zeigt ein Bild nur „Platz … ist frei“ (Home Assistant hat neu "
+    "gestartet), erst offene_auftraege erneut holen."
+)
+
+
+def labor_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any] | None, list[str]]:
+    """Feld „labor“ der Auswertung (Laborbefund für peBs Laborwerte): bereinigen. Rückgabe (labor oder None, Hinweise).
+
+    Werte bleiben Text, wie gedruckt; Schreibweisen und Material vereinheitlicht peBs Laborwerte."""
+    if roh is None or roh == {}:
+        return None, []
+    if not isinstance(roh, dict):
+        return None, ["„labor“ ist kein Objekt – weggelassen."]
+    hinweise: list[str] = []
+    werte: list[dict[str, Any]] = []
+    for x in roh.get("werte") or []:
+        if not isinstance(x, dict):
+            continue
+        if len(werte) >= LABOR_MAX_WERTE:
+            hinweise.append(f"Mehr als {LABOR_MAX_WERTE} Laborwerte – der Rest fehlt.")
+            break
+        name, wert = maskieren(txt(x.get("name"), 80)), txt(x.get("wert"), 40)
+        if not name or not wert:
+            continue
+        w: dict[str, Any] = {"name": name, "wert": wert}
+        if einheit := txt(x.get("einheit"), 24):
+            w["einheit"] = einheit
+        if referenz := txt(x.get("referenz"), 48):
+            w["referenz"] = referenz
+        if (markierung := txt(x.get("markierung"), 12).lower()) in ("hoch", "niedrig"):
+            w["markierung"] = markierung
+        if tag := datum_sauber(x.get("datum"), heute):
+            w["datum"] = tag
+        werte.append(w)
+    if not werte:
+        return None, hinweise + ["„labor“ ohne lesbare Werte (name und wert) – weggelassen."]
+    sicherheit = txt(roh.get("sicherheit"), 10).lower()
+    aus: dict[str, Any] = {
+        "datum": datum_sauber(roh.get("datum"), heute), "labor": maskieren(txt(roh.get("labor"), 80)), "werte": werte,
+        "sicherheit": sicherheit if sicherheit in SICHERHEIT else "mittel",
+        "hinweis": maskieren(txt(roh.get("hinweis"), 300)),
+    }
+    if fuer := txt(roh.get("fuer"), 60):
+        aus["fuer"] = fuer
+    if not aus["datum"]:
+        hinweise.append("labor: kein Datum der Abnahme – das Datum des Dokuments gilt.")
+    return aus, hinweise
+
+
+def labor_beleg(dok: dict[str, Any]) -> dict[str, Any] | None:
+    """Ein Laborbefund für peBs Laborwerte (Dienst labor_belege) – None ohne Feld „labor“. Anders als bei
+    Kassenzetteln bleibt ein Befund auch, solange er neu ausgewertet wird (seine Werte gelten bis dahin weiter)."""
+    aus_ = dok.get("auswertung") or {}
+    labor = aus_.get("labor")
+    if not isinstance(labor, dict):
+        return None
+    return {"id": dok["id"], "paperless_id": dok.get("paperless_id"), "titel": txt(aus_.get("titel"), 120),
+            "datum": labor.get("datum") or aus_.get("datum") or str(dok.get("hochgeladen") or "")[:10],
+            "person": person_von(dok)["name"], "stand": aus_.get("stand") or "", "labor": labor,
+            "abgeschlossen": bool(dok.get("abgeschlossen"))}
+
+
+_LABOR_WORTE = re.compile(
+    r"labor|blutbild|blutwert|blutentnahme|blutuntersuchung|hba1c|cholesterin|blutzucker|nüchternglukose|"
+    r"schilddrüsenwert|nierenwert|leberwert|urinbefund|urinuntersuchung|blutfett|ferritin|vitamin[\s-]*d\b",
+    re.IGNORECASE)
+
+
+def labor_kandidat(dok: dict[str, Any]) -> bool:
+    """Ab 1.74.0, für labor_nachholen: Ist ein schon ausgewertetes Dokument (ohne Feld „labor“) wohl ein Laborbefund?
+    Art, Titel, Dokumenttyp und Zusammenfassung nennen Labor oder typische Werte. Im Zweifel lieber ja – Claude sagt beim
+    Lesen, wenn es keiner ist."""
+    aus_ = dok.get("auswertung") or {}
+    if not aus_ or isinstance(aus_.get("labor"), dict) or dok.get("frage") or dok.get("mail") \
+            or not isinstance(dok.get("paperless_id"), int):
+        return False
+    text = " ".join(str(x or "") for x in (aus_.get("art"), aus_.get("titel"),
+                                           (aus_.get("paperless") or {}).get("dokumenttyp"),
+                                           aus_.get("zusammenfassung")))
+    return bool(_LABOR_WORTE.search(text))
+
+
 def abs_pfad(wurzel: str, rel: str = "") -> str:
     """Absoluter Pfad auf dem WebDAV-Server aus Wurzel („/home/Drive“) und relativem Pfad."""
     w = "/" + str(wurzel or "").strip().strip("/")
