@@ -705,8 +705,13 @@
   oder „…befund…“, die nicht hier liegen (Schlüssel `p<Kennung>`); ohne `bekannte`, `bekannte_dokumente` und schon
   Beauftragte; Antwort mit `neu_auftraege`. Karte: Kurzform in `ergebnis()` (labor, datum, anzahl), Chip
   „N Laborwerte“ (`_laborChip`, Sprung `window.pebsLaborwerte.oeffnen` mit `dokument`), Punkt in „Wichtig zu wissen“.
-  Altbestand zählt Laborbefunde in der Übersicht mit. Ändern sich Felder, Dienste oder Antworten, in peBs Laborwerte
-  (`quellen.py`, `kern._belege_uebernehmen`, `kern._lesen_uebernehmen`, `logik.befund_sauber`) mitziehen.
+  Altbestand zählt Laborbefunde in der Übersicht mit. Ab 1.74.1 schreibt `_labor_lesen_speichern` die gelesenen
+  Werte auch in die Auswertung des Dokuments, wenn der Auftrag zu einem Dokument hier gehört (Schlüssel = seine
+  Kennung, dasselbe Paperless-Dokument, schon ausgewertet): Chip am Dokument, `labor_belege` liefert es, kein
+  Kandidat fürs Nachholen mehr, und mit dem Dokument verschwinden die Werte in peBs Laborwerte. `labor.fuer` bleibt im
+  Feld – die Person des Dokuments (`auswertung.fuer`) wird nicht angefasst (zählt in peBs Kostenaufstellung). Ändern
+  sich Felder, Dienste oder Antworten, in peBs Laborwerte (`quellen.py`, `kern._belege_uebernehmen`,
+  `kern._lesen_uebernehmen`, `logik.befund_sauber`) mitziehen.
 - Überschriften ab 1.58.0 (Karte): Jede Überschrift ist ein Balken. `h3` = die Bereiche in „Zu tun“ (Zu entscheiden,
   Rückfragen an Claude, Rezepte einlösen, Aufgaben – kräftig, Streifen links), `h4` = Gruppen und Abschnitte (hell;
   `h4.ueberfaellig`, `h4.z-gruppe.fehlt` rot, `.neue-antworten h4` grün). Zugeklappte Bereiche baut `_bereichKnopf`

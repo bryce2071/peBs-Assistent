@@ -130,11 +130,17 @@ async def test_laborbefund_lesen_und_nachholen(hass, paperless, webdav):
     stand = await dienst(hass, "werte_lesen", aktion="stand", herkunft="pebs_laborwerte")
     e = next(x for x in stand["eintraege"] if x["auftrag"] == auftrag["auftrag"])
     assert e["art"] == "labor" and len(e["labor"]["werte"]) == 3 and e["labor"]["fuer"] == "Peter"
-    if e["schluessel"] == erg["id"]:
-        assert e["dok"] == erg["id"] and e["person"] == "Peter"
+    assert e["schluessel"] == erg["id"] and e["dok"] == erg["id"] and e["person"] == "Peter"
+    # ab 1.74.1: die Werte stehen jetzt auch in der Auswertung des Dokuments – labor_belege liefert es, die Karte
+    # zeigt den Chip, und es ist kein Kandidat fürs Nachholen mehr
+    belege = (await dienst(hass, "labor_belege"))["dokumente"]
+    assert [b["id"] for b in belege] == [erg["id"]] and len(belege[0]["labor"]["werte"]) == 3
+    assert belege[0]["labor"]["fuer"] == "Peter" and belege[0]["person"] == "Peter"
+    assert not logik.labor_kandidat(kern.daten["dokumente"][erg["id"]])
     # kein Laborbefund: ohne labor, nur die Antwort
     leer = await dienst(hass, "auftrag_speichern", auftrag=lesen[1]["auftrag"], antwort="Kein Laborbefund.")
     assert leer["ok"] and leer["laborwerte"] == 0
+    assert (await dienst(hass, "labor_belege"))["anzahl"] == 1  # nur der Befund, der hier als Dokument liegt
     # einen Befund neu lesen lassen: ohne felder, mit art labor
     neu = await dienst(hass, "werte_lesen", aktion="neu", art="labor", herkunft="pebs_laborwerte",
                        schluessel=erg["id"], paperless_id=pid, titel="Laborbefund", hinweis="Wert prüfen.")

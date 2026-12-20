@@ -3602,6 +3602,14 @@ class Dokumentenimport:
         if not erg.get("ok"):
             return erg
         a.update(labor=labor, gelesen=a.get("beantwortet"))
+        # Liegt der Befund als Dokument hier (Schlüssel = seine Kennung, dasselbe Paperless-Dokument), stehen die Werte
+        # ab 1.74.1 auch in seiner Auswertung: Chip „N Laborwerte“ am Dokument, labor_belege liefert ihn – und wird
+        # das Dokument gelöscht, verschwinden seine Werte in peBs Laborwerte mit. „fuer“ bleibt im Feld labor (die
+        # Person des Dokuments ändert sich dadurch nicht – sie zählt auch in peBs Kostenaufstellung).
+        dok = self.daten["dokumente"].get(str(f.get("schluessel") or ""))
+        if labor is not None and dok is not None and isinstance(dok.get("auswertung"), dict) and dok["auswertung"] \
+                and str(dok.get("paperless_id")) == str(a["lesen"].get("paperless_id")):
+            dok["auswertung"]["labor"] = labor
         self._speichern()
         self.lesen.beantwortet(a, f)
         return {**erg, "laborwerte": len((labor or {}).get("werte") or []),
