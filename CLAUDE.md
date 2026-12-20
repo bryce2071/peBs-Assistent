@@ -69,6 +69,23 @@
   braucht dafür nichts Eigenes. Abbrechen, Entfernen, gelesen über `auftrag`. Der Websocket `pebs_assistent/fragen`
   (herkunft) liefert sie der Karte, aus der gefragt wurde. Ändern sich Dienst, Felder oder Antwort: den Baustein
   „Weitergeben“ in allen peBs-Karten mitziehen.
+- Antworten und Abhaken ab 1.68.0: `frage` nimmt `antwort_auf` (Kennung einer Rückfrage derselben Frage →
+  `a["antwort_auf"]`; `offene_auftraege` gibt dann `antwort_auf` {frage, antwort, beantwortet} mit) und `erledigen`
+  (`logik.erledigen_sauber`: domain mit „pebs_“ vorne, ziel, was; `frage_holen` setzt es bei jeder Frage neu – fehlt
+  es, darf Claude nicht abhaken). Mit `erledigen` liefert `_frage_kontext` `dokument.erledigen` (nur `was`) und
+  `offene_auftraege` `erledigt_anleitung` (`logik.ERLEDIGT_ANLEITUNG` – die Regeln stehen nur dort; in der
+  Arbeitsanweisung steht nur die Ausnahme in „Für alle Rückfragen“, sie ist bei 19.997 von 20.000 Zeichen).
+  `auftrag_speichern` mit `erledigt: true` (`_auftrag_speichern_pruefen`): erst die Antwort prüfen, dann
+  `_eintrag_erledigen` (nur der feste Dienst `ERLEDIGEN_DIENST` = `<domain>.eintrag_erledigt`, höchstens
+  `ERLEDIGEN_TIMEOUT_S`; Daten ziel, auftrag, grund = die Frage, antwort; Antwort ok, text, ziele), dann speichern:
+  `a["erledigt"]` (ok, text, ziele, zeit, von) und bei ok `gelesen` – unter „Zu tun“ bleibt nichts. Ohne `erledigen`
+  → Hinweis „nicht übernommen“. `auftrag` mit `aktion: erledigt_zurueck` (`_erledigt_zurueck`) ruft den Dienst mit
+  `rueckgaengig` und `ziele` und setzt `erledigt.zurueck`/`zurueck_text`. Karte: `_erledigtHtml` (Stil `.termin`),
+  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.32.0 (offene Hinweise);
+  ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
+  „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist hier
+  und in peBs Kontoauszüge 1.32.0 gleich; die übrigen peBs-Karten haben noch die Fassung ohne – beim nächsten Update
+  dort mitziehen (ohne `erledigen` ändert sich für sie nichts). Test: `test_frage_claude_hakt_eintrag_ab`.
 - Karte, Reiter „Zu tun“ (die zentrale Liste): Aufgaben (Zeile je Aufgabe, `_aufAufgabe` = `<Eintrag>:<Aufgabe>`) und
   „Rückfragen an Claude“ (`_rueckfragen()`, Zeile je Dokument, Mail oder Frage mit Rückfragen, `<Eintrag>:rueckfrage`).
   Aufgeklappt zeigen beide denselben Eintrag wie „Dokumente“ bzw. „E-Mails“ (`_dokHtml`/`_mailHtml` mit einbettung) –

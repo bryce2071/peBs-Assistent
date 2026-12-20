@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.67.0"
+VERSION = "1.68.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -391,6 +391,11 @@ MAX_AUFTRAEGE_JE_DOKUMENT = 20
 # Fragen an Claude aus anderen peBs-Karten (Knopf „Claude fragen“): je Eintrag eine Frage mit ihren Rückfragen
 MAX_FRAGEN = 300  # gespeicherte Einträge; die ältesten ohne offene Rückfrage fallen zuerst weg
 MAX_KONTEXT = 4000  # Zeichen vom Text des Eintrags, den Claude dazu bekommt
+# Ab 1.68.0: Sagt der Nutzer in einer Rückfrage, dass die Sache für ihn erledigt ist, hakt Claude den Eintrag ab (Feld
+# „erledigt“ in auftrag_speichern). Die Karte schickt dafür mit der Frage „erledigen“ (domain, ziel, was); der
+# Assistent ruft dann nur diesen festen Dienst <domain>.eintrag_erledigt auf, nur in Domains mit „pebs_“ vorne.
+ERLEDIGEN_DIENST = "eintrag_erledigt"
+ERLEDIGEN_TIMEOUT_S = 90  # so lange darf die Integration dafür brauchen (die Antwort wartet darauf)
 # Rückfragen anderer peBs-Integrationen (z. B. peBs Versicherungen & Verträge): dieselbe Claude-Aufgabe beantwortet sie
 FREMD_HALTEN_S = 2 * 3600  # so lange wartet eine Start-Bitte höchstens (danach übernimmt der geplante Lauf)
 PAPERLESS_SUCHE_MAX = 10  # Treffer je Suche

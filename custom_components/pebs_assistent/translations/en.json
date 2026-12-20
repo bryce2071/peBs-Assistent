@@ -174,7 +174,8 @@
         "entfernen": "Remove",
         "gelesen": "Mark as read",
         "uebernehmen": "Apply suggestion",
-        "termin_zurueck": "Undo appointment change"
+        "termin_zurueck": "Undo appointment change",
+        "erledigt_zurueck": "Undo ticking off by Claude"
       }
     },
     "mail_claude": {
@@ -626,7 +627,7 @@
         },
         "aktion": {
           "name": "Action",
-          "description": "neu (default), abbrechen, entfernen, gelesen, uebernehmen or termin_zurueck."
+          "description": "neu (default), abbrechen, entfernen, gelesen, uebernehmen, termin_zurueck or erledigt_zurueck."
         },
         "auftrag": {
           "name": "Request",
@@ -683,6 +684,10 @@
         "termine": {
           "name": "Appointments",
           "description": "Optional: move appointments when the question asks for it – list with kalender, termin, start, ende and aufgabe."
+        },
+        "erledigt": {
+          "name": "Settled",
+          "description": "Optional, only for questions with dokument.erledigen: true when the question says the matter is settled – the integration ticks the entry off (rules in erledigt_anleitung)."
         }
       }
     },
@@ -913,6 +918,14 @@
         "pfad": {
           "name": "Page",
           "description": "Page of the card for the link back."
+        },
+        "erledigen": {
+          "name": "Allow ticking off",
+          "description": "Optional: entry Claude may tick off when the question says it is settled – object with domain (pebs_…), ziel (the entry's key there) and was (label). The assistant calls the service eintrag_erledigt of that domain for it."
+        },
+        "antwort_auf": {
+          "name": "Reply to",
+          "description": "Optional: key q… of Claude's answer this question replies to (button „Antworten“)."
         }
       }
     },

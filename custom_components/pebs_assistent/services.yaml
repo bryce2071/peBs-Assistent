@@ -284,6 +284,7 @@ auftrag:
             - "gelesen"
             - "uebernehmen"
             - "termin_zurueck"
+            - "erledigt_zurueck"
           translation_key: auftrag_aktion
     auftrag:
       example: "q1a2b3c4d5"
@@ -338,6 +339,9 @@ auftrag_speichern:
     termine:
       selector:
         object:
+    erledigt:
+      selector:
+        boolean:
 paperless_suchen:
   fields:
     text:
@@ -594,6 +598,14 @@ frage:
           mode: box
     pfad:
       example: "/finanzen/kontoauszuege"
+      selector:
+        text:
+    erledigen:
+      example: '{"domain": "pebs_kontoauszuege", "ziel": "hinweis:preis:1a2b", "was": "Hinweis „Teurer: Muster-Abo“"}'
+      selector:
+        object:
+    antwort_auf:
+      example: "q1a2b3c4d5"
       selector:
         text:
 vergleich:

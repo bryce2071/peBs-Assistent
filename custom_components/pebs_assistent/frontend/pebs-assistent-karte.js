@@ -66,7 +66,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.67.0";
+const VERSION = "1.68.0";
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -1704,7 +1704,12 @@ PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [ro
 // Familienaufgaben fehlt der Knopf). „Claude fragen“ schickt eine Frage samt Text des Eintrags an den peBs Assistenten
 // (Dienst frage); dieselbe Claude-Aufgabe, die dort die Dokumente auswertet, beantwortet sie. Frage, Stand und Antwort
 // stehen danach unter dem Eintrag (Websocket pebs_assistent/fragen) – die Antwort wieder mit Kopieren, Teilen, Als
-// Aufgabe. Angelegte Aufgaben merkt sich peBs Familienaufgaben (ab 1.13.0, Feld „verweis“ = Schlüssel des Eintrags,
+// Aufgabe. Unter der letzten Antwort steht „Antworten“: Das Feld öffnet sich genau dort, die Antwort geht mit
+// antwort_auf als weitere Frage zum selben Eintrag (Assistent ab 1.68.0). Mit erledigen = { domain, ziel, was } – nur
+// bei Einträgen, die sich abhaken lassen, z. B. offenen Hinweisen – darf Claude den Eintrag abhaken, wenn die Frage
+// sagt, dass er erledigt ist: Der Assistent ruft dann <domain>.eintrag_erledigt auf (ziel, auftrag, grund, antwort →
+// ok, text, ziele); das Ergebnis steht unter der Antwort, mit „Rückgängig“ (Dienst auftrag, aktion erledigt_zurueck).
+// Angelegte Aufgaben merkt sich peBs Familienaufgaben (ab 1.13.0, Feld „verweis“ = Schlüssel des Eintrags,
 // Dienst verweise): Unter dem Eintrag steht dann auf jedem Gerät „Als Aufgabe angelegt: …“ mit Link, erledigte mit
 // „erledigt“, gelöschte nicht mehr (bei älteren Fassungen nur auf dem Gerät, das sie angelegt hat).
 // Karte: PebsWeitergeben.knoepfe(this, { id, titel, text, quelle, tags, aufgabe, notiz, kopieren, betreff, frist,
@@ -1858,6 +1863,10 @@ class PebsWeitergeben {
       await PebsWeitergeben.frageWeg(karte, el);
       return;
     }
+    if (art === "erledigt-zurueck") {
+      await PebsWeitergeben.erledigtZurueck(karte, el);
+      return;
+    }
     if (!e) return;
     if (e.dom) {
       e.text = PebsWeitergeben.bereichText(el, e);
@@ -1872,6 +1881,8 @@ class PebsWeitergeben {
       await PebsWeitergeben.alsAufgabe(karte, el, e, k);
     } else if (art === "fragen") {
       PebsWeitergeben.fragenFormular(karte, k);
+    } else if (art === "antworten") {
+      PebsWeitergeben.fragenFormular(karte, k, el.dataset.pebsWgQ || "");
     } else if (art === "fragen-zu") {
       karte.__pebsWgFrage = null;
       PebsWeitergeben.aktualisieren(karte, k);
@@ -2184,7 +2195,7 @@ class PebsWeitergeben {
     const h = PebsWeitergeben.hinweise.get(k);
     if (h && Date.now() - h.zeit < 120000) html += `<div class="pebs-wg-klein">${esc(h.text)}</div>`;
     const f = karte.__pebsWgFrage;
-    if (f && f.k === k) html += PebsWeitergeben.formularHtml(f, k, e);
+    if (f && f.k === k && !f.auf) html += PebsWeitergeben.formularHtml(f, k, e); // „Antworten“: unter der Antwort
     return html + PebsWeitergeben.fragenHtml(karte, k, e);
   }
 
@@ -2250,9 +2261,10 @@ class PebsWeitergeben {
     return c.laedt;
   }
 
-  static fragenFormular(karte, k) {
+  // auf = Kennung der Antwort von Claude, auf die man antwortet („Antworten“) – das Feld steht dann unter ihr
+  static fragenFormular(karte, k, auf = "") {
     const alt = karte.__pebsWgFrage;
-    karte.__pebsWgFrage = alt && alt.k === k ? null : { k, text: "", wann: "sofort" };
+    karte.__pebsWgFrage = alt && alt.k === k && (alt.auf || "") === auf ? null : { k, text: "", wann: "sofort", auf };
     if (alt && alt.k !== k) PebsWeitergeben.aktualisieren(karte, alt.k);
     PebsWeitergeben.aktualisieren(karte, k);
     if (karte.__pebsWgFrage) {
@@ -2266,11 +2278,14 @@ class PebsWeitergeben {
     const c = PebsWeitergeben.fragenCache.get(e.quelle) || {};
     const optionen = [["sofort", c.sofort === false ? "Sofort (ohne Token: beim nächsten Lauf)" : "Sofort"], ["stunden:1", "In 1 Stunde"],
       ["stunden:3", "In 3 Stunden"], ["morgen", "Morgen früh"], ["lauf", "Mit dem nächsten Lauf"]];
-    return `<div class="pebs-wg-form"><textarea data-pebs-wg-feld="text" rows="2" placeholder="Frage an Claude zu diesem Eintrag – z. B. „Was ist das?“ oder „Was soll ich tun?“">${esc(f.text || "")}</textarea>`
+    const platz = f.auf ? "Deine Antwort – z. B. „Passt so, ist für mich in Ordnung“"
+      : "Frage an Claude zu diesem Eintrag – z. B. „Was ist das?“ oder „Was soll ich tun?“";
+    const abhaken = e.erledigen ? " Schreibst du, dass die Sache für dich erledigt oder in Ordnung ist, hakt Claude den Eintrag selbst ab – mit „Rückgängig“ darunter." : "";
+    return `<div class="pebs-wg-form${f.auf ? " pebs-wg-antwort" : ""}"><textarea data-pebs-wg-feld="text" rows="2" placeholder="${esc(platz)}">${esc(f.text || "")}</textarea>`
       + `<div class="pebs-wg-zeile"><select data-pebs-wg-feld="wann">${optionen.map(([w, t]) => `<option value="${w}"${w === f.wann ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
       + `<button type="button" class="pebs-wg-knopf" data-pebs-wg="senden" data-pebs-wg-k="${k}"><ha-icon icon="mdi:send"></ha-icon><span>Senden</span></button>`
       + `<button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="fragen-zu" data-pebs-wg-k="${k}"><span>Abbrechen</span></button></div>`
-      + `<div class="pebs-wg-klein">Claude bekommt dazu den Text dieses Eintrags (wie bei „Kopieren“) und kann in peBs Kontoauszüge und Paperless nachsehen – nur lesend. Beantwortet wird über die Claude-Aufgabe des peBs Assistenten.</div></div>`;
+      + `<div class="pebs-wg-klein">${f.auf ? "Claude sieht dazu seine Antwort darüber und den Text dieses Eintrags." : "Claude bekommt dazu den Text dieses Eintrags (wie bei „Kopieren“) und kann in peBs Kontoauszüge und Paperless nachsehen – nur lesend."}${abhaken} Beantwortet wird über die Claude-Aufgabe des peBs Assistenten.</div></div>`;
   }
 
   static async fragenSenden(karte, el, e, k) {
@@ -2291,6 +2306,7 @@ class PebsWeitergeben {
           herkunft: e.quelle, schluessel: k, titel: PebsWeitergeben.kuerzen(e.titel || "", 160),
           kontext: PebsWeitergeben.kuerzen([e.titel, e.text].filter(Boolean).join("\n\n"), 4000), text, wann,
           ...(stunden ? { stunden: Number(stunden) } : {}), pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300),
+          ...(f.auf ? { antwort_auf: f.auf } : {}), ...(e.erledigen ? { erledigen: e.erledigen } : {}),
         },
       });
       const a = (r && r.response) || {};
@@ -2325,7 +2341,9 @@ class PebsWeitergeben {
     const esc = PebsWeitergeben.esc;
     const zt = PebsWeitergeben.zeitText;
     const lauf = `beim nächsten Lauf${c.naechster ? ` (${zt(c.naechster)})` : ""}`;
-    return f.auftraege.slice(-5).map((x) => {
+    const liste = f.auftraege.slice(-5);
+    const offenesFeld = karte.__pebsWgFrage && karte.__pebsWgFrage.k === k ? karte.__pebsWgFrage : null;
+    return liste.map((x, i) => {
       const stand = {
         geplant: `geplant für ${zt(x.faellig)}`,
         faellig: x.wann === "lauf" || !c.sofort ? `kommt ${lauf} dran` : "Claude wird gestartet …",
@@ -2346,11 +2364,14 @@ class PebsWeitergeben {
         const wg = PebsWeitergeben.knoepfe(karte, {
           id: `antwort:${x.id}`, titel: `Antwort von Claude: ${e.titel || ""}`, fragen: false, quelle: e.quelle, tags: e.tags,
           aufgabe: `${e.titel || ""}: ${String(x.text || "").split("\n")[0]}`, kopieren: x.antwort,
-          text: [`Frage (${zt(x.erstellt)}):\n${x.text}`, `Antwort von Claude (${zt(x.beantwortet)}):\n${x.antwort}`, quellen.length ? `Quellen:\n${quellen.map((q) => `• ${q}`).join("\n")}` : "", `Zum Eintrag:\n${e.text || ""}`].filter(Boolean).join("\n\n"),
+          text: [`Frage (${zt(x.erstellt)}):\n${x.text}`, `Antwort von Claude (${zt(x.beantwortet)}):\n${x.antwort}`, x.erledigt && x.erledigt.ok && !x.erledigt.zurueck ? `Von Claude abgehakt: ${x.erledigt.text}` : "", quellen.length ? `Quellen:\n${quellen.map((q) => `• ${q}`).join("\n")}` : "", `Zum Eintrag:\n${e.text || ""}`].filter(Boolean).join("\n\n"),
         }, { kompakt: true });
-        html += `<div class="pebs-wg-a"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.antwort)}</div>${quellen.length ? `<div class="pebs-wg-klein">Quellen: ${esc(quellen.join(" · "))}</div>` : ""}${wg}</div></div>`;
+        html += `<div class="pebs-wg-a"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.antwort)}</div>${quellen.length ? `<div class="pebs-wg-klein">Quellen: ${esc(quellen.join(" · "))}</div>` : ""}${PebsWeitergeben.erledigtHtml(k, x)}${wg}</div></div>`;
       }
-      html += `<div class="pebs-wg-zeile"><button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="frage-weg" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" data-pebs-wg-aktion="${offen ? "abbrechen" : "entfernen"}"><span>${offen ? "Abbrechen" : "Entfernen"}</span></button></div>`;
+      // „Antworten“ nur unter der letzten Antwort – das Feld öffnet sich direkt darunter
+      const antworten = i === liste.length - 1 && x.status === "beantwortet" ? `<button type="button" class="pebs-wg-knopf" data-pebs-wg="antworten" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" title="Claude auf diese Antwort antworten – direkt hier"><ha-icon icon="mdi:reply-outline"></ha-icon><span>Antworten</span></button>` : "";
+      html += `<div class="pebs-wg-zeile">${antworten}<button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="frage-weg" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" data-pebs-wg-aktion="${offen ? "abbrechen" : "entfernen"}"><span>${offen ? "Abbrechen" : "Entfernen"}</span></button></div>`;
+      if (offenesFeld && offenesFeld.auf === x.id) html += PebsWeitergeben.formularHtml(offenesFeld, k, e);
       return `${html}</div>`;
     }).join("");
   }
@@ -2363,6 +2384,35 @@ class PebsWeitergeben {
       await karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", return_response: true, service_data: { aktion: el.dataset.pebsWgAktion, auftrag: el.dataset.pebsWgQ } });
     } catch (err) {
       PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    }
+    if (e) await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+  }
+
+  // Ab Assistent 1.68.0: Claude hat den Eintrag abgehakt (bzw. es ging nicht, bzw. es ist zurückgenommen)
+  static erledigtHtml(k, x) {
+    const r = x && x.erledigt;
+    if (!r || !r.text) return "";
+    const esc = PebsWeitergeben.esc;
+    const zt = PebsWeitergeben.zeitText;
+    if (r.zurueck) return `<div class="pebs-wg-erl pebs-wg-erl-zurueck"><ha-icon icon="mdi:undo-variant"></ha-icon><span>${esc(r.zurueck_text || "Abhaken zurückgenommen")} · ${esc(zt(r.zurueck))}</span></div>`;
+    if (!r.ok) return `<div class="pebs-wg-erl pebs-wg-erl-fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>Nicht abgehakt: ${esc(r.text)}</span></div>`;
+    return `<div class="pebs-wg-erl"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${esc(String(r.text).replace(/\.\s*$/, ""))} – von Claude${r.zeit ? `, ${esc(zt(r.zeit))}` : ""}</span>`
+      + `<button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="erledigt-zurueck" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" title="Den Eintrag wieder öffnen"><ha-icon icon="mdi:undo-variant"></ha-icon><span>Rückgängig</span></button></div>`;
+  }
+
+  static async erledigtZurueck(karte, el) {
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    el.disabled = true;
+    try {
+      const r = await karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", return_response: true, service_data: { aktion: "erledigt_zurueck", auftrag: el.dataset.pebsWgQ } });
+      const a = (r && r.response) || {};
+      if (!a.ok) throw new Error(a.fehler || "Zurücknehmen ging nicht.");
+      PebsWeitergeben.hinweise.set(k, { text: a.text || "Zurückgenommen.", zeit: Date.now() });
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
     }
     if (e) await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
   }
@@ -2442,6 +2492,15 @@ PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:cen
   .pebs-wg .pebs-wg-a > ha-icon { color:var(--primary-color, #03a9f4); }
   .pebs-wg .pebs-wg-text { white-space:pre-line; overflow-wrap:anywhere; }
   .pebs-wg .pebs-wg-auftrag .pebs-wg-zeile { margin-top:4px; }
+  .pebs-wg .pebs-wg-auftrag .pebs-wg-form.pebs-wg-antwort { margin-top:6px; }
+  .pebs-wg .pebs-wg-erl { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px; padding:4px 8px; border-radius:8px;
+    font-size:.85rem; line-height:1.35; background:rgba(67, 160, 71, .1); }
+  .pebs-wg .pebs-wg-erl > span { flex:1; min-width:160px; overflow-wrap:anywhere; }
+  .pebs-wg .pebs-wg-erl > ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:0; color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-erl.pebs-wg-erl-fehler { background:rgba(219, 68, 55, .08); }
+  .pebs-wg .pebs-wg-erl.pebs-wg-erl-fehler > ha-icon { color:var(--error-color, #db4437); }
+  .pebs-wg .pebs-wg-erl.pebs-wg-erl-zurueck { background:transparent; padding-left:0; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-erl.pebs-wg-erl-zurueck > ha-icon { color:inherit; }
   @media print { .pebs-wg { display:none !important; } }`;
 // ------------------------------------------------------------------ Ende „Weitergeben“
 
@@ -3884,7 +3943,7 @@ class PebsAssistentKarte extends HTMLElement {
       const plZeile = !x.paperless ? "" : pe
         ? `<div class="klein gruen">In Paperless eingetragen: ${(pe.geaendert || []).length} Dokument${(pe.geaendert || []).length === 1 ? "" : "e"} geändert${(pe.uebersprungen || []).length ? `, ${pe.uebersprungen.length} übersprungen` : ""}${(pe.fehler || []).length ? `, ${pe.fehler.length} mit Fehler` : ""} – Einzelheiten, Vorschläge und „Rückgängig“ ${d && d.pfad ? `<a href="${esc(d.pfad)}">in der Paperless-Ordnung</a>` : "in der Paperless-Ordnung"} unter dem Befund.</div>`
         : (x.paperless_stand === "laeuft" ? `<div class="klein">Wird gerade in Paperless eingetragen …</div>` : "");
-      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vg}${plZeile}${vorschlaege}${this._termineHtml(x)}</div></div>`;
+      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${esc(x.antwort).replace(/\n/g, "<br>")}</div>${quellen ? `<div class="klein">Quellen: ${quellen}</div>` : ""}${vg}${plZeile}${vorschlaege}${this._termineHtml(x)}${this._erledigtHtml(x)}</div></div>`;
       html += this._antwortWg(x, d);
     }
     html += `<div class="knoepfe"><button class="knopf klein flach ${offen ? "" : "rot"}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
@@ -3910,6 +3969,16 @@ class PebsAssistentKarte extends HTMLElement {
       const knopf = t.status === "verschoben" && !t.zurueck ? `<button class="knopf klein flach" data-aktion="termin-zurueck" data-auftrag="${esc(x.id)}" data-nr="${i}"><ha-icon icon="mdi:undo-variant"></ha-icon>Rückgängig</button>` : "";
       return `<div class="termin ${klasse}"><ha-icon icon="${icon}"></ha-icon><div><div>${kopf}</div>${unten ? `<div class="klein">${unten}</div>` : ""}${knopf}</div></div>`;
     }).join("");
+  }
+
+  /* ab 1.68: Claude hat den Eintrag der anderen peBs-Karte abgehakt (z. B. einen Hinweis in peBs Kontoauszüge), weil die
+     Frage sagt, dass er erledigt ist – mit „Rückgängig“; sonst warum nicht bzw. dass es zurückgenommen ist. */
+  _erledigtHtml(x) {
+    const r = x.erledigt;
+    if (!r || !r.text) return "";
+    if (r.zurueck) return `<div class="termin"><ha-icon icon="mdi:undo-variant"></ha-icon><div><div><b>Zurückgenommen:</b> ${esc(r.zurueck_text || "Der Eintrag steht wieder offen.")}</div><div class="klein">${esc(zeit(r.zurueck))}</div></div></div>`;
+    if (!r.ok) return `<div class="termin fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><div><b>Nicht abgehakt:</b> ${esc(r.text)}</div></div></div>`;
+    return `<div class="termin"><ha-icon icon="mdi:check-circle-outline"></ha-icon><div><div><b>Von Claude abgehakt:</b> ${esc(r.text)}</div><div class="klein">${esc(zeit(r.zeit))}</div><button class="knopf klein flach" data-aktion="erledigt-zurueck" data-auftrag="${esc(x.id)}"><ha-icon icon="mdi:undo-variant"></ha-icon>Rückgängig</button></div></div>`;
   }
 
   // ------------------------------------------------------------------ Weitergeben: Kopieren, Teilen, Als Aufgabe
@@ -3951,6 +4020,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Frage${x.erstellt ? ` (${zeit(x.erstellt)})` : ""}:\n${x.text || ""}`,
       `Antwort von Claude${x.beantwortet ? ` (${zeit(x.beantwortet)})` : ""}:\n${x.antwort || ""}`,
       termine.length ? `Termine:\n${termine.join("\n")}` : "",
+      x.erledigt && x.erledigt.ok && !x.erledigt.zurueck ? `Von Claude abgehakt: ${x.erledigt.text}` : "",
       vorschlaege.length ? `Vorschläge:\n${vorschlaege.join("\n")}` : "",
       quellen.length ? `Quellen:\n${quellen.join("\n")}` : "",
     ].filter(Boolean).join("\n\n");
@@ -5906,6 +5976,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
       `<b>Weitergeben:</b> Unter der Auswertung jedes Dokuments und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail – in der Android-App von Home Assistant erscheint „Teilen mit …“, dort „Nur einmal“ wählen) und <b>Als Aufgabe</b> (Formular „Neue Aufgabe“ von peBs Familienaufgaben, vorausgefüllt über dieser Seite, Tag #Dokumente). Einzelheiten unter „So funktioniert's“ im Reiter Dokumente.`,
       `<b>Claude fragen</b> in den anderen peBs-Karten (unter Buchungen, Hinweisen, Fristen …): Die Frage kommt samt Text des Eintrags hierher und wird von derselben Claude-Aufgabe beantwortet – mit Token sofort, sonst beim nächsten Lauf. Claude kann dabei in peBs Kontoauszüge, Paperless und deinen Google-Kalendern nachsehen (nur lesen – Termine verschiebt Claude nur, wenn du darum bittest). Die Antwort steht dort unter dem Eintrag und hier unter „Zu tun“.`,
+      `<b>Antworten und abhaken lassen</b> (neu in 1.68): In den anderen peBs-Karten steht unter der letzten Antwort von Claude <b>Antworten</b> – das Feld öffnet sich gleich dort, die Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort. Schreibst du bei einem Eintrag, den man abhaken kann (z. B. einem offenen Hinweis in peBs Kontoauszüge), dass er für dich erledigt oder in Ordnung ist, hakt Claude ihn dort ab – du drückst nichts mehr, weder dort noch hier. Unter der Antwort steht dann „Von Claude abgehakt: …“ mit <b>Rückgängig</b>, und die Rückfrage gilt als gelesen (unter „Zu tun“ bleibt nichts). Bei einer Frage oder Zweifeln hakt Claude nichts ab. Die Karte muss das können (peBs Kontoauszüge ab 1.32.0); sonst steht dort, warum nicht.`,
       `<b>Neu in 1.39 – Paperless aufräumen lassen:</b> In der Karte <b>Paperless-Ordnung</b> (peBs Strom &amp; Wasser) hat jeder passende Befund einen Knopf, mit dem Claude die Arbeit erledigt – Tags vergeben, Korrespondenten oder Dokumenttypen zuordnen, sprechende Titel, Datum prüfen, Posteingang abarbeiten, mögliche Doppel prüfen. Das kommt als Auftrag hierher (je 20 Dokumente ein Teil, unter „Zu tun“ › „Rückfragen an Claude“) und wird von derselben Claude-Aufgabe erledigt. Claude entscheidet nur; eintragen tut der Assistent selbst und geprüft: nur Dokumente des Auftrags, vorhandene Namen (neue Korrespondenten mit „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs- und Sondertags nie. Neue Tags oder Dokumenttypen und das Löschen von Doppeln schlägt Claude nur vor – umgesetzt wird erst mit „Übernehmen“ in der Paperless-Ordnung (Doppel kommen in den Papierkorb von Paperless, vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument; mit Archivnummer oder vom Assistenten geführte Dokumente werden nie gelöscht). „Rückgängig“ nimmt alles zurück, was seitdem niemand von Hand geändert hat, und holt gelöschte Doppel aus dem Papierkorb.`,
       `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
@@ -5976,7 +6047,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._anbieter().length && `<b>Gelesene Werte gleich im Eintrag (neu in 1.55):</b> Bringt ein Eintrag Werte zum Vergleichen mit – etwa „Von Claude gelesen“ bei peBs Gehaltsabrechnungen: alles, was Claude aus dem Scan gelesen hat –, stehen sie als kleine Tabelle direkt unter dem Hinweis, rechts daneben, was bisher galt. <b>Fett</b> heißt: neu oder anders – das speichert „Übernehmen“; <span class="orange-text">orange mit ⚠</span>: Claude war unsicher, bitte genau prüfen; grau: bleibt, wie es ist. „Dokument anzeigen“ zeigt das Dokument darunter zum Vergleichen. Stimmt etwas nicht, öffnet „Ändern“ die Felder; solange sie offen sind, speichert ihr „Speichern“ – „Übernehmen“ ist dann ausgeblendet, damit Getipptes nicht verloren geht.`,
       this._anbieter().length && `<b>Details (neu in 1.46):</b> Bringt eine Integration Einzelheiten mit – bei der Kostenaufstellung jede einzelne Zahlung mit Datum, Betrag, Verwendungszweck, Konto und Kategorie –, stehen sie unter dem Eintrag. „Details immer zeigen“ je Bereich (an = aufgeklappt), einzeln über den Pfeil. Knöpfe an einer Zeile entscheiden nur diese Zahlung, die Knöpfe unter dem Eintrag („Alle → …“, „Alle zählen nicht mit“) alle; die Meldung danach nennt die Zahlung und wie viele offen bleiben. Was du ausgeschlossen hast, steht am Ende des Bereichs unter „Verworfen“ (zuletzt Verworfenes oben) – mit „Wiederherstellen“. „In den Kontoauszügen ansehen“ springt zur Buchung.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
-      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen. Hat Claude dabei einen Termin im Kalender verschoben oder geprüft (seit 1.60), steht das unter der Antwort – mit „Rückgängig“.`,
+      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen. Hat Claude dabei einen Termin im Kalender verschoben oder geprüft (seit 1.60) oder den Eintrag einer anderen Karte abgehakt (seit 1.68), steht das unter der Antwort – mit „Rückgängig“.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
       `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst – „hat sich erledigt“, „nein – mache ich nicht“ oder „ignoriert“ nicht. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden; „Dokument hier anzeigen“ zeigt die Rechnung gleich dabei. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Als bezahlt markieren“ auch gleich Dokument und Mail.`,
@@ -7234,6 +7305,16 @@ class PebsAssistentKarte extends HTMLElement {
       if (r?.ok) { delete this._entwurf[dok]; this._meldung(r.hinweis || "Gesendet."); }
       else if (r) this._meldung(r.fehler || "Nicht gesendet.", true);
       this._ladenBald();
+      return;
+    }
+    if (a === "erledigt-zurueck") {
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("auftrag", { auftrag: el.dataset.auftrag, aktion: "erledigt_zurueck" });
+        this._ladenBald();
+        if (r?.ok) { this._meldung(r.text || "Zurückgenommen."); return true; }
+        if (r) { this._meldung(r.fehler || "Nicht zurückgenommen.", true); return r.fehler || false; }
+        return false;
+      });
       return;
     }
     if (a === "termin-zurueck") {

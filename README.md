@@ -305,6 +305,17 @@ German user interface.*
   oben). Ist die Antwort gelesen (aufgeklappt und wieder zugeklappt), steht der Eintrag zugeklappt unter
   „Beantwortete Rückfragen“ (letzte 30 Tage). „… neue Antworten von Claude“ und „… Rückfragen offen“ oben in der Karte
   führen direkt dorthin.
+- **Antworten und abhaken lassen** (ab 1.68.0): In den anderen peBs-Karten steht unter der letzten Antwort von
+  Claude **Antworten** – das Feld öffnet sich dort, die Antwort geht mit `antwort_auf` als weitere Frage zum selben
+  Eintrag, und Claude bekommt die frühere Antwort in `offene_auftraege` (`antwort_auf`). Schickt die Karte mit der
+  Frage `erledigen` (`domain` mit „pebs_“ vorne, `ziel`, `was` – nur bei Einträgen, die sich abhaken lassen, z. B.
+  offenen Hinweisen in peBs Kontoauszüge), darf Claude den Eintrag abhaken, wenn die Frage sagt, dass die Sache
+  erledigt oder in Ordnung ist: `auftrag_speichern` mit `erledigt: true` (Regeln in `erledigt_anleitung`, kommt mit
+  `offene_auftraege`). Der Assistent ruft dann nur den festen Dienst `<domain>.eintrag_erledigt` auf (`ziel`,
+  `auftrag`, `grund` = die Frage, `antwort` → `ok`, `text`, `ziele`), merkt das Ergebnis an der Rückfrage (`erledigt`)
+  und setzt sie auf gelesen – unter „Zu tun“ bleibt nichts. „Rückgängig“ unter der Antwort ruft `auftrag` mit
+  `aktion: erledigt_zurueck` (der Dienst dort mit `rueckgaengig` und `ziele`). Ohne `erledigen` oder ohne den Dienst
+  bei der Integration wird nichts abgehakt (die Antwort sagt dann, warum).
 - **Termine im Kalender** (ab 1.60.0): Fragt eine Rückfrage nach einem Termin („Prüf im Kalender …“, „Verschieb den
   Termin auf …“), sucht Claude in den Google-Kalendern – über `offene_auftraege` mit `termine` (Text, Zeitraum), aus
   den Kalendern der Google-Integration von Home Assistant, die unter Einstellungen › „Termine im Kalender“ nicht
@@ -725,9 +736,9 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.paperless_uebernehmen` | ein Dokument, das direkt in Paperless ankam und übersprungen wurde (z. B. Tageslimit), doch übernehmen (`paperless_id`) |
 | `pebs_assistent.verbindung_pruefen` | Paperless und Drive prüfen (ohne Ordner aufzulisten) |
 | `pebs_assistent.datei_importieren` | Datei aus `/config`, `/share` oder `/media` wie einen Upload verarbeiten (z. B. aus Automationen; nur Administratoren) |
-| `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen; ab 1.60.0 eine Terminänderung zurücknehmen (`aktion: termin_zurueck`, `auftrag`, `nr`) |
+| `pebs_assistent.auftrag` | Rückfrage an Claude stellen, abbrechen, entfernen oder einen Vorschlag daraus übernehmen; ab 1.60.0 eine Terminänderung zurücknehmen (`aktion: termin_zurueck`, `auftrag`, `nr`); ab 1.68.0 das Abhaken durch Claude zurücknehmen (`aktion: erledigt_zurueck`, `auftrag`) |
 | `pebs_assistent.offene_auftraege` | für die Claude-Aufgabe: fällige Rückfragen mit ihrem Dokument (ab 1.60.0 mit `termine_anleitung` und `termine_kalender`); mit `termine` (`text`, `von`, `bis`, `kalender`) stattdessen nur Termine aus den freigegebenen Google-Kalendern suchen |
-| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen, Quellen und ggf. Vergleich vorher → nachher speichern; ab 1.60.0 mit `termine` Termine verschieben, wenn die Frage es verlangt |
+| `pebs_assistent.auftrag_speichern` | für die Claude-Aufgabe: Antwort mit Vorschlägen, Quellen und ggf. Vergleich vorher → nachher speichern; ab 1.60.0 mit `termine` Termine verschieben, wenn die Frage es verlangt; ab 1.68.0 mit `erledigt: true` den Eintrag der anderen peBs-Karte abhaken lassen (nur bei Rückfragen mit `dokument.erledigen`) |
 | `pebs_assistent.anweisung` | für die Claude-Aufgabe (kurzer Text): Arbeitsanweisung dieser Version holen, mit `name` und `bundesland` eingesetzt |
 | `pebs_assistent.vergleich` | Vergleich vorher → nachher eines Dokuments von Hand setzen (`id`, `vergleich`: Liste mit `name`, `alt`, `neu`, `einheit`, `ab`, `quelle`, `hinweis`, `einnahme`) oder mit leerer Liste entfernen |
 | `pebs_assistent.kontoauszug_suchen` | für die Claude-Aufgabe: Buchungen in peBs Kontoauszüge suchen (nur lesen) |

@@ -1633,6 +1633,37 @@ def auftrag_faellig(wann: Any, stunden: Any, jetzt: datetime, uhrzeiten: dict[st
     return w, t, ""
 
 
+# ---------------------------------------------------------------- Abhaken durch Claude (ab 1.68.0)
+
+_ERLEDIGEN_DOMAIN = re.compile(r"pebs_[a-z0-9_]{1,40}")
+
+ERLEDIGT_ANLEITUNG = (
+    "Abhaken – nur bei Rückfragen, deren dokument.erledigen mitkommt (ein Eintrag einer anderen peBs-Karte, z. B. ein "
+    "Hinweis in peBs Kontoauszüge, den er sonst selbst abhaken müsste): auftrag_speichern zusätzlich mit "
+    "\"erledigt\": true, wenn die Frage klar sagt, dass die Sache für ihn erledigt oder in Ordnung ist („passt so“, "
+    "„ist ok“, „hab ich gesehen“, „hak das ab“, „brauch ich nicht mehr“) oder dich bittet, den Eintrag abzuhaken. "
+    "Nicht bei einer offenen Frage, bei Zweifel („mal sehen“, „muss ich noch prüfen“) oder wenn er erst selbst etwas "
+    "tun will (kündigen, nachfragen) – dann in der antwort sagen, was noch zu tun ist. Steht antwort_auf dabei, "
+    "antwortet er auf deine frühere Antwort darin: bezieh dich darauf. Abhaken heißt nur, dass der Eintrag als "
+    "erledigt gilt – nichts bezahlen, kündigen oder sonst ändern. Die Integration hakt ihn ab (gibt es dieselbe Sache "
+    "dort mehrfach, auch die anderen) und zeigt das unter deiner antwort. Die antwort trotzdem schreiben, kurz (z. B. "
+    "„Alles klar – dann ist das für dich in Ordnung.“), aber nicht schreiben, dass schon abgehakt ist."
+)
+
+
+def erledigen_sauber(roh: Any) -> dict[str, str] | None:
+    """Feld „erledigen“ einer Frage aus einer anderen peBs-Karte: domain (mit „pebs_“ vorne), ziel (Kennung des
+    Eintrags in dieser Integration, z. B. „hinweis:preis:1a2b“) und was (Anzeige, z. B. „Hinweis „Teurer: …““).
+    None, wenn etwas fehlt oder nicht passt – dann kann Claude den Eintrag nicht abhaken."""
+    if not isinstance(roh, dict):
+        return None
+    domain = str(roh.get("domain") or "").strip().lower()
+    ziel = txt(roh.get("ziel"), 160)
+    if not _ERLEDIGEN_DOMAIN.fullmatch(domain) or not ziel:
+        return None
+    return {"domain": domain, "ziel": ziel, "was": txt(roh.get("was"), 160)}
+
+
 def auftrag_antwort_pruefen(roh: Any, aufgaben: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
     """Antwort der Claude-Aufgabe auf eine Rückfrage prüfen. aufgaben: Kennung → Text der Aufgaben des Dokuments."""
     roh = roh if isinstance(roh, dict) else {}

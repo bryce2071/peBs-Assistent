@@ -166,6 +166,8 @@ from .const import (
     MAX_AUFTRAEGE_JE_DOKUMENT,
     MAX_FRAGEN,
     MAX_KONTEXT,
+    ERLEDIGEN_DIENST,
+    ERLEDIGEN_TIMEOUT_S,
     MAX_AUFTRAG_VERSUCHE,
     MAX_JE_ABRUF,
     MAX_DATEI_BYTES,
@@ -1333,6 +1335,8 @@ class Dokumentenimport:
         if name == DIENST_AUFTRAG:
             if str(daten.get("aktion") or "").strip().lower() == "termin_zurueck":
                 return await self.termine.zurueck(daten)
+            if str(daten.get("aktion") or "").strip().lower() == "erledigt_zurueck":  # ab 1.68.0
+                return await self._erledigt_zurueck(daten)
             return self._auftrag(daten)
         if name == DIENST_FRAGE:
             return self._frage(daten)
@@ -3018,7 +3022,9 @@ class Dokumentenimport:
             return {}, "Zum Eintrag fehlt der Text."
         if len(pfad) > 300 or not re.fullmatch(r"/[^\\\s<>\"'`]*", pfad):
             pfad = ""
-        return {"herkunft": herkunft, "schluessel": schluessel, "titel": titel, "kontext": kontext, "pfad": pfad}, ""
+        # ab 1.68.0: Eintrag, den Claude abhaken darf (z. B. ein offener Hinweis) – sonst None
+        return {"herkunft": herkunft, "schluessel": schluessel, "titel": titel, "kontext": kontext, "pfad": pfad,
+                "erledigen": logik.erledigen_sauber(daten.get("erledigen"))}, ""
 
     def frage_holen(self, werte: dict[str, Any]) -> dict[str, Any]:
         """Eintrag (herkunft + schluessel) holen oder anlegen und auf den aktuellen Stand bringen."""
@@ -3029,9 +3035,10 @@ class Dokumentenimport:
             f = {"id": logik.neue_id("f"), "frage": True, "herkunft": werte["herkunft"],
                  "schluessel": werte["schluessel"], "erstellt": _iso(jetzt), "auftraege": []}
             self.daten["fragen"][f["id"]] = f
-        # der Eintrag kann sich inzwischen geändert haben: immer den aktuellen Stand nehmen
+        # der Eintrag kann sich inzwischen geändert haben: immer den aktuellen Stand nehmen – auch, ob Claude ihn noch
+        # abhaken darf (ein schon erledigter Hinweis kommt ohne „erledigen“)
         f.update(titel=werte["titel"] or f.get("titel") or werte["herkunft"], kontext=werte["kontext"],
-                 pfad=werte["pfad"] or f.get("pfad") or "", geaendert=_iso(jetzt))
+                 pfad=werte["pfad"] or f.get("pfad") or "", geaendert=_iso(jetzt), erledigen=werte.get("erledigen"))
         return f
 
     @staticmethod
@@ -3061,6 +3068,10 @@ class Dokumentenimport:
             return {"ok": False, "fehler": fehler}
         f = self.frage_holen(werte)
         auftrag = self.auftrag_neu(text, wann, zeitpunkt)
+        # ab 1.68.0: „Antworten“ unter einer Antwort von Claude – worauf er antwortet (Kennung einer Rückfrage hier)
+        auf = txt(daten.get("antwort_auf"), 40)
+        if auf and any(x.get("id") == auf for x in f["auftraege"]):
+            auftrag["antwort_auf"] = auf
         f["auftraege"].append(auftrag)
         del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
         self._fragen_kuerzen()
@@ -3100,6 +3111,8 @@ class Dokumentenimport:
             "datum": str(f.get("erstellt") or "")[:10], "fuer": "", "zusammenfassung": "", "handlung": {},
             "eckdaten": [], "aufgaben": [], "paperless_id": None, "text": f.get("kontext") or "",
             "text_gekuerzt": False,
+            # ab 1.68.0: Claude darf den Eintrag abhaken (Feld erledigt, Regeln in erledigt_anleitung)
+            **({"erledigen": {"was": e.get("was") or f.get("titel") or ""}} if (e := f.get("erledigen")) else {}),
         }
 
     def _auftrag_kontext(self, dok: dict[str, Any]) -> dict[str, Any]:
@@ -3213,11 +3226,20 @@ class Dokumentenimport:
                     antwort["fehler"].append(f"{dok['id']}: {err}")
             frueher = [{"frage": x.get("text"), "antwort": x.get("antwort"), "beantwortet": x.get("beantwortet")}
                        for x in dok.get("auftraege") or [] if x is not a and x.get("status") == "beantwortet"][-3:]
-            antwort["auftraege"].append({"auftrag": a["id"], "frage": a["text"], "erstellt": a.get("erstellt"),
-                                         "dokument": kontext, "frueher": frueher})
+            eintrag = {"auftrag": a["id"], "frage": a["text"], "erstellt": a.get("erstellt"), "dokument": kontext,
+                       "frueher": frueher}
+            # ab 1.68.0: Antwort auf eine frühere Antwort von Claude („Antworten“ in der Karte)
+            vorher = next((x for x in dok.get("auftraege") or [] if a.get("antwort_auf") and
+                           x.get("id") == a["antwort_auf"]), None)
+            if vorher is not None:
+                eintrag["antwort_auf"] = {"frage": vorher.get("text"), "antwort": vorher.get("antwort") or "",
+                                          "beantwortet": vorher.get("beantwortet")}
+            antwort["auftraege"].append(eintrag)
             a.update(status="laeuft", gestartet=_iso(jetzt), versuche=int(a.get("versuche") or 0) + 1)
             if dok.get("mail"):
                 self.mail.speichern()
+        if any(x["dokument"].get("erledigen") for x in antwort["auftraege"]):
+            antwort["erledigt_anleitung"] = logik.ERLEDIGT_ANLEITUNG  # ab 1.68.0
         self._speichern()
         return antwort
 
@@ -3262,12 +3284,35 @@ class Dokumentenimport:
                             **({"termine": [{x: e[x] for x in ("titel", "status", "vorher_text", "nachher_text")}
                                             for e in termine]} if termine else {})}
                 termin_hinweise = termin_fehler
+        # ab 1.68.0: „erledigt“ – den Eintrag der anderen peBs-Karte abhaken lassen. Erst die Antwort prüfen (nichts
+        # abhaken für eine Antwort, die abgelehnt würde), dann abhaken, dann speichern – so steht das Ergebnis gleich
+        # unter der Antwort.
+        erledigt: dict[str, Any] | None = None
+        erledigt_hinweis = ""
+        if a is not None and dok is not None and wahr(daten.get("erledigt")) and a.get("status") != "abgebrochen":
+            if dok.get("frage") and dok.get("erledigen"):
+                aufgaben = {x["id"]: x["text"] for x in dok.get("aufgaben") or [] if not x.get("geloescht")}
+                _sauber, fehler = logik.auftrag_antwort_pruefen(daten, aufgaben)
+                if fehler:
+                    return {"ok": False, "fehler": " ".join(fehler)}
+                erledigt = await self._eintrag_erledigen(dok, a, antwort=str(daten.get("antwort") or ""))
+            else:
+                erledigt_hinweis = ("erledigt: geht nur bei Rückfragen mit dokument.erledigen – nicht übernommen; in "
+                                    "der antwort sagen, wo er selbst abhaken kann.")
         erg = self._auftrag_speichern(daten)
         if erg.get("ok") and termine is not None and a is not None and dok is not None:
             erg["termine"] = self.termine.nach_antwort(a, dok, termine)
             if termin_hinweise:
                 erg["termine"]["nicht_eingetragen"] = termin_hinweise
             self._speichern(dok)
+        if erg.get("ok") and erledigt is not None and a is not None:
+            a["erledigt"] = erledigt
+            if erledigt["ok"]:  # die Sache ist erledigt – unter „Zu tun“ gibt es dazu nichts mehr zu lesen
+                a["gelesen"] = a.get("gelesen") or _iso()
+            self._speichern()
+            erg["erledigt"] = {"ok": erledigt["ok"], "text": erledigt["text"]}
+        elif erg.get("ok") and erledigt_hinweis:
+            erg["hinweise"] = [*(erg.get("hinweise") or []), erledigt_hinweis]
         if not erg.get("ok") or a is None or dok is None or plan is None:
             return erg
         a.update(paperless_plan=plan, paperless_hinweise=hinweise, paperless_stand="laeuft")
@@ -3277,6 +3322,56 @@ class Dokumentenimport:
         return {**erg, "paperless": {"eintragen": len(plan["dokumente"]), "vorschlaege": len(plan["vorschlaege"]),
                                      "so_lassen": len(plan["so_lassen"]), "nicht_uebernommen": hinweise,
                                      "hinweis": "Die Integration trägt die Entscheidungen jetzt in Paperless ein."}}
+
+    async def _eintrag_erledigen(self, f: dict[str, Any], a: dict[str, Any], antwort: str = "",
+                                 rueckgaengig: bool = False) -> dict[str, Any]:
+        """Ab 1.68.0: den Eintrag einer anderen peBs-Karte abhaken lassen – bzw. das Abhaken zurücknehmen – über den
+        festen Dienst <domain>.eintrag_erledigt dieser Integration (ziel, auftrag, grund = die Frage, antwort; zum
+        Zurücknehmen rueckgaengig und ziele = was damals abgehakt wurde). Gibt {ok, text, ziele, zeit, von} zurück;
+        ein Fehler dort hält die Antwort nicht auf."""
+        e = logik.erledigen_sauber(f.get("erledigen"))
+        name = f.get("herkunft") or "Die Karte"
+        jetzt = _iso()
+        if e is None:
+            return {"ok": False, "text": "Diesen Eintrag kann Claude nicht abhaken.", "ziele": [], "zeit": jetzt,
+                    "von": "claude"}
+        if not self.hass.services.has_service(e["domain"], ERLEDIGEN_DIENST):
+            return {"ok": False, "ziele": [], "zeit": jetzt, "von": "claude",
+                    "text": f"{name} kann Einträge noch nicht von Claude abhaken lassen – bitte dort selbst abhaken."}
+        if rueckgaengig:
+            daten: dict[str, Any] = {"ziel": e["ziel"], "auftrag": a["id"], "rueckgaengig": True,
+                                     "ziele": [str(z) for z in (a.get("erledigt") or {}).get("ziele") or []][:20]}
+        else:
+            daten = {"ziel": e["ziel"], "auftrag": a["id"], "grund": mehrzeilig(a.get("text"), 500),
+                     "antwort": mehrzeilig(antwort, 1000)}
+        try:
+            async with asyncio.timeout(ERLEDIGEN_TIMEOUT_S):
+                r = await self.hass.services.async_call(e["domain"], ERLEDIGEN_DIENST, daten, blocking=True,
+                                                        return_response=True)
+        except Exception as err:  # noqa: BLE001 – ein Fehler dort darf die Antwort nicht aufhalten
+            _LOGGER.warning("peBs Assistent: %s hat den Eintrag nicht %s: %s", name,
+                            "zurückgenommen" if rueckgaengig else "abgehakt", err)
+            r = {"ok": False, "fehler": str(err) or "keine Antwort"}
+        r = r if isinstance(r, dict) else {}
+        ok = bool(r.get("ok"))
+        text = txt(r.get("text"), 300) or ("" if ok else f"{name}: {txt(r.get('fehler'), 200) or 'keine Antwort'}")
+        return {"ok": ok, "text": text, "zeit": jetzt, "von": "claude",
+                "ziele": [txt(z, 160) for z in r.get("ziele") or [] if isinstance(z, str) and z.strip()][:20]}
+
+    async def _erledigt_zurueck(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Karte: Abhaken durch Claude zurücknehmen (ab 1.68.0) – der Eintrag steht danach wieder offen."""
+        a, f = self._auftrag_finden(daten.get("auftrag"))
+        if a is None or f is None:
+            return {"ok": False, "fehler": "Unbekannte Rückfrage."}
+        e = a.get("erledigt") or {}
+        if not e.get("ok") or e.get("zurueck"):
+            return {"ok": False, "fehler": "Hier ist nichts abgehakt, was sich zurücknehmen ließe."}
+        r = await self._eintrag_erledigen(f, a, rueckgaengig=True)
+        if not r["ok"]:
+            return {"ok": False, "fehler": r["text"] or "Zurücknehmen ging nicht."}
+        e.update(zurueck=r["zeit"], zurueck_text=r["text"])
+        self._speichern()
+        return {"ok": True, "text": r["text"] or "Zurückgenommen – der Eintrag steht wieder offen."}
 
     @callback
     def _werte_speichern(self, a: dict[str, Any], f: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:

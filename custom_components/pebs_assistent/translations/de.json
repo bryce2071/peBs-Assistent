@@ -174,7 +174,8 @@
         "entfernen": "Entfernen",
         "gelesen": "Als gelesen markieren",
         "uebernehmen": "Vorschlag übernehmen",
-        "termin_zurueck": "Terminänderung zurücknehmen"
+        "termin_zurueck": "Terminänderung zurücknehmen",
+        "erledigt_zurueck": "Abhaken durch Claude zurücknehmen"
       }
     },
     "mail_claude": {
@@ -626,7 +627,7 @@
         },
         "aktion": {
           "name": "Aktion",
-          "description": "neu (Standard), abbrechen, entfernen, gelesen, uebernehmen oder termin_zurueck."
+          "description": "neu (Standard), abbrechen, entfernen, gelesen, uebernehmen, termin_zurueck oder erledigt_zurueck."
         },
         "auftrag": {
           "name": "Rückfrage",
@@ -683,6 +684,10 @@
         "termine": {
           "name": "Termine",
           "description": "Optional: Termine verschieben, wenn die Frage darum bittet – Liste mit kalender, termin, start, ende und aufgabe."
+        },
+        "erledigt": {
+          "name": "Erledigt",
+          "description": "Optional, nur bei Rückfragen mit dokument.erledigen: true, wenn die Frage sagt, dass die Sache erledigt ist – die Integration hakt den Eintrag dann ab (Regeln in erledigt_anleitung)."
         }
       }
     },
@@ -913,6 +918,14 @@
         "pfad": {
           "name": "Seite",
           "description": "Seite der Karte für den Link zurück."
+        },
+        "erledigen": {
+          "name": "Abhaken erlauben",
+          "description": "Optional: Eintrag, den Claude abhaken darf, wenn du in der Frage sagst, dass es für dich erledigt ist – Objekt mit domain (pebs_…), ziel (Kennung des Eintrags dort) und was (Anzeige). Der Assistent ruft dafür den Dienst eintrag_erledigt dieser domain auf."
+        },
+        "antwort_auf": {
+          "name": "Antwort auf",
+          "description": "Optional: Kennung q… der Antwort von Claude, auf die diese Frage antwortet (Knopf „Antworten“)."
         }
       }
     },

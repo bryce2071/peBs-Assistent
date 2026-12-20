@@ -3,6 +3,7 @@
 import base64
 import io
 import os
+from pathlib import Path
 
 from PIL import Image
 import pytest
@@ -1754,6 +1755,91 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     for a in list(f["auftraege"]):
         assert (await dienst(hass, "auftrag", auftrag=a["id"], aktion="entfernen"))["ok"]
     assert kern.daten["fragen"] == {}
+
+
+@pytest.mark.asyncio
+async def test_frage_claude_hakt_eintrag_ab(hass, paperless, webdav):
+    """Ab 1.68.0: Schickt die Karte „erledigen“ mit, darf Claude den Eintrag abhaken (auftrag_speichern mit erledigt):
+    der Assistent ruft <domain>.eintrag_erledigt auf, das Ergebnis steht an der Rückfrage, und die Rückfrage gilt als
+    gelesen. „Antworten“ unter einer Antwort schickt antwort_auf mit; „erledigt_zurueck“ nimmt das Abhaken zurück.
+    Ohne „erledigen“, ohne den Dienst und bei einer Antwort, die abgelehnt würde, wird nichts abgehakt."""
+    from custom_components.pebs_assistent import logik
+
+    kern = await einrichten(hass, paperless, webdav)
+    aufrufe = []
+
+    async def eintrag_erledigt(call):
+        aufrufe.append(dict(call.data))
+        if call.data.get("rueckgaengig"):
+            return {"ok": True, "text": "Hinweis „Teurer: Muster-Abo +20,0 %“ steht wieder offen.",
+                    "ziele": call.data["ziele"]}
+        return {"ok": True, "text": "Hinweis „Teurer: Muster-Abo +20,0 %“ als erledigt markiert (2×).",
+                "ziele": ["hinweis:preis:1", "hinweis:preis:2"]}
+
+    erledigen = {"domain": "pebs_kontoauszuege", "ziel": "hinweis:preis:1",
+                 "was": "Hinweis „Teurer: Muster-Abo +20,0 %“"}
+    neu = dict(herkunft="peBs Kontoauszüge", schluessel="w9xyz", titel="Prüfen: Teurer: Muster-Abo +20,0 %",
+               kontext="Seit 05.12.2026 11,99 € statt 9,99 € je Zahlung", text="Was soll ich tun?", wann="lauf",
+               erledigen=erledigen)
+    erste = await dienst(hass, "frage", **neu)
+    f = kern.daten["fragen"][erste["frage"]]
+    assert f["erledigen"] == erledigen
+    offen = await dienst(hass, "offene_auftraege")
+    assert offen["auftraege"][0]["dokument"]["erledigen"] == {"was": "Hinweis „Teurer: Muster-Abo +20,0 %“"}
+    assert "\"erledigt\": true" in offen["erledigt_anleitung"]
+    anweisung = (Path(logik.__file__).parent / "anweisung" / "arbeitsanweisung.md").read_text(encoding="utf-8")
+    assert "erledigt_anleitung" in anweisung  # die Ausnahme in „Für alle Rückfragen“
+
+    # ohne den Dienst bei der Integration: Antwort gespeichert, nichts abgehakt, der Grund steht an der Rückfrage
+    ohne = await dienst(hass, "auftrag_speichern", auftrag=erste["auftrag"], antwort="Vergleich die Angebote.",
+                        erledigt=True)
+    assert ohne["ok"] and not ohne["erledigt"]["ok"] and "selbst abhaken" in ohne["erledigt"]["text"]
+    a1 = f["auftraege"][0]
+    assert a1["erledigt"]["ok"] is False and not a1.get("gelesen")
+
+    # „Antworten“ auf die Antwort: antwort_auf geht mit, Claude hakt ab
+    hass.services.async_register("pebs_kontoauszuege", "eintrag_erledigt", eintrag_erledigt)
+    zwei = await dienst(hass, "frage", **dict(neu, text="Hab ich gesehen, passt so.", antwort_auf=erste["auftrag"]))
+    assert f["auftraege"][1]["antwort_auf"] == erste["auftrag"]
+    offen = await dienst(hass, "offene_auftraege")
+    assert offen["auftraege"][0]["antwort_auf"] == {"frage": "Was soll ich tun?", "antwort": "Vergleich die Angebote.",
+                                                     "beantwortet": a1["beantwortet"]}
+    leer = await dienst(hass, "auftrag_speichern", auftrag=zwei["auftrag"], antwort="", erledigt=True)
+    assert not leer["ok"] and aufrufe == []  # abgelehnte Antwort: nichts abgehakt
+    gut = await dienst(hass, "auftrag_speichern", auftrag=zwei["auftrag"],
+                       antwort="Alles klar – dann ist das für dich in Ordnung.", erledigt=True)
+    assert gut["ok"] and gut["erledigt"] == {"ok": True, "text": "Hinweis „Teurer: Muster-Abo +20,0 %“ als erledigt "
+                                                                 "markiert (2×)."}
+    assert aufrufe == [{"ziel": "hinweis:preis:1", "auftrag": zwei["auftrag"], "grund": "Hab ich gesehen, passt so.",
+                        "antwort": "Alles klar – dann ist das für dich in Ordnung."}]
+    a2 = f["auftraege"][1]
+    assert a2["erledigt"]["ok"] and a2["erledigt"]["ziele"] == ["hinweis:preis:1", "hinweis:preis:2"]
+    assert a2["gelesen"] and kern.zaehler()["antworten_neu"] == 1  # nur die erste Antwort ist noch ungelesen
+    sicht = kern.fragen_fuer("peBs Kontoauszüge")["fragen"][0]["auftraege"][1]
+    assert sicht["erledigt"]["text"].endswith("(2×).") and sicht["antwort_auf"] == erste["auftrag"]
+
+    # zurücknehmen: mit den damals abgehakten Zielen, nur einmal
+    zurueck = await dienst(hass, "auftrag", auftrag=zwei["auftrag"], aktion="erledigt_zurueck")
+    assert zurueck["ok"] and "wieder offen" in zurueck["text"]
+    assert aufrufe[-1] == {"ziel": "hinweis:preis:1", "auftrag": zwei["auftrag"], "rueckgaengig": True,
+                           "ziele": ["hinweis:preis:1", "hinweis:preis:2"]}
+    assert a2["erledigt"]["zurueck"] and "wieder offen" in a2["erledigt"]["zurueck_text"]
+    assert not (await dienst(hass, "auftrag", auftrag=zwei["auftrag"], aktion="erledigt_zurueck"))["ok"]
+    assert not (await dienst(hass, "auftrag", auftrag=erste["auftrag"], aktion="erledigt_zurueck"))["ok"]
+
+    # ohne „erledigen“ (z. B. eine Buchung oder ein schon erledigter Hinweis): nicht übernommen, Hinweis an Claude
+    drei = await dienst(hass, "frage", **dict(neu, text="Und jetzt?", erledigen=None))
+    assert f["erledigen"] is None
+    offen = await dienst(hass, "offene_auftraege")
+    assert "erledigen" not in offen["auftraege"][0]["dokument"] and "erledigt_anleitung" not in offen
+    nein = await dienst(hass, "auftrag_speichern", auftrag=drei["auftrag"], antwort="Nichts zu tun.", erledigt=True)
+    assert nein["ok"] and "nicht übernommen" in nein["hinweise"][0] and "erledigt" not in f["auftraege"][2]
+    assert len(aufrufe) == 2
+
+    # fremde Domains und kaputte Angaben zählen nicht – dann darf Claude nichts abhaken
+    for falsch in ({"domain": "homeassistant", "ziel": "x"}, {"domain": "pebs_kontoauszuege", "ziel": " "},
+                   {"domain": "pebs_x.y", "ziel": "x"}, "kaputt", None):
+        assert logik.erledigen_sauber(falsch) is None
 
 
 @pytest.mark.asyncio
