@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.75.0"
+VERSION = "1.76.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -149,6 +149,9 @@ REZEPT_GETEILT_MAX = 10  # so viele zuletzt geteilte Inhalte bleiben zum Nachseh
 # peBs Medikamente: eingelöste Rezepte in den Bestand buchen (Dienst pebs_medikamente.rezept, ab 1.40.0)
 MEDIKAMENTE_DOMAIN = "pebs_medikamente"
 MEDIKAMENTE_REZEPT = "rezept"
+MEDIKAMENTE_PACKUNG = "packung"  # ab 1.76.0: Packungsfoto → Vorschlag unter „Zu entscheiden“
+MEDIKAMENTE_LISTE = "liste"
+PACKUNG_VERSUCHE = 5  # so oft versucht der Takt es, wenn peBs Medikamente gerade nicht erreichbar ist
 # peBs Kostenaufstellung (ab 1.45.0): Gruppen für das Feld „kosten“ der Auswertung, Zuordnung je Dokument für die Karte
 KOSTEN_DOMAIN = "pebs_kostenaufstellung"
 KOSTEN_GRUPPEN = "gruppen"
@@ -413,6 +416,7 @@ MAX_KONTEXT = 4000  # Zeichen vom Text des Eintrags, den Claude dazu bekommt
 # Ab 1.68.0: Sagt der Nutzer in einer Rückfrage, dass die Sache für ihn erledigt ist, hakt Claude den Eintrag ab (Feld
 # „erledigt“ in auftrag_speichern). Die Karte schickt dafür mit der Frage „erledigen“ (domain, ziel, was); der
 # Assistent ruft dann nur diesen festen Dienst <domain>.eintrag_erledigt auf, nur in Domains mit „pebs_“ vorne.
+ANTWORT_DIENST = "claude_antwort"  # ab 1.76.0: Antwort gleich an die fragende Integration (frage mit antwort_an)
 ERLEDIGEN_DIENST = "eintrag_erledigt"
 ERLEDIGEN_TIMEOUT_S = 90  # so lange darf die Integration dafür brauchen (die Antwort wartet darauf)
 # Rückfragen anderer peBs-Integrationen (z. B. peBs Versicherungen & Verträge): dieselbe Claude-Aufgabe beantwortet sie

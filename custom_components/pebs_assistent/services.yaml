@@ -619,6 +619,10 @@ frage:
       example: "q1a2b3c4d5"
       selector:
         text:
+    antwort_an:
+      example: '{"domain": "pebs_medikamente", "ziel": "a1b2c3d4e"}'
+      selector:
+        object:
 vergleich:
   fields:
     id:

@@ -275,6 +275,13 @@ German user interface.*
   ruft der Assistent `pebs_medikamente.rezept` auf – der Zugang landet im Bestand des passenden Artikels bzw. wird
   zurückgenommen. Was dort passiert ist, steht am Rezept („Im Bestand: +100 Tabletten …“, orange: dort zuordnen).
   Schon vorher eingelöste Rezepte werden nicht nachgebucht.
+- **Packungsfotos** (ab 1.76.0, mit peBs Medikamente ab 1.4.0): Ist ein Dokument das Foto einer Medikamentenpackung, eines
+  Etiketts oder Strichcodes, liefert Claude das Feld `packung` (Regeln: `packung_anleitung`, `logik.PACKUNG_ANLEITUNG`);
+  der Assistent gibt es an `pebs_medikamente.packung`. Dort wird ein Vorschlag unter „Zu entscheiden“ daraus – buchen
+  oder neu anlegen. Der Eintrag nennt im Feld `dokumente` die Paperless-Kennungen aller Fotos und steht an jedem davon.
+  Der Dienst `frage` nimmt `antwort_an` (`domain`, `ziel`): Claudes Antwort geht dann gleich an
+  `<domain>.claude_antwort` (`ziel`, `auftrag`, `antwort`) – so füllt peBs Medikamente Artikel aus, die nur mit PZN
+  angelegt wurden.
 - **Paperless**: Titel, Korrespondent und Dokumenttyp (vorhandene bevorzugt, sonst neu), passende vorhandene Tags,
   Ausstellungsdatum und eine Notiz mit Zusammenfassung, vorher → nachher und Aufgaben. Solange etwas zu tun ist,
   trägt das Dokument den Tag „Zu erledigen“; ist die Zahlung einer Rechnung gefunden, den Tag „Bezahlt“ (beide Namen

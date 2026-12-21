@@ -54,6 +54,8 @@
  * - Ab 1.48: Aufträge „Werte lesen“ (lesen) anderer Integrationen stehen nicht unter „Rückfragen an Claude“.
  * - Ab 1.51: Kassenbons mit Positionen (Feld einkauf) tragen den Chip „N Artikel“ – er springt mit
  *   window.pebsEinkaeufe.oeffnen in die Karte von peBs Einkäufe.
+ * - Ab 1.76: Packungsfotos (Feld packung) werden in peBs Medikamente ein Eintrag unter „Zu entscheiden“; ein Eintrag kann
+ *   mit dokumente (Paperless-Kennungen) an mehreren Dokumenten stehen.
  * - Ab 1.74: Laborbefunde mit Werten (Feld labor) tragen den Chip „N Laborwerte“ – er springt mit
  *   window.pebsLaborwerte.oeffnen in die Karte von peBs Laborwerte (je Person der neueste Stand jedes Werts).
  * - Ab 1.53: „Beleg suchen“ an Zahlungen ohne Datei (Dienst beleg_suchen), oben nur Dringendes (Zahlen an den Reitern,
@@ -68,7 +70,9 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.75.0";
+const VERSION = "1.76.0";
+/* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
+const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
 // „Zu entscheiden“: Bereiche mit mehr Einträgen sind zugeklappt; Wahl je Bereich und „Details immer zeigen“ im Browser
 const ENT_ZU_AB = 5;
@@ -4775,7 +4779,7 @@ class PebsAssistentKarte extends HTMLElement {
      mitkommen (nichts_grund "" von der Integration – logik.nichts_zu_tun_grund – und nichts „zu entscheiden“, das kennt
      nur die Karte), und die, die noch einen Blick brauchen (bleiben: Grund → Anzahl, Texte in NICHTS_GRUND). */
   _nichtsTeilen(liste) {
-    const ents = new Set(this._entsOffen().filter((x) => x.e.paperless_id).map((x) => Number(x.e.paperless_id)));
+    const ents = new Set(this._entsOffen().flatMap((x) => entPaperless(x.e)));
     const mit = [];
     const bleiben = {};
     for (const d of liste) {
@@ -6463,6 +6467,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
       `Das Ergebnis geht zurück nach Paperless: Titel, Absender, Dokumenttyp, Datum, passende Tags und eine Notiz. Solange etwas zu tun ist, trägt das Dokument dort den Tag „${esc(e.erledigen_tag || "Zu erledigen")}“${e.bezahlt_tag ? `; ist die Zahlung einer Rechnung in peBs Kontoauszüge gefunden, den Tag „${esc(e.bezahlt_tag)}“` : ""}.`,
       e.kontoauszuege && `<b>Rechnungen</b> gleicht der Assistent selbst mit peBs Kontoauszüge ab – auch Lastschriften und Zahlungen mit Mahngebühr – und hakt sie ab. Was zu überweisen ist, steht im Reiter „Zahlungen“; unsichere Treffer zum Bestätigen auch unter „Zu tun“.`,
+      this._hass?.services?.pebs_medikamente && `<b>Packungsfotos (neu in 1.76):</b> Lade Fotos von Medikamentenpackungen, Etiketten oder Strichcodes hoch – Claude liest Name, Inhalt, Haltbarkeit, Charge und PZN (fehlt etwas, schlägt Claude die Nummer im Internet nach). Danach trägt das Foto „zu entscheiden“: „… zum Bestand buchen“, „Ändern“ oder „Als Artikel anlegen“ mit Person, Menge, Haltbarkeit und Einnahme. Mehrere Fotos derselben Packung (innerhalb einer Stunde) stehen als ein Eintrag da. Gebucht wird erst nach deiner Bestätigung; zurücknehmen geht 7 Tage lang in peBs Medikamente im Verlauf. Legst du dort einen Artikel nur mit der PZN an, füllt Claude den Rest über den Assistenten aus.`,
       this._hass?.services?.pebs_laborwerte && `<b>Laborbefunde (neu in 1.74):</b> Ist ein Dokument ein Laborbefund – oder ein Arztbrief mit Laborwerten –, liest Claude bei der Auswertung jeden Wert mit Einheit, Referenzbereich und Datum der Abnahme. peBs Laborwerte zeigt daraus je Person den neuesten Stand jedes Werts (ein neuerer Wert ersetzt den alten); am Dokument springt der Chip „N Laborwerte“ dorthin. Für wen der Befund ist, kommt aus „Für“ – änderst du es hier, gilt es auch dort. Ist es unklar, steht der Befund unter „Zu entscheiden“.`,
       `<b>Bar bezahlt (neu in 1.71):</b> Steht in der Auswertung, dass bar bezahlt wurde – etwa „Zahlart: bar“ oder „Bar bezahlt“ –, gilt die Rechnung als bezahlt: Sie steht nie unter „Zu überweisen“, und der Assistent sucht keine Buchung dafür (kein „Buchung wird gesucht“, kein „Buchung fehlt“). Erkennt er es nicht, tippst du an der Zahlung auf <b>Bar bezahlt</b> – auch dann, wenn du sie schon als bezahlt markiert hast. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
       e.kontoauszuege && `<b>Nochmals suchen (neu in 1.67):</b> Steht eine Zahlung noch offen, obwohl sie raus ist, tippe an ihr auf „Nochmals suchen“ – im Reiter Zahlungen oder im Kasten „Zahlung“ des Dokuments. Der Assistent gleicht sofort ab und sucht für diese Rechnung weiter gefasst; was er findet, steht zum Bestätigen da. Findet er nichts, beendet „Keine Zahlung gefunden – trotzdem erledigt“ die Sache: abgehakt, archiviert, kein „Buchung fehlt“ mehr. Außerdem erkennt der Abgleich jetzt Zahlungen, deren Rechnungsnummer auch in einer Zahlung nach Mahnung oder einer Rückzahlung steht. Einzelheiten im Reiter Zahlungen unter „So funktioniert's“.`,
@@ -8495,7 +8500,8 @@ class PebsAssistentKarte extends HTMLElement {
   /* Eintrag zu einem Dokument (gleiches Paperless-Dokument) – etwa die vorgeschlagene Tankung zum Beleg. */
   _entsFuerDok(d) {
     if (!d.paperless_id) return [];
-    return this._entsOffen().filter((x) => x.e.paperless_id && Number(x.e.paperless_id) === Number(d.paperless_id));
+    // ab 1.76: dokumente = alle Dokumente eines Eintrags (z. B. mehrere Fotos derselben Packung)
+    return this._entsOffen().filter((x) => entPaperless(x.e).includes(Number(d.paperless_id)));
   }
 
   _entSchluessel(a, g, e) { return `${a.domain}|${g.key}|${e.id}`; }

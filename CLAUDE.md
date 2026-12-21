@@ -563,6 +563,13 @@
   dosierung); die Antwort (`text`, `gebucht`, Fehler) steht in `rezept["bestand"]` und in der Karte am Rezept
   (`_rezeptBestandHtml`, Link `/pebs-medikamente?pebs_med=…`). Ändern sich Dienst, Felder oder Antwort, dort
   (`kern._dienst_rezept`) mitziehen.
+- Packungsfotos ab 1.76.0: Feld `packung` der Auswertung (`logik.packung_pruefen`, Regeln `logik.PACKUNG_ANLEITUNG`,
+  kommen mit `offene_dokumente` als `packung_anleitung` samt `packung_artikel` – nur, wenn es `pebs_medikamente.packung`
+  gibt; Schritt 2t verweist nur darauf). `kern._packung_melden` ruft nach der Auswertung diesen Dienst auf (Stand in
+  `dok["packung_stand"]`, der Takt wiederholt bis `PACKUNG_VERSUCHE`); entschieden wird über „Zu entscheiden“ von peBs
+  Medikamente. Karte: Feld `dokumente` eines Eintrags (`entPaperless`) hängt ihn an mehrere Dokumente. `frage` mit
+  `antwort_an` (`logik.antwort_an_sauber`, `kern._antwort_geben`, fester Dienst `ANTWORT_DIENST`): Nutzer ist peBs
+  Medikamente (Artikel nur mit PZN). Ändern sich Felder oder Dienste, dort mitziehen. Tests: `tests/test_packung.py`.
 - „Zu entscheiden“ ab 1.46.0 (Karte): Bereiche ab `ENT_ZU_AB` Einträgen zugeklappt, Wahl je Bereich im Browser
   (`ENT_ANSICHT_SPEICHER`, `_entGruppeOffen`), Feld `details` je Eintrag (`_entDetailsHtml`, Zeilen-Knöpfe `ent-teil` →
   `_entTun` mit `id` der Zeile, `ent-link`), Dokument im Eintrag (`_entDokPfad`: Dokument des Assistenten, sonst

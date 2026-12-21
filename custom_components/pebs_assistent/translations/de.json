@@ -934,6 +934,10 @@
         "antwort_auf": {
           "name": "Antwort auf",
           "description": "Optional: Kennung q… der Antwort von Claude, auf die diese Frage antwortet (Knopf „Antworten“)."
+        },
+        "antwort_an": {
+          "name": "Antwort an",
+          "description": "Optional: Integration, die Claudes Antwort gleich bekommt – Objekt mit domain (pebs_…) und ziel. Der Assistent ruft dafür den Dienst claude_antwort dieser domain auf."
         }
       }
     },

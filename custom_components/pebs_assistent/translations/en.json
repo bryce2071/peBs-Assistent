@@ -934,6 +934,10 @@
         "antwort_auf": {
           "name": "Reply to",
           "description": "Optional: key q… of Claude's answer this question replies to (button „Antworten“)."
+        },
+        "antwort_an": {
+          "name": "Answer to",
+          "description": "Optional: integration that receives Claude's answer directly – object with domain (pebs_…) and ziel. The assistant calls the service claude_antwort of that domain."
         }
       }
     },

@@ -172,6 +172,7 @@ from .const import (
     MAX_AUFTRAEGE_JE_DOKUMENT,
     MAX_FRAGEN,
     MAX_KONTEXT,
+    ANTWORT_DIENST,
     ERLEDIGEN_DIENST,
     ERLEDIGEN_TIMEOUT_S,
     MAX_AUFTRAG_VERSUCHE,
@@ -209,7 +210,10 @@ from .const import (
     REZEPT_AUFBEWAHREN_TAGE,
     REZEPT_GETEILT_MAX,
     MEDIKAMENTE_DOMAIN,
+    MEDIKAMENTE_LISTE,
+    MEDIKAMENTE_PACKUNG,
     MEDIKAMENTE_REZEPT,
+    PACKUNG_VERSUCHE,
     REZEPT_MAX,
     ROUTINE_BETA,
     SCHLUESSEL_BYTES,
@@ -1251,6 +1255,10 @@ class Dokumentenimport:
                 if hoch and jetzt - hoch > timedelta(days=LOKAL_AUFHEBEN_TAGE):
                     await self.hass.async_add_executor_job(dateien.ordner_loeschen, os.path.dirname(dok["lokal"]))
                     dok["lokal"] = ""
+        for dok in list(self.daten["dokumente"].values()):  # ab 1.76.0: Packung noch nicht bei peBs Medikamente
+            stand = dok.get("packung_stand") or {}
+            if stand.get("ok") is False and int(stand.get("versuche") or 0) < PACKUNG_VERSUCHE:
+                await self._packung_melden(dok)
         await self._abgelaufene_pruefen(jetzt)
         await self._paperless_nachtragen()
         try:  # ab 1.56.0: nächster Schub aus dem Altbestand, wenn er dran ist
@@ -1566,6 +1574,43 @@ class Dokumentenimport:
         return {"einkauf_anleitung": logik.EINKAUF_ANLEITUNG, "einkauf_kategorien": kat["kategorien"],
                 "einkauf_konto": kat["konto"]}
 
+    # ------------------------------------------------------------ Packungsfotos für peBs Medikamente (ab 1.76.0)
+
+    async def _packung_kontext(self) -> dict[str, Any]:
+        """Regeln und vorhandene Artikel (nur Name und Kategorie) – leer ohne peBs Medikamente ab 1.4.0."""
+        if not self.hass.services.has_service(MEDIKAMENTE_DOMAIN, MEDIKAMENTE_PACKUNG):
+            return {}
+        artikel: list[dict[str, Any]] = []
+        try:
+            r = await self.hass.services.async_call(MEDIKAMENTE_DOMAIN, MEDIKAMENTE_LISTE, {}, blocking=True,
+                                                    return_response=True)
+            artikel = [{"name": a.get("name"), "kategorie": a.get("kategorie")} for a in (r or {}).get("artikel") or []
+                       if isinstance(a, dict)]
+        except Exception:  # noqa: BLE001 – ohne die Liste geht es genauso
+            _LOGGER.debug("peBs Medikamente: Artikel nicht lesbar", exc_info=True)
+        return {"packung_anleitung": logik.PACKUNG_ANLEITUNG, "packung_artikel": artikel}
+
+    async def _packung_melden(self, dok: dict[str, Any]) -> dict[str, Any]:
+        """Angaben vom Packungsfoto an pebs_medikamente.packung geben; ist es nicht erreichbar, versucht es der Takt."""
+        aus = dok.get("auswertung") or {}
+        if not isinstance(aus.get("packung"), dict):
+            dok.pop("packung_stand", None)
+            return {"ok": False}
+        daten = {"dokument": dok["id"], "paperless_id": dok.get("paperless_id"), "titel": aus.get("titel") or "",
+                 "hochgeladen": dok.get("hochgeladen") or "", "packung": aus["packung"]}
+        try:
+            r = await self.hass.services.async_call(MEDIKAMENTE_DOMAIN, MEDIKAMENTE_PACKUNG, daten, blocking=True,
+                                                    return_response=True)
+        except Exception as err:  # noqa: BLE001 – ein Fehler dort darf die Auswertung nicht aufhalten
+            _LOGGER.warning("peBs Assistent: peBs Medikamente hat das Packungsfoto nicht übernommen: %s", err)
+            r = {"ok": False, "fehler": str(err)}
+        r = r if isinstance(r, dict) else {}
+        versuche = int((dok.get("packung_stand") or {}).get("versuche") or 0) + 1
+        dok["packung_stand"] = {"ok": bool(r.get("ok")), "versuche": versuche,
+                                "text": txt(r.get("text") or r.get("fehler"), 200)}
+        self._speichern()
+        return {"ok": bool(r.get("ok")), "text": dok["packung_stand"]["text"]}
+
     # ------------------------------------------------------------ Laborbefunde für peBs Laborwerte (ab 1.74.0)
 
     def _labor_belege(self) -> dict[str, Any]:
@@ -1704,6 +1749,8 @@ class Dokumentenimport:
             antwort.update(self._einkauf_kontext(kat))
         if wartend and (labor := await self._labor_namen()) is not None:  # Schritt 2s: Laborbefunde (ab 1.74.0)
             antwort.update(self._labor_kontext(labor))
+        if wartend and (packung := await self._packung_kontext()):  # Schritt 2t: Packungsfotos (ab 1.76.0)
+            antwort.update(packung)
         if mails_wartend and max_mails:
             antwort["mails"] = await self.mail.fuer_claude(max_mails)
             antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG
@@ -1958,6 +2005,11 @@ class Dokumentenimport:
         hinweise += l_hinweise
         if labor is not None:
             aus["labor"] = labor
+        # Packungsfoto für peBs Medikamente (ab 1.76.0): wird dort ein Vorschlag unter „Zu entscheiden“
+        packung, p_hinweise = logik.packung_pruefen(roh.get("packung"), heute)
+        hinweise += p_hinweise
+        if packung is not None:
+            aus["packung"] = packung
         rezepte, r_hinweise = RL.rezepte_pruefen(roh.get("rezepte"), heute)
         hinweise += r_hinweise
         aus["rezepte"] = rezepte
@@ -2007,6 +2059,9 @@ class Dokumentenimport:
             ergebnis["ablage"] = {"ok": True, "hinweis": "Einsortieren ist aus – die Datei bleibt im Import-Ordner."}
         # an andere peBs-Integrationen weitergeben (Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser)
         ergebnis["weitergabe"] = self.post.nach_auswertung(dok)
+        dok.pop("packung_stand", None)
+        if packung is not None:
+            ergebnis["packung"] = await self._packung_melden(dok)
         self._speichern()
         if logik.rechnung_aus_dokument(dok) is not None:  # vielleicht schon bezahlt – in peBs Kontoauszüge nachsehen
             self._abgleich_planen()
@@ -3236,6 +3291,9 @@ class Dokumentenimport:
         auf = txt(daten.get("antwort_auf"), 40)
         if auf and any(x.get("id") == auf for x in f["auftraege"]):
             auftrag["antwort_auf"] = auf
+        # ab 1.76.0: Antwort gleich an die fragende Integration geben (z. B. peBs Medikamente: nur mit PZN angelegt)
+        if an := logik.antwort_an_sauber(daten.get("antwort_an")):
+            auftrag["antwort_an"] = an
         f["auftraege"].append(auftrag)
         del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
         self._fragen_kuerzen()
@@ -3480,6 +3538,8 @@ class Dokumentenimport:
             erg["erledigt"] = {"ok": erledigt["ok"], "text": erledigt["text"]}
         elif erg.get("ok") and erledigt_hinweis:
             erg["hinweise"] = [*(erg.get("hinweise") or []), erledigt_hinweis]
+        if erg.get("ok") and a is not None and a.get("antwort_an") and a.get("status") == "beantwortet":
+            erg["uebergeben"] = await self._antwort_geben(a, str(daten.get("antwort") or ""))
         if not erg.get("ok") or a is None or dok is None or plan is None:
             return erg
         a.update(paperless_plan=plan, paperless_hinweise=hinweise, paperless_stand="laeuft")
@@ -3489,6 +3549,26 @@ class Dokumentenimport:
         return {**erg, "paperless": {"eintragen": len(plan["dokumente"]), "vorschlaege": len(plan["vorschlaege"]),
                                      "so_lassen": len(plan["so_lassen"]), "nicht_uebernommen": hinweise,
                                      "hinweis": "Die Integration trägt die Entscheidungen jetzt in Paperless ein."}}
+
+    async def _antwort_geben(self, a: dict[str, Any], antwort: str) -> dict[str, Any]:
+        """Ab 1.76.0: Claudes Antwort an die Integration geben, die gefragt hat (<domain>.claude_antwort mit ziel,
+        auftrag, antwort). Hat sie sie übernommen, ist die Antwort gelesen – unter „Zu tun“ steht dann nichts."""
+        an = logik.antwort_an_sauber(a.get("antwort_an"))
+        if an is None or not self.hass.services.has_service(an["domain"], ANTWORT_DIENST):
+            return {"ok": False, "text": "Die Integration nimmt keine Antworten an."}
+        try:
+            async with asyncio.timeout(ERLEDIGEN_TIMEOUT_S):
+                r = await self.hass.services.async_call(an["domain"], ANTWORT_DIENST, {
+                    "ziel": an["ziel"], "auftrag": a["id"], "antwort": mehrzeilig(antwort, 4000)}, blocking=True,
+                    return_response=True)
+        except Exception as err:  # noqa: BLE001 – die Antwort ist gespeichert und bleibt im Assistenten lesbar
+            _LOGGER.warning("peBs Assistent: %s hat die Antwort nicht übernommen: %s", an["domain"], err)
+            r = {"ok": False, "fehler": str(err)}
+        r = r if isinstance(r, dict) else {}
+        if r.get("ok"):
+            a["gelesen"] = a.get("gelesen") or _iso()
+        self._speichern()
+        return {"ok": bool(r.get("ok")), "text": txt(r.get("text") or r.get("fehler"), 200)}
 
     async def _eintrag_erledigen(self, f: dict[str, Any], a: dict[str, Any], antwort: str = "",
                                  rueckgaengig: bool = False) -> dict[str, Any]:

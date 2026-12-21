@@ -570,6 +570,58 @@ def einkauf_beleg(dok: dict[str, Any]) -> dict[str, Any] | None:
             "abgeschlossen": bool(dok.get("abgeschlossen"))}
 
 
+# ---------------------------------------------------------------- Packungsfotos für peBs Medikamente (ab 1.76.0)
+
+PACKUNG_ARTEN = ("medikament", "insulin", "teststreifen", "cgm", "infusionsset", "reservoir", "kanuele", "lanzette",
+                 "pflaster", "zubehoer")
+PACKUNG_FELDER = {"name": 80, "einheit": 20, "pzn": 12, "gtin": 14, "ref": 30, "charge": 20, "seriennummer": 20,
+                  "wirkstoff": 80, "staerke": 40, "zweck": 200, "fuer": 60, "hinweis": 300}
+
+PACKUNG_ANLEITUNG = (
+    "packung (nur bei einem Foto oder Scan der Packung, des Etiketts oder des Strichcodes eines Medikaments oder von "
+    "Diabetes- und Medizinbedarf – Tabletten, Insulin, Teststreifen, Sensoren, Infusionssets, Reservoire, Pen-Nadeln, "
+    "Lanzetten; nicht bei Rezept, Rechnung, Medikationsplan oder Beipackzettel): Der Nutzer will damit den Artikel in peBs "
+    "Medikamente anlegen oder die Packung zum Bestand buchen. Setz packung = {name, art, einheit, packung, packungen, pzn, "
+    "gtin, ref, charge, verfall, seriennummer, wirkstoff, staerke, zweck, fuer, sicherheit, hinweis}. name: Handelsname "
+    "mit Stärke bzw. Größe („Beispielin Musterpharma 5 mg“, „Muster-Set 6 mm/80 cm“), ohne Packungsgröße; steht dasselbe "
+    "Produkt schon in packung_artikel, genau dessen Namen nehmen. art: eine von " + ", ".join(PACKUNG_ARTEN) + ". packung: "
+    "Inhalt EINER Packung als Zahl, einheit dazu (Tabletten, Kapseln, Stück, ml, Streifen …). packungen: wie viele "
+    "Packungen auf dem Foto zu sehen sind (sonst 1). verfall JJJJ-MM-TT (nur Monat: letzter Tag). Im Code-Text: (01) = "
+    "gtin, (17) = verfall JJMMTT, (10) = charge, (21) = seriennummer. ref: Artikelnummer (REF). Ist nur PZN, GTIN oder "
+    "REF lesbar oder fehlen Name, Inhalt oder Stärke: im Web nachschlagen (Online-Apotheken, Hersteller, "
+    "Gerätedatenbanken wie AccessGUDID) – nur nehmen, wenn die Seite genau diese Nummer nennt, und in hinweis sagen, was "
+    "nachgeschlagen ist. fuer nur, wenn die Person auf dem Foto steht. sicherheit hoch, mittel oder niedrig. Unklares "
+    "weglassen, nichts erfinden; ist nicht einmal der Name zu klären, packung ganz weglassen. Mehrere Fotos derselben "
+    "Packung einzeln auswerten – die Integration fasst sie zusammen. handlung „nein“ mit dem Text „Packung erkannt – unter "
+    "„Zu entscheiden“ zum Bestand buchen oder als Artikel anlegen.“; keine Aufgabe, keine rezepte."
+)
+
+
+def packung_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any] | None, list[str]]:
+    """Feld „packung“ der Auswertung (Packungsfoto für peBs Medikamente): bereinigen → (packung oder None, Hinweise)."""
+    if roh is None or roh == {}:
+        return None, []
+    if not isinstance(roh, dict) or not txt(roh.get("name"), 80):
+        return None, ["„packung“ ohne name – weggelassen."]
+    aus: dict[str, Any] = {k: wert for k, laenge in PACKUNG_FELDER.items() if (wert := txt(roh.get(k), laenge))}
+    art = txt(roh.get("art"), 20).lower()
+    aus["art"] = art if art in PACKUNG_ARTEN else ""
+    for k, hoechstens in (("packung", 100000), ("packungen", 50)):
+        try:
+            wert = float(str(roh.get(k)).replace(",", "."))
+        except ValueError:
+            continue
+        if 0 < wert <= hoechstens:
+            aus[k] = int(wert) if wert.is_integer() else wert
+    try:  # liegt meist in der Zukunft – nicht datum_sauber (das ist für Ausstellungsdaten)
+        aus["verfall"] = date.fromisoformat(txt(roh.get("verfall"), 10)).isoformat()
+    except ValueError:
+        pass
+    sicherheit = txt(roh.get("sicherheit"), 10).lower()
+    aus["sicherheit"] = sicherheit if sicherheit in SICHERHEIT else "mittel"
+    return aus, []
+
+
 # ---------------------------------------------------------------- Laborbefunde für peBs Laborwerte (ab 1.74.0)
 
 LABOR_MAX_WERTE = 300
@@ -1880,6 +1932,13 @@ def erledigen_sauber(roh: Any) -> dict[str, str] | None:
     if not _ERLEDIGEN_DOMAIN.fullmatch(domain) or not ziel:
         return None
     return {"domain": domain, "ziel": ziel, "was": txt(roh.get("was"), 160)}
+
+
+def antwort_an_sauber(roh: Any) -> dict[str, str] | None:
+    """Feld „antwort_an“ einer Frage (ab 1.76.0): domain (mit „pebs_“ vorne) und ziel – dorthin geht Claudes Antwort
+    über den festen Dienst <domain>.claude_antwort."""
+    e = erledigen_sauber(roh)
+    return {"domain": e["domain"], "ziel": e["ziel"]} if e else None
 
 
 def auftrag_antwort_pruefen(roh: Any, aufgaben: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
