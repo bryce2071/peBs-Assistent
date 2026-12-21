@@ -569,7 +569,8 @@
   `dok["packung_stand"]`, der Takt wiederholt bis `PACKUNG_VERSUCHE`); entschieden wird über „Zu entscheiden“ von peBs
   Medikamente. Karte: Feld `dokumente` eines Eintrags (`entPaperless`) hängt ihn an mehrere Dokumente. `frage` mit
   `antwort_an` (`logik.antwort_an_sauber`, `kern._antwort_geben`, fester Dienst `ANTWORT_DIENST`): Nutzer ist peBs
-  Medikamente (Artikel nur mit PZN). Ändern sich Felder oder Dienste, dort mitziehen. Tests: `tests/test_packung.py`.
+  Medikamente (Artikel nur mit PZN oder EAN). Ab 1.77.0 auch Nahrungsergänzung; `gtin` nimmt die EAN (nur Ziffern,
+  „X00…“ von Amazon fällt weg). Ob es eine Packung ist, entscheidet das Produkt auf dem Bild, nie die Nummer. Ändern sich Felder oder Dienste, dort mitziehen. Tests: `tests/test_packung.py`.
 - „Zu entscheiden“ ab 1.46.0 (Karte): Bereiche ab `ENT_ZU_AB` Einträgen zugeklappt, Wahl je Bereich im Browser
   (`ENT_ANSICHT_SPEICHER`, `_entGruppeOffen`), Feld `details` je Eintrag (`_entDetailsHtml`, Zeilen-Knöpfe `ent-teil` →
   `_entTun` mit `id` der Zeile, `ent-link`), Dokument im Eintrag (`_entDokPfad`: Dokument des Assistenten, sonst

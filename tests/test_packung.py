@@ -37,6 +37,10 @@ def test_packung_pruefen():
     p, _h = logik.packung_pruefen({"name": "X", "art": "quatsch", "verfall": "bald", "packung": "viele"})
     assert p == {"name": "X", "art": "", "sicherheit": "mittel"}
     assert logik.packung_pruefen({"pzn": "1"})[0] is None and logik.packung_pruefen(None) == (None, [])
+    for roh, soll in (("4 012345 678901", "4012345678901"), ("X001ABC234", None), (4012345678901, "4012345678901")):
+        assert logik.packung_pruefen({"name": "X", "gtin": roh})[0].get("gtin") == soll  # EAN (ab 1.77.0)
+    assert logik.packung_pruefen({"name": "X", "ean": "4012345678901"})[0]["gtin"] == "4012345678901"
+    assert "Nahrungsergänzung" in logik.PACKUNG_ANLEITUNG and "nie die Nummer" in logik.PACKUNG_ANLEITUNG
     assert "packung_artikel" in logik.PACKUNG_ANLEITUNG and "nichts erfinden" in logik.PACKUNG_ANLEITUNG
 
 

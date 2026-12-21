@@ -578,17 +578,25 @@ PACKUNG_FELDER = {"name": 80, "einheit": 20, "pzn": 12, "gtin": 14, "ref": 30, "
                   "wirkstoff": 80, "staerke": 40, "zweck": 200, "fuer": 60, "hinweis": 300}
 
 PACKUNG_ANLEITUNG = (
-    "packung (nur bei einem Foto oder Scan der Packung, des Etiketts oder des Strichcodes eines Medikaments oder von "
-    "Diabetes- und Medizinbedarf – Tabletten, Insulin, Teststreifen, Sensoren, Infusionssets, Reservoire, Pen-Nadeln, "
-    "Lanzetten; nicht bei Rezept, Rechnung, Medikationsplan oder Beipackzettel): Der Nutzer will damit den Artikel in peBs "
+    "packung (nur bei einem Foto oder Scan der Packung, Dose, des Etiketts oder des Strichcodes von: a) Medikamenten, "
+    "b) Nahrungsergänzung – Vitamine, Mineralstoffe, Omega-3 usw. zum Einnehmen in Portionen; Kennzeichen: "
+    "„Nahrungsergänzungsmittel“, „Food Supplement“, Verzehrempfehlung, Tabletten/Kapseln/Tropfen –, c) Diabetes- und "
+    "Medizinbedarf – Insulin, Teststreifen, Sensoren, Infusionssets, Reservoire, Pen-Nadeln, Lanzetten, Pflaster). "
+    "Entscheidend ist, was das Produkt ist, nie die Nummer: Eine PZN spricht für a) oder c), aber auch Kosmetik aus der "
+    "Apotheke hat eine; eine EAN steht auf fast jeder Ware und sagt nichts. Kein packung bei Lebensmitteln und Getränken "
+    "(auch mit Vitaminzusatz), Kosmetik, Pflege, Haushalt, Tierbedarf, Technik und anderer Ware, auch nicht bei Rezept, "
+    "Rechnung, Kassenzettel, Medikationsplan oder Beipackzettel. Ist nur ein Strichcode zu sehen: Nummer nachschlagen und "
+    "danach entscheiden; bleibt offen, ob es zu a) bis c) gehört: packung weglassen und das in der Zusammenfassung sagen. Der Nutzer will damit den Artikel in peBs "
     "Medikamente anlegen oder die Packung zum Bestand buchen. Setz packung = {name, art, einheit, packung, packungen, pzn, "
     "gtin, ref, charge, verfall, seriennummer, wirkstoff, staerke, zweck, fuer, sicherheit, hinweis}. name: Handelsname "
     "mit Stärke bzw. Größe („Beispielin Musterpharma 5 mg“, „Muster-Set 6 mm/80 cm“), ohne Packungsgröße; steht dasselbe "
     "Produkt schon in packung_artikel, genau dessen Namen nehmen. art: eine von " + ", ".join(PACKUNG_ARTEN) + ". packung: "
     "Inhalt EINER Packung als Zahl, einheit dazu (Tabletten, Kapseln, Stück, ml, Streifen …). packungen: wie viele "
     "Packungen auf dem Foto zu sehen sind (sonst 1). verfall JJJJ-MM-TT (nur Monat: letzter Tag). Im Code-Text: (01) = "
-    "gtin, (17) = verfall JJMMTT, (10) = charge, (21) = seriennummer. ref: Artikelnummer (REF). Ist nur PZN, GTIN oder "
-    "REF lesbar oder fehlen Name, Inhalt oder Stärke: im Web nachschlagen (Online-Apotheken, Hersteller, "
+    "gtin, (17) = verfall JJMMTT, (10) = charge, (21) = seriennummer. gtin: auch die EAN (8 oder 13 Ziffern unter dem "
+    "Strichcode oder hinter „EAN“) – immer angeben, wenn lesbar, nur Ziffern; Amazon-Nummern („X00…“, „B0…“) sind keine. "
+    "Nahrungsergänzung: art „medikament“, name mit Hersteller. ref: Artikelnummer (REF). Ist nur PZN, GTIN oder "
+    "REF lesbar oder fehlen Name, Inhalt oder Stärke: im Web nachschlagen (Online-Apotheken, Hersteller, Shops, "
     "Gerätedatenbanken wie AccessGUDID) – nur nehmen, wenn die Seite genau diese Nummer nennt, und in hinweis sagen, was "
     "nachgeschlagen ist. fuer nur, wenn die Person auf dem Foto steht. sicherheit hoch, mittel oder niedrig. Unklares "
     "weglassen, nichts erfinden; ist nicht einmal der Name zu klären, packung ganz weglassen. Mehrere Fotos derselben "
@@ -603,6 +611,9 @@ def packung_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any]
         return None, []
     if not isinstance(roh, dict) or not txt(roh.get("name"), 80):
         return None, ["„packung“ ohne name – weggelassen."]
+    roh = {**roh, "gtin": roh.get("gtin") or roh.get("ean")}
+    nummer = re.sub(r"[\s-]", "", str(roh["gtin"] or ""))  # „4 012345 678901“ → nur Ziffern; „X00…“ ist keine EAN
+    roh["gtin"] = nummer if re.fullmatch(r"\d{8}|\d{12,14}", nummer) else ""
     aus: dict[str, Any] = {k: wert for k, laenge in PACKUNG_FELDER.items() if (wert := txt(roh.get(k), laenge))}
     art = txt(roh.get("art"), 20).lower()
     aus["art"] = art if art in PACKUNG_ARTEN else ""
