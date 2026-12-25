@@ -140,7 +140,9 @@ ordner:
 wiederholen:
   fields:
     id:
-      required: true
+      selector:
+        text:
+    ids:
       selector:
         text:
     ohne_entsperren:
@@ -149,7 +151,9 @@ wiederholen:
 entfernen:
   fields:
     id:
-      required: true
+      selector:
+        text:
+    ids:
       selector:
         text:
     paperless_loeschen:
@@ -638,8 +642,10 @@ vergleich:
 person:
   fields:
     id:
-      required: true
       example: "d1a2b3c4d5"
+      selector:
+        text:
+    ids:
       selector:
         text:
     person:

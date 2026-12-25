@@ -1380,8 +1380,12 @@ class Dokumentenimport:
         if name == DIENST_PAPERLESS_UEBERNEHMEN:
             return await self.pl_eingang.von_hand(daten)
         if name == DIENST_WIEDERHOLEN:
+            if daten.get("ids") not in (None, "", []):
+                return await self._viele(daten, self._wiederholen)
             return await self._wiederholen(daten)
         if name == DIENST_ENTFERNEN:
+            if daten.get("ids") not in (None, "", []):
+                return await self._viele(daten, self._entfernen)
             return await self._entfernen(daten)
         if name == DIENST_EINSTELLUNGEN:
             return self._einstellungen(daten)
@@ -1456,6 +1460,8 @@ class Dokumentenimport:
         if name == DIENST_LABOR_NACHHOLEN:
             return await self._labor_nachholen(daten)
         if name == DIENST_PERSON:
+            if daten.get("ids") not in (None, "", []):
+                return await self._viele(daten, self._person_setzen)
             return self._person_setzen(daten)
         if name == DIENST_STEUER:
             return self._steuer_dienst(daten)
@@ -2667,7 +2673,7 @@ class Dokumentenimport:
 
     @callback
     def _neu_auswerten(self, daten: dict[str, Any]) -> dict[str, Any]:
-        ids = logik.ids_sauber(daten.get("ids") or daten.get("id")) or []
+        ids = logik.ids_sauber(daten.get("ids") or daten.get("id"), MAX_SAMMEL) or []
         einzeln = set(ids)
         if wahr(daten.get("alle_im_import")):
             ohne = wahr(daten.get("nur_ohne_vorschlag"))
@@ -2692,6 +2698,8 @@ class Dokumentenimport:
         """Einsortieren (Karte): ein Dokument – auf Wunsch gleich abschließen –, in einen anderen Ordner, zurück in den
         Import-Ordner oder mehrere auf einmal (``ids``, jeweils in den vorgeschlagenen Ordner)."""
         if daten.get("ids") not in (None, "", []):
+            if wahr(daten.get("zurueck")):
+                return await self._viele(daten, self._ablage_zurueck_dienst)
             return await self._ablegen_alle(daten)
         dok = self._dok(daten.get("id"))
         if dok is None:
@@ -2722,7 +2730,9 @@ class Dokumentenimport:
 
     async def _ablegen_alle(self, daten: dict[str, Any]) -> dict[str, Any]:
         """„Alle einsortieren“: jedes Dokument in seinen vorgeschlagenen Ordner (Name nach der Einstellung). Mit
-        ``abschliessen`` werden die abgeschlossen, bei denen nichts mehr zu tun ist – Aufgaben werden nie abgehakt."""
+        ``abschliessen`` werden die abgeschlossen, bei denen nichts mehr zu tun ist – Aufgaben werden nie abgehakt. Mit
+        ``ordner`` (ab 1.82.0, mehrere markieren) kommen alle in diesen Ordner, auch schon einsortierte."""
+        fest = txt(daten.get("ordner"), 300)
         ids = logik.ids_sauber(daten.get("ids"), MAX_SAMMEL) or []
         abschliessen = wahr(daten.get("abschliessen"))
         eingeordnet: list[str] = []
@@ -2735,12 +2745,12 @@ class Dokumentenimport:
                 continue
             ablage = dok.setdefault("ablage", {})
             titel = (dok.get("auswertung") or {}).get("titel") or dok.get("name") or dok_id
-            if not ablage.get("erledigt"):
-                if not ablage.get("vorschlag"):
+            if fest or not ablage.get("erledigt"):
+                if not (fest or ablage.get("vorschlag")):
                     fehler.append({"id": dok_id, "titel": titel, "fehler": "Kein Ordner-Vorschlag."})
                     continue
-                erg = await self._ablegen(dok, ablage["vorschlag"], ablage.get("dateiname") or "", neu_erlaubt=True,
-                                          manuell=True)
+                name = "" if ablage.get("erledigt") else ablage.get("dateiname") or ""  # einsortiert: Name bleibt
+                erg = await self._ablegen(dok, fest or ablage["vorschlag"], name, neu_erlaubt=True, manuell=True)
                 if not erg.get("ok"):
                     fehler.append({"id": dok_id, "titel": titel, "fehler": erg.get("fehler") or "Fehler"})
                     continue
@@ -2755,6 +2765,31 @@ class Dokumentenimport:
         return {"ok": bool(eingeordnet or abgeschlossen) or not fehler, "eingeordnet": len(eingeordnet),
                 "abgeschlossen": len(abgeschlossen), "offen": len(offen), "fehler": fehler,
                 "ids_abgeschlossen": abgeschlossen, "ids_eingeordnet": eingeordnet}
+
+    async def _ablage_zurueck_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        dok = self._dok(daten.get("id"))
+        return await self._ablage_zurueck(dok) if dok else {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+
+    async def _viele(self, daten: dict[str, Any], einzeln: Any) -> dict[str, Any]:
+        """Ab 1.82.0 – einen Dienst für ein Dokument (``einzeln``) der Reihe nach für ``ids`` ausführen. Antwort: ok
+        (mindestens eins geklappt), anzahl, ids (geklappt) und fehler (Liste mit id, titel, fehler)."""
+        geklappt: list[str] = []
+        fehler: list[dict[str, str]] = []
+        for dok_id in logik.ids_sauber(daten.get("ids"), MAX_SAMMEL) or []:
+            dok = self._dok(dok_id)
+            if dok is None:
+                continue
+            titel = (dok.get("auswertung") or {}).get("titel") or dok.get("name") or dok_id
+            erg = einzeln({**{k: v for k, v in daten.items() if k != "ids"}, "id": dok_id})
+            if hasattr(erg, "__await__"):
+                erg = await erg
+            if erg.get("ok"):
+                geklappt.append(dok_id)
+            else:
+                fehler.append({"id": dok_id, "titel": titel, "fehler": erg.get("fehler") or "Fehler"})
+        if not geklappt and not fehler:
+            fehler.append({"id": "", "titel": "", "fehler": "Unbekannte Dokument-Kennung."})
+        return {"ok": bool(geklappt), "anzahl": len(geklappt), "ids": geklappt, "fehler": fehler}
 
     @callback
     def _abschluss(self, dok: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:

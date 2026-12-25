@@ -371,3 +371,44 @@ async def test_pfade_umziehen_nach_ordnerstruktur(hass, paperless, webdav):
     assert antwort["geaendert"] == 1 and d["drive_pfad"] == "/home/Drive/Haus/Strom/Rechnung (2).pdf"
     assert d["ablage"]["ordner"] == "Haus/Strom"
     assert (await dienst(hass, "pfade_umziehen", wege=[]))["geaendert"] == 0
+
+
+@pytest.mark.asyncio
+async def test_mehrere_dokumente_auf_einmal(hass, paperless, webdav):
+    """Ab 1.82.0: mehrere markieren – ein Ordner für alle, zurück, Person, neu auswerten, entfernen."""
+    kern = await einrichten(hass, paperless, webdav, {"einsortieren": "vorschlag", "umbenennen": True})
+    a = await ausgewertet(hass, kern, "a.pdf", inhalt=PDF + b"a")
+    b = await ausgewertet(hass, kern, "b.pdf", OHNE_AUFGABEN, inhalt=PDF + b"b")
+    c = await ausgewertet(hass, kern, "c.pdf", {**OHNE_AUFGABEN, "ablage": {}}, inhalt=PDF + b"c")
+    ids = [a["id"], b["id"], c["id"]]
+
+    # ein Ordner für alle – auch ohne Vorschlag; danach abschließen nur ohne offene Aufgaben
+    antwort = await dienst(hass, "ablegen", ids=ids, ordner="Archiv/2026", abschliessen=True)
+    assert antwort["ok"] and antwort["eingeordnet"] == 3 and not antwort["fehler"], antwort
+    assert antwort["abgeschlossen"] == 2 and antwort["offen"] == 1 and not a.get("abgeschlossen")
+    assert all(d["drive_pfad"].startswith("/home/Drive/Archiv/2026/") for d in (a, b, c))
+
+    # alle zurück in den Import-Ordner; ein zweites Mal geht nicht mehr
+    antwort = await dienst(hass, "ablegen", ids=ids, zurueck=True)
+    assert antwort["ok"] and antwort["ids"] == ids and not b["abgeschlossen"]
+    assert all(d["drive_pfad"].startswith(IMPORT) for d in (a, b, c))
+    antwort = await dienst(hass, "ablegen", ids=ids, zurueck=True)
+    assert not antwort["ok"] and len(antwort["fehler"]) == 3
+
+    # schon einsortiert: ein anderer Ordner verschiebt, der Name bleibt
+    assert (await dienst(hass, "ablegen", ids=[b["id"]]))["ok"]
+    name = b["drive_pfad"].rsplit("/", 1)[-1]
+    assert (await dienst(hass, "ablegen", ids=[b["id"]], ordner="Archiv"))["ok"]
+    assert b["drive_pfad"] == f"/home/Drive/Archiv/{name}"
+
+    antwort = await dienst(hass, "person", ids=ids, person="Anna")
+    assert antwort["anzahl"] == 3 and all(d["fuer_hand"] == "Anna" for d in (a, b, c))
+    assert (await dienst(hass, "person", ids=ids, automatisch=True))["ok"] and "fuer_hand" not in a
+
+    antwort = await dienst(hass, "neu_auswerten", ids=ids)
+    assert antwort["anzahl"] == 3 and all(d["warte_auf_neu"] for d in (a, b, c))
+
+    antwort = await dienst(hass, "entfernen", ids=[a["id"], b["id"]])
+    assert antwort["ok"] and antwort["anzahl"] == 2 and set(kern.daten["dokumente"]) == {c["id"]}
+    assert webdav.dateien.get(a["drive_pfad"]) is not None  # ohne Häkchen bleibt die Datei
+    assert not (await dienst(hass, "entfernen", ids=["dunbekannt"]))["ok"]

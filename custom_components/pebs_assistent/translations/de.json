@@ -413,7 +413,7 @@
         },
         "ids": {
           "name": "Mehrere Dokumente",
-          "description": "„Alle einsortieren“: Kennungen; jedes kommt in seinen vorgeschlagenen Ordner."
+          "description": "„Alle einsortieren“: Kennungen; jedes kommt in seinen vorgeschlagenen Ordner – mit „Ordner“ alle in diesen."
         },
         "ordner": {
           "name": "Ordner",
@@ -475,6 +475,10 @@
           "name": "Dokument",
           "description": "Kennung d…"
         },
+        "ids": {
+          "name": "Mehrere Dokumente",
+          "description": "Mehrere Kennungen statt einer (ab 1.82.0)."
+        },
         "ohne_entsperren": {
           "name": "Ohne Entsperren weiter",
           "description": "Ein PDF mit Passwort, zu dem keins der hinterlegten Passwörter passt, so verarbeiten, wie es ist (ab 1.57.0)."
@@ -488,6 +492,10 @@
         "id": {
           "name": "Dokument",
           "description": "Kennung d…"
+        },
+        "ids": {
+          "name": "Mehrere Dokumente",
+          "description": "Mehrere Kennungen statt einer (ab 1.82.0)."
         },
         "paperless_loeschen": {
           "name": "In Paperless löschen",
@@ -962,6 +970,10 @@
         "id": {
           "name": "Dokument",
           "description": "Kennung d…"
+        },
+        "ids": {
+          "name": "Mehrere Dokumente",
+          "description": "Mehrere Kennungen statt einer (ab 1.82.0)."
         },
         "person": {
           "name": "Person",

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.81.0";
+const VERSION = "1.82.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -213,6 +213,8 @@ const MAIL_FILTER = [
   ["abmelden", "Abmelden möglich"], ["abstellbar", "Abstellbar"], ["zugeordnet", "Zugeordnet"], ["werbung", "Werbung & Newsletter"], ["spam", "Spam-Verdacht"],
   ["erledigt", "Erledigt"], ["ausgeblendet", "Ausgeblendet"],
 ];
+const DOK_JE_LAUF = 15; // so viele Dokumente wertet Claude je Lauf aus (Arbeitsanweisung)
+const DOK_MARK_MAX = 150; // so viele Dokumente auf einmal ankreuzen – so viele zeigt die Liste (Dienste: MAX_SAMMEL)
 const MARK_MAX = 300; // so viele Mails auf einmal ankreuzen (wie MAIL_AEHNLICHE_MAX im Dienst mail)
 const MAIL_CLAUDE = [
   ["sofort", "Sofort", "Etwa 10 Minuten sammeln, dann auswerten."],
@@ -2812,6 +2814,8 @@ class PebsAssistentKarte extends HTMLElement {
     // {aus: Set (abgewählt), frage, gmail (auch im ganzen Gmail-Konto), gmailDaten, gmailLaedt, gmailFehler, gmailSuche, gmailNr}
     // ab 1.80.0: Mails in der Liste ankreuzen – {ids: Set, auf (ablegen | mehr | ""), frage, abhaken, erledigt}
     this._mMark = { ids: new Set(), auf: "", frage: null, abhaken: true, erledigt: false };
+    this._dMark = { ids: new Set(), auf: "", frage: null, abhaken: true, abschliessen: true }; // Dokumente (ab 1.82.0)
+    this._dMarkZurueck = null; // „Rückgängig“ in der Meldung danach: {dienst, daten, text}
     this._mMarkZurueck = null; // „Rückgängig“ in der Meldung danach: {ids, aktion, text}
     this._nas = {}; // Berichte // Berichte der NAS je Mail: {laedt} | {liste} | {fehler}
     this._nasFrage = null; // Rückfrage vor dem Schalten eines NAS-Berichts: {mail, id, aktion}
@@ -3697,24 +3701,195 @@ class PebsAssistentKarte extends HTMLElement {
     return "";
   }
 
-  _dokumenteHtml() {
+  /* Die Dokumente der Auswahl in der Reihenfolge der Liste (Rechnungen nach Stand und Fälligkeit). */
+  _gefiltertSortiert() {
     const liste = this._gefiltert();
+    if (this._filter === "rechnungen") {
+      liste.sort((x, y) => (RECHNUNG_STAND[x.rechnung?.stand]?.[0] ?? 99) - (RECHNUNG_STAND[y.rechnung?.stand]?.[0] ?? 99)
+        || String(x.rechnung?.faellig || "9999").localeCompare(String(y.rechnung?.faellig || "9999")));
+    }
+    return liste;
+  }
+
+  /* Was davon zu sehen ist – nur das lässt sich ankreuzen. */
+  _gefiltertSicht() { return this._gefiltertSortiert().slice(0, DOK_MARK_MAX); }
+
+  _dokumenteHtml() {
+    const liste = this._gefiltertSortiert();
     const antworten = this._dokumente().some((d) => this._neueAntworten(d).length);
     const zu = this._dokumente().filter((d) => d.abgeschlossen).length;
     const zeigen = (k) => (k === "import" ? this._d.einstellungen?.webdav : k === "antworten" ? antworten || this._filter === k : k === "abgeschlossen" ? zu || this._filter === k : k === "rechnungen" ? (this._d.rechnungen?.anzahl || 0) > 0 || this._filter === k : true);
     const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : k === "abgeschlossen" ? `<ha-icon icon="mdi:archive-check-outline"></ha-icon>${n} (${zu})` : n}</button>`).join("");
     let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" data-feld-bleibt="suche" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}" autocomplete="off"><button class="x" data-aktion="suche-leer" ${this._suche ? "" : "hidden"}><ha-icon icon="mdi:close"></ha-icon></button></div><div class="pchips" data-anker="filter">${filter}</div>`;
-    if (this._filter === "rechnungen") {
-      html += this._rechnungenKopfHtml();
-      liste.sort((x, y) => (RECHNUNG_STAND[x.rechnung?.stand]?.[0] ?? 99) - (RECHNUNG_STAND[y.rechnung?.stand]?.[0] ?? 99)
-        || String(x.rechnung?.faellig || "9999").localeCompare(String(y.rechnung?.faellig || "9999")));
-    }
+    if (this._filter === "rechnungen") html += this._rechnungenKopfHtml();
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
-    html += this._sammelHtml();
-    html += this._nichtsHtml(liste);
+    const kaesten = this._sammelHtml() + this._nichtsHtml(liste);
+    html += kaesten;
+    // ab 1.82.0: Kästchen – nicht, solange oben eine eigene Liste zum Abwählen offen ist (sonst zwei Auswahlen)
+    this._dMarkAus = /class="sammel (nichts )?offen"/.test(kaesten);
+    this._dMarkPruefen(liste.slice(0, DOK_MARK_MAX));
     if (!liste.length) return html + `<div class="leer klein">${this._filter === "antworten" && !this._suche ? "Keine ungelesenen Antworten von Claude mehr." : this._filter === "abgeschlossen" && !this._suche ? "Noch nichts abgeschlossen." : this._filter === "rechnungen" ? "Keine Rechnungen für diese Auswahl." : "Keine Dokumente für diese Auswahl."}</div>`;
-    html += `<div class="liste">${liste.slice(0, 150).map((d) => this._dokHtml(d)).join("")}</div>`;
-    return html;
+    if (!this._dMarkAus && liste.length > 1 && !this._dMark.ids.size) html += `<div class="knoepfe"><button class="knopf klein flach" data-aktion="dmark-alle"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon>${liste.length > DOK_MARK_MAX ? `Die ersten ${DOK_MARK_MAX} markieren` : "Alle markieren"}</button></div>`;
+    html += `<div class="liste">${liste.slice(0, DOK_MARK_MAX).map((d) => this._dokHtml(d)).join("")}</div>`;
+    return html + this._dMarkHtml();
+  }
+
+  // ------------------------------------------------------------------ Mehrere Dokumente ankreuzen (ab 1.82.0)
+  // Wie bei den Mails (_mMark…): Kästchen vor jedem Dokument der Liste, unten im Bild eine Leiste mit den Aktionen für
+  // alle angekreuzten. Es zählt nur, was in der Liste zu sehen ist.
+
+  _dMarkPruefen(sicht) {
+    const da = new Set(this._dMarkAus ? [] : sicht.map((d) => d.id));
+    const s = this._dMark;
+    const vorher = s.ids.size;
+    for (const id of [...s.ids]) if (!da.has(id)) s.ids.delete(id);
+    if (s.ids.size !== vorher) s.frage = null; // die Rückfrage galt für eine andere Zahl
+    if (vorher && !s.ids.size) this._dMarkLeeren();
+  }
+
+  _dMarkLeeren() {
+    this._dMark = { ids: new Set(), auf: "", frage: null, abhaken: true, abschliessen: true };
+    delete this._form["ablage:*dmark"];
+  }
+
+  /* Die angekreuzten Dokumente, in der Reihenfolge der Liste. */
+  _dMarkListe() { return this._gefiltertSicht().filter((d) => this._dMark.ids.has(d.id)); }
+
+  _dMarkOrdner() { return String(this._form["ablage:*dmark"]?.ordner || "").trim(); }
+
+  /* Lässt sich die Datei einsortieren? (dieselbe Bedingung wie unter „Ablage & Abschluss“) */
+  _dAblegbar(d) {
+    const e = this._d.einstellungen || {};
+    return !IN_ARBEIT.includes(d.status) && e.einsortieren !== "aus" && e.webdav !== false && !!d.auswertung && !!d.drive_ok && !!d.drive_pfad;
+  }
+
+  _dVorschlag(d) { return this._dAblegbar(d) && !d.ablage?.erledigt && !!d.ablage?.vorschlag; }
+
+  _dProblem(d) { return d.status === "fehler" || !!d.warnung || !!d.ablage?.fehler || !!d.textebene?.wiederholbar || (d.weitergaben || []).some((w) => w.status === "fehler"); }
+
+  _dZahl(n) { return `${n} ${n === 1 ? "Dokument" : "Dokumente"}`; }
+
+  /* „ Nicht geklappt: …“ aus der Fehlerliste der Dienste (höchstens drei mit Namen). */
+  _dFehlerText(fehler) {
+    const f = Array.isArray(fehler) ? fehler : [];
+    if (!f.length) return "";
+    return ` ${f.length} nicht: ${f.slice(0, 3).map((x) => `${x.titel} (${x.fehler})`).join("; ")}${f.length > 3 ? ` und ${f.length - 3} weitere` : ""}.`;
+  }
+
+  _dFehlerErster(r) { return Array.isArray(r?.fehler) ? r.fehler[0]?.fehler || "" : r?.fehler || ""; }
+
+  _dMarkHtml() {
+    const liste = this._dMarkAus ? [] : this._dMarkListe();
+    if (!liste.length) return "";
+    const s = this._dMark;
+    const n = liste.length;
+    const alle = this._gefiltertSicht().length;
+    const knopf = (aktion, wert, icon, text, klasse = "flach") => `<button class="knopf klein ${klasse}" data-aktion="${aktion}" data-wert="${esc(wert)}"><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
+    let html = `<div class="mm-leiste" data-rollen="dm-leiste" role="group" aria-label="Markierte Dokumente"><div class="mm-kopf"><b>${n} markiert</b>${n < alle ? `<button class="link" data-aktion="dmark-alle">Alle ${alle} markieren</button>` : ""}<button class="link mm-weg" data-aktion="dmark-leer"><ha-icon icon="mdi:close"></ha-icon>Aufheben</button></div>`;
+    if (s.frage) return `${html}${this._dMarkFrageHtml(liste)}</div>`;
+    if (s.auf === "ablegen") html += this._dMarkAblegenHtml(liste);
+    if (s.auf === "mehr") {
+      const namen = [...new Set([...(this._d.einstellungen?.haushalt || []), ...liste.map((d) => this._personVon(d).name).filter(Boolean)])];
+      const chip = (wert, text) => `<button class="pchip" data-aktion="dmark-los" data-wert="${esc(wert)}">${esc(text)}</button>`;
+      html += `<div class="mm-form"><div class="ms-teil"><ha-icon icon="mdi:account-outline"></ha-icon>Für wen</div><div class="pchips">${namen.map((x) => chip(`person:${x}`, x)).join("")}${chip("person:", "niemand Bestimmtes")}${chip("person-auto", "automatisch")}</div></div>`;
+      html += `<div class="knoepfe mm-mehr">${liste.some((d) => this._dProblem(d)) ? knopf("dmark-los", "wiederholen", "mdi:restart", "Erneut versuchen") : ""}${liste.some((d) => d.abgeschlossen) && !liste.every((d) => d.abgeschlossen) ? knopf("dmark-los", "wieder_oeffnen", "mdi:archive-arrow-up-outline", "Wieder in die Liste") : ""}${knopf("dmark-los", "entfernen", "mdi:delete-outline", "Entfernen …", "flach rot")}</div>`;
+    }
+    html += `<div class="knoepfe">${[
+      liste.every((d) => d.abgeschlossen) ? knopf("dmark-los", "wieder_oeffnen", "mdi:archive-arrow-up-outline", "Wieder in die Liste") : knopf("dmark-los", "abschliessen", "mdi:archive-check-outline", "Abschließen", "gruen-knopf"),
+      this._d.einstellungen?.einsortieren !== "aus" ? knopf("dmark-auf", "ablegen", "mdi:folder-move-outline", "Ablegen …", s.auf === "ablegen" ? "" : "flach") : "",
+      liste.some((d) => d.paperless_ok) ? knopf("dmark-los", "neu_auswerten", "mdi:refresh", "Neu auswerten") : "",
+      knopf("dmark-auf", "mehr", "mdi:dots-horizontal", "Mehr …", s.auf === "mehr" ? "" : "flach"),
+    ].join("")}</div>`;
+    return `${html}</div>`;
+  }
+
+  /* „Ablegen …“ in der Leiste: ein Ordner für alle oder je Dokument Claudes Vorschlag. */
+  _dMarkAblegenHtml(liste) {
+    const kann = liste.filter((d) => this._dAblegbar(d));
+    const mit = liste.filter((d) => this._dVorschlag(d));
+    let html = `<div class="mm-form"><div class="ms-teil"><ha-icon icon="mdi:folder-move-outline"></ha-icon>In Synology Drive ablegen</div>`;
+    if (!kann.length) return `${html}<div class="klein">Keins der markierten Dokumente lässt sich ablegen – sie liegen nur in Paperless (Altbestand) oder sind noch in Arbeit.</div></div>`;
+    if (kann.length < liste.length) html += `<div class="klein">Gilt für ${kann.length} von ${liste.length} – die übrigen liegen nur in Paperless (Altbestand) oder sind noch in Arbeit und bleiben, wie sie sind.</div>`;
+    if (mit.length) {
+      const je = new Map();
+      for (const d of mit) je.set(d.ablage.vorschlag, (je.get(d.ablage.vorschlag) || 0) + 1);
+      html += `<div class="knoepfe"><button class="knopf klein" data-aktion="dmark-los" data-wert="vorschlag"><ha-icon icon="mdi:robot-outline"></ha-icon>Wie Claude vorschlägt${mit.length < liste.length ? ` (${mit.length} von ${liste.length})` : ""}</button></div>`;
+      html += `<div class="klein">${[...je].map(([o, x]) => `${x} × ${esc(o)}`).join(" · ")}</div>`;
+    }
+    const ordner = this._form["ablage:*dmark"]?.ordner || "";
+    html += `<div class="ablage-zeile"><input class="feld" name="ordner-dmark" data-key="ablage:*dmark" data-feld="ordner" data-ordner-feld="*dmark" value="${esc(ordner)}" placeholder="${mit.length ? "Oder ein Ordner für alle" : "Ordner, z. B. Versicherungen/Auto"}" aria-label="Ordner für alle markierten" autocomplete="off" spellcheck="false"><button class="knopf klein" data-aktion="dmark-los" data-wert="ablegen"><ha-icon icon="mdi:folder-move-outline"></ha-icon>Ablegen</button></div>`;
+    html += `<div class="ordner-info" data-ordner-info="*dmark">${this._ordnerInfo(ordner, "*dmark")}</div>`;
+    html += `<label class="schalter"><input type="checkbox" name="dmark-abschliessen" ${this._dMark.abschliessen ? "checked" : ""}><span>danach abschließen, wenn nichts mehr zu tun ist</span></label>`;
+    return `${html}</div>`;
+  }
+
+  _dMarkFrageHtml(liste) {
+    const f = this._dMark.frage;
+    const n = this._dZahl(liste.length);
+    const offen = liste.reduce((x, d) => x + this._mOffen(d).length, 0);
+    const ja = (text, icon, klasse = "") => `<div class="knoepfe"><button class="knopf klein ${klasse}" data-aktion="dmark-ja" data-wert="${f}"><ha-icon icon="${icon}"></ha-icon>${text}</button><button class="knopf klein flach" data-aktion="dmark-nein">Abbrechen</button></div>`;
+    if (f === "abschliessen") return `<div class="frage abschluss"><b>${n} abschließen?</b><div class="klein">${offen === 1 ? "Eine Aufgabe ist" : `${offen} Aufgaben sind`} noch offen.</div><label class="schalter"><input type="checkbox" name="dmark-abhaken" ${this._dMark.abhaken ? "checked" : ""}><span>offene Aufgaben dabei als erledigt abhaken – sonst bleiben sie unter „Zu tun“</span></label>${ja("Abschließen", "mdi:archive-check-outline")}</div>`;
+    if (f === "neu_auswerten") return `<div class="frage abschluss"><b>${n} neu auswerten?</b><div class="klein">Claude schafft etwa ${DOK_JE_LAUF} je Lauf – das dauert also mehrere Läufe. Abgeschlossene kommen dabei zurück in die Liste.</div>${ja("Neu auswerten", "mdi:refresh")}</div>`;
+    return `<div class="frage"><b>${n} aus der Liste nehmen?</b><div class="klein">Dabei gehen Auswertung, Aufgaben und Antworten verloren${offen ? ` – auch ${offen === 1 ? "eine offene Aufgabe" : `${offen} offene Aufgaben`}` : ""}. Nur wegräumen? Dafür gibt es „Abschließen“.</div>
+      ${liste.some((d) => d.paperless_id && !d.duplikat) ? `<label class="schalter"><input type="checkbox" name="dmark-pl"><span>auch in Paperless löschen (Papierkorb)</span></label>` : ""}
+      ${liste.some((d) => d.drive_ok && d.drive_pfad) ? `<label class="schalter"><input type="checkbox" name="dmark-dr"><span>auch in Synology Drive löschen</span></label>` : ""}${ja("Entfernen", "mdi:delete-outline", "rot-voll")}</div>`;
+  }
+
+  /* Aktion für alle angekreuzten ausführen (el: der Knopf). */
+  async _dMarkAusfuehren(el, aktion) {
+    const s = this._dMark;
+    const alle = this._dMarkListe();
+    const person = aktion.startsWith("person");
+    const passt = { abschliessen: (d) => !d.abgeschlossen || this._mOffen(d).length, wieder_oeffnen: (d) => d.abgeschlossen, vorschlag: (d) => this._dVorschlag(d), ablegen: (d) => this._dAblegbar(d), neu_auswerten: (d) => d.paperless_ok, wiederholen: (d) => this._dProblem(d) }[aktion];
+    const liste = passt ? alle.filter(passt) : alle;
+    if (!liste.length) { this._meldung("Für keins der markierten Dokumente möglich.", true); return; }
+    const ids = liste.map((d) => d.id);
+    const ordner = this._dMarkOrdner();
+    const haken = (name) => !!this.shadowRoot.querySelector(`input[name=${name}]`)?.checked;
+    const [dienst, daten] = person ? ["person", { ids, ...(aktion === "person-auto" ? { automatisch: true } : { person: aktion.slice(7) }) }]
+      : aktion === "abschliessen" ? ["abschliessen", { ids, aufgaben_erledigen: s.frage === "abschliessen" && s.abhaken }]
+      : aktion === "wieder_oeffnen" ? ["abschliessen", { ids, wieder_oeffnen: true }]
+      : aktion === "vorschlag" ? ["ablegen", { ids, abschliessen: s.abschliessen }]
+      : aktion === "ablegen" ? ["ablegen", { ids, ordner, abschliessen: s.abschliessen }]
+      : aktion === "entfernen" ? ["entfernen", { ids, paperless_loeschen: haken("dmark-pl"), drive_loeschen: haken("dmark-dr") }]
+      : [aktion, { ids }];
+    const warOffen = liste.filter((d) => !d.abgeschlossen).map((d) => d.id);
+    const warEinsortiert = new Set(liste.filter((d) => d.ablage?.erledigt).map((d) => d.id));
+    await this._sp.speichern(el, async () => {
+      const r = await this._dienst(dienst, daten);
+      if (!r) return false;
+      const fehler = Array.isArray(r.fehler) ? r.fehler : [];
+      if (!r.ok) {
+        const grund = this._dFehlerErster(r) || "Nicht ausgeführt.";
+        this._meldung(`Nicht ausgeführt.${this._dFehlerText(fehler) || ` ${grund}`}`, true);
+        this._ladenBald();
+        return grund;
+      }
+      const n = this._dZahl(r.anzahl ?? r.eingeordnet ?? ids.length);
+      this._dMarkZurueck = null;
+      let text = "";
+      if (aktion === "abschliessen") {
+        text = `${n} abgeschlossen${r.aufgaben_erledigt ? `, ${r.aufgaben_erledigt} ${r.aufgaben_erledigt === 1 ? "Aufgabe" : "Aufgaben"} abgehakt` : ""} – jetzt unter „Abgeschlossen“.`;
+        if (warOffen.length) this._dMarkZurueck = { dienst: "abschliessen", daten: { ids: warOffen, wieder_oeffnen: true }, text: "Wieder in der Liste." };
+      } else if (aktion === "vorschlag" || aktion === "ablegen") {
+        text = `${n} ${aktion === "ablegen" ? `in „${ordner}“` : "nach Claudes Vorschlag"} abgelegt${r.abgeschlossen ? `, ${r.abgeschlossen} abgeschlossen` : ""}${r.offen ? `, ${r.offen} mit offenen Aufgaben ${r.offen === 1 ? "bleibt" : "bleiben"} in der Liste` : ""}.`;
+        const gelegt = r.ids_eingeordnet || [];
+        // zurück geht es nur in den Import-Ordner – deshalb nicht, wenn etwas vorher schon woanders einsortiert war
+        if (gelegt.length && !gelegt.some((id) => warEinsortiert.has(id))) this._dMarkZurueck = { dienst: "ablegen", daten: { ids: gelegt, zurueck: true }, text: "Zurück im Import-Ordner." };
+        this._ordner = null;
+      } else if (person) text = `${n}: ${aktion === "person-auto" ? "Person wieder automatisch" : aktion === "person:" ? "für niemand Bestimmtes" : `für ${aktion.slice(7)}`}.`;
+      else text = { wieder_oeffnen: `${n} wieder in der Liste.`, neu_auswerten: `${n} zum Auswerten an Claude – ${this._sofortSatz()}`, wiederholen: `${n}: wird erneut versucht.`, entfernen: `${n} aus der Liste genommen${daten.paperless_loeschen ? ", in Paperless im Papierkorb (außer, was schon vorher dort war)" : ""}${daten.drive_loeschen ? ", in Drive gelöscht (soweit vom Assistenten dort abgelegt)" : ""}.` }[aktion];
+      const ausgelassen = alle.length - liste.length;
+      if (ausgelassen) text += ` ${ausgelassen} ausgelassen (nicht möglich oder nicht nötig).`;
+      if (["abschliessen", "entfernen"].includes(aktion) && ids.includes(this._offen)) this._offen = null;
+      for (const id of ids) this._ebenZu.delete(id);
+      // Nach „Für wen“ bleiben die Kreuze stehen (gleich danach z. B. „Abschließen“); was nicht geklappt hat, auch
+      if (person) { s.frage = null; s.auf = ""; if (this._hass?.services?.pebs_kostenaufstellung) for (const ms of [50000, 80000]) setTimeout(() => { this._kostenZeit = 0; this._kostenLaden(); }, ms); }
+      else { this._dMarkLeeren(); for (const f of fehler) if (f.id) this._dMark.ids.add(f.id); }
+      this._meldung(`${text}${this._dFehlerText(fehler)}`, fehler.length > 0, this._dMarkZurueck ? { name: "dmark-zurueck", dok: "", text: "Rückgängig" } : null);
+      await this._laden();
+      return true;
+    }, { laeuft: "Wird ausgeführt …", ok: "✓ Ausgeführt", fehler: "✗ Nicht ausgeführt" });
   }
 
   /* einbettung: Schlüssel der Aufgabe, unter der das Dokument in „Zu tun“ aufgeklappt ist (dann immer offen). */
@@ -3727,11 +3902,13 @@ class PebsAssistentKarte extends HTMLElement {
     const vorschau = d.paperless_ok ? this._signiert.get(`v:${d.id}`)?.pfad : "";
     const neu = this._neueAntworten(d).length > 0;
     const laeuft = (d.auftraege || []).some((x) => ["geplant", "faellig", "laeuft"].includes(x.status));
+    const wahl = !einbettung && !this._dMarkAus; // Kästchen (ab 1.82.0) nur in der Liste – neben dem Knopf, nicht darin
+    const markiert = wahl && this._dMark.ids.has(d.id);
     // Im Kopf (button.d-kopf) kein <button> – Chips mit imKopf als <span> (kopfKnopf), sonst geht der Rahmen nicht ganz
     // herum. Der Test test_kopfzeilen_ohne_knopf_im_knopf prüft das.
     return `
-      <div class="dok ${auf ? "auf" : ""}" data-id="${esc(d.id)}" data-anker="dok:${esc(d.id)}">
-        <button class="d-kopf" ${klick}>
+      <div class="dok ${markiert ? "markiert" : ""} ${auf ? "auf" : ""}" data-id="${esc(d.id)}" data-anker="dok:${esc(d.id)}">
+        <div class="m-zeile">${wahl ? `<label class="m-haken" title="Markieren"><input type="checkbox" data-dmark="${esc(d.id)}" aria-label="${esc(`Markieren: ${this._titelVon(d)}`)}" ${markiert ? "checked" : ""}></label>` : ""}<button class="d-kopf" ${klick}>
           <div class="d-bild">${vorschau ? `<img src="${esc(vorschau)}" alt="" loading="lazy">` : `<ha-icon icon="mdi:file-document-outline"></ha-icon>`}</div>
           <div class="d-text">
             <div class="d-titel">${esc(this._titelVon(d))}</div>
@@ -3739,7 +3916,7 @@ class PebsAssistentKarte extends HTMLElement {
             <div class="chips">${neu ? `<span class="chip neu-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon>neue Antwort von Claude</span>` : ""}${this._entsFuerDok(d).length ? `<span class="chip sollte"><ha-icon icon="mdi:scale-balance"></ha-icon>zu entscheiden</span>` : ""}${!["ausgewertet", "abgelegt", "weitergegeben"].includes(d.status) ? this._statusChip(d) : ""}${this._filter === "rechnungen" && d.rechnung ? "" : this._handlungChip(d)}${this._vergleichChip(d)}${this._weiterChips(d)}${this._rechnungChip(d)}${this._kostenChip(d, true)}${this._einkaufChip(d, true)}${this._laborChip(d, true)}${d.steuer?.relevant ? `<span class="chip" title="Steht in der Steuerliste (Reiter Steuer)"><ha-icon icon="mdi:calculator-variant-outline"></ha-icon>Steuer${d.steuer.jahr ? ` ${esc(d.steuer.jahr)}` : ""}</span>` : ""}${!neu && laeuft ? `<span class="chip"><ha-icon icon="mdi:chat-processing-outline"></ha-icon>Rückfrage offen</span>` : ""}${d.warnung || d.ablage?.fehler ? `<span class="chip fehler"><ha-icon icon="mdi:alert-outline"></ha-icon>Problem</span>` : ""}${d.pdf_schutz?.status === "gesperrt" ? `<span class="chip fehler"><ha-icon icon="mdi:file-lock-outline"></ha-icon>Passwort fehlt</span>` : ""}${d.quelle === "paperless" ? `<span class="chip">direkt in Paperless</span>` : d.duplikat ? `<span class="chip">war schon in Paperless</span>` : ""}${d.abgeschlossen ? `<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>abgeschlossen</span>` : ""}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
-        </button>
+        </button></div>
         ${auf ? this._detailHtml(d) : ""}
       </div>`;
   }
@@ -6867,6 +7044,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Schon einsortiert: <b>Anderer Ordner / Name</b> verschiebt oder benennt um, <b>Zurück in den Import-Ordner</b> macht das Einsortieren rückgängig – dafür angelegte, jetzt leere Ordner werden gelöscht. Direkt danach geht das auch mit „Rückgängig“ in der Meldung oben. Ein eben abgeschlossenes Dokument bleibt sichtbar, bis du es zuklappst.`,
       this._d?.einstellungen?.einsortieren !== "aus" && `<b>Alle einsortieren</b> (oben in der Liste, solange Dokumente mit Ordner-Vorschlag im Import-Ordner liegen): Liste prüfen, einzelne abwählen, dann in einem Rutsch einsortieren – auf Wunsch gleich abgeschlossen, wenn nichts mehr zu tun ist (offene Aufgaben werden dabei nie abgehakt). <b>Vorschläge holen</b> lässt Claude die Dokumente ohne Ordner-Vorschlag noch einmal ansehen.`,
       `<b>Ausnahmen und Altersgrenzen</b> (neu in 1.70): Nennt ein Schreiben eine Ausnahme, die für die Person gilt – etwa „Kinder unter 18 sind von Zuzahlungen befreit“ –, legt Claude dafür keine Aufgabe an; das Dokument steht bei „nichts zu tun“, der Grund unter „Was ist zu tun?“. Dafür braucht Claude das Alter: Einstellungen › „Haushalt – Geburtsdaten“. Ist unklar, ob eine Bedingung zutrifft, beginnt die Aufgabe mit „Nur falls …“. Ergibt eine <b>Rückfrage</b>, dass eine Aufgabe nicht nötig ist, schlägt Claude für sie „nichts zu tun“ vor (nicht „erledigt“ – das hieße, du hättest sie getan); nach „Übernehmen“ steht auch das Dokument bei „nichts zu tun“ und kommt bei „Alle abschließen“ mit.`,
+      `<b>Mehrere markieren</b> (neu in 1.82): Vor jedem Dokument steht ein Kästchen. Sobald eins angekreuzt ist, erscheint unten eine Leiste für alle markierten: <b>Abschließen</b> (aus der Liste nehmen, mit „Rückgängig“; bei offenen Aufgaben mit der Frage, ob sie abgehakt werden), <b>Ablegen …</b> (alle in einen Ordner – auch schon einsortierte – oder „Wie Claude vorschlägt“, jedes in seinen Ordner), <b>Neu auswerten</b> und unter <b>Mehr …</b> die Person („Für“), Erneut versuchen (bei Problemen) und Entfernen (fragt nach, auf Wunsch auch in Paperless und Drive). „Alle markieren“ über der Liste kreuzt alle an, die gerade zu sehen sind – erst suchen oder filtern, dann alle markieren. Es gilt nur, was zu sehen ist: Ändert sich Suche oder Filter, fallen die Kreuze der ausgeblendeten Dokumente weg.`,
       `<b>Alle mit „nichts zu tun“ abschließen</b> (neu in 1.65): Tragen Dokumente „nichts zu tun“, steht oben in der Liste, wie viele es sind. <b>Alle abschließen …</b> zeigt sie zum Prüfen – einzelne abwählen, dann mit „N Dokumente abschließen“ in einem Rutsch aus der Liste nehmen. Sie stehen danach unter „Abgeschlossen“ und in der Suche, mit Auswertung und Antworten; in Paperless und Drive ändert sich nichts (was im Import-Ordner liegt, bleibt dort), eine erwartete Lastschrift wird weiter gesucht. Direkt danach holt <b>Rückgängig</b> in der Meldung oben alle zurück, später „Wieder in die Liste“ im Dokument. Mit Suche oder im Filter „Im Import-Ordner“ gilt es nur für die Dokumente dieser Auswahl. Nicht dabei ist, was noch einen Blick braucht – das steht beim Abwählen darunter: eine Zahlung, die noch offen oder zu bestätigen ist, eine neue Antwort oder laufende Rückfrage an Claude, etwas „zu entscheiden“, ein Problem, ein Dokument in Arbeit und, solange Einsortieren an ist, was noch im Import-Ordner liegt (dafür „Alle einsortieren“ mit „danach abschließen“).`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen (ein abgeschlossenes kommt dabei zurück in die Liste), „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ löscht den Eintrag samt Auswertung, Aufgaben und Antworten aus der Liste – zum bloßen Wegräumen besser „Abschließen“. In Paperless oder Drive wird nur gelöscht, wenn du das dabei ankreuzt.`,
@@ -7013,6 +7191,18 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       this.shadowRoot.querySelector(`input[data-mmark="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     }));
+    // ab 1.82.0: Dokumente ankreuzen
+    r.querySelectorAll("input[data-dmark]").forEach((el) => el.addEventListener("change", () => {
+      const s = this._dMark;
+      const id = el.dataset.dmark;
+      if (el.checked) s.ids.add(id); else s.ids.delete(id);
+      s.frage = null;
+      if (!s.ids.size) this._dMarkLeeren();
+      this._render();
+      this.shadowRoot.querySelector(`input[data-dmark="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }));
+    r.querySelectorAll("input[name=dmark-abhaken]").forEach((el) => el.addEventListener("change", () => { this._dMark.abhaken = el.checked; }));
+    r.querySelectorAll("input[name=dmark-abschliessen]").forEach((el) => el.addEventListener("change", () => { this._dMark.abschliessen = el.checked; }));
     r.querySelectorAll("input[name=mmark-abhaken]").forEach((el) => el.addEventListener("change", () => { this._mMark.abhaken = el.checked; }));
     r.querySelectorAll("input[name=mmark-erledigt]").forEach((el) => el.addEventListener("change", () => { this._mMark.erledigt = el.checked; }));
     const msGmail = r.querySelector("input[name=msammel-gmail]");
@@ -7648,6 +7838,33 @@ class PebsAssistentKarte extends HTMLElement {
         await this._laden();
         return true;
       }, aktion === "loeschen" ? { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" } : { laeuft: "Wird verschoben …", ok: "✓ Verschoben", fehler: "✗ Nicht verschoben" });
+      return;
+    }
+    // ------------------------------------------------------ Mehrere Dokumente ankreuzen (ab 1.82.0)
+    if (a.startsWith("dmark-")) {
+      this._klick = null; // wie bei den Mails: Halt gibt die Liste, nicht der Knopf
+      const s = this._dMark;
+      if (a === "dmark-alle") { s.ids = new Set(this._gefiltertSicht().map((d) => d.id)); s.frage = null; this._render(); return; }
+      if (a === "dmark-leer") { this._dMarkLeeren(); this._render(); return; }
+      if (a === "dmark-nein") { s.frage = null; this._render(); return; }
+      if (a === "dmark-auf") { s.auf = s.auf === el.dataset.wert ? "" : el.dataset.wert; this._render(); return; }
+      if (a === "dmark-zurueck") {
+        const z = this._dMarkZurueck;
+        if (!z) return;
+        this._dMarkZurueck = null;
+        const r = await this._dienst(z.dienst, z.daten);
+        if (r) this._meldung(r.ok ? `${z.text}${this._dFehlerText(r.fehler)}` : this._dFehlerErster(r) || "Nicht zurückgenommen.", !r.ok || Array.isArray(r.fehler) && r.fehler.length > 0);
+        this._ordner = null;
+        await this._laden();
+        return;
+      }
+      const aktion = el.dataset.wert;
+      if (a === "dmark-los") {
+        const liste = this._dMarkListe();
+        if (aktion === "entfernen" || (aktion === "abschliessen" && liste.some((d) => this._mOffen(d).length)) || (aktion === "neu_auswerten" && liste.length > DOK_JE_LAUF)) { s.frage = aktion; this._render(); return; }
+        if (aktion === "ablegen" && !this._dMarkOrdner()) { this._meldung("Bitte erst einen Ordner eintragen oder antippen.", true); return; }
+      }
+      await this._dMarkAusfuehren(el, aktion);
       return;
     }
     // ------------------------------------------------------ Mehrere Mails ankreuzen (ab 1.80.0)
@@ -8561,7 +8778,7 @@ class PebsAssistentKarte extends HTMLElement {
       }, { laeuft: "Wird zurückgeholt …", ok: "✓ Wieder in der Liste", fehler: "✗ Nicht gespeichert" });
       return;
     }
-    if (a === "sammel-auf") { this._sammel = true; this._sammelAus.clear(); this._render(); return; }
+    if (a === "sammel-auf") { this._dMarkLeeren(); this._sammel = true; this._sammelAus.clear(); this._render(); return; }
     if (a === "sammel-zu") { this._sammel = false; this._render(); return; }
     if (a === "sammel-los") {
       const ids = this._sammelKandidaten().filter((d) => d.ablage?.vorschlag && !this._sammelAus.has(d.id)).map((d) => d.id);
@@ -8581,7 +8798,7 @@ class PebsAssistentKarte extends HTMLElement {
       }, { laeuft: "Wird einsortiert …", ok: "✓ Einsortiert", fehler: "✗ Nicht einsortiert" });
       return;
     }
-    if (a === "nichts-auf") { this._nichts = true; this._nichtsAus.clear(); this._render(); return; }
+    if (a === "nichts-auf") { this._dMarkLeeren(); this._nichts = true; this._nichtsAus.clear(); this._render(); return; }
     if (a === "nichts-zu") { this._nichts = false; this._render(); return; }
     if (a === "nichts-los") { // ab 1.65.0: alle mit „nichts zu tun“ abschließen – die Integration prüft jedes noch einmal
       const ids = this._nichtsTeilen(this._gefiltert()).mit.filter((d) => !this._nichtsAus.has(d.id)).map((d) => d.id);
@@ -9748,7 +9965,7 @@ class PebsAssistentKarte extends HTMLElement {
       .mail .d-unter { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       .m-zeile { display: flex; align-items: stretch; } .m-zeile > .d-kopf { flex: 1; min-width: 0; }
       .m-haken { display: flex; align-items: center; justify-content: center; flex: none; width: 40px; cursor: pointer; } .m-haken input { width: 20px; height: 20px; margin: 0; cursor: pointer; accent-color: var(--akzent); } .m-haken + .d-kopf { padding-left: 0; }
-      .mail.markiert { background: color-mix(in srgb, var(--akzent) 10%, transparent); border-color: var(--akzent); }
+      .dok.markiert { background: color-mix(in srgb, var(--akzent) 10%, transparent); border-color: var(--akzent); }
       .mm-leiste { position: sticky; bottom: calc(var(--safe-area-inset-bottom, 0px) + 6px); z-index: 4; max-height: calc(100vh - var(--header-height, 56px) - 40px); overflow-y: auto; box-sizing: border-box; margin: 8px 0 0; padding: 8px 10px;
         border: 1px solid var(--akzent); border-radius: 12px; background: var(--card-background-color, var(--ha-card-background, #fff)); box-shadow: 0 2px 12px rgba(0, 0, 0, .28); }
       .mm-leiste .knoepfe { margin: 6px 0 0; } .mm-kopf { display: flex; align-items: center; gap: 12px; font-size: 14px; } .mm-weg { margin-left: auto; } .mm-kopf ha-icon { --mdc-icon-size: 16px; }

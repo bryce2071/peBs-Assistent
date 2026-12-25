@@ -413,7 +413,7 @@
         },
         "ids": {
           "name": "Several documents",
-          "description": "“File all”: ids; each goes to its suggested folder."
+          "description": "“File all”: ids; each goes to its suggested folder – with “Folder” all go there."
         },
         "ordner": {
           "name": "Folder",
@@ -475,6 +475,10 @@
           "name": "Document",
           "description": "Id d…"
         },
+        "ids": {
+          "name": "Several documents",
+          "description": "Several ids instead of one."
+        },
         "ohne_entsperren": {
           "name": "Continue without unlocking",
           "description": "Process a password-protected PDF as it is when none of the stored passwords fits (since 1.57.0)."
@@ -488,6 +492,10 @@
         "id": {
           "name": "Document",
           "description": "Id d…"
+        },
+        "ids": {
+          "name": "Several documents",
+          "description": "Several ids instead of one."
         },
         "paperless_loeschen": {
           "name": "Delete in Paperless",
@@ -962,6 +970,10 @@
         "id": {
           "name": "Document",
           "description": "Id d…"
+        },
+        "ids": {
+          "name": "Several documents",
+          "description": "Several ids instead of one."
         },
         "person": {
           "name": "Person",

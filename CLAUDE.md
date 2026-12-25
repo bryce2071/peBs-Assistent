@@ -403,6 +403,15 @@
   die Aktionen `mmark-…` löschen `_klick`, weil die Leiste ihre Höhe ändert). `_mMarkPruefen` nach jedem Laden: Kreuze
   gelten nur für Mails, die in der Liste zu sehen sind. „Wie Claude vorschlägt“ ruft `ablegen` je Label einmal auf.
   Label/Archivieren/Ziel in `_mailWahl["*mark"]`. Solange `_mSammel` offen ist, keine Kästchen.
+- Mehrere Dokumente markieren ab 1.82.0 – wie bei den Mails: Kästchen `data-dmark`, Zustand `_dMark` (ids, auf
+  ablegen|mehr, frage, abhaken, abschliessen), Leiste `_dMarkHtml` (`.mm-leiste`), Aktionen `dmark-…`, Ausführen in
+  `_dMarkAusfuehren`, Ordner in `_form["ablage:*dmark"]` (dasselbe Ordnerfeld wie im Dokument, Kennung `*dmark`).
+  `_dMarkPruefen` bei jedem Zeichnen: Kreuze gelten nur für sichtbare Dokumente (`_gefiltertSicht`, `DOK_MARK_MAX`).
+  Solange „Alle einsortieren“ oder „nichts zu tun“ oben aufgeklappt ist (`_dMarkAus`), keine Kästchen. Kern:
+  `ablegen` mit `ids` und `ordner` (alle in diesen Ordner, auch einsortierte) bzw. `zurueck`; `person`, `wiederholen`,
+  `entfernen` mit `ids` über `_viele` (Antwort ok, anzahl, ids, fehler [{id, titel, fehler}]), höchstens `MAX_SAMMEL`;
+  `neu_auswerten` nimmt jetzt ebenso viele (bis 1.81: 20). Neue Aktionen am Dokument auch in die Leiste aufnehmen
+  (Wunsch des Nutzers: dieselben Möglichkeiten für mehrere). Test: `test_mehrere_dokumente_auf_einmal`.
 - Suchfelder behalten den Fokus ab 1.75.0 (Anlass: auf dem Tablet des Nutzers verschwand nach jedem Buchstaben die
   Schreibmarke – `_render` ersetzte mit innerHTML auch das Feld, das neue bekam den Fokus nur per `focus()`, und die
   Tastatur ging zu): `_render` setzt über `_einsetzen` ein – ist ein Feld mit `data-feld-bleibt` ausgewählt, bleiben es

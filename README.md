@@ -556,6 +556,9 @@ German user interface.*
 - **Alle einsortieren**: Dokumente mit Ordner-Vorschlag im Import-Ordner in einem Rutsch einsortieren – vorher prüfen und
   abwählen, auf Wunsch gleich abschließen, wenn nichts mehr zu tun ist. „Vorschläge holen“ lässt Claude die Dokumente
   ohne Vorschlag noch einmal ansehen.
+- **Mehrere Dokumente markieren** (ab 1.82.0): Kästchen vor jedem Dokument; für die markierten steht unten eine Leiste
+  mit Abschließen, Ablegen (alle in einen Ordner oder je Dokument Claudes Vorschlag), Neu auswerten und unter „Mehr …“
+  Person, Erneut versuchen und Entfernen. Dienste `ablegen`, `person`, `wiederholen` und `entfernen` nehmen dafür `ids`.
 - **Alle mit „nichts zu tun“ abschließen** (ab 1.65.0): Oben in der Liste (Filter „Alle“ und „Im Import-Ordner“, auch
   mit Suche) steht, wie viele Dokumente „nichts zu tun“ tragen; „Alle abschließen …“ zeigt sie zum Prüfen und Abwählen
   und schließt sie in einem Rutsch ab, „Rückgängig“ in der Meldung holt sie zurück. Aufgaben, Paperless und Drive
