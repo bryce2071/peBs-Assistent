@@ -158,6 +158,9 @@ German user interface.*
     ohne Papierkorb und Spam; höchstens 300 auf einmal). Erst die Liste mit
     Datum, Betreff, Absender und Anzahl (einzelne abwählbar), dann für alle: ablegen (Label), erledigt, als Dokument
     bzw. an das gewählte Ziel, im Postfach löschen, Spam – jeweils nach einer Rückfrage.
+  - **Mehrere markieren** (ab 1.80.0): Kästchen vor jeder Mail; für die markierten steht unten eine Leiste mit
+    Erledigt, Ablegen (ein Label für alle oder je Mail Claudes Vorschlag), Gesehen/Ungesehen, Löschen und unter
+    „Mehr …“ Spam, als Dokument, Ausblenden, Neu auswerten, Aus der Liste nehmen.
   - **Alle in dieser Auswahl bearbeiten** (ab 1.75.0): Mit Suche oder Filter (z. B. „Paket“ unter „Ungesehen“) steht
     über der Liste „Alle N bearbeiten …“ – dasselbe wie bei „Ähnliche Mails“ für die Treffer: alle Treffer in Kurzform
     (Websocket `pebs_assistent/mails` mit `auswahl`, höchstens 300, neueste zuerst), einzelne abwählbar; mit Suchwort

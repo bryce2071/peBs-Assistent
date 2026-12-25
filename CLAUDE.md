@@ -397,6 +397,12 @@
   `_mSammelKnoepfeNeu` (Abwählen und Label-Tippen ohne Neuzeichnen), `_mSammelNeu` (Suche/Filter geändert: alles
   wieder angehakt), Aktionen `msammel-auf|zu|alle|frage|nein|ja`, Hilfe zugeklappt im Kasten und in „So
   funktioniert's“. Tests: `test_auswahl_der_suche_und_gmail`, `test_gmail_suchen_imap`, `test_gmail_woerter`.
+- Mehrere Mails markieren ab 1.80.0 (nur Karte; Dienst `mail` mit `ids`, je Aktion höchstens `MARK_MAX` = 300):
+  Kästchen `data-mmark` neben (nicht in) `button.d-kopf`, Zustand `_mMark` (ids, auf ablegen|mehr, frage, abhaken,
+  erledigt), Leiste `_mMarkHtml` (`.mm-leiste`, sticky unten **nach** der Liste – so verrutscht beim Ankreuzen nichts;
+  die Aktionen `mmark-…` löschen `_klick`, weil die Leiste ihre Höhe ändert). `_mMarkPruefen` nach jedem Laden: Kreuze
+  gelten nur für Mails, die in der Liste zu sehen sind. „Wie Claude vorschlägt“ ruft `ablegen` je Label einmal auf.
+  Label/Archivieren/Ziel in `_mailWahl["*mark"]`. Solange `_mSammel` offen ist, keine Kästchen.
 - Suchfelder behalten den Fokus ab 1.75.0 (Anlass: auf dem Tablet des Nutzers verschwand nach jedem Buchstaben die
   Schreibmarke – `_render` ersetzte mit innerHTML auch das Feld, das neue bekam den Fokus nur per `focus()`, und die
   Tastatur ging zu): `_render` setzt über `_einsetzen` ein – ist ein Feld mit `data-feld-bleibt` ausgewählt, bleiben es

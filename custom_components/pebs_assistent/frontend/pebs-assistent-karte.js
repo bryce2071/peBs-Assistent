@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.79.1";
+const VERSION = "1.80.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -213,6 +213,7 @@ const MAIL_FILTER = [
   ["abmelden", "Abmelden möglich"], ["abstellbar", "Abstellbar"], ["zugeordnet", "Zugeordnet"], ["werbung", "Werbung & Newsletter"], ["spam", "Spam-Verdacht"],
   ["erledigt", "Erledigt"], ["ausgeblendet", "Ausgeblendet"],
 ];
+const MARK_MAX = 300; // so viele Mails auf einmal ankreuzen (wie MAIL_AEHNLICHE_MAX im Dienst mail)
 const MAIL_CLAUDE = [
   ["sofort", "Sofort", "Etwa 10 Minuten sammeln, dann auswerten."],
   ["1", "Stündlich", "Höchstens einmal je Stunde ein eigener Lauf."],
@@ -2809,8 +2810,10 @@ class PebsAssistentKarte extends HTMLElement {
     this._aehnlich = null; // „Ähnliche Mails“ einer Mail: {mail, art, postfach, laedt, daten, fehler, aus: Set, frage}
     // ab 1.75.0: „Alle in dieser Auswahl bearbeiten“ (Suche und Filter im Reiter E-Mails) aufgeklappt –
     // {aus: Set (abgewählt), frage, gmail (auch im ganzen Gmail-Konto), gmailDaten, gmailLaedt, gmailFehler, gmailSuche, gmailNr}
-    this._mSammel = null;
-    this._nas = {}; // Berichte der NAS je Mail: {laedt} | {liste} | {fehler}
+    // ab 1.80.0: Mails in der Liste ankreuzen – {ids: Set, auf (ablegen | mehr | ""), frage, abhaken, erledigt}
+    this._mMark = { ids: new Set(), auf: "", frage: null, abhaken: true, erledigt: false };
+    this._mMarkZurueck = null; // „Rückgängig“ in der Meldung danach: {ids, aktion, text}
+    this._nas = {}; // Berichte // Berichte der NAS je Mail: {laedt} | {liste} | {fehler}
     this._nasFrage = null; // Rückfrage vor dem Schalten eines NAS-Berichts: {mail, id, aktion}
     this._rezeptForm = null; // Rezept eintragen bzw. ändern: {id ("neu" oder r…), werte}
     this._rezeptEntfernen = null; // Rezept, bei dem „Entfernen“ noch bestätigt werden muss
@@ -5696,6 +5699,7 @@ class PebsAssistentKarte extends HTMLElement {
     try {
       this._mailListe = await this._hass.callWS({ type: `${DOMAIN}/mails`, filter: this._mailFilter, suche: this._mailSuche.trim(), anzahl: this._mailAnzahl, ...(zeigen ? { mail: zeigen } : {}), ...(this._mSammel ? { auswahl: true } : {}) });
       this._mailFehler = null;
+      this._mMarkPruefen();
     } catch (err) {
       this._mailFehler = err?.message || String(err);
     }
@@ -5772,10 +5776,166 @@ class PebsAssistentKarte extends HTMLElement {
       if (this._mailFrage?.art === "spam_alle") html += this._mailFrageHtml({ id: "*", alle: spam });
     }
     html += this._mSammelHtml(l);
-    if (zahlen.ungesehen && !["ausgeblendet", "erledigt"].includes(this._mailFilter)) html += `<div class="knoepfe rechts"><button class="knopf klein flach" data-aktion="mails-gesehen"><ha-icon icon="mdi:email-open-multiple-outline"></ha-icon>Alle als gesehen markieren</button></div>`;
+    const oben = [];
+    if (!this._mSammel && l.mails.length > 1 && !this._mMarkListe().length) oben.push(`<button class="knopf klein flach" data-aktion="mmark-alle"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon>Alle markieren</button>`);
+    if (zahlen.ungesehen && !["ausgeblendet", "erledigt"].includes(this._mailFilter)) oben.push(`<button class="knopf klein flach" data-aktion="mails-gesehen"><ha-icon icon="mdi:email-open-multiple-outline"></ha-icon>Alle als gesehen markieren</button>`);
+    if (oben.length) html += `<div class="knoepfe rechts">${oben.join("")}</div>`;
     html += `<div class="liste">${l.mails.map((m) => this._mailHtml(m)).join("")}</div>`;
     if (l.gesamt > l.mails.length) html += `<div class="knoepfe"><button class="knopf klein flach" data-aktion="mail-mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere laden (${l.gesamt - l.mails.length} älter)</button></div>`;
-    return html;
+    return html + this._mMarkHtml();
+  }
+
+  // ------------------------------------------------------------------ Mehrere Mails ankreuzen (ab 1.80.0)
+  // Kästchen vor jeder Mail der Liste; sobald eins angekreuzt ist, steht unten im Bild eine Leiste mit den Aktionen
+  // (klebt am unteren Rand, damit beim Ankreuzen nichts verrutscht). Ausgeführt wird über den Dienst mail mit ids. Es
+  // zählt nur, was in der Liste zu sehen ist: Was nach dem Laden nicht mehr dabei ist, verliert sein Kreuz. Solange
+  // „Alle in dieser Auswahl bearbeiten“ offen ist, gibt es keine Kästchen (sonst zwei Auswahlen nebeneinander).
+
+  _mMarkPruefen() {
+    const da = new Set((this._mailListe?.mails || []).map((m) => m.id));
+    const s = this._mMark;
+    const vorher = s.ids.size;
+    for (const id of [...s.ids]) if (!da.has(id)) s.ids.delete(id);
+    if (s.ids.size !== vorher) s.frage = null; // die Rückfrage galt für eine andere Zahl
+    if (!s.ids.size) s.auf = "";
+  }
+
+  _mMarkLeeren() {
+    this._mMark = { ids: new Set(), auf: "", frage: null, abhaken: true, erledigt: false };
+    delete this._mailWahl["*mark"];
+  }
+
+  /* Die angekreuzten Mails, in der Reihenfolge der Liste. */
+  _mMarkListe() { return this._mSammel ? [] : (this._mailListe?.mails || []).filter((m) => this._mMark.ids.has(m.id)); }
+
+  /* Angekreuzte mit einem Label-Vorschlag von Claude, der noch nicht abgelegt ist: Label → Kennungen. */
+  _mMarkVorschlaege(liste) {
+    const je = new Map();
+    for (const m of liste) if (m.ablage?.label && !m.ablage.erledigt) je.set(m.ablage.label, [...(je.get(m.ablage.label) || []), m.id]);
+    return je;
+  }
+
+  _mMarkHtml() {
+    const liste = this._mMarkListe();
+    if (!liste.length) return "";
+    const s = this._mMark;
+    const pf = this._pf();
+    const n = liste.length;
+    const mails = `${n} ${n === 1 ? "Mail" : "Mails"}`;
+    const alle = Math.min(this._mailListe.mails.length, MARK_MAX);
+    const offen = liste.reduce((x, m) => x + this._mOffen(m).length, 0);
+    const knopf = (aktion, wert, icon, text, klasse = "flach") => `<button class="knopf klein ${klasse}" data-aktion="${aktion}" data-wert="${wert}"><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
+    let html = `<div class="mm-leiste" data-rollen="mm-leiste" role="group" aria-label="Markierte Mails"><div class="mm-kopf"><b>${n} markiert</b>${n < alle ? `<button class="link" data-aktion="mmark-alle">Alle ${alle} markieren</button>` : ""}<button class="link mm-weg" data-aktion="mmark-leer"><ha-icon icon="mdi:close"></ha-icon>Aufheben</button></div>`;
+    if (s.frage) html += this._mMarkFrageHtml(liste, mails, offen);
+    else {
+      const knoepfe = [
+        liste.every((m) => m.erledigt) ? knopf("mmark-los", "wieder_oeffnen", "mdi:backup-restore", "Wieder öffnen") : knopf("mmark-los", "erledigt", "mdi:check", "Erledigt", "gruen-knopf"),
+        pf.gmail ? knopf("mmark-auf", "ablegen", "mdi:tag-arrow-right-outline", "Ablegen …", s.auf === "ablegen" ? "" : "flach") : "",
+        liste.some((m) => !m.gesehen) ? knopf("mmark-los", "gesehen", "mdi:email-open-outline", "Gesehen") : knopf("mmark-los", "ungesehen", "mdi:email-mark-as-unread", "Ungesehen"),
+        knopf("mmark-los", "loeschen", "mdi:trash-can-outline", "Löschen", "flach rot"),
+        knopf("mmark-auf", "mehr", "mdi:dots-horizontal", "Mehr …", s.auf === "mehr" ? "" : "flach"),
+      ];
+      if (s.auf === "ablegen" && pf.gmail) html += this._mMarkAblegenHtml(liste, offen);
+      if (s.auf === "mehr") {
+        html += `<div class="knoepfe mm-mehr">${knopf("mmark-los", "spam", "mdi:alert-octagon-outline", "In den Spam", "flach rot")}${knopf("mmark-los", "uebernehmen", "mdi:file-move-outline", "Als Dokument …")}${liste.every((m) => m.ausgeblendet) ? knopf("mmark-los", "einblenden", "mdi:eye-outline", "Einblenden") : knopf("mmark-los", "ausblenden", "mdi:eye-off-outline", "Ausblenden")}${knopf("mmark-los", "neu_auswerten", "mdi:robot-outline", "Neu auswerten")}${knopf("mmark-los", "entfernen", "mdi:playlist-remove", "Aus der Liste nehmen", "flach rot")}</div>`;
+      }
+      html += `<div class="knoepfe">${knoepfe.join("")}</div>`;
+    }
+    return html + `</div>`;
+  }
+
+  _mOffen(m) { return (m.aufgaben || []).filter((x) => !x.erledigt && !x.geloescht); }
+
+  /* „Ablegen …“ in der Leiste: ein Label für alle oder je Mail Claudes Vorschlag. */
+  _mMarkAblegenHtml(liste, offen) {
+    const w = this._mailWahlVon({ id: "*mark" });
+    const je = this._mMarkVorschlaege(liste);
+    const mit = [...je.values()].reduce((x, ids) => x + ids.length, 0);
+    let html = `<div class="mm-form"><div class="ms-teil"><ha-icon icon="mdi:tag-outline"></ha-icon>In Gmail ablegen</div>`;
+    if (mit) {
+      html += `<div class="knoepfe"><button class="knopf klein" data-aktion="mmark-los" data-wert="vorschlag"><ha-icon icon="mdi:robot-outline"></ha-icon>Wie Claude vorschlägt${mit < liste.length ? ` (${mit} von ${liste.length})` : ""}</button></div>`;
+      html += `<div class="klein">${[...je].map(([label, ids]) => `${ids.length} × ${esc(label)}`).join(" · ")}${mit < liste.length ? " – die übrigen haben keinen offenen Vorschlag und bleiben, wie sie sind" : ""}</div>`;
+    }
+    html += `<div class="ablage-zeile"><input class="feld" name="m-label" data-mail="*mark" data-label-feld="*mark" value="${esc(w.label)}" placeholder="${mit ? "Oder ein Label für alle" : "Label suchen oder neu"}" autocomplete="off" spellcheck="false"><button class="knopf klein" data-aktion="mmark-los" data-wert="ablegen"><ha-icon icon="mdi:tag-arrow-right-outline"></ha-icon>Ablegen</button></div>`;
+    html += `<div class="ordner-info" data-label-info="*mark">${this._labelInfo(w.label, "*mark")}</div>`;
+    html += `<label class="schalter"><input type="checkbox" name="m-archiv" data-mail="*mark" ${w.archivieren ? "checked" : ""}><span>dabei aus dem Posteingang nehmen (archivieren)</span></label>`;
+    html += `<label class="schalter"><input type="checkbox" name="mmark-erledigt" ${this._mMark.erledigt ? "checked" : ""}><span>und als erledigt markieren${offen ? ` – ${offen === 1 ? "die offene Aufgabe bleibt" : `die ${offen} offenen Aufgaben bleiben`} unter „Zu tun“` : ""}</span></label>`;
+    return html + `</div>`;
+  }
+
+  _mMarkFrageHtml(liste, mails, offen) {
+    const f = this._mMark.frage;
+    const gmail = this._pf().gmail;
+    const nein = `<button class="knopf klein flach" data-aktion="mmark-nein">Abbrechen</button>`;
+    const ja = (text, icon, klasse = "") => `<div class="knoepfe"><button class="knopf klein ${klasse}" data-aktion="mmark-ja" data-wert="${f}"><ha-icon icon="${icon}"></ha-icon>${text}</button>${nein}</div>`;
+    const weg = offen ? `<div class="klein">${offen === 1 ? "Eine offene Aufgabe fällt" : `${offen} offene Aufgaben fallen`} dabei weg.</div>` : "";
+    if (f === "erledigt") return `<div class="frage abschluss"><b>${mails} als erledigt markieren?</b><div class="klein">${offen === 1 ? "Eine Aufgabe ist" : `${offen} Aufgaben sind`} noch offen.</div><label class="schalter"><input type="checkbox" name="mmark-abhaken" ${this._mMark.abhaken ? "checked" : ""}><span>offene Aufgaben dabei als erledigt abhaken – sonst bleiben sie unter „Zu tun“</span></label>${ja("Erledigt", "mdi:check")}</div>`;
+    if (f === "loeschen") return `<div class="frage"><b>${mails} im Postfach löschen?</b><div class="klein">In den Papierkorb deines Postfachs${gmail ? " (in Gmail 30 Tage wiederherstellbar)" : ""} und sofort aus dieser Liste.</div>${weg}${ja("Im Postfach löschen", "mdi:trash-can-outline", "rot-voll")}</div>`;
+    if (f === "spam") return `<div class="frage"><b>${mails} in den Spam-Ordner verschieben?</b><div class="klein">Sie sind danach sofort aus dieser Liste weg${gmail ? "; Gmail lernt daraus" : ""}.</div>${weg}${ja("In den Spam-Ordner", "mdi:alert-octagon-outline", "rot-voll")}</div>`;
+    if (f === "entfernen") return `<div class="frage"><b>${mails} aus der Liste nehmen?</b><div class="klein">Im Postfach bleiben sie, wie sie sind; hier kommen sie nicht wieder.</div>${weg}${ja("Aus der Liste nehmen", "mdi:playlist-remove", "rot-voll")}</div>`;
+    const w = this._mailWahlVon({ id: "*mark" });
+    const ziele = this._mailZiele();
+    return `<div class="frage abschluss"><b>${mails} als Dokument übernehmen?</b><div class="klein">Je Mail, was Claude vorschlägt, sonst die Dokument-Anhänge, sonst der Mailtext als PDF.</div>${ziele.length > 1 ? `<div class="ms-ziel"><span class="klein">Ziel</span><select class="feld" name="m-ziel" data-mail="*mark">${ziele.map((z) => `<option value="${esc(z.wert)}" ${w.ziel === z.wert ? "selected" : ""}>${esc(z.name)}</option>`).join("")}</select></div>` : ""}${ja("Übernehmen", "mdi:file-move-outline")}</div>`;
+  }
+
+  /* Aktion für alle angekreuzten ausführen (el: der Knopf, zeigt „Wird ausgeführt …“). */
+  async _mMarkAusfuehren(el, aktion) {
+    const s = this._mMark;
+    const liste = this._mMarkListe();
+    if (!liste.length) return;
+    let ids = liste.map((m) => m.id);
+    const w = this._mailWahlVon({ id: "*mark" });
+    const ablegen = aktion === "ablegen" || aktion === "vorschlag";
+    const auchErledigt = ablegen && s.erledigt;
+    const auftraege = [];
+    if (aktion === "vorschlag") {
+      const je = this._mMarkVorschlaege(liste);
+      for (const [label, x] of je) auftraege.push({ aktion: "ablegen", ids: x, label, archivieren: !!w.archivieren });
+      ids = [...je.values()].flat();
+    } else if (aktion === "ablegen") auftraege.push({ aktion, ids, label: (w.label || "").trim(), archivieren: !!w.archivieren });
+    else if (aktion === "erledigt") auftraege.push({ aktion, ids, aufgaben_erledigen: s.abhaken });
+    else if (aktion === "uebernehmen") auftraege.push({ aktion, ids, ziel: w.ziel || "dokument" });
+    else auftraege.push({ aktion, ids });
+    // „Rückgängig“ nimmt nur zurück, was sich hier geändert hat
+    const war = { erledigt: (m) => m.erledigt, ausblenden: (m) => m.ausgeblendet, gesehen: (m) => m.gesehen }[aktion];
+    const geaendert = war ? liste.filter((m) => !war(m)).map((m) => m.id) : [];
+    await this._sp.speichern(el, async () => {
+      let n = 0;
+      let fehlte = 0;
+      let aufgaben = 0;
+      const fehler = [];
+      let geklappt = 0;
+      for (const daten of auftraege) {
+        const r = await this._dienst("mail", daten);
+        if (r?.ok) { geklappt += 1; n += r.anzahl ?? daten.ids.length; fehlte += r.fehlte || 0; aufgaben += r.aufgaben_erledigt || 0; }
+        if (!r?.ok || r.fehler) fehler.push(r?.fehler || this._letzterFehler || "unbekannt");
+      }
+      if (!geklappt) return fehler[0] || false;
+      let erledigtText = "";
+      if (auchErledigt && !fehler.length) {
+        const r = await this._dienst("mail", { aktion: "erledigt", ids, aufgaben_erledigen: false });
+        if (r?.ok) erledigtText = " und als erledigt markiert";
+        else fehler.push(`nicht als erledigt markiert – ${r?.fehler || this._letzterFehler || "unbekannt"}`);
+      } else if (auchErledigt) fehler.push("deshalb auch nicht als erledigt markiert");
+      const mails = `${n} ${n === 1 ? "Mail" : "Mails"}`;
+      const text = {
+        ablegen: `${mails} unter „${(w.label || "").trim()}“ abgelegt${erledigtText}`, vorschlag: `${mails} nach Claudes Vorschlag abgelegt${erledigtText}`,
+        erledigt: `${mails} erledigt${aufgaben ? `, ${aufgaben} ${aufgaben === 1 ? "Aufgabe" : "Aufgaben"} abgehakt` : ""} – jetzt unter „Erledigt“`,
+        wieder_oeffnen: `${mails} wieder offen`, gesehen: `${mails} als gesehen markiert`, ungesehen: `${mails} als ungesehen markiert`,
+        ausblenden: `${mails} ausgeblendet`, einblenden: `${mails} wieder eingeblendet`, neu_auswerten: `${mails} zum Auswerten an Claude`,
+        entfernen: `${mails} aus der Liste genommen`, uebernehmen: `${mails} übernommen`,
+        loeschen: `${mails} in den Papierkorb gelegt`, spam: `${mails} in den Spam-Ordner verschoben`,
+      }[aktion];
+      const zurueck = { erledigt: ["wieder_oeffnen", "Wieder in der Liste – offen."], ausblenden: ["einblenden", "Wieder eingeblendet."], gesehen: ["ungesehen", "Wieder ungesehen."] }[aktion];
+      this._mMarkZurueck = zurueck && geaendert.length ? { ids: geaendert, aktion: zurueck[0], text: zurueck[1] } : null;
+      if (["erledigt", "ausblenden", "entfernen", "loeschen", "spam"].includes(aktion) || erledigtText) { if (ids.includes(this._mailAuf)) this._mailAuf = null; }
+      // Nach Ablegen und Gesehen bleiben die Kreuze stehen (gleich danach z. B. „Erledigt“), sonst sind die Mails versorgt
+      if (fehler.length) { s.frage = null; } else if ((ablegen && !erledigtText) || ["gesehen", "ungesehen"].includes(aktion)) Object.assign(s, { frage: null, auf: "" });
+      else this._mMarkLeeren();
+      this._meldung(`${text}.${fehlte ? ` ${fehlte} ${fehlte === 1 ? "war" : "waren"} im Postfach nicht mehr da.` : ""}${fehler.length ? ` Nicht geklappt: ${[...new Set(fehler)].join("; ")}` : ""}`, !!fehler.length, this._mMarkZurueck ? { name: "mmark-zurueck", dok: "", text: "Rückgängig" } : null);
+      await this._laden();
+      return true;
+    }, { laeuft: "Wird ausgeführt …", ok: "✓ Ausgeführt", fehler: "✗ Nicht ausgeführt" });
   }
 
   // ------------------------------------------------------------------ Alle in dieser Auswahl bearbeiten (ab 1.75.0)
@@ -5972,9 +6132,11 @@ class PebsAssistentKarte extends HTMLElement {
     const auf = einbettung ? true : this._mailAuf === m.id;
     const klick = einbettung ? `data-aktion="aufgabe-auf" data-key="${esc(einbettung)}" data-dok="${esc(m.id)}"` : `data-aktion="mail" data-mail="${esc(m.id)}"`;
     const von = m.von_name || m.von || "";
+    const wahl = !einbettung && !this._mSammel; // Kästchen (ab 1.80.0) nur in der Liste – neben dem Knopf, nicht darin
+    const markiert = wahl && this._mMark.ids.has(m.id);
     return `
-      <div class="dok mail ${auf ? "auf" : ""} ${m.gesehen ? "" : "ungesehen"} ${m.erledigt && !einbettung ? "erledigt" : ""}" data-id="${esc(m.id)}" data-anker="mail:${esc(m.id)}">
-        <button class="d-kopf" ${klick}>
+      <div class="dok mail ${markiert ? "markiert" : ""} ${auf ? "auf" : ""} ${m.gesehen ? "" : "ungesehen"} ${m.erledigt && !einbettung ? "erledigt" : ""}" data-id="${esc(m.id)}" data-anker="mail:${esc(m.id)}">
+        <div class="m-zeile">${wahl ? `<label class="m-haken" title="Markieren"><input type="checkbox" data-mmark="${esc(m.id)}" aria-label="${esc(`Markieren: ${m.betreff || "(ohne Betreff)"}`)}" ${markiert ? "checked" : ""}></label>` : ""}<button class="d-kopf" ${klick}>
           <div class="d-bild m-bild ${m.phishing || m.spam ? "rot" : ""}"><ha-icon icon="${m.phishing ? "mdi:hook" : m.spam ? "mdi:alert-octagon-outline" : m.erledigt ? "mdi:check-circle-outline" : KAT_ICON[m.kategorie] || "mdi:email-outline"}"></ha-icon></div>
           <div class="d-text">
             <div class="m-oben"><span class="m-von">${m.gesehen ? "" : `<span class="punkt" title="ungesehen"></span>`}${esc(von)}</span><span class="m-zeit">${esc(zeit(m.datum))}</span></div>
@@ -5983,7 +6145,7 @@ class PebsAssistentKarte extends HTMLElement {
             <div class="chips">${this._mailChips(m)}</div>
           </div>
           <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
-        </button>
+        </button></div>
         ${auf ? this._mailDetailHtml(m) : ""}
       </div>`;
   }
@@ -6619,6 +6781,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Dexcom</b> (in peBs Medikamente, früher peBs Dexcom Sensorbestand) bekommt seine Mails (Dexcom, Dexcom-Support, DHL zu Dexcom-Sendungen) automatisch – sie brauchen Claude nicht; an der Mail steht, was Dexcom erkannt hat. Andere Mails kannst du ihm über „Zuordnen“ geben. Läuft der Dexcom-Teil von peBs Medikamente noch nicht, gehen sie an peBs Dexcom Sensorbestand.`,
       `<b>In Gmail ablegen</b>: Claude schlägt ein Label vor (vorhandene bevorzugt). Zum <b>Suchen</b> einfach ins Feld tippen – darunter erscheinen die passenden vorhandenen Labels zum Antippen (Teile reichen, Reihenfolge egal, z. B. „vers kfz“); steht ein Label fest, siehst du seine Unterlabels. Grün heißt vorhanden, orange neu. „Ablegen“ setzt es – fehlt es, wird es angelegt –, auf Wunsch nimmt es die Mail aus dem Posteingang.`,
       `<b>Ähnliche Mails</b> (unten in jeder Mail): „Ähnliche Mails suchen“ zeigt alle Mails vom selben Absender mit gleichem Betreff – Zahlen und Datum dürfen sich unterscheiden – oder auf Wunsch alles von diesem Absender. Mit <b>„Eigener Betreff mit *“</b> steht der Betreff der Mail in einem Feld: ändere ihn und setze <b>*</b> für alles, was sich ändern darf (z. B. „… Container * in Container Manager wurde unerwartet beendet“), dann „Suchen“ oder Enter. Gesucht wird im ganzen Gmail-Konto – Posteingang, Archiv und alle Labels; Papierkorb und Spam nicht, dort liegen sie ja schon (höchstens 300 auf einmal, neueste zuerst). Du siehst Datum, Betreff, Absender und die Anzahl und kannst einzelne abwählen. Erst dann: <b>alle ablegen</b> (unter dem Label, das oben bei „In Gmail ablegen“ steht – samt „aus dem Posteingang nehmen“), <b>alle erledigt</b>, <b>alle als Dokument</b> (mit dem Ziel aus „Zuordnen“), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Erledigt und als Dokument gibt es nur für Mails in der Liste.`,
+      `<b>Mehrere markieren</b> (neu in 1.80): Vor jeder Mail steht ein Kästchen. Sobald eins angekreuzt ist, erscheint unten eine Leiste für alle markierten: <b>Erledigt</b> (mit „Rückgängig“; bei offenen Aufgaben mit Rückfrage), <b>Ablegen …</b> (ein Label für alle oder „Wie Claude vorschlägt“ – jede Mail unter ihr vorgeschlagenes Label; auf Wunsch gleich als erledigt markieren), <b>Gesehen</b> bzw. <b>Ungesehen</b>, <b>Löschen</b> (Papierkorb des Postfachs) und unter <b>Mehr …</b> Spam, als Dokument übernehmen, ausblenden, neu auswerten, aus der Liste nehmen. Löschen, Spam, Übernehmen und Herausnehmen fragen vorher nach. „Alle markieren“ über der Liste kreuzt alle an, die gerade zu sehen sind (höchstens 300); nach Ablegen und Gesehen bleiben die Kreuze stehen, damit du gleich weitermachen kannst.`,
       `<b>Alle in dieser Auswahl bearbeiten</b> (neu in 1.75): Hast du gesucht oder einen Filter gewählt – etwa „Paket“ unter „Ungesehen“ –, steht über der Liste „Alle N bearbeiten …“. Aufgeklappt siehst du alle Treffer (bis 300, neueste zuerst) mit Datum, Betreff und Absender und kannst einzelne abwählen oder „Alle abwählen“. Mit Suchwort und Filter „Alle“ holt „auch im ganzen Gmail-Konto suchen“ dazu, was nicht (mehr) in der Liste steht – Gmail sucht dabei ganze Wörter, auch im Text. Dann wie bei „Ähnliche Mails“: <b>Label</b> eintippen oder Claudes häufigsten Vorschlag antippen und <b>„Alle ablegen“</b> (auf Wunsch aus dem Posteingang), <b>alle erledigt</b>, <b>alle als Dokument</b> (Ziel darüber), <b>alle im Postfach löschen</b> oder <b>alle in den Spam</b> – jeweils nach einer Rückfrage mit der Anzahl. Ändert sich Suche oder Filter, ist wieder alles angehakt.`,
       `<b>Rückfrage an Claude</b> und <b>Kopieren, Teilen, Als Aufgabe</b> funktionieren wie bei Dokumenten – etwa „Ist das schon bezahlt?“.`,
       `„Ganzen Text anzeigen“ zeigt den gespeicherten Text (Links nur als Adresse der Seite, damit nichts versehentlich angetippt wird); „In Gmail öffnen“ zeigt die Original-Mail. „Neu auswerten“ lässt Claude noch einmal ran – auf Wunsch auch sofort und nachts.`,
@@ -6813,6 +6976,19 @@ class PebsAssistentKarte extends HTMLElement {
       if (s.frage) { s.frage = null; this._render(); return; }
       this._mSammelKnoepfeNeu();
     }));
+    // ab 1.80.0: Mails ankreuzen – die Leiste steht unter der Liste, deshalb verrutscht nichts
+    r.querySelectorAll("input[data-mmark]").forEach((el) => el.addEventListener("change", () => {
+      const s = this._mMark;
+      if (el.checked && s.ids.size >= MARK_MAX) { el.checked = false; this._meldung(`Höchstens ${MARK_MAX} Mails auf einmal.`, true); return; }
+      if (el.checked) s.ids.add(el.dataset.mmark); else s.ids.delete(el.dataset.mmark);
+      s.frage = null;
+      if (!s.ids.size) this._mMarkLeeren();
+      const id = el.dataset.mmark;
+      this._render();
+      this.shadowRoot.querySelector(`input[data-mmark="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }));
+    r.querySelectorAll("input[name=mmark-abhaken]").forEach((el) => el.addEventListener("change", () => { this._mMark.abhaken = el.checked; }));
+    r.querySelectorAll("input[name=mmark-erledigt]").forEach((el) => el.addEventListener("change", () => { this._mMark.erledigt = el.checked; }));
     const msGmail = r.querySelector("input[name=msammel-gmail]");
     if (msGmail) msGmail.addEventListener("change", () => {
       const s = this._mSammel;
@@ -7448,8 +7624,41 @@ class PebsAssistentKarte extends HTMLElement {
       }, aktion === "loeschen" ? { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" } : { laeuft: "Wird verschoben …", ok: "✓ Verschoben", fehler: "✗ Nicht verschoben" });
       return;
     }
+    // ------------------------------------------------------ Mehrere Mails ankreuzen (ab 1.80.0)
+    if (a.startsWith("mmark-")) {
+      this._klick = null; // die Leiste klebt unten und ändert ihre Höhe – Halt gibt die Liste, nicht der Knopf
+      const s = this._mMark;
+      if (a === "mmark-alle") { s.ids = new Set((this._mailListe?.mails || []).slice(0, MARK_MAX).map((m) => m.id)); s.frage = null; this._render(); return; }
+      if (a === "mmark-leer") { this._mMarkLeeren(); this._render(); return; }
+      if (a === "mmark-nein") { s.frage = null; this._render(); return; }
+      if (a === "mmark-auf") {
+        s.auf = s.auf === el.dataset.wert ? "" : el.dataset.wert;
+        if (s.auf === "ablegen") this._labelsLaden();
+        this._render();
+        return;
+      }
+      if (a === "mmark-zurueck") {
+        const z = this._mMarkZurueck;
+        if (!z) return;
+        this._mMarkZurueck = null;
+        const r = await this._dienst("mail", { ids: z.ids, aktion: z.aktion });
+        if (r?.ok) this._meldung(z.text);
+        else if (r) this._meldung(r.fehler || "Nicht gespeichert.", true);
+        await this._laden();
+        return;
+      }
+      const aktion = el.dataset.wert;
+      if (a === "mmark-los") {
+        const fragen = ["loeschen", "spam", "entfernen", "uebernehmen"].includes(aktion) || (aktion === "erledigt" && this._mMarkListe().some((m) => this._mOffen(m).length));
+        if (fragen) { s.frage = aktion; this._render(); return; }
+        if (aktion === "ablegen" && !(this._mailWahlVon({ id: "*mark" }).label || "").trim()) { this._meldung("Bitte erst ein Label eintragen oder antippen.", true); return; }
+      }
+      await this._mMarkAusfuehren(el, aktion);
+      return;
+    }
     // ------------------------------------------------------ Alle in dieser Auswahl bearbeiten (ab 1.75.0)
     if (a === "msammel-auf") {
+      this._mMarkLeeren(); // eine Auswahl zur Zeit
       this._mSammel = { aus: new Set(), frage: null, gmail: false, gmailDaten: null, gmailLaedt: false, gmailFehler: "", gmailSuche: "", gmailNr: 0 };
       this._zielSetzen('[data-anker="m-sammel"]');
       await this._mailsLaden();
@@ -9242,7 +9451,7 @@ class PebsAssistentKarte extends HTMLElement {
          beim Öffnen nichts verrutscht */
       .dok.auf, .ent.auf, .auf-block { border-color: var(--akzent); box-shadow: 0 0 0 3px var(--akzent), 0 0 0 7px color-mix(in srgb, var(--akzent) 18%, transparent); }
       .liste > .dok.auf { margin: 4px 0; } .ent.auf { margin: 10px 0; }
-      .dok.auf > .d-kopf { background: color-mix(in srgb, var(--akzent) 8%, transparent); }
+      .dok.auf > .d-kopf, .dok.auf > .m-zeile { background: color-mix(in srgb, var(--akzent) 8%, transparent); }
       .d-kopf { display: flex; gap: 10px; align-items: center; width: 100%; border: 0; background: none; color: var(--ink); text-align: left; padding: 8px 10px; cursor: pointer; font: inherit; }
       .d-kopf:hover { background: var(--wash); }
       .d-bild { width: 42px; height: 56px; flex: none; border-radius: 6px; overflow: hidden; background: var(--wash); display: flex; align-items: center; justify-content: center; }
@@ -9510,6 +9719,13 @@ class PebsAssistentKarte extends HTMLElement {
       .m-zeit { color: var(--ink2); white-space: nowrap; flex: none; }
       .punkt { width: 8px; height: 8px; border-radius: 50%; background: var(--akzent); flex: none; display: inline-block; }
       .mail .d-unter { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .m-zeile { display: flex; align-items: stretch; } .m-zeile > .d-kopf { flex: 1; min-width: 0; }
+      .m-haken { display: flex; align-items: center; justify-content: center; flex: none; width: 40px; cursor: pointer; } .m-haken input { width: 20px; height: 20px; margin: 0; cursor: pointer; accent-color: var(--akzent); } .m-haken + .d-kopf { padding-left: 0; }
+      .mail.markiert { background: color-mix(in srgb, var(--akzent) 10%, transparent); border-color: var(--akzent); }
+      .mm-leiste { position: sticky; bottom: calc(var(--safe-area-inset-bottom, 0px) + 6px); z-index: 4; max-height: calc(100vh - var(--header-height, 56px) - 40px); overflow-y: auto; box-sizing: border-box; margin: 8px 0 0; padding: 8px 10px;
+        border: 1px solid var(--akzent); border-radius: 12px; background: var(--card-background-color, var(--ha-card-background, #fff)); box-shadow: 0 2px 12px rgba(0, 0, 0, .28); }
+      .mm-leiste .knoepfe { margin: 6px 0 0; } .mm-kopf { display: flex; align-items: center; gap: 12px; font-size: 14px; } .mm-weg { margin-left: auto; } .mm-kopf ha-icon { --mdc-icon-size: 16px; }
+      .mm-form { margin-top: 4px; } .mm-form .schalter { margin: 4px 0; }
       .mailtext { white-space: pre-wrap; font-size: 13px; line-height: 1.45; max-height: 420px; overflow: auto; background: var(--wash); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
       .m-form { border: 1px dashed var(--rand); border-radius: 10px; padding: 6px 10px; margin: 6px 0; } .m-form .schalter { margin: 4px 0; align-items: flex-start; } .m-form .schalter ha-icon { --mdc-icon-size: 15px; vertical-align: -2px; }
       .m-form .schalter.aus { opacity: .6; } .m-form .knoepfe { margin-bottom: 2px; }
