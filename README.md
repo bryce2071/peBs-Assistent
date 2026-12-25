@@ -377,6 +377,8 @@ German user interface.*
   - Rechnungsnummer im Verwendungszweck – mit genauem Betrag immer, mit anderem Betrag, wenn auch der Empfänger passt
     (oder die Nummer lang ist): Mahngebühr und Zinsen (bis 25 € bzw. 25 % mehr), Skonto (bis 3 % weniger),
     Teilzahlungen (zusammengezählt; bis dahin „teilweise bezahlt“),
+  - Zahlungsreferenz der Rechnung im Verwendungszweck (ab 1.79.0, siehe unten) – wie eine Rechnungsnummer, auch für
+    mehrere Rechnungen in einer Abbuchung,
   - Betrag auf den Cent und Empfänger oder Kunden-/Vertragsnummer – eindeutig; bei wiederkehrenden Beiträgen nur die
     Abbuchung nahe der Fälligkeit (nicht die des Vormonats),
   - Betrag mit Cent auf den Cent, am selben Tag und ähnlicher Name (Kartenzahlung vor Ort, z. B. „Zahnpraxis“).
@@ -398,6 +400,13 @@ German user interface.*
   (wiederkehrend: nur die Abbuchung nahe der Fälligkeit). Kam genau der Rechnungsbetrag mit der Nummer zurück, zählt die
   andere Zahlung mit der Nummer (etwa die mit Mahngebühr); der Hinweis an der Zahlung nennt weitere Buchungen mit der
   Nummer – jeden Betrag – und die Rückzahlung („… – vielleicht doppelt bezahlt; zurückgezahlt: …“).
+  - **Zahlungsreferenz** (ab 1.79.0): Steht auf der Rechnung „Zahlungsreferenz(nummer) …“ bzw. „Payment reference …“,
+    liest der Assistent sie aus dem Text in Paperless (`logik.zahlungsreferenzen`; ältere offene Rechnungen holt der
+    Abgleich nach) und sucht die Buchung mit dieser Kennung. **Mehrere Rechnungen, eine Abbuchung**: Tragen mehrere
+    Rechnungen dieselbe Referenz und ergeben sie zusammen auf den Cent die Buchung(en), sind alle bezahlt
+    (`logik.gemeinsame_zahlungen`, `zahlung.gemeinsam`). Passt die Summe nicht, gelten die Toleranzen wie bei der
+    Rechnungsnummer, sonst bleibt es ein Vorschlag. Buchungen
+    desselben Empfängers mit anderem Betrag und ohne die Referenz schlägt er für solche Rechnungen nicht mehr vor.
   - **Älter als die Kontoauszüge** (ab 1.64.0): Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge –
     etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als **vermutlich
     erledigt** („Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden (Kontoauszüge ab

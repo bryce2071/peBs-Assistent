@@ -212,6 +212,17 @@
   bei alten Rechnungen kommen alle Buchungen in Frage, und `_empfaenger_passt` (SequenceMatcher) brauchte für 120 alte
   Rechnungen gegen 7.800 Buchungen rund 27 s im Event-Loop (jetzt gut 1 s). Bedingungen in den Listen deshalb billige
   zuerst; `test_zahlung_finden_prueft_nur_was_noetig_ist` zählt die Namensvergleiche.
+- Zahlungsreferenz ab 1.79.0 (Anlass: zwei Rechnungen einer Bestellung, zusammen abgebucht; die Referenz stand auf beiden
+  und in der Buchung, der Abgleich schlug trotzdem drei Buchungen zur Auswahl vor): `logik.zahlungsreferenzen(text)`
+  liest sie ohne Claude aus dem Paperless-Text – `dok["zahlungsreferenzen"]` (Liste, leer = durchgesehen) setzt
+  `_paperless_fertig`, für ältere offene `_zahlungsreferenzen_nachholen` am Anfang von `_abgleichen` (`ABGLEICH_TEXTE`).
+  In `rechnung_aus_dokument` feste Nummer mit Marke `zahlung` – nicht für `doppelt_merkmale` und nicht als Bezug
+  `rechnungsnr` im Verbund (mehrere Rechnungen teilen sie). `logik.gemeinsame_zahlungen` läuft in `_abgleichen` vor
+  `zahlung_finden`: nur bei Summe auf den Cent, setzt auch schon einzeln Zugeordnete neu; `zahlung.gemeinsam` =
+  Kennungen der anderen, `differenz` 0, Text `gemeinsam_text` (Status, Notiz, Beleg an der Buchung), Karte
+  `_gemeinsamHtml`. peBs Kostenaufstellung zählt je Dokument dessen eigenen Betrag und die Buchung nur einmal. In
+  `zahlung_finden` entfällt mit Referenz Schritt 4 (Empfänger mit anderem Betrag). Tests: `test_zahlungsreferenz*`,
+  `test_gemeinsame_zahlung*`.
 - Nochmals suchen ab 1.67.0 (Anlass: eine Zuzahlungsrechnung, deren Zahlung der Abgleich nie fand, und der Wunsch,
   so etwas beenden zu können): `logik.haeufige_nummern` zählt ein Bündel um eine Rechnung (höchstens
   `HAEUFIG_BUENDEL_MAX` Buchungen innerhalb von `HAEUFIG_BUENDEL_TAGE` – Zahlung nach Mahnung, doppelt bezahlt,

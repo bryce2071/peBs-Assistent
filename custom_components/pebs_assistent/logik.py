@@ -2300,6 +2300,27 @@ def _betrag_aus_eckdaten(eckdaten: list[dict[str, Any]], namen: tuple[re.Pattern
     return None, ""
 
 
+# Ab 1.79.0: Zahlungsreferenz – die Kennung, unter der der Händler abbucht (z. B. auf Rechnungen großer Online-Shops ganz
+# oben). Sie steht wörtlich im Buchungstext und ist damit eindeutig, auch wenn der Betrag abweicht.
+_ZAHLUNGSREFERENZ = re.compile(
+    r"(?:zahlungs-?\s?referenz(?:-?\s?(?:nummer|nr\.?))?|payment\s+reference(?:\s+(?:number|no\.?|id))?)"
+    r"[\s:.#]{1,5}([A-Za-z0-9]{10,35})(?![A-Za-z0-9])", re.IGNORECASE)
+_WIE_IBAN = re.compile(r"(?!rf)[a-z]{2}\d{13,}")
+MAX_ZAHLUNGSREFERENZEN = 5
+
+
+def zahlungsreferenzen(text: Any) -> list[str]:
+    """Ab 1.79.0: Zahlungsreferenzen aus dem Text einer Rechnung („Zahlungsreferenznummer 7ABC2DEF9GHJ3KLM“), klein
+    geschrieben wie im Vergleich mit den Buchungen. Nur lange Kennungen aus Buchstaben und Ziffern – reine Zahlen sind
+    oft Kundennummern –, keine IBAN."""
+    aus: list[str] = []
+    for m in _ZAHLUNGSREFERENZ.finditer(str(text or "")):
+        k = _kompakt(m.group(1))
+        if any(c.isdigit() for c in k) and any(c.isalpha() for c in k) and not _WIE_IBAN.fullmatch(k) and k not in aus:
+            aus.append(k)
+    return aus[:MAX_ZAHLUNGSREFERENZEN]
+
+
 def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
     """Was eine Rechnung (oder Gutschrift) für den Abgleich ausmacht – None, wenn das Dokument keine Zahlung
     erwartet. Grundlage: „zahlung“ der Auswertung, sonst Art des Dokuments, Eckdaten und Zahlungsaufgaben.
@@ -2389,6 +2410,11 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
     for a in alle_aufgaben:
         for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{3,}[0-9]", str(a.get("text") or "")):
             nummer(t, True)
+    referenzen = referenzen[:8]
+    # ab 1.79.0: Zahlungsreferenzen aus dem Text (kern._zahlungsreferenzen_nachholen) – Marke „zahlung“
+    zahl_ref = [str(x) for x in dok.get("zahlungsreferenzen") or [] if x]
+    referenzen = [x for x in referenzen if x["wert"] not in zahl_ref] + [
+        {"wert": k, "fest": True, "zahlung": True} for k in zahl_ref]
     empfaenger: list[str] = []
     for x in [z.get("empfaenger"), aus.get("absender"), (aus.get("paperless") or {}).get("korrespondent")] + [
             e.get("wert") for e in eckdaten if _EMPFAENGER_NAME.search(str(e.get("name") or ""))]:
@@ -2396,7 +2422,7 @@ def rechnung_aus_dokument(dok: dict[str, Any]) -> dict[str, Any] | None:
             empfaenger.append(t)
     return {
         "betrag": betrag, "richtung": richtung, "art": zahlart, "empfaenger": empfaenger,
-        "referenzen": referenzen[:8], "datum": datum, "faellig": faellig or "",
+        "referenzen": referenzen, "datum": datum, "faellig": faellig or "",
         # Mails haben kein „hochgeladen“ – dort zählt der Eingang der Mail
         "hochgeladen": str(dok.get("hochgeladen") or dok.get("datum") or "")[:10], "aufgaben": [a["id"] for a in offen],
         "zahlungsaufgaben": [a["id"] for a in alle_aufgaben],
@@ -2624,6 +2650,7 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
     fest = [x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in haeufig]
     dauer = [x["wert"] for x in r["referenzen"] if not x["fest"] or x["wert"] in haeufig]
     fremd = {n for n in fremde_nummern if len(n) >= 6 and n not in fest}
+    zahl_ref = {x["wert"] for x in r["referenzen"] if x.get("zahlung")}  # ab 1.79.0
     namen = _namen_woerter(r["empfaenger"])
     basis = r.get("faellig") or r.get("datum") or ""
     ende_ohne_nummer = _plus(basis, FENSTER_OHNE_NUMMER_TAGE) if basis else ""
@@ -2653,10 +2680,13 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
             merk[b["id"]] = _Merkmale(b, r, fest, dauer, namen, ziel)
         return merk[b["id"]]
 
+    def nummer_name(n: str) -> str:
+        return "Zahlungsreferenz der Rechnung" if n in zahl_ref else "Rechnungsnummer"
+
     def grund_von(x: dict[str, Any], exakt: bool = True) -> str:
         teile = ["Betrag auf den Cent"] if exakt else []
         if x["fest"]:
-            teile.append("Rechnungsnummer im Verwendungszweck")
+            teile.append(f"{nummer_name(x['fest'])} im Verwendungszweck")
         if x["empf"]:
             teile.append("Empfänger passt")
         if x["dauer"] and not x["fest"]:
@@ -2744,7 +2774,7 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
         if summe < untere:
             return {"stand": "teilweise", "buchungen": mit_nummer, "summe": summe,
                     "grund": "Rechnungsnummer im Verwendungszweck, bisher weniger als der Rechnungsbetrag"}
-        vorschlaege = [_vorschlag(b, "Rechnungsnummer im Verwendungszweck, aber ein ganz anderer Betrag")
+        vorschlaege = [_vorschlag(b, f"{nummer_name(m(b)['fest'])} im Verwendungszweck, aber ein ganz anderer Betrag")
                        for b in mit_nummer[:MAX_VORSCHLAEGE]]
         return {"stand": "vorschlag", "vorschlaege": vorschlaege}
 
@@ -2777,7 +2807,9 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
                               (", am selben Tag" if m(b)["nah"] else "")) for b in sorted(
         schwach, key=lambda b: (not m(b)["aehnlich"], not m(b)["nah"], m(b)["abstand"] or 0))]
     # 4. passender Empfänger, aber anderer Betrag (z. B. Mahngebühr ohne Rechnungsnummer im Verwendungszweck)
-    if not wiederkehrend:
+    #    Ab 1.79.0 nicht, wenn die Rechnung ihre Zahlungsreferenz nennt: Die Abbuchung dazu trägt sie – eine ohne sie und
+    #    mit anderem Betrag gehört zu einer anderen Bestellung („Nochmals suchen“ zeigt solche weiterhin).
+    if not wiederkehrend and not zahl_ref:
         anders = [b for b in kandidaten if untere <= b["_betrag"] <= obere and b["id"] not in exakt_ids and zeit_ok(b)
                   and nicht_fremd(b) and (m(b)["empf"] or m(b)["dauer"])]
         vorschlaege += [_vorschlag(b, f"Empfänger passt, Betrag {euro_text(b['_betrag'])} statt {euro_text(betrag)}")
@@ -2785,6 +2817,54 @@ def zahlung_finden(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
     if vorschlaege:
         return {"stand": "vorschlag", "vorschlaege": vorschlaege[:MAX_VORSCHLAEGE]}
     return {"stand": "keine"}
+
+
+def gemeinsame_zahlungen(rechnungen: list[tuple[dict[str, Any], dict[str, Any]]], buchungen: list[dict[str, Any]]
+                         ) -> list[dict[str, Any]]:
+    """Ab 1.79.0: Mehrere Rechnungen, eine Abbuchung – Online-Shops schreiben je Verkäufer eine Rechnung und buchen die
+    Bestellung zusammen ab; alle nennen dieselbe Zahlungsreferenz. Sicher ist das nur, wenn die Rechnungen zusammen auf
+    den Cent so viel ergeben wie die Buchungen mit dieser Referenz.
+
+    rechnungen: (Dokument, Rechnung aus rechnung_aus_dokument) ohne Doppel; Rechnungen mit einer anderen Zahlung, bar
+    bezahlte oder solche, bei denen eine der Buchungen verworfen ist, zählen nicht mit. Antwort je Gruppe:
+    {referenz, rechnungen (die Paare), buchungen, summe}."""
+    gruppen: dict[tuple[str, str], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    for dok, r in rechnungen:
+        for x in r.get("referenzen") or []:
+            if x.get("zahlung") and r.get("betrag") and r.get("art") != "bar":
+                gruppen.setdefault((x["wert"], r["richtung"]), []).append((dok, r))
+    aus: list[dict[str, Any]] = []
+    for (ref, richtung), alle in gruppen.items():
+        if len(alle) < 2:
+            continue
+        bs = sorted((b for b in buchungen if b["_richtung"] == richtung and not b.get("umbuchung")
+                     and _nummer_in(ref, b)), key=lambda b: b["datum"])
+        ids = {b["id"] for b in bs}
+
+        def passt(dok: dict[str, Any], ids: set[str] = ids) -> bool:
+            z = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else {}
+            eigene = {str(x) for x in z.get("buchungen") or [z.get("buchung")] if x}
+            return eigene <= ids and not ids & set(dok.get("zahlung_abgelehnt") or [])
+
+        dabei = [(d, r) for d, r in alle if passt(d)]
+        kennungen = {str(d.get("id")) for d, _r in dabei}
+        if not bs or len(dabei) < 2 or any(x.get("quelle") == "pebs_assistent" and x.get("id") not in kennungen
+                                           for b in bs for x in b.get("belege") or []):
+            continue  # keine Buchung bzw. sie gehört schon einer anderen Rechnung
+        summe = round(sum(b["_betrag"] for b in bs), 2)
+        if abs(sum(float(r["betrag"]) for _d, r in dabei) - summe) <= 0.005:
+            aus.append({"referenz": ref, "rechnungen": dabei, "buchungen": bs, "summe": summe})
+    return aus
+
+
+def gemeinsam_text(z: Any) -> str:
+    """Ab 1.79.0: „zusammen mit 1 weiteren Rechnung abgebucht“ – "" ohne gemeinsame Zahlung (z = Zahlung am Dokument)."""
+    g = z.get("gemeinsam") if isinstance(z, dict) else None
+    n = len(g) if isinstance(g, list) else 0
+    if not n:
+        return ""
+    return f"zusammen mit {n} {'weiteren Rechnung' if n == 1 else 'weiteren Rechnungen'} " + (
+        "eingegangen" if z.get("richtung") == "ein" else "abgebucht")
 
 
 def _andere_nummer(b: dict[str, Any], fest: list[str]) -> bool:
@@ -2828,6 +2908,7 @@ def zahlung_suchen(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
     dauer = [x["wert"] for x in r["referenzen"] if not x["fest"] or x["wert"] in haeufig]
     fremd = {n for n in fremde_nummern if len(n) >= 6 and n not in fest}
     namen = _namen_woerter(r["empfaenger"])
+    zahl_ref = {x["wert"] for x in r["referenzen"] if x.get("zahlung")}  # ab 1.79.0
     ohne = ohne or set()
     untere = round(betrag * (1 - TOLERANZ_SKONTO) - 0.01, 2)
     obere = round(betrag + max(TOLERANZ_MEHR_EURO, betrag * TOLERANZ_MEHR_ANTEIL), 2)
@@ -2847,8 +2928,9 @@ def zahlung_suchen(r: dict[str, Any], buchungen: list[dict[str, Any]], *, vergeb
         x = _Merkmale(b, r, fest, dauer, namen, ziel)
         wie = f"Betrag {euro_text(b['_betrag'])} statt {euro_text(betrag)}"
         if x["fest"]:
-            rang, grund = (0, "Rechnungsnummer im Verwendungszweck, Betrag auf den Cent") if genau else (
-                1, f"Rechnungsnummer im Verwendungszweck, {wie}")
+            nummer = "Zahlungsreferenz der Rechnung" if x["fest"] in zahl_ref else "Rechnungsnummer"
+            rang, grund = (0, f"{nummer} im Verwendungszweck, Betrag auf den Cent") if genau else (
+                1, f"{nummer} im Verwendungszweck, {wie}")
         elif not (genau or nah) or any(n in b["_kompakt"] for n in fremd) or _andere_nummer(b, fest):
             continue
         elif (x["empf"] or x["dauer"]) and (genau or (b["_betrag"] <= eng and not b.get("vertrag"))):
@@ -3037,6 +3119,8 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
                                                        if len(z.get("buchungen") or []) > 1 else ""))
         if vollstaendig and (d := differenz_text(z.get("differenz"), r.get("richtung") or "aus")):
             teile.append(d)
+        if vollstaendig and (g := gemeinsam_text(z)):
+            teile.append(g)
         status.update(stand="bezahlt" if vollstaendig else "teilweise", text=" · ".join(teile))
         if not vollstaendig and r.get("betrag"):
             status["rest"] = round(float(r["betrag"]) - float(z.get("betrag") or 0), 2)
@@ -3222,7 +3306,8 @@ def doppelt_merkmale(e: dict[str, Any], r: dict[str, Any] | None) -> dict[str, A
                 rechnungsnummern.add(k)
     return {
         "id": str(e.get("id") or ""), "richtung": r.get("richtung") or "aus", "cent": round(float(r["betrag"]) * 100),
-        "nummern": {x["wert"] for x in r.get("referenzen") or [] if x.get("fest")},
+        "nummern": {x["wert"] for x in r.get("referenzen") or []
+                    if x.get("fest") and not x.get("zahlung")},  # dieselbe Zahlungsreferenz haben auch zwei Rechnungen
         "rechnungsnummern": rechnungsnummern, "datum": r.get("datum") or "", "faellig": r.get("faellig") or "",
         "namen": _namen_woerter(r.get("empfaenger") or []),
     }

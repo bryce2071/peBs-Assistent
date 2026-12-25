@@ -525,7 +525,7 @@ class Verbund:
         except Exception:  # noqa: BLE001 – Bezüge sind nur Anzeige
             r = None
         for x in (r or {}).get("referenzen") or []:
-            if isinstance(x, dict) and x.get("wert"):
+            if isinstance(x, dict) and x.get("wert") and not x.get("zahlung"):  # Zahlungsreferenz: keine Rechnungsnr.
                 bez.append(f"{'rechnungsnr' if x.get('fest') else 'vertragsnr'}:{x['wert']}")
         return VL.bezuege_sauber(bez)
 

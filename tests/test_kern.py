@@ -2219,3 +2219,44 @@ def logik_handlung(d):
     from custom_components.pebs_assistent import logik  # noqa: PLC0415
 
     return logik.handlung_gesamt(d)
+
+
+@pytest.mark.asyncio
+async def test_gemeinsame_zahlung_mit_zahlungsreferenz(hass, paperless, webdav):
+    """Ab 1.79.0: Zwei Rechnungen einer Bestellung mit derselben Zahlungsreferenz, zusammen abgebucht – beide sind ohne
+    Zutun bezahlt, auch wenn die zweite später kommt und die Texte erst nachgelesen werden."""
+    ref = "7ABC2DEF9GHJ3KLM"
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.text = f"Rechnung\n\nZahlungsreferenznummer {ref}\nVerkauft von Muster GmbH"
+    ka = FakeKontoauszuege(hass, [
+        buchung(1, "2026-12-04", -36.0, "Online-Shop", "Mktp DE 6XYZ1ABC2DEF3GHJ"),
+        buchung(2, "2026-12-05", -30.5, "Online-Shop", f"Mktp DE {ref}EREF+ {ref} MREF+ x")])
+
+    def aus(titel, nummer, betrag):
+        return {**AUSWERTUNG, "titel": titel, "absender": "Online-Shop", "zusammenfassung": "Kauf.", "aufgaben": [],
+                "handlung": {"noetig": "nein", "text": ""}, "eckdaten": [
+                    {"name": "Betrag", "wert": betrag}, {"name": "Rechnungsnummer", "wert": nummer}]}
+
+    d1 = await ausgewertet(hass, kern, name="Eins.pdf", auswertung=aus("Hemd", "RE-100001", "29,00 €"))
+    assert d1["zahlungsreferenzen"] == [ref.lower()]
+    del d1["zahlungsreferenzen"]  # vor 1.79.0 angekommen: der Abgleich liest den Text nach
+    await hass.spaeter_ausloesen()
+    assert d1["zahlungsreferenzen"] == [ref.lower()]
+    assert d1["zahlung"]["buchung"] == "fg:2" and d1["zahlung"]["differenz"] == 1.5 and "gemeinsam" not in d1["zahlung"]
+
+    d2 = await ausgewertet(hass, kern, name="Zwei.pdf", auswertung=aus("Naschen", "RE-100002", "1,50 €"))
+    await hass.spaeter_ausloesen()
+    for d, andere, betrag in ((d1, d2, 29.0), (d2, d1, 1.5)):
+        z = d["zahlung"]
+        assert (z["buchung"], z["gemeinsam"], z["rechnung"], z["differenz"]) == ("fg:2", [andere["id"]], betrag, 0.0)
+        assert "2 Rechnungen ergeben zusammen genau 30,50 €" in z["grund"] and z["beleg"] and d["abgeschlossen"]
+        st = _zahlung_von(kern, d)["rechnung"]
+        assert st["stand"] == "bezahlt" and st["text"].endswith("zusammen mit 1 weiteren Rechnung abgebucht")
+    assert {x["id"] for x in ka.belege_von("fg:2")} == {d1["id"], d2["id"]}
+    # noch ein Abgleich ändert nichts; eine Zuordnung gelöst: die andere bleibt, nichts kommt von selbst zurück
+    zeit, n = d1["zahlung"]["zeit"], len(ka.belege)
+    await dienst(hass, "zahlungen_abgleichen")
+    assert d1["zahlung"]["zeit"] == zeit and len(ka.belege) == n
+    assert (await dienst(hass, "zahlung", aktion="loesen", id=d2["id"]))["ok"]
+    await hass.spaeter_ausloesen()
+    assert "zahlung" not in d2 and d1["zahlung"]["buchung"] == "fg:2"

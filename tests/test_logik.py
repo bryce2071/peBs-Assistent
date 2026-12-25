@@ -1414,3 +1414,55 @@ def test_claude_darf_hat_sich_erledigt_vorschlagen():
         assert fehler and not erg["vorschlaege"]
     for wort in ("personen", "hat_sich_erledigt", "Nur falls", "handlung „nein“"):
         assert wort in logik.AUFGABEN_ANLEITUNG
+
+
+REF = "7ABC2DEF9GHJ3KLM"  # erfunden
+
+
+def test_zahlungsreferenzen_aus_dem_text():
+    f = logik.zahlungsreferenzen
+    assert f(f"Rechnung\n\nZahlungsreferenznummer {REF}\nVerkauft von Muster GmbH") == [REF.lower()]
+    assert f(f"Zahlungsreferenz: {REF}\nZahlungsreferenz: {REF}") == [REF.lower()]
+    assert f("Payment reference number Ab1cdEfGhijKlmNo") == ["ab1cdefghijklmno"]
+    # keine Kennung: nächstes Wort, reine Zahl (oft Kundennummer), IBAN, zu kurz
+    for text in ("Zahlungsreferenznummer\nVerkauftvonMuster", "Zahlungsreferenz 123456789012",
+                 "Zahlungsreferenz DE00123456780000000000", "Zahlungsreferenz AB12", "", None):
+        assert f(text) == [], text
+
+
+def test_zahlungsreferenz_findet_die_abbuchung():
+    dok = {**rechnung(absender="Musterversand", eckdaten=[{"name": "Betrag", "wert": "29,00 €"}]),
+           "zahlungsreferenzen": [REF.lower()]}
+    r = logik.rechnung_aus_dokument(dok)
+    andere = [b(1, "2026-11-21", -36.0, "Musterversand", "Mktp DE 6XYZ1ABC2DEF3GHJ"),
+              b(2, "2026-11-23", -30.5, "Musterversand", f"Mktp DE {REF}EREF+ {REF} MREF+ x")]
+    erg = finden(r, andere)
+    assert erg["stand"] == "bezahlt" and ids(erg) == ["fg:2"] and "Zahlungsreferenz" in erg["grund"]
+    assert finden(r, andere[:1])["stand"] == "keine"  # andere Bestellung: kein Vorschlag mehr
+    ohne = logik.rechnung_aus_dokument({**dok, "zahlungsreferenzen": []})
+    assert finden(ohne, andere)["stand"] == "vorschlag"
+    # ganz anderer Betrag (weitere Rechnungen fehlen): nur ein Vorschlag
+    assert finden(r, [b(3, "2026-11-23", -300.0, "Musterversand", REF)])["stand"] == "vorschlag"
+
+
+def test_gemeinsame_zahlung():
+    def paar(nr, betrag, **x):
+        d = {**rechnung(absender="Musterversand", eckdaten=[{"name": "Betrag", "wert": betrag}]), "id": nr,
+             "zahlungsreferenzen": [REF.lower()], **x}
+        return d, logik.rechnung_aus_dokument(d)
+
+    zusammen = b(1, "2026-11-23", -30.5, "Musterversand", f"Mktp DE {REF}EREF+ {REF}")
+    eins, zwei = paar("d1", "29,00 €"), paar("d2", "1,50 €")
+    g = logik.gemeinsame_zahlungen([eins, zwei], [zusammen, b(2, "2026-11-23", -30.5, "Musterversand", "anders")])
+    assert len(g) == 1 and g[0]["summe"] == 30.5 and [x["id"] for x in g[0]["buchungen"]] == ["fg:1"]
+    assert [d["id"] for d, _r in g[0]["rechnungen"]] == ["d1", "d2"]
+    leer = logik.gemeinsame_zahlungen
+    assert leer([eins], [zusammen]) == [] and leer([eins, zwei], []) == []
+    assert leer([eins, paar("d2", "1,60 €")], [zusammen]) == []  # Summe passt nicht
+    assert leer([eins, paar("d2", "1,50 €", zahlung_abgelehnt=["fg:1"])], [zusammen]) == []
+    assert leer([eins, paar("d2", "1,50 €", zahlung={"buchung": "fg:9"})], [zusammen]) == []
+    fremd = {**zusammen, "belege": [{"quelle": "pebs_assistent", "id": "d9"}]}
+    assert leer([eins, zwei], [fremd]) == []
+    # gleicher Betrag, gleiche Referenz: trotzdem keine doppelte Rechnung
+    x = [paar("d1", "5,00 €"), paar("d2", "5,00 €")]
+    assert not logik.gleiche_rechnung(*(logik.doppelt_merkmale(d, r) for d, r in x))

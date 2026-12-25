@@ -67,6 +67,7 @@ from .const import (
     ABGLEICH_MAX_TAGE,
     ABGLEICH_PAUSE_S,
     ABGLEICH_START_S,
+    ABGLEICH_TEXTE,
     ABGLEICH_VORLAUF_TAGE,
     ANTHROPIC_VERSION,
     AUFBEWAHREN_TAGE,
@@ -1195,6 +1196,7 @@ class Dokumentenimport:
             daten = await pl.dokument(dok["paperless_id"])
             inhalt = str(daten.get("content") or "").strip()
             dok["text_zeichen"] = len(inhalt)
+            dok["zahlungsreferenzen"] = logik.zahlungsreferenzen(inhalt)  # ab 1.79.0, für den Zahlungsabgleich
             dok["seiten"] = daten.get("page_count")
             dok["paperless_titel"] = txt(daten.get("title"), 128)
         except QuellenFehler as err:
@@ -4632,9 +4634,30 @@ class Dokumentenimport:
         async with self._abgleich_sperre:
             return await self._abgleichen()
 
+    async def _zahlungsreferenzen_nachholen(self) -> None:
+        """Ab 1.79.0: Rechnungen ohne gefundene Zahlung (oder mit abweichendem Betrag), deren Text noch nicht nach einer
+        Zahlungsreferenz durchgesehen ist (vor 1.79.0 angekommen), einmal aus Paperless nachlesen – je Abgleich höchstens
+        ABGLEICH_TEXTE. Ohne Paperless oder nach ein paar Fehlern beim nächsten Abgleich weiter."""
+        offen = [d for d, _r in self._rechnungen() if d.get("paperless_id") and "zahlungsreferenzen" not in d
+                 and not self._doppelt(d) and (not self._vollstaendig(d) or d["zahlung"].get("differenz"))]
+        if not offen or (pl := self._paperless()) is None:
+            return
+        fehler = 0
+        for dok in offen[:ABGLEICH_TEXTE]:
+            try:
+                d = await pl.dokument(dok["paperless_id"])
+            except QuellenFehler as err:
+                _LOGGER.debug("Zahlungsreferenz: Paperless-Dokument %s nicht lesbar: %s", dok["paperless_id"], err)
+                fehler += 1
+                if fehler >= 3:
+                    return
+                continue
+            dok["zahlungsreferenzen"] = logik.zahlungsreferenzen(d.get("content"))
+
     async def _abgleichen(self, suche: str = "") -> dict[str, Any]:
         """Der Abgleich (unter _abgleich_sperre). suche (ab 1.67.0, „Nochmals suchen“): Kennung eines Eintrags – ist er
         danach noch nicht bezahlt, sucht _gruendlich_suchen mit denselben Buchungen weiter (Ergebnis unter „suche“)."""
+        await self._zahlungsreferenzen_nachholen()  # ab 1.79.0
         self._doppelte_pruefen()  # ab 1.63.0: Doppel zuerst aussortieren – die Buchung gehört der behaltenen Rechnung
         heute = dt_util.now().date()
         rechnungen = self._rechnungen()
@@ -4684,7 +4707,21 @@ class Dokumentenimport:
         bezahlt: list[str] = []
         vorschlaege = teilweise = 0
         neu_belege: list[dict[str, Any]] = []
-        for dok, r in sorted(pruefen, key=lambda x: (not nummern.get(x[0]["id"]), x[1]["datum"] or "9999")):
+        # ab 1.79.0: zuerst mehrere Rechnungen mit derselben Zahlungsreferenz, die zusammen abgebucht wurden
+        for g in logik.gemeinsame_zahlungen([(d, r) for d, r in rechnungen if not self._doppelt(d)], buchungen):
+            for dok, r in g["rechnungen"]:
+                andere = [d["id"] for d, _r in g["rechnungen"] if d["id"] != dok["id"]]
+                alt = dok["zahlung"] if self._vollstaendig(dok) else {}
+                if alt and alt.get("gemeinsam") == andere:
+                    continue  # steht schon so da
+                neu_belege += self._zahlung_setzen(
+                    dok, r, g["buchungen"], manuell=bool(alt.get("manuell")), gemeinsam=andere,
+                    grund=f"Zahlungsreferenz der Rechnung im Verwendungszweck, {len(g['rechnungen'])} Rechnungen ergeben "
+                          f"zusammen genau {logik.euro_text(g['summe'])}")
+                if not alt:
+                    bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
+            vergeben |= {b["id"] for b in g["buchungen"]}
+        for dok, r in sorted(((d, r) for d, r in pruefen if not self._vollstaendig(d)), key=lambda x: (not nummern.get(x[0]["id"]), x[1]["datum"] or "9999")):
             eigene = set(self._zahlung_ids(dok))
             fremde = {n for k, v in nummern.items() if k != dok["id"] for n in v}
             erg = logik.zahlung_finden(r, buchungen, vergeben=vergeben - eigene,
@@ -4814,14 +4851,15 @@ class Dokumentenimport:
         return logik.zahlung_angaben(b, grund)
 
     def _zahlung_setzen(self, dok: dict[str, Any], r: dict[str, Any], buchungen: list[dict[str, Any]], *,
-                        grund: str, hinweis: str = "", vollstaendig: bool = True, manuell: bool = False
-                        ) -> list[dict[str, Any]]:
+                        grund: str, hinweis: str = "", vollstaendig: bool = True, manuell: bool = False,
+                        gemeinsam: list[str] | None = None) -> list[dict[str, Any]]:
         """Zahlung am Dokument merken und – wenn vollständig – offene Zahlungsaufgaben abhaken. Antwort: Einträge
-        für den Dienst belege von peBs Kontoauszüge."""
+        für den Dienst belege von peBs Kontoauszüge. gemeinsam (ab 1.79.0): Kennungen der anderen Rechnungen, die
+        dieselbe Buchung mitbezahlt hat – der Unterschied zum Rechnungsbetrag ist dann deren Anteil."""
         buchungen = sorted(buchungen, key=lambda b: str(b.get("datum") or ""))
         summe = round(sum(abs(float(b.get("_betrag") or b.get("betrag") or 0)) for b in buchungen), 2)
         erste, letzte = buchungen[0], buchungen[-1]
-        differenz = round(summe - float(r["betrag"]), 2) if vollstaendig else 0.0
+        differenz = round(summe - float(r["betrag"]), 2) if vollstaendig and not gemeinsam else 0.0
         alt = dok.get("zahlung") if isinstance(dok.get("zahlung"), dict) else {}
         abgehakt = list(alt.get("abgehakt") or [])
         if vollstaendig:
@@ -4831,6 +4869,8 @@ class Dokumentenimport:
                      f"{logik.euro_text(summe)}"]
             if d := logik.differenz_text(differenz, r.get("richtung") or "aus"):
                 teile.append(f"({d})")
+            if gemeinsam:
+                teile.append(f"({logik.gemeinsam_text({'gemeinsam': gemeinsam, 'richtung': r.get('richtung')})})")
             notiz = " ".join(teile) + " (peBs Kontoauszüge)"
             for aufgabe_id in r.get("aufgaben") or []:
                 erg = self.aufgabe_aendern({"id": dok["id"], "aufgabe": aufgabe_id, "status": "erledigt",
@@ -4844,7 +4884,7 @@ class Dokumentenimport:
             "gegenpartei": txt(erste.get("gegenpartei"), 80) or "Buchung", "konto": txt(erste.get("konto"), 60),
             "grund": txt(grund, 200), "hinweis": txt(hinweis, 300), "automatisch": not manuell, "manuell": manuell,
             "vollstaendig": vollstaendig, "zeit": _iso(), "abgehakt": abgehakt, "beleg": False,
-            "im_kontoauszug": False,
+            "im_kontoauszug": False, **({"gemeinsam": list(gemeinsam)} if gemeinsam else {}),
         }
         dok.pop("zahlung_vorschlaege", None)
         if vollstaendig:  # bezahlt: alles dazu als erledigt ablegen (ab 1.42.0)
@@ -4863,7 +4903,7 @@ class Dokumentenimport:
         if z.get("vollstaendig", True) is False:
             hinweis = f"Teilzahlung – bisher {logik.euro_text(z.get('betrag'))} von {logik.euro_text(r['betrag'])}"
         else:
-            hinweis = logik.differenz_text(z.get("differenz"), r.get("richtung") or "aus")
+            hinweis = logik.differenz_text(z.get("differenz"), r.get("richtung") or "aus") or logik.gemeinsam_text(z)
             if len(buchungen) > 1:
                 hinweis = f"in {len(buchungen)} Zahlungen" + (f", {hinweis}" if hinweis else "")
         return [{"buchung": str(b.get("id")), "quelle": DOMAIN, "id": dok["id"],
