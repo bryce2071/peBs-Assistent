@@ -764,3 +764,17 @@
   `rezepte-fertig-auf`. Die Handler setzen ihr Ziel (`_zielSetzen` auf den Balken oben) auch beim Zuklappen, damit der
   zugeklappte Balken ins Bild gleitet. Erste Klasse `fuss-knopf` und kein `data-anker`, damit `_merkmal` ihn nicht mit
   dem Balken oben verwechselt. Neue zuklappbare Bereiche ebenso mit beiden Knöpfen bauen (Wunsch des Nutzers).
+
+## Zeitgeber erst nach dem Start (ab 1.78.0, gemeinsamer Baustein)
+
+- `nach_start.py` ist in allen peBs-Integrationen gleich (Änderungen überall mitziehen): `async_call_later` und
+  `async_track_time_interval` von dort statt aus `homeassistant.helpers.event` nehmen – `tests/test_nach_start.py`
+  prüft das. Die Zeit läuft erst ab dem fertigen Start. Grund: Home Assistant wartet am Ende des Starts auf alle
+  angemeldeten Aufgaben, höchstens 5 Minuten; das Einlesen hielt den Start so lange auf.
+
+## Werte der Entitäten (`werte.py`, ab 1.78.0)
+
+- Sensoren und To-do-Liste nehmen Zähler, Zahlungen und Aufgaben aus `kern.werte` (je Änderung einmal gerechnet,
+  höchstens alle `PAUSE_S` Sekunden geschrieben) und melden sich mit `werte.anmelden` statt am Signal an. Neue
+  Entitäten ebenso – nie `kern.zaehler()` o. Ä. direkt aus einer Eigenschaft. Karte und Dienste rechnen frisch. In den
+  Tests ist die Pause aus (`tests/conftest.py`). Zurückgegebene Listen und Dicts nicht ändern.

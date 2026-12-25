@@ -55,7 +55,6 @@ import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from . import logik
@@ -83,6 +82,7 @@ from .const import (
     ZIELE,
     ZIELE_AUSWERTUNG,
 )
+from .nach_start import async_call_later
 from .logik import ERLAUBTE_ENDUNGEN, txt, wahr
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
 from .quellen import QuellenFehler, WebDav, ZielExistiert

@@ -25,7 +25,6 @@ from typing import Any
 from urllib.parse import urlencode
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from . import logik
@@ -42,6 +41,7 @@ from .const import (
     VERBUND_SUCHEN_S,
     VERBUND_ZEITLIMIT_S,
 )
+from .nach_start import async_call_later, async_track_time_interval
 from .posteingang import _kartentypen
 
 _LOGGER = logging.getLogger(__name__)

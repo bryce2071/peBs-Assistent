@@ -8,11 +8,10 @@ from typing import Any
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, NAME, SIGNAL_NEU, VERSION
+from .const import DOMAIN, NAME, VERSION
 from .logik import aufgabe_spaeter, naechste_frist
 
 
@@ -39,7 +38,7 @@ class _Basis(SensorEntity):
         self.entity_id = f"sensor.{DOMAIN}_{schluessel}"
 
     async def async_added_to_hass(self) -> None:
-        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_NEU, self._neu))
+        self.async_on_remove(self._kern.werte.anmelden(self._neu))
 
     @callback
     def _neu(self) -> None:
@@ -59,15 +58,15 @@ class ZuTunSensor(_Basis):
 
     @property
     def native_value(self) -> int:
-        z = self._kern.zaehler()
+        z = self._kern.werte.zaehler()
         return int(z["muss"] + z["sollte"])
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        z = self._kern.zaehler()
+        z = self._kern.werte.zaehler()
         heute = dt_util.now().date()
         # ohne zurückgestellte („später“, ab 1.61.0) – die zählen in „spaeter“
-        offen = [a for a in self._kern.aufgaben_liste() if not a.get("erledigt") and not aufgabe_spaeter(a, heute)]
+        offen = [a for a in self._kern.werte.aufgaben() if not a.get("erledigt") and not aufgabe_spaeter(a, heute)]
         offen.sort(key=lambda a: (a.get("bis") or "9999-99-99", 0 if a.get("stufe") == "muss" else 1))
         return {
             "muss": z["muss"], "sollte": z["sollte"], "spaeter": z["spaeter"], "naechste_frist": z["naechste_frist"],
@@ -88,12 +87,12 @@ class InArbeitSensor(_Basis):
 
     @property
     def native_value(self) -> int:
-        z = self._kern.zaehler()
+        z = self._kern.werte.zaehler()
         return int(z["in_arbeit"] + z["wartet"])
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        z = self._kern.zaehler()
+        z = self._kern.werte.zaehler()
         lauf = self._kern.daten.get("lauf") or {}
         sofort = self._kern.sofort_status()
         frist = None
@@ -125,11 +124,11 @@ class RezepteSensor(_Basis):
 
     @property
     def native_value(self) -> int:
-        return int(self._kern.zaehler()["rezepte_offen"])
+        return int(self._kern.werte.zaehler()["rezepte_offen"])
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        z = self._kern.zaehler()
+        z = self._kern.werte.zaehler()
         offen = [r for r in self._kern.rezepte_anzeige() if r.get("status") != "eingeloest"]
         return {
             "bald": z["rezepte_bald"], "abgelaufen": z["rezepte_abgelaufen"],
@@ -153,11 +152,11 @@ class ZuUeberweisenSensor(_Basis):
 
     @property
     def native_value(self) -> int:
-        return int(self._kern.zahlungen_uebersicht()["anzahl"])
+        return int(self._kern.werte.zahlungen()["anzahl"])
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        u = self._kern.zahlungen_uebersicht(liste=True)
+        u = self._kern.werte.zahlungen()
         return {
             "summe": u["summe"], "ohne_betrag": u["ohne_betrag"], "ueberfaellig": u["ueberfaellig"],
             "naechste_faelligkeit": u["naechste_faelligkeit"], "zu_bestaetigen": u["zu_bestaetigen"],

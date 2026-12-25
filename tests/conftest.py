@@ -578,3 +578,10 @@ def pytest_pyfunc_call(pyfuncitem: Any) -> bool | None:
     argumente = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}  # noqa: SLF001
     asyncio.run(pyfuncitem.obj(**argumente))
     return True
+
+
+@pytest.fixture(autouse=True)
+def _entitaeten_ohne_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sensoren und To-do-Liste schreiben in den Tests jede Änderung sofort (sonst höchstens alle PAUSE_S Sekunden)."""
+    from custom_components.pebs_assistent import werte  # noqa: PLC0415
+    monkeypatch.setattr(werte, "PAUSE_S", 0.0)

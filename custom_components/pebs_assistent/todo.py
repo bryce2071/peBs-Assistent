@@ -7,11 +7,10 @@ from typing import Any
 
 from homeassistant.components.todo import TodoItem, TodoItemStatus, TodoListEntity, TodoListEntityFeature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SIGNAL_NEU
+from .const import DOMAIN
 from .logik import AUFGABE_NICHT_GEMACHT, AUFGABE_STATUS_TEXT, aufgabe_spaeter
 from .sensor import geraet
 
@@ -44,7 +43,7 @@ class ZuTunListe(TodoListEntity):
         self.entity_id = f"todo.{DOMAIN}_zu_tun"
 
     async def async_added_to_hass(self) -> None:
-        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_NEU, self._neu))
+        self.async_on_remove(self._kern.werte.anmelden(self._neu))
 
     @callback
     def _neu(self) -> None:
@@ -55,7 +54,7 @@ class ZuTunListe(TodoListEntity):
         grenze = (dt_util.now() - timedelta(days=ERLEDIGTE_TAGE)).isoformat()
         heute = dt_util.now().date()
         offen, fertig = [], []
-        for a in self._kern.aufgaben_liste():
+        for a in self._kern.werte.aufgaben():
             if a.get("erledigt") and str(a["erledigt"]) < grenze:
                 continue
             if aufgabe_spaeter(a, heute):  # zurückgestellt („später“, ab 1.61.0): erst ab ihrem Tag wieder hier

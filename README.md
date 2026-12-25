@@ -28,6 +28,9 @@ German e-prescriptions (E-Rezept) end up in a prescription list with their expir
 printouts, from the share menu of the Home Assistant app (access code removed) or entered by hand.
 German user interface.*
 
+> **Start von Home Assistant (ab 1.78.0):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Funktionen
 
 - **Hochladen** in der Karte: PDF, Fotos (auch direkt mit der Handykamera, mehrere Seiten → ein PDF, Reihenfolge

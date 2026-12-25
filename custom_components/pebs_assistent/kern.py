@@ -55,7 +55,6 @@ from typing import Any
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -243,6 +242,7 @@ from .const import (
     ZIELE_SOFORT,
     ZU_TUN_ANSICHTEN,
 )
+from .nach_start import async_call_later, async_track_time_interval
 from .logik import (
     ERLAUBTE_ENDUNGEN,
     STATUS_TEXT,
@@ -276,6 +276,7 @@ from .werte_lesen import WerteLesen
 from . import termin_logik as TL
 from .termine import Termine
 from .verbund import Verbund
+from .werte import Werte
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -407,6 +408,7 @@ class Dokumentenimport:
         self.altbestand = Altbestand(self)  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (in Schüben)
         self.schutz = Entsperren(self)  # PDFs mit Passwort entsperren (ab 1.57.0)
         self.termine = Termine(self)  # ab 1.60.0: Termine im Kalender für Rückfragen (prüfen, auf Wunsch verschieben)
+        self.werte = Werte(self)  # ab 1.78.0: Sensoren und To-do-Liste rechnen je Änderung nur einmal
         self.verbund = Verbund(self)  # ab 1.69.0: Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen
 
     # ------------------------------------------------------------ Lebenszyklus
@@ -5795,6 +5797,7 @@ class Dokumentenimport:
         heute = dt_util.now().date()
         alle = [(a, d) for d in doks + mails for a in offene_aufgaben(d)]
         offen = [(a, d) for a, d in alle if not logik.aufgabe_spaeter(a, heute)]  # ohne zurückgestellte (ab 1.61.0)
+        auftraege = [a for a, _d in self._auftraege()]
         fristen = sorted(a["bis"] for a, _d in offen if a.get("bis"))
         return {
             "in_arbeit": sum(1 for d in doks if d.get("status") in ("neu", "drive", "paperless")),
@@ -5808,11 +5811,11 @@ class Dokumentenimport:
             "naechste_frist": fristen[0] if fristen else None,
             "dokumente": len(doks),
             # „Werte lesen“ zählt nicht mit – die Karte zeigt diese Aufträge nicht (sie gehören zur Integration)
-            "rueckfragen": sum(1 for a, _d in self._auftraege()
+            "rueckfragen": sum(1 for a in auftraege
                                if a.get("status") in ("geplant", "faellig", "laeuft") and not a.get("lesen")),
-            "werte_lesen": sum(1 for a, _d in self._auftraege()
+            "werte_lesen": sum(1 for a in auftraege
                                if a.get("status") in ("geplant", "faellig", "laeuft") and a.get("lesen")),
-            "antworten_neu": sum(1 for a, _d in self._auftraege()
+            "antworten_neu": sum(1 for a in auftraege
                                  if a.get("status") == "beantwortet" and not a.get("gelesen")),
             "fragen": len(self.daten["fragen"]),
             "abgeschlossen": sum(1 for d in doks if d.get("abgeschlossen")),
@@ -5848,6 +5851,8 @@ class Dokumentenimport:
         """Alle nicht ausgeblendeten Aufgaben mit dem zugehörigen Dokument bzw. der Mail (für die To-do-Liste)."""
         aus = []
         for dok in self._sortiert() + self.mail.aelteste_zuerst():
+            if not dok.get("aufgaben"):
+                continue
             a_dok = dok.get("auswertung") or {}
             vergleich = "\n".join(v["zeile"] for v in logik.vergleich_anzeige(a_dok.get("vergleich")))
             for a in dok.get("aufgaben") or []:
