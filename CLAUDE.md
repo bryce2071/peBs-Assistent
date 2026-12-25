@@ -784,6 +784,11 @@
   `rezepte-fertig-auf`. Die Handler setzen ihr Ziel (`_zielSetzen` auf den Balken oben) auch beim Zuklappen, damit der
   zugeklappte Balken ins Bild gleitet. Erste Klasse `fuss-knopf` und kein `data-anker`, damit `_merkmal` ihn nicht mit
   dem Balken oben verwechselt. Neue zuklappbare Bereiche ebenso mit beiden Knöpfen bauen (Wunsch des Nutzers).
+- Als Gerät übernehmen ab 1.81.0 (Karte): Knopf unter jedem ausgewerteten Dokument, nur wenn es den Dienst
+  `pebs_geraeteverwaltung.aus_dokument` gibt (Repo peBs-ha-geraeteverwaltung). `_geraetUebernehmen` schickt dokument,
+  paperless_id, titel, absender, art, datum, zusammenfassung und eckdaten; Antwort ok, id, neu, text, pfad, parameter –
+  danach Sprung zu `<pfad>?<parameter>=<id>&<parameter>_form=1`. Ändern sich Felder oder Antwort, dort
+  (`logik.dokument_uebernehmen`) mitziehen.
 
 ## Zeitgeber erst nach dem Start (ab 1.78.0, gemeinsamer Baustein)
 

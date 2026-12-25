@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.80.0";
+const VERSION = "1.81.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -4426,6 +4426,7 @@ class PebsAssistentKarte extends HTMLElement {
       ${d.art_fest !== "finanzguru" ? `<button class="knopf klein" data-aktion="ent-dok" data-key="dok:${esc(d.id)}" data-anker-ziel="entdok:dok:${esc(d.id)}"><ha-icon icon="${ansehenAuf ? "mdi:chevron-up" : "mdi:file-eye-outline"}"></ha-icon>${ansehenAuf ? "Ausblenden" : "Ansehen"}</button>` : ""}
       ${d.paperless_url ? `<a class="knopf klein flach" href="${esc(d.paperless_url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Paperless</a>` : ""}
       ${d.paperless_ok ? `<button class="knopf klein flach" data-aktion="neu" data-dok="${esc(d.id)}" data-pebs-ak data-pebs-ak-text="Wird angefordert …|Angefordert|Nicht angefordert"><ha-icon icon="mdi:refresh"></ha-icon>Neu auswerten</button>` : ""}
+      ${d.auswertung && this._hass?.services?.pebs_geraeteverwaltung?.aus_dokument ? `<button class="knopf klein flach" data-aktion="geraet-uebernehmen" data-dok="${esc(d.id)}" title="Mit den Eckdaten in peBs Geräteverwaltung anlegen"><ha-icon icon="mdi:devices"></ha-icon>Als Gerät übernehmen</button>` : ""}
       ${d.status === "fehler" || d.warnung || ab.fehler || d.textebene?.wiederholbar || (d.weitergaben || []).some((w) => w.status === "fehler") ? `<button class="knopf klein flach" data-aktion="wiederholen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button>` : ""}
       <button class="knopf klein flach rot" data-aktion="entfernen-frage" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Entfernen</button>
     </div>`;
@@ -4867,6 +4868,30 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return true;
     }, { laeuft: "Wird einsortiert …", ok: "✓ Einsortiert", fehler: "✗ Nicht einsortiert" });
+  }
+
+  /* „Als Gerät übernehmen“ (ab 1.81.0): Eckdaten an peBs Geräteverwaltung geben und dort das Gerät zum Prüfen öffnen. */
+  async _geraetUebernehmen(el, dok) {
+    const d = this._dokumente().find((x) => x.id === dok);
+    if (!d?.auswertung) return;
+    const a = d.auswertung;
+    let ziel = "";
+    await this._sp.speichern(el, async () => {
+      let r;
+      try {
+        r = (await this._hass.callWS({ type: "call_service", domain: "pebs_geraeteverwaltung", service: "aus_dokument", return_response: true,
+          service_data: { dokument: d.id, paperless_id: d.paperless_id || "", titel: this._titelVon(d), absender: a.absender || "", art: a.art || "", datum: a.datum || "", zusammenfassung: a.zusammenfassung || "", eckdaten: (a.eckdaten || []).map((x) => ({ name: x.name, wert: x.wert })) } }))?.response;
+      } catch (err) {
+        return String(err?.message || err);
+      }
+      if (!r?.ok) return r?.fehler || "Nicht übernommen.";
+      this._meldung(r.text);
+      if (r.pfad) ziel = `${r.pfad}?${r.parameter}=${encodeURIComponent(r.id)}&${r.parameter}_form=1`;
+      return true;
+    }, { laeuft: "Wird übernommen …", ok: "✓ Übernommen", fehler: "✗ Nicht übernommen" });
+    if (!ziel) return;
+    history.pushState(null, "", ziel);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
   async _abschliessenTun(el, dok, erledigen = null) {
@@ -6634,6 +6659,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      this._hass?.services?.pebs_geraeteverwaltung && "<b>Als Gerät übernehmen (neu in 1.81):</b> Unter jedem ausgewerteten Dokument (z. B. Rechnung, Typenschild, Systembericht) legt der Knopf ein Gerät in peBs Geräteverwaltung an – mit Seriennummer, Modell, Kaufpreis usw. aus den Eckdaten und dem Dokument gleich dabei. Danach öffnet sich das Gerät dort zum Prüfen und Ergänzen. Gibt es das Gerät schon (gleiche Seriennummer), werden nur leere Felder gefüllt.",
       "<b>Nach einem Neustart (neu in 1.78):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
       `Was du hochlädst, landet in Synology Drive im Import-Ordner „${esc(ordnerName(e.import_ordner) || "HA Dokumentenimport")}“ und in Paperless-ngx (Texterkennung, Tag „HA-Import“). Mehrere Fotos werden auf Wunsch zu <b>einem</b> PDF, große Fotos vorher verkleinert.`,
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
@@ -8492,6 +8518,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (["ablegen", "einsortieren-abschliessen", "verschieben"].includes(a)) { await this._einsortierenTun(el, dok, a); return; }
     if (a === "abschliessen") { await this._abschliessenTun(el, dok); return; }
+    if (a === "geraet-uebernehmen") { await this._geraetUebernehmen(el, dok); return; }
     if (a === "abschluss-ja") {
       const f = this._abschlussFrage;
       if (!f || f.dok !== dok) return;

@@ -82,6 +82,7 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
 | peBs Versicherungen & Verträge | 1.25.0 | Befunde (Thema = Regel, „preis“ → „preiserhoehung“) | ja | Verträge (vertragsnr, paperless) |
 | peBs Garantieablaufliste | 1.2.0 | – | – | Garantien (bestellnr, paperless, dokument) |
+| peBs Geräteverwaltung | 1.0.0 | – | – | Geräte (dokument, paperless, bestellnr) |
 | peBs Einkäufe | 1.6.0 | – | – | Kassenzettel (dokument, paperless, buchung) |
 | peBs Laborwerte | 1.0.0 | – | – | Befunde (dokument, paperless) – nur Datum, Labor und Zahl der Werte (Gesundheitsdaten bleiben dort) |
 | peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja | Abos und Käufe (bestellnr ohne „..N“) |
