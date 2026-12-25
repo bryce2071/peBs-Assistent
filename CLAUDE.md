@@ -223,6 +223,9 @@
   `_gemeinsamHtml`. peBs Kostenaufstellung zählt je Dokument dessen eigenen Betrag und die Buchung nur einmal. In
   `zahlung_finden` entfällt mit Referenz Schritt 4 (Empfänger mit anderem Betrag). Tests: `test_zahlungsreferenz*`,
   `test_gemeinsame_zahlung*`.
+  Ab 1.79.1: `_EMPFAENGER_ORTE` (Länder, große Städte) fallen in `_namen_woerter` weg, solange ein anderes besonderes
+  Wort bleibt. Anlass: ein Bankschreiben mit Bundesland im Namen bekam Kartenzahlungen aus einem Ort mit demselben
+  Wort als Vorschlag. Test: `test_orte_zeigen_keinen_empfaenger`.
 - Nochmals suchen ab 1.67.0 (Anlass: eine Zuzahlungsrechnung, deren Zahlung der Abgleich nie fand, und der Wunsch,
   so etwas beenden zu können): `logik.haeufige_nummern` zählt ein Bündel um eine Rechnung (höchstens
   `HAEUFIG_BUENDEL_MAX` Buchungen innerhalb von `HAEUFIG_BUENDEL_TAGE` – Zahlung nach Mahnung, doppelt bezahlt,

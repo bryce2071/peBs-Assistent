@@ -2187,6 +2187,17 @@ _EMPFAENGER_STOPP = {
     "markt", "zahlung", "rechnung", "sepa", "lastschrift", "gutschrift", "ueberweisung", "kartenzahlung", "paypal",
     "klarna", "sumup", "stripe", "adyen", "visa", "mastercard", "herr", "frau", "familie", "kasse", "krankenkasse",
 }
+# Ab 1.79.1: Länder und große Städte – im Namen eines Empfängers („Musterbank Baden-Württemberg“) zeigen sie ihn nicht:
+# Bei Kartenzahlungen steht der Ort des Ladens im Buchungstext („…/BADEN-BADEN/DE“). Sie zählen nur, wenn der Name sonst
+# kein besonderes Wort hat („Stadt Baden-Baden“).
+_EMPFAENGER_ORTE = {
+    "baden", "wuerttemberg", "bw", "bayern", "berlin", "brandenburg", "bremen", "hamburg", "hessen", "mecklenburg",
+    "vorpommern", "niedersachsen", "nordrhein", "westfalen", "nrw", "rheinland", "pfalz", "saarland", "sachsen", "anhalt",
+    "schleswig", "holstein", "thueringen", "nord", "sued", "ost", "west", "suedwest", "nordwest", "suedost", "nordost",
+    "muenchen", "koeln", "frankfurt", "stuttgart", "duesseldorf", "leipzig", "dortmund", "essen", "dresden", "hannover",
+    "nuernberg", "karlsruhe", "mannheim", "freiburg", "augsburg", "wiesbaden", "bonn", "muenster", "mainz", "heidelberg",
+    "pforzheim", "offenburg", "rastatt", "luxembourg", "luxemburg", "oesterreich", "schweiz",
+}
 # Zahlungsdienste: ihr Name passt zu keiner Rechnung (der Händler steht im Verwendungszweck)
 _ZAHLDIENSTE = {"paypal", "klarna", "sumup", "stripe", "adyen", "visa", "mastercard", "sepa", "lastschrift",
                 "kartenzahlung", "zahlung", "rechnung", "ueberweisung", "gutschrift", "online"}
@@ -2495,6 +2506,9 @@ def _namen_woerter(namen: list[str]) -> tuple[set[str], set[str]]:
                 besonders.add(w)
             if len(w) >= 5 and w not in _ZAHLDIENSTE:
                 lang.add(w)
+    if besonders - _EMPFAENGER_ORTE:  # ab 1.79.1: Orte nur, wenn sonst nichts den Empfänger zeigt
+        besonders -= _EMPFAENGER_ORTE
+        lang -= _EMPFAENGER_ORTE
     return besonders, lang
 
 

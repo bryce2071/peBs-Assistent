@@ -1466,3 +1466,16 @@ def test_gemeinsame_zahlung():
     # gleicher Betrag, gleiche Referenz: trotzdem keine doppelte Rechnung
     x = [paar("d1", "5,00 €"), paar("d2", "5,00 €")]
     assert not logik.gleiche_rechnung(*(logik.doppelt_merkmale(d, r) for d, r in x))
+
+
+def test_orte_zeigen_keinen_empfaenger():
+    """Ab 1.79.1: Ein Länder- oder Städtename im Namen des Empfängers reicht nicht – er steht in jeder Kartenzahlung dort."""
+    def r(name):
+        return logik.rechnung_aus_dokument(rechnung(absender=name, eckdaten=[{"name": "Betrag", "wert": "5,50 €"}]))
+
+    laden = b(1, "2026-11-22", -12.3, "Modeladen", "MODELADEN/BADEN-BADEN/DE 21.11.2026 um 10:00")
+    assert finden(r("Talerbank Baden-Württemberg"), [laden])["stand"] == "keine"
+    entgelt = b(2, "2026-11-30", -5.5, "Talerbank", "Entgelt")
+    assert ids(finden(r("Talerbank Baden-Württemberg"), [laden, entgelt])) == ["fg:2"]
+    # hat der Name sonst kein besonderes Wort, zählt der Ort weiter
+    assert ids(finden(r("Stadt Baden-Baden"), [b(3, "2026-11-25", -5.5, "Stadt Baden-Baden", "Gebuehr")])) == ["fg:3"]

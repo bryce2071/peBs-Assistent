@@ -407,6 +407,9 @@ German user interface.*
     (`logik.gemeinsame_zahlungen`, `zahlung.gemeinsam`). Passt die Summe nicht, gelten die Toleranzen wie bei der
     Rechnungsnummer, sonst bleibt es ein Vorschlag. Buchungen
     desselben Empfängers mit anderem Betrag und ohne die Referenz schlägt er für solche Rechnungen nicht mehr vor.
+  - **Orte** (ab 1.79.1): Länder und große Städte im Namen des Empfängers (`logik._EMPFAENGER_ORTE`) zählen nicht für
+    „Empfänger passt“, außer der Name hat sonst kein besonderes Wort – bei Kartenzahlungen steht der Ort des Ladens im
+    Buchungstext.
   - **Älter als die Kontoauszüge** (ab 1.64.0): Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge –
     etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Ohne gefundene Zahlung gilt sie als **vermutlich
     erledigt** („Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden (Kontoauszüge ab
