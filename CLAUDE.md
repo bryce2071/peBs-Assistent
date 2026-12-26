@@ -1,5 +1,48 @@
 # Hinweise für Claude
 
+## Inhaltsverzeichnis: Thema → Datei
+
+Zuerst hier nachsehen, dann unten im Abschnitt „Aufbau“ nach dem Suchwort suchen (`grep -n "<Suchwort>" CLAUDE.md`) und nur
+die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; „Karte“ =
+`frontend/pebs-assistent-karte.js`. Kommt ein neues Thema dazu, hier eine Zeile ergänzen.
+
+| Thema | Suchwort | Dateien |
+| --- | --- | --- |
+| Import-Ordner, doppelte Dateien | `Import-Ordner:`, `Doppelte im Import-Ordner` | `posteingang.py`, `logik.py` |
+| Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
+| Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
+| Texterkennung bei Scans | `Textebene ab` | `textebene.py`, `kern.py` |
+| PDFs mit Passwort | `PDFs mit Passwort` | `pdf_schutz.py`, `entsperren.py` |
+| Weitergabe an andere Integrationen, Tankbelege | `Weitergabe:`, `Fahrtenbuch nachsehen` | `const.py`, `posteingang.py` |
+| Ablage in Drive, Abschließen, „nichts zu tun“ | `Zwei Ablagen`, `Pfade nachziehen`, `Ablage & Abschluss` | `kern.py`, `logik.py`, Karte |
+| Überall löschen | `Überall löschen` | `kern.py` |
+| „Zu tun“, Aufgaben, „Später“ | `Reiter „Zu tun“`, `Aufgaben-Zustände`, `„Später“ ab`, `„Zu tun“ ab` | `logik.py`, `kern.py`, `todo.py`, Karte |
+| „Zu entscheiden“ | `„Zu entscheiden“ ab`, ``Feld `tabelle` ``, `Datei überall` | Karte |
+| Fragen an Claude, Antworten, Abhaken | `Fragen aus anderen`, `Antworten und Abhaken` | `kern.py`, `logik.py`, Karte |
+| Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
+| Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
+| Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
+| Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
+| Doppelte Rechnungen | `Doppelte Rechnungen` | `logik.py`, `kern.py`, Karte |
+| Beleg suchen | ``Dienst `beleg_suchen` `` | `kern.py`, `logik.py`, Karte |
+| Beträge vorher → nachher | `Vorher → nachher` | `logik.py` |
+| E-Mails: Abruf, Spam, Abmelden, Gmail | `E-Mail-Postfach`, `Mails ab`, `Gmail-Stand` | `mails.py`, `mail_logik.py`, `postfach.py` |
+| E-Mails: Abstellen, NAS-Berichte | `Abstellen ab` | `mail_logik.py`, `nas.py` |
+| E-Mails: ähnliche, Auswahl, mehrere markieren | `Ähnliche Mails`, `Alle in dieser Auswahl`, `Mehrere Mails` | `mails.py`, `postfach.py`, Karte |
+| E-Mails für Dexcom | `Integrationen mit eigener Mail-Auswertung` | `const.py`, `mails.py`, `mail_logik.py` |
+| Mehrere Dokumente markieren | `Mehrere Dokumente` | `kern.py`, Karte |
+| Paperless aufräumen, von Hand zuordnen | `Paperless aufräumen`, `Von Hand zuordnen` | `aufraeumen.py`, `paperless_regeln.py`, `kern.py` |
+| Kalender, Termine verschieben | `Termine im Kalender` | `termine.py`, `termin_logik.py` |
+| Steuer | `Steuer ab` | `steuer_logik.py`, `kern.py`, Karte |
+| E-Rezepte, Medikamente, Packungsfotos | `E-Rezepte ab`, `peBs Medikamente ab`, `Packungsfotos` | `rezept_logik.py`, `logik.py`, `kern.py` |
+| Werte aus Bildern lesen | `Werte lesen ab` | `werte_lesen.py`, `seiten.py`, `image.py` |
+| Kosten, Einkäufe, Laborwerte | `peBs Kostenaufstellung ab`, `peBs Einkäufe ab`, `peBs Laborwerte ab` | `logik.py`, `kern.py`, `werte_lesen.py`, Karte |
+| Als Gerät übernehmen | `Als Gerät übernehmen` | Karte |
+| Verbund aller peBs-Integrationen | `peBs-Verbund` | `verbund.py`, `verbund_logik.py`, `docs/verbund.md` im Hauptordner |
+| Sprung aus anderen Karten | `Zentrale Stelle` | Karte, `posteingang.py` |
+| Aussehen und Bedienung der Karte | `Überschriften ab`, `Position halten`, `Suchfelder behalten`, `Kein Knopf im Knopf` | Karte |
+| Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
+
 ## Versionsnummern und Releases
 
 - Jede Änderung an `custom_components/` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
