@@ -222,6 +222,60 @@ async def test_beobachten_ausschalten_und_gleicher_inhalt(hass, paperless, webda
     assert "schon importiert" in kern.ergebnis()["beobachten"]["uebersprungen"][0]["grund"]
 
 
+@pytest.mark.asyncio
+async def test_duplikate_beiseite(hass, paperless, webdav):
+    """Ab 1.83.0: schon importierte Dateien nach „_Duplikate“ – die Datei des Dokuments und Fremdes bleiben."""
+    kern = await einrichten(hass, paperless, webdav)
+    await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    await fertig(kern)
+    webdav.ablegen(f"{IMPORT}/Kopie.pdf", PDF, stunden_alt=48)
+    webdav.ablegen(f"{IMPORT}/Fremd.pdf", b"%PDF-1.4 fremd", stunden_alt=48)
+    webdav.ablegen(f"{IMPORT}/_Duplikate/Kopie.pdf", b"%PDF-1.4 anderes", stunden_alt=48)
+    await kern.post.pruefen()  # Grundstand und Durchsicht
+    assert f"{IMPORT}/Rechnung.pdf" in webdav.dateien and f"{IMPORT}/Fremd.pdf" in webdav.dateien
+    assert f"{IMPORT}/Kopie.pdf" not in webdav.dateien
+    assert webdav.dateien[f"{IMPORT}/_Duplikate/Kopie.pdf"] == b"%PDF-1.4 anderes"  # nichts überschrieben
+    assert webdav.dateien[f"{IMPORT}/_Duplikate/Kopie (2).pdf"] == PDF
+    dup = kern.ergebnis()["beobachten"]["duplikate"]
+    assert dup["verschoben"] == 1 and [r["name"] for r in dup["rest"]] == ["Fremd.pdf"]
+    assert len(kern.daten["dokumente"]) == 1
+
+    webdav.ablegen(f"{IMPORT}/Nochmal.pdf", PDF)  # später dazugelegt
+    await kern.post.pruefen()
+    await warten(6)
+    await kern.post.pruefen()
+    await fertig(kern)
+    assert f"{IMPORT}/Nochmal.pdf" not in webdav.dateien and f"{IMPORT}/_Duplikate/Nochmal.pdf" in webdav.dateien
+    assert "_Duplikate" in kern.ergebnis()["beobachten"]["uebersprungen"][0]["grund"]
+    assert f"{IMPORT}/Rechnung.pdf" in webdav.dateien and len(kern.daten["dokumente"]) == 1
+
+    # Dokument weder in Paperless noch in Drive: die Datei bleibt liegen
+    (d,) = kern.daten["dokumente"].values()
+    d.update(paperless_id=None, drive_pfad="")
+    webdav.ablegen(f"{IMPORT}/Bleibt.pdf", PDF, stunden_alt=48)
+    kern.daten["beobachten"]["bekannt"]["Bleibt.pdf"] = "x"
+    kern.daten["beobachten"].pop("duplikate")
+    await kern.post.pruefen()
+    assert f"{IMPORT}/Bleibt.pdf" in webdav.dateien
+
+    # Drive gerade nicht lesbar: nicht als erledigt merken, sondern noch einmal versuchen
+    from custom_components.pebs_assistent.quellen import QuellenFehler
+
+    laden = webdav.laden
+
+    async def kaputt(*_a, **_k):
+        raise QuellenFehler("nicht erreichbar")
+
+    d.update(paperless_id=1)
+    kern.daten["beobachten"].pop("duplikate")
+    webdav.laden = kaputt
+    await kern.post.pruefen()
+    assert kern.daten["beobachten"]["duplikate"]["stand"] == 0 and f"{IMPORT}/Bleibt.pdf" in webdav.dateien
+    webdav.laden = laden
+    await kern.post.pruefen()
+    assert kern.daten["beobachten"]["duplikate"]["stand"] == 1 and f"{IMPORT}/Bleibt.pdf" not in webdav.dateien
+
+
 # ---------------------------------------------------------------- Finanzguru-Export → peBs Kontoauszüge
 
 

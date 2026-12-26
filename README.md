@@ -45,6 +45,9 @@ German user interface.*
   Einschalten schon im Ordner liegt, bleibt liegen; eigene Kopien des Assistenten werden nie noch einmal importiert.
   Ordner mit `_` vorne (`_Originale`, `_Unsortiert` von peBs Ordnerstruktur …) bleiben immer liegen. Hochladen in der
   Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
+- **Doppelte Dateien** (ab 1.83.0): Eine Datei im Import-Ordner, deren Inhalt genau gleich schon importiert ist, wandert
+  nach `_Duplikate` im Import-Ordner – gelöscht wird nichts. Die Datei eines Dokuments aus der Liste bleibt, wo sie ist.
+  Nach dem Update wird der Import-Ordner einmal ganz durchgesehen; was übrig bleibt, nennt die Karte.
 - **Direkt in Paperless** (ab 1.35.0): Dokumente, die ohne den Assistenten in Paperless ankommen – Scan-App mit
   Upload nach Paperless, Mail-Regel von Paperless, Hochladen in Paperless selbst –, übernimmt er **alle 2 Minuten** in
   seine Liste. Erkannt werden sie daran, dass ihnen der Import-Tag („HA-Import“) fehlt, den alles bekommt, was der

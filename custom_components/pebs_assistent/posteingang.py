@@ -14,6 +14,10 @@ Import-Ordner beobachten
   liegen. Neu ist nur, was danach dazukommt; eigene Kopien des Assistenten (Hochladen in der Karte) zählen nie.
 - Ordner mit „_“ vorne bleiben immer liegen: „_Originale“ (Fotos zusammengefügter Unterordner), „_Unsortiert“ von peBs
   Ordnerstruktur und ähnliche.
+- Schon importiert (ab 1.83.0): Eine Datei mit genau dem gleichen Inhalt wie ein Dokument der Liste wird nicht noch
+  einmal importiert, sondern nach „_Duplikate“ verschoben (nie gelöscht, nichts überschrieben) – nur, wenn das Dokument
+  in Paperless oder an anderer Stelle in Drive liegt. Die Datei eines Dokuments selbst bleibt immer, wo sie ist. Nach
+  dem Update sieht der Assistent den Import-Ordner dafür einmal ganz durch (``_duplikate_durchsehen``).
 
 Import-Ordner wechseln (Einstellungen)
 - Der Inhalt des bisherigen Import-Ordners zieht in den neuen um: nichts wird überschrieben (gleiche Namen bekommen
@@ -53,6 +57,7 @@ import hashlib
 import logging
 import time
 from typing import Any
+import unicodedata
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
@@ -61,6 +66,8 @@ from . import logik
 from .const import (
     CONF_BEOBACHTEN,
     DRIVE_VON,
+    DUPLIKATE,
+    DUPLIKATE_V,
     EIGENE_HALTEN_S,
     LEER_WARTEN_S,
     MAX_DRIVE_BYTES,
@@ -429,6 +436,9 @@ class Posteingang:
         if kand and (letzte is None or (jetzt - letzte).total_seconds() >= RUHE_S):
             await self._importieren(wd, ordner, jetzt)
             geaendert = True
+        elif not kand and (st.get("duplikate") or {}).get("stand") != DUPLIKATE_V:
+            await self._duplikate_durchsehen(wd, ordner, liste)
+            geaendert = True
         return geaendert
 
     def _liste(self, art: str, eintrag: dict[str, Any]) -> None:
@@ -472,13 +482,78 @@ class Posteingang:
 
     def _schon_da(self, inhalt: bytes) -> bool:
         """Gleicher Inhalt schon in der Liste (eigene Prüfsumme oder die an Paperless gesendete)?"""
+        return bool(self._gleiche(inhalt))
+
+    def _gleiche(self, inhalt: bytes) -> list[dict[str, Any]]:
+        """Dokumente der Liste mit genau diesem Inhalt."""
         sha = hashlib.sha256(inhalt).hexdigest()
+        treffer = []
         for d in self.k.daten["dokumente"].values():
             if d.get("sha256") == sha or ((d.get("schritte") or {}).get("paperless") or {}).get("sha256") == sha or \
                     (d.get("textebene") or {}).get("sha256") == sha or \
                     (d.get("pdf_schutz") or {}).get("sha256_vorher") == sha:  # 1.49: mit Text, 1.55: mit Passwort
-                return True
-        return False
+                treffer.append(d)
+        return treffer
+
+    def _gehoert_dokument(self, pfad: str) -> bool:
+        """Ist das die Datei, auf die ein Dokument der Liste zeigt? Dann bleibt sie, wo sie ist."""
+        ziel = unicodedata.normalize("NFC", pfad)
+        return any(unicodedata.normalize("NFC", str(d.get("drive_pfad") or "")) == ziel
+                   for d in self.k.daten["dokumente"].values())
+
+    async def _duplikat_weg(self, wd: WebDav, name: str, pfad: str, gleiche: list[dict[str, Any]]) -> bool:
+        """Schon importierte Datei nach „_Duplikate“ verschieben (nie löschen). Nur, wenn ein Dokument mit diesem Inhalt
+        in Paperless oder an anderer Stelle in Drive liegt und die Datei selbst zu keinem Dokument gehört."""
+        if not any(d.get("paperless_id") or d.get("drive_pfad") for d in gleiche):
+            return False
+        ziel_ordner = f"{self.k.import_ordner.rstrip('/')}/{DUPLIKATE}"
+        async with self.k._sem:
+            if self._gehoert_dokument(pfad) or self._eigen_frisch(name):
+                return False
+            await wd.ordner_anlegen(ziel_ordner)
+            frei = logik.frei_name(name, await wd.namen(ziel_ordner))
+            if self._gehoert_dokument(pfad):  # inzwischen zugeordnet, z. B. „Zurück in den Import-Ordner“
+                return False
+            await wd.verschieben(pfad, f"{ziel_ordner}/{frei}")
+        return True
+
+    async def _duplikate_durchsehen(self, wd: WebDav, ordner: str, liste: list[dict[str, Any]]) -> None:
+        """Einmal nach dem Update (und in einem neuen Import-Ordner): Dateien, die im Import-Ordner liegen und zu keinem
+        Dokument gehören, nach ihrem Inhalt prüfen. Schon importierte wandern nach „_Duplikate“, die übrigen bleiben und
+        stehen in der Karte (``rest``)."""
+        vorher = self.st.get("duplikate") or {}
+        verschoben = int(vorher.get("verschoben") or 0) if vorher.get("versuche") else 0
+        fehler = 0
+        rest: list[dict[str, str]] = []
+        for e in liste:
+            if self.k._stopp:
+                return  # beim nächsten Start noch einmal – Verschobenes liegt dann nicht mehr hier
+            name, pfad = e["name"], f"{ordner.rstrip('/')}/{e['name']}"
+            if e["ordner"] or self._gehoert_dokument(pfad) or self._eigen_frisch(name):
+                continue
+            grund = "Inhalt noch nicht importiert"
+            try:
+                if int(e.get("groesse") or 0) > MAX_DRIVE_BYTES:
+                    grund = f"größer als {MAX_DRIVE_BYTES // (1024 * 1024)} MB – nicht geprüft"
+                else:
+                    inhalt = await wd.laden(pfad, MAX_DRIVE_BYTES)
+                    gleiche = self._gleiche(inhalt) if inhalt else []
+                    if gleiche and await self._duplikat_weg(wd, name, pfad, gleiche):
+                        verschoben += 1
+                        continue
+                    if gleiche:
+                        grund = "gleicher Inhalt wie ein Dokument, das noch nicht fertig importiert ist"
+            except QuellenFehler as err:
+                fehler += 1
+                grund = f"nicht geprüft: {err}"
+            rest.append({"name": name, "grund": txt(grund, 200)})
+        versuche = int(vorher.get("versuche") or 0) + 1 if fehler else 0
+        fertig = not fehler or versuche >= MAX_DRIVE_VERSUCHE_IMPORT  # sonst in einer Minute noch einmal
+        self.st["duplikate"] = {"stand": DUPLIKATE_V if fertig else 0, "versuche": 0 if fertig else versuche,
+                                "zeit": _iso(), "verschoben": verschoben, "rest": rest[:100],
+                                "rest_anzahl": len(rest)}
+        _LOGGER.info("peBs Assistent: Import-Ordner durchgesehen – %s schon importierte Dateien nach „%s“, %s bleiben",
+                     verschoben, DUPLIKATE, len(rest))
 
     async def _datei(self, wd: WebDav, name: str, pfad: str, k: dict[str, Any]) -> dict[str, Any]:
         if logik.endung(name) not in ERLAUBTE_ENDUNGEN:
@@ -488,8 +563,14 @@ class Posteingang:
         inhalt = await wd.laden(pfad, MAX_DRIVE_BYTES)
         if not inhalt:
             return {"uebersprungen": "die Datei ist leer"}
-        if self._schon_da(inhalt):
-            return {"uebersprungen": "schon importiert (gleicher Inhalt)"}
+        if gleiche := self._gleiche(inhalt):
+            grund = "schon importiert (gleicher Inhalt)"
+            try:
+                if await self._duplikat_weg(wd, name, pfad, gleiche):
+                    grund += f" – liegt jetzt in „{DUPLIKATE}“"
+            except QuellenFehler as err:
+                grund += f" – bleibt liegen: {err}"
+            return {"uebersprungen": grund}
         dok = await self.k._anlegen(inhalt, logik.dateiname_sauber(name), "", DRIVE_VON, quelle="drive",
                                     drive_pfad=pfad)
         return {"ids": [dok["id"]]}
@@ -555,6 +636,7 @@ class Posteingang:
             "import_um": _iso(letzte + timedelta(seconds=RUHE_S)) if kand and letzte else "",
             "importiert": list(reversed(st.get("importiert") or []))[:5],
             "uebersprungen": list(reversed(st.get("uebersprungen") or []))[:5],
+            "duplikate": st.get("duplikate") or None,
             "umzug": {k: v for k, v in (self.imp.get("umzug") or {}).items() if k != "wege"} or None,
             "umzug_wartet": self.umzug_wartet(),
         }

@@ -52,6 +52,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
             **{k: st.get(k) for k in ("pfad", "grundstand", "geprueft", "aenderung", "fehler")},
             "bekannt": len(st.get("bekannt") or {}), "wartend": len(st.get("kandidaten") or {}),
             "uebersprungen": [u.get("grund") for u in st.get("uebersprungen") or []],
+            "duplikate": {**{k: (st.get("duplikate") or {}).get(k) for k in ("stand", "zeit", "verschoben", "rest_anzahl")},
+                          "gruende": [r.get("grund") for r in (st.get("duplikate") or {}).get("rest") or []]},
         },
         "umzug": {k: ((kern.daten.get("import") or {}).get("umzug") or {}).get(k)  # ohne Datei- und Ordnernamen
                   for k in ("status", "zeit", "versuche", "verschoben", "dokumente", "geloescht", "fehler")},

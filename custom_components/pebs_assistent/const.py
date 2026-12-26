@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.82.0"
+VERSION = "1.83.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -116,6 +116,8 @@ EIGENE_HALTEN_S = 15 * 60  # eigene Kopien gelten so lange als bekannt, auch wen
 MAX_DRIVE_BYTES = 50 * 1024 * 1024  # größere Dateien im Import-Ordner werden übersprungen
 MAX_DRIVE_VERSUCHE_IMPORT = 3  # so oft wird eine Datei aus dem Ordner versucht, dann übersprungen
 ORIGINALE = "_Originale"  # Unterordner im Import-Ordner für die Fotos eines zusammengefügten Unterordners
+DUPLIKATE = "_Duplikate"  # Unterordner im Import-Ordner für Dateien, deren Inhalt schon importiert ist (ab 1.83.0)
+DUPLIKATE_V = 1  # Durchsicht des Import-Ordners nach schon importierten Dateien: höhere Zahl = einmal neu
 MAX_UMZUG = 500  # Wechsel des Import-Ordners: höchstens so viele Einträge ziehen mit um, sonst bleibt alles liegen
 MAX_UMZUG_VERSUCHE = 30  # so oft (jede Minute) wird der Umzug versucht, wenn Synology Drive nicht erreichbar ist
 MAX_UMZUG_WEGE = 500  # so viele verschobene Einträge (alt → neu) bleiben zum Nachsehen gespeichert

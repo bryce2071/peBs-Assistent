@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.82.0";
+const VERSION = "1.83.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -5133,7 +5133,7 @@ class PebsAssistentKarte extends HTMLElement {
     const name = ordnerName(e.import_ordner);
     let html = `<h4 data-anker="e:beobachten"><ha-icon icon="mdi:folder-eye-outline"></ha-icon> Dateien direkt in Synology Drive ablegen</h4>
       <label class="schalter"><input type="checkbox" name="beobachten" ${b.an ? "checked" : ""} ${e.webdav ? "" : "disabled"}><span>Dateien, die ich direkt in „${esc(name)}“ lege, automatisch importieren</span></label>
-      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Ordner mit „_“ vorne (z. B. „_Unsortiert“ von peBs Ordnerstruktur) bleiben liegen. Hochladen hier in der Karte wartet nicht.</div>`;
+      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Dateien, deren Inhalt schon importiert ist, kommen nach „_Duplikate“ (nichts wird gelöscht). Ordner mit „_“ vorne (z. B. „_Unsortiert“ von peBs Ordnerstruktur) bleiben liegen. Hochladen hier in der Karte wartet nicht.</div>`;
     if (!e.webdav) return html + `<div class="klein">Dafür muss die WebDAV-Integration (Synology Drive) eingerichtet sein.</div>`;
     html += this._umzugHtml(b);
     if (!b.an) return html;
@@ -5144,6 +5144,11 @@ class PebsAssistentKarte extends HTMLElement {
     if ((b.wartend || []).length) html += `<ul class="klein-liste">${b.wartend.map((w) => `<li>${w.ordner ? "📁 " : ""}${esc(w.name)}${w.ordner ? ` (${w.anzahl} ${w.anzahl === 1 ? "Datei" : "Dateien"})` : ""}${w.leer ? " – noch leer bzw. nicht fertig übertragen" : ""}${w.fehler ? ` – <span class="rot">${esc(w.fehler)}</span>` : ""}</li>`).join("")}</ul>`;
     if ((b.importiert || []).length) html += `<div class="klein">Zuletzt importiert: ${b.importiert.map((x) => `${esc(x.name)} (${esc(zeit(x.zeit))})${x.hinweis ? ` – ${esc(x.hinweis)}` : ""}`).join(" · ")}</div>`;
     if ((b.uebersprungen || []).length) html += `<div class="klein">Übersprungen: ${b.uebersprungen.map((x) => `${esc(x.name)} – ${esc(x.grund)}`).join(" · ")}</div>`;
+    const dup = b.duplikate;
+    if (dup) {
+      html += `<div class="klein">Durchsicht vom ${esc(zeit(dup.zeit))}: ${dup.verschoben || 0} schon importierte ${dup.verschoben === 1 ? "Datei" : "Dateien"} nach „_Duplikate“ verschoben.</div>`;
+      if ((dup.rest || []).length) html += `<details class="ab-weg"><summary class="klein">Lagen bei der Durchsicht ohne Dokument im Import-Ordner (${dup.rest_anzahl})</summary><ul class="klein-liste">${dup.rest.map((x) => `<li>${esc(x.name)} – ${esc(x.grund)}</li>`).join("")}</ul></details>`;
+    }
     return html;
   }
 
@@ -7008,6 +7013,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Liste „Zu tun“</b> (neu in 1.43): wie die Aufgaben beim Öffnen stehen – „Nach Frist“ (überfällig, nächste 7 Tage, später, ohne Frist) oder „Neueste zuerst“ (was zuletzt dazukam, oben, nach Tagen). Das gilt für deinen Home-Assistant-Benutzer auf allen Geräten; über der Liste lässt sich jederzeit umschalten, und „Als Standard“ dort merkt die gerade gezeigte.`,
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
+      `<b>Doppelte Dateien</b> (neu in 1.83): Legst du eine Datei in den Import-Ordner, deren Inhalt genau gleich schon importiert ist, kommt sie nach „_Duplikate“ im Import-Ordner – auch wenn sie anders heißt. Gelöscht wird nichts, du kannst den Ordner selbst leeren. Die Datei, die zu einem Dokument in der Liste gehört, bleibt an ihrem Platz. Nach dem Update sieht der Assistent den Ordner einmal ganz durch; was dabei übrig blieb, steht unter „Dateien direkt in Synology Drive ablegen“.`,
       `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein (Titel, Absender, Typ, Datum, Tags, Notiz). Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
       `<b>Altbestand in Paperless einmal durchsehen</b> (neu in 1.56): „Durchsicht starten“ merkt sich alle Dokumente in Paperless ohne den Tag „${esc(e.import_tag || "HA-Import")}“, die nicht in der Liste stehen – die zuletzt hinzugefügten zuerst – und übernimmt sie in Schüben zu 15, frühestens alle 3,5 Stunden, sobald Claude den vorigen Schub ausgewertet hat. Ausgewertet wird wie bei neuen Dokumenten (Aufgaben, Weitergabe, Angaben in Paperless), nur ohne Kopie nach Drive. Das Tageslimit für „direkt in Paperless“ gilt dafür nicht. Der Balken zeigt, wie weit es ist; „Weitergegeben“ und „Gefunden“ zählen, was dabei herauskam. Was nicht ging (Dateityp, leer, schon in der Liste, nicht mehr in Paperless), steht unter „Übersprungen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
