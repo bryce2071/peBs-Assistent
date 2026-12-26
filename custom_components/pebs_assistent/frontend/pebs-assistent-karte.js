@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.83.0";
+const VERSION = "1.84.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -3142,6 +3142,9 @@ class PebsAssistentKarte extends HTMLElement {
   /* „Zu tun“ › Rückfragen an Claude, je Eintrag eine Zeile mit der wichtigsten Rückfrage. oben: noch nicht erledigt –
      neue Antworten zuerst, dann nicht beantwortete, dann was Claude noch beantwortet. unten: alle Rückfragen erledigt,
      die letzte in den vergangenen 30 Tagen – neueste zuerst. */
+  /* Rückfragen, die in der Zahl am Reiter stecken: neue Antworten und nicht beantwortete (nicht, was noch läuft) */
+  _rfNeu() { return this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)); }
+
   _rueckfragen() {
     const grenze = new Date(Date.now() - 30 * 86400000).toISOString();
     const rang = { beantwortet: 0, fehler: 1, laeuft: 2, faellig: 3, geplant: 4 };
@@ -3340,7 +3343,7 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d ? `${nur ? "" : `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
           // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
           const zu = this._d.zahlungen || {};
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)).length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rfNeu().length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
           const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"${titelZahl ? ` title="${esc(titelZahl)}"` : ""}><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>`}
@@ -3535,7 +3538,7 @@ class PebsAssistentKarte extends HTMLElement {
     // kräftigem Balken, Gruppen darin als h4 mit hellem Balken, zugeklappte Bereiche als Balken-Knopf (_bereichKnopf).
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
     // Ab 1.58.1 mit Zahl im Balken (wie „Hier:“) – so ist gleich klar, dass das die „21 Aufgaben“ sind
-    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude<span class="zahl">${rf.oben.length}</span></h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
+    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude${this._rfNeu().length ? `<span class="zahl">${this._rfNeu().length}</span>` : ""}${rf.oben.length > this._rfNeu().length ? `<span class="g-zahl grau" title="Claude arbeitet noch daran – zählt nicht mit">${rf.oben.length - this._rfNeu().length} in Arbeit</span>` : ""}</h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
     // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
     const rezepte = this._rezepteZuTun();
     if (rezepte.length) html += `<h3 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon>Rezepte einlösen<span class="zahl">${rezepte.length}</span></h3>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
@@ -3549,7 +3552,7 @@ class PebsAssistentKarte extends HTMLElement {
       for (const [name, pruef, klasse] of gruppen) {
         const teil = offen.filter((x) => !vergeben.has(x) && pruef(x.a));
         teil.forEach((x) => vergeben.add(x));
-        if (teil.length) html += `<h4 ${klasse ? `class="${klasse}" ` : ""}data-anker="gruppe:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
+        if (teil.length) html += `<h4 ${klasse ? `class="${klasse}" ` : ""}data-anker="gruppe:${esc(name)}">${name}<span class="zahl">${teil.length}</span></h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d)).join("")}`;
       }
     }
     // Ab 1.61.0: zurückgestellte Aufgaben („später“) – zugeklappt, oben und unten zuklappbar
@@ -3590,21 +3593,26 @@ class PebsAssistentKarte extends HTMLElement {
   /* Ab 1.53: woraus die Zahl am Reiter „Zu tun“ besteht – zum Springen oben im Reiter und als Hinweis am Reiter. */
   _zuTunTeile(offen) {
     const ne = this._entsOffen().length;
-    const rf = this._rueckfragen().oben.length;
+    const rf = this._rfNeu().length;
+    const arbeit = this._rueckfragen().oben.length - rf;
     const rz = this._rezepteZuTun().length;
     const neu = offen.filter((x) => this._istNeu(x.a, this._neuGrenze())).length;
     return [
-      ne && { aktion: "ents-zeigen", text: `${ne} zu entscheiden` },
-      rf && { aktion: "rueckfragen-zeigen", text: `${rf} ${rf === 1 ? "Rückfrage" : "Rückfragen"} an Claude` },
-      rz && { aktion: "rezepte-zeigen", text: `${rz} ${rz === 1 ? "Rezept" : "Rezepte"} einlösen` },
-      offen.length && { aktion: "aufgaben-zeigen", text: `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"}`, neu },
+      ne && { aktion: "ents-zeigen", n: ne, name: "Zu entscheiden", icon: "mdi:scale-balance", text: `${ne} zu entscheiden` },
+      rf && { aktion: "rueckfragen-zeigen", n: rf, name: "Antworten von Claude", icon: "mdi:chat-question-outline", text: `${rf} ${rf === 1 ? "Antwort" : "Antworten"} von Claude` },
+      rz && { aktion: "rezepte-zeigen", n: rz, name: "Rezepte einlösen", icon: "mdi:pill", text: `${rz} ${rz === 1 ? "Rezept" : "Rezepte"} einlösen` },
+      offen.length && { aktion: "aufgaben-zeigen", n: offen.length, name: "Aufgaben", icon: "mdi:format-list-checks", text: `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"}`, neu },
+      arbeit > 0 && { aktion: "rueckfragen-zeigen", n: arbeit, name: "Claude arbeitet daran", icon: "mdi:timer-sand", text: `${arbeit} in Arbeit bei Claude`, grau: true },
     ].filter(Boolean);
   }
 
   _zuTunUebersicht(offen) {
     const teile = this._zuTunTeile(offen);
     if (teile.length < 2) return "";
-    return `<div class="zu-tun-uebersicht" data-anker="zu-tun-uebersicht"><span class="klein">Hier:</span> ${teile.map((t) => `<button class="link kopf-link" data-aktion="${t.aktion}">${esc(t.text)}</button>${t.neu ? ` <button class="link kopf-link akzent-text" data-aktion="neu-zeigen" title="${NEU_TITEL}">(${t.neu} neu)</button>` : ""}`).join(" · ")}</div>`;
+    // Ab 1.84.0 als Rechnung: die Zahl am Reiter = die orangen Zahlen der Bereiche; grau zählt nicht mit
+    const zaehlt = teile.filter((t) => !t.grau);
+    const chip = (t) => `<button class="g-chip" data-aktion="${t.aktion}"><ha-icon icon="${t.icon}"></ha-icon><span>${esc(t.name)}</span><span class="g-zahl${t.grau ? " grau" : ""}">${t.n}</span></button>${t.neu ? ` <button class="link kopf-link akzent-text" data-aktion="neu-zeigen" title="${NEU_TITEL}">(${t.neu} neu)</button>` : ""}`;
+    return `<div class="zu-tun-uebersicht g-summe" data-anker="zu-tun-uebersicht">${zaehlt.length ? `<span class="g-gesamt"><span class="g-zahl">${zaehlt.reduce((n, t) => n + t.n, 0)}</span> zu tun =</span>` : ""}${zaehlt.map(chip).join('<span class="g-plus">+</span>')}${teile.filter((t) => t.grau).map(chip).join("")}</div>`;
   }
 
   _sortierungHtml(offen) {
@@ -3629,7 +3637,7 @@ class PebsAssistentKarte extends HTMLElement {
       const ab = Number.isFinite(tage) ? tagBeginn(tage) : -Infinity;
       const teil = liste.filter((x) => !vergeben.has(x) && this._eingang(x.a) >= ab);
       teil.forEach((x) => vergeben.add(x));
-      if (teil.length) html += `<h4 data-anker="eingang:${esc(name)}">${name}</h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d, true, { eingang: true })).join("")}`;
+      if (teil.length) html += `<h4 data-anker="eingang:${esc(name)}">${name}<span class="zahl">${teil.length}</span></h4>${teil.map((x) => this._aufgabeHtml(x.a, x.d, true, { eingang: true })).join("")}`;
     }
     return html;
   }
@@ -4168,7 +4176,7 @@ class PebsAssistentKarte extends HTMLElement {
       const auf = !zu || this._zAuf.has(key);
       const grau = Z_GRAU.includes(key);
       if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: `${name} (${liste.length})`, grau });
-      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name} (${liste.length})</h4>`;
+      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name}<span class="g-zahl${this._nurTab() && key === "ueberweisen" ? "" : " grau"}">${liste.length}</span></h4>`;
       if (auf && key === "vermutlich") html += `<div class="klein z-erklaerung">Diese Rechnungen sind älter als die erste Buchung in peBs Kontoauszüge${ab.ab ? ` (${esc(datum(ab.ab))})` : ""} – die Zahlung kann dort nicht stehen. Deshalb gelten sie als vermutlich erledigt und stehen nicht unter „Zu überweisen“.</div>`;
       if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("") + (zu ? this._fussKnopf({ aktion: "z-gruppe", wert: key, text: `„${name}“ zuklappen`, grau }) : "");
     }
@@ -6920,6 +6928,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Noch nicht geprüft:</b> Dokumente, die vor 1.66 ausgewertet wurden oder bei denen die Angabe fehlte, nennt ein Hinweis oben – mit „Neu auswerten lassen“.`,
     ]);
     if (tab === "zahlungen") return this._hilfe("zahlungen", "So funktioniert's", [
+      `<b>Zahlen an den Bereichen (neu in 1.84):</b> Im Dashboard Finanzen ist die Zahl an „Zu überweisen“ orange – genau diese Zahlungen zählen am Tab und links bei „Finanzen“. Graue Zahlen („Buchung fehlt“, „Bitte bestätigen“, „Buchung wird gesucht“) sind nur eine Anzahl.`,
       `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,
       `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: den blauen Chip mit dem Dokument antippen, sie steht dann gleich darunter.`,
       `<b>Dokument gleich darunter (neu in 1.62):</b> Der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ist ein Knopf: Antippen zeigt die Datei direkt unter der Zahlung – mit Seiten, Zoom und „Öffnen“ für ein eigenes Fenster –, bei einer E-Mail ihren Text samt „In Gmail öffnen“; nochmal antippen blendet sie aus. So siehst du bei „Zahlung gefunden? Bitte bestätigen“ die Rechnung, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst – ohne den Eintrag aufzuklappen. Im aufgeklappten Dokument steht dafür „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden – ist es diese?“.`,
@@ -6949,6 +6958,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
+      `<b>Woraus die Zahl besteht (neu in 1.84):</b> Oben steht die Rechnung „… zu tun = Zu entscheiden + Antworten von Claude + Aufgaben …“ – antippen springt zum Bereich. Jeder Bereich und jede Gruppe darin („Überfällig“, „Nächste 7 Tage“ …) hat ihre eigene orange Zahl, zusammen ergeben sie die am Reiter und links im Menü. Was Claude noch bearbeitet, steht grau daneben und zählt nicht mit.`,
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `<b>Balken (neu in 1.58):</b> Die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben – stehen auf einem kräftigen Balken mit Streifen links, ihre Gruppen (z. B. „Fehlende Gehaltsabrechnungen“ oder „Nächste 7 Tage“) auf einem helleren. „Überfällig“ ist rot hinterlegt, „Erledigt …“ und „Beantwortete Rückfragen …“ grau. Ein Balken mit Pfeil rechts klappt beim Antippen auf oder zu. „Aufgaben“ oben in der Zeile „Hier:“ springt zur gleichnamigen Überschrift – seit 1.58.1 steht sie dann direkt unter der Kopfleiste, ebenso bei „zu entscheiden“, „Rückfragen an Claude“, „(N neu)“ und „neue Antwort von Claude“. Hinweise, die zu keinem Bereich gehören (mögliche Zahlung gefunden, Buchung fehlt, Dokumente werden noch ausgewertet), stehen über „Zu entscheiden“.`,
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
@@ -9750,7 +9760,14 @@ class PebsAssistentKarte extends HTMLElement {
       .ab-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ab-feld .feld { margin: 2px 0 0; color: var(--ink); }
       .beleg-suche { margin: 4px 0 6px; padding: 6px 8px; border: 1px dashed var(--rand); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
       .beleg-treffer { font-size: 12px; } .beleg-treffer ha-icon { --mdc-icon-size: 15px; } .beleg-auszug { color: var(--ink2); font-style: italic; overflow-wrap: anywhere; }
-      .zu-tun-uebersicht { font-size: 13px; margin: 0 0 8px; line-height: 1.7; }
+      .zu-tun-uebersicht { margin: 0 0 8px; }
+      .g-zahl { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: 0; flex: none; background: var(--accent-color, #ff9800); color: var(--text-accent-color, #fff); }
+      .g-zahl.grau { background: color-mix(in srgb, var(--secondary-text-color, #727272) 20%, transparent); color: var(--primary-text-color, #212121); }
+      .g-summe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0; font-size: 14px; } .g-gesamt { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; } .g-plus { color: var(--secondary-text-color); }
+      .g-chip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; cursor: pointer; color: var(--primary-text-color); background: color-mix(in srgb, var(--f, var(--primary-color)) 13%, var(--card-background-color, #fff)); border: 1px solid color-mix(in srgb, var(--f, var(--primary-color)) 40%, transparent); border-radius: 18px; padding: 5px 10px; }
+      .g-chip ha-icon { --mdc-icon-size: 18px; color: var(--f, var(--primary-color)); }
+      .g-bereich { background: color-mix(in srgb, var(--f, var(--primary-color)) 13%, var(--card-background-color, #fff)); border: 1px solid color-mix(in srgb, var(--f, var(--primary-color)) 40%, transparent); border-left: 6px solid var(--f, var(--primary-color)); border-radius: 12px; padding: 10px 12px; margin: 18px 0; }
+      .g-bereich > h3, .g-bereich > h4 { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 0 0 8px; } .g-bereich > h3 ha-icon, .g-bereich > h4 ha-icon { --mdc-icon-size: 21px; color: var(--f, var(--primary-color)); flex: none; }
       .ab-zeile { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 6px; margin: 2px 0; }
       .ab-zeile .ab-label { font-size: 12px; color: var(--ink2); font-weight: 600; }
       .ab-zeile.ab-feld .feld { margin: 0; padding: 5px 8px; border-radius: 8px; }

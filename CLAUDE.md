@@ -859,3 +859,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   höchstens alle `PAUSE_S` Sekunden geschrieben) und melden sich mit `werte.anmelden` statt am Signal an. Neue
   Entitäten ebenso – nie `kern.zaehler()` o. Ä. direkt aus einer Eigenschaft. Karte und Dienste rechnen frisch. In den
   Tests ist die Pause aus (`tests/conftest.py`). Zurückgegebene Listen und Dicts nicht ändern.
+
+## Zahlen vom Menü bis zum Eintrag (ab 1.84.0, Regel für alle peBs-Karten)
+
+- Wunsch des Nutzers: Jede Zahl im Menü führt über Tab → Reiter der Karte → Bereich bis zum einzelnen Eintrag; auf jeder
+  Ebene ergibt die Summe die Zahl darüber. Keine Zahl neben der Kartenüberschrift. Orange (`.g-zahl`) zählt im Menü mit,
+  `.g-zahl.grau` ist nur eine Anzahl. Die Zahl links, am Tab und die Farben setzt „peBs Menü-Zahlen“
+  (`www/peBs-menue-zahlen/peBs-menue-zahlen.js` in Home Assistant, Liste PUNKTE) – ändert sich hier, was zählt, dort mitziehen.
+- Hier: `_zuTunTeile`/`_zuTunUebersicht` (Aufteilung der Zahl an „Zu tun“; was Claude noch bearbeitet, zählt nicht und ist
+  grau), `_rfNeu`, Zahl an jedem h3/h4 darunter. In `pebs-zahlungen-karte` ist nur „Zu überweisen“ orange.
