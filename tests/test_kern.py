@@ -21,7 +21,7 @@ def foto():
 
 
 async def hochladen(kern, name="Rechnung.pdf", inhalt=PDF, **kw):
-    erg = await kern.async_hochladen(inhalt, name, von="Peter", **kw)
+    erg = await kern.async_hochladen(inhalt, name, von="Pia", **kw)
     await fertig(kern)
     return erg
 
@@ -53,7 +53,7 @@ async def test_einsortieren_aus_bleibt_im_import(hass, paperless, webdav):
     eintrag = offen["dokumente"][0]
     assert "zahlbar bis 20.12.2026" in eintrag["text"] and eintrag["paperless_jetzt"]["korrespondent"] == \
         "Stadtwerke Musterstadt"
-    assert offen["haushalt"] == ["Gast", "Peter"]
+    assert offen["haushalt"] == ["Gast", "Pia"]
     assert "HA-Import" not in offen["paperless"]["tags"]
 
     antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=AUSWERTUNG)
@@ -360,11 +360,11 @@ async def test_hochladen_ueber_http(hass, paperless, webdav):
         async def post(self):
             return {"datei": Datei(), "titel": "Brief der Bank"}
 
-    antwort = await ansicht.post(Anfrage(hass_user=ha_attrappe.Benutzer("Peter", True)))
+    antwort = await ansicht.post(Anfrage(hass_user=ha_attrappe.Benutzer("Pia", True)))
     await fertig(kern)
     assert antwort["status"] == 200 and antwort["json"]["ok"]
     d = kern.daten["dokumente"][antwort["json"]["id"]]
-    assert d["von"] == "Peter" and d["titel_eingabe"] == "Brief der Bank" and d["status"] == "wartet"
+    assert d["von"] == "Pia" and d["titel_eingabe"] == "Brief der Bank" and d["status"] == "wartet"
     verboten = await ansicht.post(Anfrage(hass_user=ha_attrappe.Benutzer("Kind", False)))
     assert verboten["status"] == 403
 
@@ -2156,22 +2156,22 @@ async def test_zu_tun_eingang_und_ansicht_je_benutzer(hass, paperless, webdav):
     karte = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])
     assert karte["aufgaben"][2]["erstellt"] == spaeter  # die Karte bekommt den Eingang
 
-    peter, petra, kind = Verbindung("u-peter"), Verbindung("u-petra"), Verbindung("u-kind", admin=False)
-    paket.ws_daten(hass, peter, {"id": 1, "type": "pebs_assistent/daten"})
-    assert peter.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
-    assert len(peter.ergebnisse[-1]["dokumente"]) == 2
-    paket.ws_anzeige(hass, peter, {"id": 2, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
-    assert peter.ergebnisse[-1] == {"zu_tun": "eingang", "gesehen": None}
-    paket.ws_anzeige(hass, peter, {"id": 3, "type": "pebs_assistent/anzeige", "gesehen": eingang})
-    assert peter.ergebnisse[-1] == {"zu_tun": "eingang", "gesehen": eingang}
-    paket.ws_anzeige(hass, peter, {"id": 4, "type": "pebs_assistent/anzeige", "gesehen": "2026-12-01T08:00:00+01:00"})
-    assert peter.ergebnisse[-1]["gesehen"] == eingang  # rückt nur vor
-    paket.ws_anzeige(hass, peter, {"id": 5, "type": "pebs_assistent/anzeige", "gesehen": "2027-03-01T08:00:00Z"})
-    assert peter.ergebnisse[-1]["gesehen"] == spaeter  # nie über jetzt hinaus (und in Ortszeit)
-    paket.ws_anzeige(hass, peter, {"id": 6, "type": "pebs_assistent/anzeige", "zu_tun": "alphabetisch"})
-    paket.ws_anzeige(hass, peter, {"id": 7, "type": "pebs_assistent/anzeige", "gesehen": "gestern"})
-    assert [f[0] for f in peter.fehler] == ["ungueltig", "ungueltig"]
-    assert hass.speicher["pebs_assistent.daten"]["anzeige"]["u-peter"] == {"zu_tun": "eingang", "gesehen": spaeter}
+    pia, petra, kind = Verbindung("u-pia"), Verbindung("u-petra"), Verbindung("u-kind", admin=False)
+    paket.ws_daten(hass, pia, {"id": 1, "type": "pebs_assistent/daten"})
+    assert pia.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
+    assert len(pia.ergebnisse[-1]["dokumente"]) == 2
+    paket.ws_anzeige(hass, pia, {"id": 2, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
+    assert pia.ergebnisse[-1] == {"zu_tun": "eingang", "gesehen": None}
+    paket.ws_anzeige(hass, pia, {"id": 3, "type": "pebs_assistent/anzeige", "gesehen": eingang})
+    assert pia.ergebnisse[-1] == {"zu_tun": "eingang", "gesehen": eingang}
+    paket.ws_anzeige(hass, pia, {"id": 4, "type": "pebs_assistent/anzeige", "gesehen": "2026-12-01T08:00:00+01:00"})
+    assert pia.ergebnisse[-1]["gesehen"] == eingang  # rückt nur vor
+    paket.ws_anzeige(hass, pia, {"id": 5, "type": "pebs_assistent/anzeige", "gesehen": "2027-03-01T08:00:00Z"})
+    assert pia.ergebnisse[-1]["gesehen"] == spaeter  # nie über jetzt hinaus (und in Ortszeit)
+    paket.ws_anzeige(hass, pia, {"id": 6, "type": "pebs_assistent/anzeige", "zu_tun": "alphabetisch"})
+    paket.ws_anzeige(hass, pia, {"id": 7, "type": "pebs_assistent/anzeige", "gesehen": "gestern"})
+    assert [f[0] for f in pia.fehler] == ["ungueltig", "ungueltig"]
+    assert hass.speicher["pebs_assistent.daten"]["anzeige"]["u-pia"] == {"zu_tun": "eingang", "gesehen": spaeter}
 
     paket.ws_daten(hass, petra, {"id": 8, "type": "pebs_assistent/daten"})  # jeder Benutzer für sich
     assert petra.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
@@ -2249,22 +2249,22 @@ async def test_geburtsdaten_alter_fuer_claude_und_hat_sich_erledigt(hass, paperl
     Auswertung und Rückfrage; schlägt Claude „hat sich erledigt“ vor, steht das Dokument nach „Übernehmen“ bei „nichts
     zu tun“ (Anlass: Aufgabe für ein Kind, das laut Schreiben selbst befreit war)."""
     kern = await einrichten(hass, paperless, webdav)  # Uhr: 07.12.2026 12:00
-    erg = await dienst(hass, "einstellungen", geburtsdaten={"Peter": "17.05.1980"})
+    erg = await dienst(hass, "einstellungen", geburtsdaten={"Pia": "15.03.1980"})
     assert erg == {"ok": True, "geaendert": True}
     assert "geburtsdaten" not in kern.entry.options  # nicht in den Optionen (Diagnose, kein Neuladen)
-    assert kern.daten["haushalt"]["geburtsdaten"] == {"Peter": "1980-05-17"}
+    assert kern.daten["haushalt"]["geburtsdaten"] == {"Pia": "1980-03-15"}
     fremd = await dienst(hass, "einstellungen", geburtsdaten={"Fremd": "1990-01-01"})
     assert fremd["ok"] is False and "keine Person" in fremd["fehler"]
     zukunft = await dienst(hass, "einstellungen", geburtsdaten={"Gast": "2099-01-01"})
-    assert zukunft["ok"] is False and kern.daten["haushalt"]["geburtsdaten"] == {"Peter": "1980-05-17"}
-    assert (await dienst(hass, "einstellungen", geburtsdaten={"Peter": "1980-05-17"}))["geaendert"] is False
+    assert zukunft["ok"] is False and kern.daten["haushalt"]["geburtsdaten"] == {"Pia": "1980-03-15"}
+    assert (await dienst(hass, "einstellungen", geburtsdaten={"Pia": "1980-03-15"}))["geaendert"] is False
     karte = kern.ergebnis()["einstellungen"]
-    assert karte["geburtsdaten"] == {"Peter": "1980-05-17"}
-    assert karte["personen"] == [{"name": "Peter", "geboren": "1980-05-17", "alter": 46}]
+    assert karte["geburtsdaten"] == {"Pia": "1980-03-15"}
+    assert karte["personen"] == [{"name": "Pia", "geboren": "1980-03-15", "alter": 46}]
 
     erg = await hochladen(kern, "Brief.pdf", inhalt=PDF + b"Brief")
     offen = await dienst(hass, "offene_dokumente")
-    assert offen["personen"] == [{"name": "Peter", "geboren": "1980-05-17", "alter": 46}]
+    assert offen["personen"] == [{"name": "Pia", "geboren": "1980-03-15", "alter": 46}]
     assert "hat_sich_erledigt" in offen["aufgaben_anleitung"] and "Nur falls" in offen["aufgaben_anleitung"]
     brief = {k: v for k, v in AUSWERTUNG.items() if k not in ("zahlung", "eckdaten")}
     brief.update(art="Brief", titel="Neue Regeln ab nächstem Jahr", fuer="Gast",
@@ -2277,7 +2277,7 @@ async def test_geburtsdaten_alter_fuer_claude_und_hat_sich_erledigt(hass, paperl
     frage = await dienst(hass, "auftrag", id=d["id"], text="Muss das für das Kind überhaupt sein? Es ist 9.",
                          wann="lauf")
     fragen = await dienst(hass, "offene_auftraege")
-    assert fragen["personen"][0]["name"] == "Peter" and "hat_sich_erledigt" in fragen["aufgaben_anleitung"]
+    assert fragen["personen"][0]["name"] == "Pia" and "hat_sich_erledigt" in fragen["aufgaben_anleitung"]
     aufgabe = fragen["auftraege"][0]["dokument"]["aufgaben"][0]
     gut = await dienst(hass, "auftrag_speichern", auftrag=frage["auftrag"],
                        antwort="Nein – Kinder unter 18 sind laut Schreiben befreit.",

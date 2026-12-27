@@ -567,7 +567,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `z-doppelt`, `z-nicht-doppelt`, `z-doppelt-zeigen`. Testdaten mit mehreren Rechnungen brauchen eigene Nummern (sonst
   sind sie Doppel). Tests: `test_doppelte_rechnungen*`, `test_doppelt_im_stand` (logik), `test_doppel*` (kern).
 - GiroCode ab 1.98.0 (Wunsch des Nutzers vom 27.12.2026: „Ja“ auf die Frage, die IBAN zu erfassen, damit jede Zahlung
-  einen GiroCode zum Scannen in der Sparda-App bekommt): `girocode.py` (ohne HA) – `im_text` (IBAN im Text: Länge je
+  einen GiroCode zum Scannen in der Banking-App bekommt): `girocode.py` (ohne HA) – `im_text` (IBAN im Text: Länge je
   Land `LAENGE` (SEPA), Prüfziffer Mod 97; einzelne Leerzeichen erlaubt; bei DE/AT Lesefehler O→0, I/l→1 nur, wenn die
   Prüfziffer dann stimmt; `eigen` nach „Ihre IBAN“, „Ihr Konto“, „Zahlungspflichtiger“ u. Ä. im Satz davor
   (`_EIGEN`, `VOR_ZEICHEN`); `rang` 2 = „Bankverbindung“, „zahlbar“, „überweisen“, „Empfänger“ davor, 1 = „IBAN“;
@@ -1216,3 +1216,14 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Integration einen Knopf, der etwas als bezahlt markiert, heißt er ebenso „Als bezahlt markieren“ – dieser Abschnitt ist
   das Vorbild. In den Code-Kommentaren von 1.96.1 (`kern.py`, Karte) steht versehentlich „bis 1.95.0“ statt „bis 1.96.0“ – beim
   nächsten Update dort mit korrigieren (nur Kommentare, kein eigenes Release dafür).
+
+## Veröffentlichung: Lizenz, Haftungsausschluss, keine echten Daten
+
+Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgelegt):
+
+- Lizenz MIT (Datei `LICENSE`). Die README endet mit dem Abschnitt „Haftungsausschluss“ (privates Hobbyprojekt,
+  kostenlos und ohne Gewähr, Nutzung auf eigene Gefahr, darunter eine englische Zeile) – beim Überarbeiten der
+  README stehen lassen.
+- Tests, Beispiele und Kommentare nur mit erfundenen Namen und Orten (z. B. „Musterstadt“): keine echten Namen,
+  Adressen, Koordinaten, Kennzeichen, Vertrags- oder Versichertennummern, Zugangsdaten oder Messwerte.
+- Beispiele für Geburtsdaten und PDF-Passwörter nur erfunden (z. B. „01.01.1980“), nie aus echten Dokumenten.

@@ -84,7 +84,7 @@ async def test_scan_wird_in_drive_ersetzt(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     original, archiv = scan(2), mit_text(2)
     paperless.archiv = archiv
-    erg = await kern.async_hochladen(original, "Scan.pdf", von="Peter")
+    erg = await kern.async_hochladen(original, "Scan.pdf", von="Pia")
     await fertig(kern)
     dok = dok_von(kern, erg["id"])
     t = dok["textebene"]

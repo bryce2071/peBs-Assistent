@@ -952,3 +952,11 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
 ## Lizenz
 
 MIT
+
+## Haftungsausschluss
+
+Privates Hobbyprojekt – kostenlos und ohne Gewähr. Die Nutzung erfolgt auf eigene Gefahr; prüfe Ergebnisse und
+Einstellungen selbst, bevor du dich darauf verlässt. Auswertungen und Vorschläge, auch die von Claude, können sich irren und sind keine Rechts-,
+Steuer- oder Finanzberatung.
+
+*Private hobby project, provided free of charge and without any warranty – use at your own risk.*

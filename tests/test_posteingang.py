@@ -126,7 +126,7 @@ def _frisch_gestartet(monkeypatch):
 async def test_ordner_grundstand_ruhezeit_und_eigene_kopien(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     # in der Karte hochgeladen: liegt als Kopie im Import-Ordner – darf nie noch einmal importiert werden
-    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Pia")
     await fertig(kern)
     assert f"{IMPORT}/Rechnung.pdf" in webdav.dateien
     webdav.ablegen(f"{IMPORT}/Alt.pdf", b"%PDF-1.4 alt", stunden_alt=48)  # lag schon vor dem Einschalten dort
@@ -227,7 +227,7 @@ async def test_beobachten_ausschalten_und_gleicher_inhalt(hass, paperless, webda
 async def test_duplikate_beiseite(hass, paperless, webdav):
     """Ab 1.83.0: schon importierte Dateien nach „_Duplikate“ – die Datei des Dokuments und Fremdes bleiben."""
     kern = await einrichten(hass, paperless, webdav)
-    await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    await kern.async_hochladen(PDF, "Rechnung.pdf", von="Pia")
     await fertig(kern)
     webdav.ablegen(f"{IMPORT}/Kopie.pdf", PDF, stunden_alt=48)
     webdav.ablegen(f"{IMPORT}/Fremd.pdf", b"%PDF-1.4 fremd", stunden_alt=48)
@@ -301,7 +301,7 @@ def kontoauszuege_attrappe(hass, neu=37):
 async def test_finanzguru_export_aus_der_karte(hass, paperless, webdav):
     aufrufe = kontoauszuege_attrappe(hass)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(FINANZGURU, "20261207-Export-Alle_Buchungen.xlsx", von="Peter")
+    erg = await kern.async_hochladen(FINANZGURU, "20261207-Export-Alle_Buchungen.xlsx", von="Pia")
     assert erg["ok"] and "Finanzguru-Export erkannt" in erg["erkannt"]
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
@@ -342,7 +342,7 @@ async def test_finanzguru_export_aus_dem_import_ordner_und_umbenannt(hass, paper
 @pytest.mark.asyncio
 async def test_finanzguru_ohne_kontoauszuege_und_wiederholen(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(FINANZGURU, "20261207-Export-Alle_Buchungen.xlsx", von="Peter")
+    erg = await kern.async_hochladen(FINANZGURU, "20261207-Export-Alle_Buchungen.xlsx", von="Pia")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "fehler" and "nicht eingerichtet" in d["fehler"] and paperless.gesendet == []
@@ -373,7 +373,7 @@ def fahrtenbuch_attrappe(hass, aktion="als Tankung vorgeschlagen", ok=True):
 async def test_tankbeleg_geht_ans_fahrtenbuch(hass, paperless, webdav):
     aufrufe = fahrtenbuch_attrappe(hass)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(foto(), "IMG_0001.jpg", titel="Tankbeleg Musterstadt", von="Peter")
+    erg = await kern.async_hochladen(foto(), "IMG_0001.jpg", titel="Tankbeleg Musterstadt", von="Pia")
     await fertig(kern)
     assert paperless.gesendet[0]["titel"] == "Tankquittung Musterstadt"  # sonst hielte das Fahrtenbuch ihn für eigen
     d = kern.daten["dokumente"][erg["id"]]
@@ -397,7 +397,7 @@ async def test_tankbeleg_geht_ans_fahrtenbuch(hass, paperless, webdav):
 async def test_tankbeleg_den_das_fahrtenbuch_nicht_lesen_kann(hass, paperless, webdav):
     fahrtenbuch_attrappe(hass, aktion="kein Tankbeleg")
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(foto(), "IMG_0002.jpg", von="Peter")
+    erg = await kern.async_hochladen(foto(), "IMG_0002.jpg", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -441,7 +441,7 @@ async def test_falscher_tankbeleg_verliert_den_hinweis_nach_der_auswertung(hass,
     aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "schon geprüft"}
     aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Lohnabrechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Lohnabrechnung.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -459,7 +459,7 @@ async def test_tankbeleg_noch_im_fahrtenbuch_bleibt_nach_der_auswertung(hass, pa
     aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "schon im Fahrtenbuch"}
     fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Beleg.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Beleg.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -477,12 +477,12 @@ async def test_fahrtenbuch_abgleich_einmal_nach_dem_update(hass, paperless, webd
     aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "schon geprüft"}
     aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Lohnabrechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Lohnabrechnung.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
     assert d["weitergaben"][0]["status"] == "ok"
-    bestaetigt = await kern.async_hochladen(PDF + b"2", "Tankbeleg.pdf", von="Peter")
+    bestaetigt = await kern.async_hochladen(PDF + b"2", "Tankbeleg.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     b = kern.daten["dokumente"][bestaetigt["id"]]
@@ -516,7 +516,7 @@ async def test_bestaetigter_tankbeleg_ausserhalb_der_letzten_tage_einzeln(hass, 
     aktionen = {"stapel": None, "einzeln": "Tankung vom 02.12.2026 hat schon einen Beleg"}
     aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "tankbeleg.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "tankbeleg.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -538,7 +538,7 @@ async def test_alter_tankbeleg_aus_dem_altbestand_ohne_aufgabe(hass, paperless, 
                 "erzwingen": "älter als 60 Tage (07.02.2025) – nicht als Tankung vorgeschlagen"}
     aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "e-receipt.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "e-receipt.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -558,7 +558,7 @@ async def test_offene_fahrtenbuch_aufgabe_wird_nach_dem_update_neu_angeboten(has
     aktionen = {"stapel": None, "einzeln": "an die Tankung vom 02.12.2026 gehängt"}
     aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "tankbeleg.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "tankbeleg.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -583,7 +583,7 @@ async def test_einzeln_nachsehen_schlaegt_nichts_vor_und_wiederholt_nicht(hass, 
     aktionen = {"stapel": "als Tankung vorgeschlagen", "einzeln": "als Tankung vorschlagen"}  # Wortlaut im Probelauf
     aufrufe = fahrtenbuch_wechselnd(hass, aktionen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Beleg.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Beleg.pdf", von="Pia")
     await fertig(kern)
     await hass.spaeter_ausloesen()
     d = kern.daten["dokumente"][erg["id"]]
@@ -609,7 +609,7 @@ async def test_versicherung_wird_angestossen_einmal_fuer_mehrere(hass, paperless
     offen = None
     doks = []
     for name in ("Police.pdf", "Nachtrag.pdf"):
-        erg = await kern.async_hochladen(PDF + name.encode(), name, von="Peter")
+        erg = await kern.async_hochladen(PDF + name.encode(), name, von="Pia")
         await fertig(kern)
         doks.append(kern.daten["dokumente"][erg["id"]])
     offen = await dienst(hass, "offene_dokumente")
@@ -638,7 +638,7 @@ async def test_alte_anweisung_ohne_ziel_wird_geraten(hass, paperless, webdav):
 
     hass.services.async_register("pebs_strom_wasser", "aktualisieren", aktualisieren)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Pia")
     await fertig(kern)
     antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=AUSWERTUNG)  # ohne „ziel“
     assert antwort["weitergabe"] == ["strom_wasser"]
@@ -703,7 +703,7 @@ async def test_upload_aus_dem_fahrtenbuch_unleserlich_wird_erzwungen(hass, paper
     hass.services.async_register("fahrtenbuch", "tankbelege_suchen", suchen)
     kern = await einrichten(hass, paperless, webdav)
     herkunft = {"pfad": "/dashboard-auto/0", "text": "Fahrtenbuch › Tanken"}
-    erg = await kern.async_hochladen(foto(), "IMG_0003.jpg", von="Peter", ziel="fahrtenbuch", herkunft=herkunft)
+    erg = await kern.async_hochladen(foto(), "IMG_0003.jpg", von="Pia", ziel="fahrtenbuch", herkunft=herkunft)
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["ziel_hinweis"] == "fahrtenbuch" and d["herkunft"] == herkunft
@@ -726,7 +726,7 @@ async def test_upload_aus_der_krankenkasse_geht_gleich_dorthin(hass, paperless, 
 
     hass.services.async_register("pebs_kk_leistungen", "aktualisieren", aktualisieren)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Leistungsauskunft.pdf", von="Peter", ziel="krankenkasse")
+    erg = await kern.async_hochladen(PDF, "Leistungsauskunft.pdf", von="Pia", ziel="krankenkasse")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "wartet"  # noch nicht ausgewertet …
@@ -740,7 +740,7 @@ async def test_upload_aus_der_krankenkasse_geht_gleich_dorthin(hass, paperless, 
     await hass.spaeter_ausloesen()
     assert aufrufe == [{}] and [x["ziel"] for x in d["weitergaben"]] == ["krankenkasse"]
     # unbekannte Ziele werden nicht gemerkt
-    erg = await kern.async_hochladen(PDF, "Brief.pdf", von="Peter", ziel="irgendwas")
+    erg = await kern.async_hochladen(PDF, "Brief.pdf", von="Pia", ziel="irgendwas")
     assert "ziel_hinweis" not in kern.daten["dokumente"][erg["id"]]
 
 
@@ -752,7 +752,7 @@ async def test_import_ordner_wechseln_zieht_um(hass, paperless, webdav):
     from custom_components.pebs_assistent.const import CONF_IMPORT_ORDNER
 
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")  # Kopie im bisherigen Import-Ordner
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Pia")  # Kopie im bisherigen Import-Ordner
     await fertig(kern)
     webdav.ablegen(f"{IMPORT}/Alt.pdf", b"%PDF-1.4 alt", stunden_alt=48)
     webdav.ablegen(f"{IMPORT}/_Originale/Brief/Seite 1.jpg", foto())
@@ -871,7 +871,7 @@ async def test_weiterleiten_unsicher_fragt_erst(hass, paperless, webdav):
     hass.services.async_register("pebs_versicherungen", "aktualisieren", lesen)
     hass.services.async_register("pebs_strom_wasser", "aktualisieren", lesen)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Unklar.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Unklar.pdf", von="Pia")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     aus = {**AUSWERTUNG, "ziel": [], "ziel_unsicher": ["versicherungen", "krankenkasse"], "sicherheit": "mittel"}

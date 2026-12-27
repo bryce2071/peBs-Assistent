@@ -144,7 +144,7 @@ def test_zusammenfuegen_mit_passwort():
 async def test_ohne_passwort_wartet_neues_passwort_entsperrt(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     daten = gesperrt()
-    erg = await kern.async_hochladen(daten, "Entgeltabrechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(daten, "Entgeltabrechnung.pdf", von="Pia")
     await fertig(kern)
     d = dok(kern, erg["id"])
     assert d["status"] == "fehler" and d["pdf_schutz"]["status"] == "gesperrt" and d["pdf_schutz"]["grund"] == "falsch"
@@ -184,7 +184,7 @@ async def test_ohne_passwort_wartet_neues_passwort_entsperrt(hass, paperless, we
     assert "sha256_vorher" not in ergebnis["dokumente"][0]["pdf_schutz"]
 
     # dieselbe Datei mit Passwort noch einmal: kommt als neues Dokument (Hochladen prüft nicht), aber gleich entsperrt
-    erg2 = await kern.async_hochladen(daten, "Entgeltabrechnung.pdf", von="Peter")
+    erg2 = await kern.async_hochladen(daten, "Entgeltabrechnung.pdf", von="Pia")
     await fertig(kern)
     assert dok(kern, erg2["id"])["pdf_schutz"]["status"] == "entsperrt"
     assert kern.schutz.anzeige()[0]["anzahl"] == 2
@@ -203,7 +203,7 @@ async def test_falsches_passwort_und_ohne_entsperren_weiter(hass, paperless, web
     kern = await einrichten(hass, paperless, webdav)
     assert (await passwort_speichern(hass, "falsch"))["ok"]
     daten = gesperrt()
-    erg = await kern.async_hochladen(daten, "Brief.pdf", von="Peter")
+    erg = await kern.async_hochladen(daten, "Brief.pdf", von="Pia")
     await fertig(kern)
     d = dok(kern, erg["id"])
     assert d["status"] == "fehler" and "keins der hinterlegten Passwörter passt" in d["fehler"]
@@ -222,8 +222,8 @@ async def test_stapel_aus_der_karte(hass, paperless, webdav):
 
     kern = await einrichten(hass, paperless, webdav)
     await passwort_speichern(hass)
-    await kern.async_hochladen(gesperrt(), "a.pdf", stapel="abcdefgh", nr=1, anzahl=2, von="Peter")
-    erg = await kern.async_hochladen(foto(), "b.jpg", stapel="abcdefgh", nr=2, anzahl=2, von="Peter")
+    await kern.async_hochladen(gesperrt(), "a.pdf", stapel="abcdefgh", nr=1, anzahl=2, von="Pia")
+    erg = await kern.async_hochladen(foto(), "b.jpg", stapel="abcdefgh", nr=2, anzahl=2, von="Pia")
     await fertig(kern)
     assert erg["ok"] and erg["seiten"] == 2
     gesendet = paperless.gesendet[0]["daten"]
@@ -301,7 +301,7 @@ async def test_direkt_in_paperless_wird_ersetzt(hass, paperless, webdav):
 async def test_bestehendes_dokument_neu_einlesen(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     daten = gesperrt()
-    erg = await kern.async_hochladen(daten, "Entgeltabrechnung.pdf", von="Peter", titel="Abrechnung November")
+    erg = await kern.async_hochladen(daten, "Entgeltabrechnung.pdf", von="Pia", titel="Abrechnung November")
     await fertig(kern)
     await dienst(hass, "wiederholen", id=erg["id"], ohne_entsperren=True)  # wie vor 1.55: mit Passwort abgelegt
     await fertig(kern)
@@ -320,7 +320,7 @@ async def test_bestehendes_dokument_neu_einlesen(hass, paperless, webdav):
     await fertig(kern)
 
     neu = dok(kern, antwort["id"])
-    assert neu["quelle"] == "entsperrt" and neu["titel_eingabe"] == "Abrechnung November" and neu["von"] == "Peter"
+    assert neu["quelle"] == "entsperrt" and neu["titel_eingabe"] == "Abrechnung November" and neu["von"] == "Pia"
     assert neu["status"] == "wartet" and neu["pdf_schutz"]["ersetzt"]["erledigt"]
     assert not verschluesselt(paperless.dokumente[neu["paperless_id"]]["datei"])
     # Angaben der alten Fassung übernommen, die alte überall weg

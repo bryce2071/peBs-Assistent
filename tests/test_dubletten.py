@@ -18,7 +18,7 @@ Mit freundlichen Grüßen Ihre Stadtwerke Musterstadt"""
 
 
 async def hoch(kern, name, inhalt, **kw):
-    erg = await kern.async_hochladen(inhalt, name, von="Peter", **kw)
+    erg = await kern.async_hochladen(inhalt, name, von="Pia", **kw)
     await fertig(kern)
     return erg["id"]
 

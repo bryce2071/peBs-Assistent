@@ -17,7 +17,7 @@ EINKAUF = {
                     "inhalt": 1, "inhalt_einheit": "l", "preis": 1.98, "kategorie": "milch"},
                    {"text": "BANANE", "menge": "0,532", "einheit": "kg", "preis": "1,05", "kategorie": "obst_gemuese"},
                    {"text": "PFAND", "preis": 1.5, "typ": "pfand"},
-                   {"text": "SHAMPOO", "preis": 2.45, "konto": "Drogerie/Haarshampoo", "fuer": "Peter"},
+                   {"text": "SHAMPOO", "preis": 2.45, "konto": "Drogerie/Haarshampoo", "fuer": "Pia"},
                    {"text": "COUPON", "preis": "-0,25", "typ": "rabatt"},
                    {"text": "", "preis": 9}],
     "sicherheit": "hoch",
@@ -62,7 +62,7 @@ def test_einkauf_pruefen():
 @pytest.mark.asyncio
 async def test_kassenbon_auswerten_und_belege(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Bon.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Bon.pdf", von="Pia")
     await fertig(kern)
     offen = await dienst(hass, "offene_dokumente")
     assert "einkauf_anleitung" not in offen  # ohne peBs Einkäufe kein Kassenbon-Auslesen
@@ -81,7 +81,7 @@ async def test_kassenbon_auswerten_und_belege(hass, paperless, webdav):
     belege = await dienst(hass, "einkauf_belege")
     assert belege["ok"] and belege["anzahl"] == 1
     b = belege["dokumente"][0]
-    assert b["id"] == erg["id"] and b["einkauf"]["haendler"] == "Muster Markt" and b["person"] == "Peter"
+    assert b["id"] == erg["id"] and b["einkauf"]["haendler"] == "Muster Markt" and b["person"] == "Pia"
     assert len(b["einkauf"]["positionen"]) == 5 and b["stand"]
     # ohne Feld zahlung bleibt ein Kassenbon ein Beleg (vor Ort bezahlt) – nichts zu überweisen
     r = logik.rechnung_aus_dokument(dict(kern.daten["dokumente"][erg["id"]], aufgaben=[]))
@@ -106,7 +106,7 @@ async def test_kassenzettel_lesen_und_nachholen(hass, paperless, webdav):
     offen = await dienst(hass, "offene_auftraege")
     wl = offen["auftraege"][0]["dokument"]["werte_lesen"]
     assert wl["anleitung"] == logik.EINKAUF_LESEN_ANLEITUNG and "felder" not in wl
-    assert wl["einkauf_kategorien"][0]["id"] == "milch" and "Peter" in wl["haushalt"]
+    assert wl["einkauf_kategorien"][0]["id"] == "milch" and "Pia" in wl["haushalt"]
     kennung = offen["auftraege"][0]["auftrag"]
     falsch = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Gelesen.",
                           einkauf=dict(EINKAUF, summe=9.99))
@@ -128,7 +128,7 @@ async def test_kassenzettel_lesen_und_nachholen(hass, paperless, webdav):
     # liegt der Kassenzettel auch als Dokument im Assistenten, nennt der Stand dessen Kennung (ab 1.51.1)
     stand = await dienst(hass, "werte_lesen", aktion="stand", herkunft="pebs_einkaeufe")
     assert all(x["dok"] == "" for x in stand["eintraege"])
-    erg = await kern.async_hochladen(PDF, "Bon.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Bon.pdf", von="Pia")
     await fertig(kern)
     pid = kern.daten["dokumente"][erg["id"]]["paperless_id"]
     assert isinstance(pid, int)

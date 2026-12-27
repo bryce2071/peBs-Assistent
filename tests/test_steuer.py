@@ -25,7 +25,7 @@ UNFALL = {**AUSWERTUNG, "art": "Beitragsrechnung", "titel": "Muster Versicherung
 
 
 async def hochladen(kern, name):
-    erg = await kern.async_hochladen(PDF + name.encode(), name, von="Peter")
+    erg = await kern.async_hochladen(PDF + name.encode(), name, von="Pia")
     await fertig(kern)
     return erg["id"]
 

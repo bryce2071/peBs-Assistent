@@ -61,7 +61,7 @@ async def test_zu_gross_verkleinern_senden_ersetzen(hass, paperless, webdav):
     senden_mit(paperless, MELDUNG, 1)
     kern = await einrichten(hass, paperless, webdav)
     gross = scan()
-    erg = await kern.async_hochladen(gross, "Scan.pdf", von="Peter")
+    erg = await kern.async_hochladen(gross, "Scan.pdf", von="Pia")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "wartet" and d["paperless_id"] and not d["fehler"] and len(paperless.gesendet) == 2
@@ -79,7 +79,7 @@ async def test_zu_gross_gibt_auf_und_drive_bleibt(hass, paperless, webdav):
     senden_mit(paperless, MELDUNG, 99)
     kern = await einrichten(hass, paperless, webdav)
     gross = scan()
-    erg = await kern.async_hochladen(gross, "Scan.pdf", von="Peter")
+    erg = await kern.async_hochladen(gross, "Scan.pdf", von="Pia")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "fehler" and "247 Megapixel" in d["fehler"] and len(paperless.gesendet) == 3
@@ -90,12 +90,12 @@ async def test_zu_gross_gibt_auf_und_drive_bleibt(hass, paperless, webdav):
 async def test_office_noch_einmal(hass, paperless, webdav):
     senden_mit(paperless, OFFICE, 2)
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(b"PK Brief", "Brief.docx", von="Peter")
+    erg = await kern.async_hochladen(b"PK Brief", "Brief.docx", von="Pia")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "wartet" and len(paperless.gesendet) == 3
     senden_mit(paperless, OFFICE, 99)
-    erg = await kern.async_hochladen(b"PK Brief 2", "Brief 2.docx", von="Peter")
+    erg = await kern.async_hochladen(b"PK Brief 2", "Brief 2.docx", von="Pia")
     await fertig(kern)
     d = kern.daten["dokumente"][erg["id"]]
     assert d["status"] == "fehler" and "LibreOffice" in d["fehler"] and len(paperless.gesendet) == 6

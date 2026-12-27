@@ -15,7 +15,7 @@ OHNE_AUFGABEN = {**AUSWERTUNG, "art": "Information", "handlung": {"stufe": "nein
 
 
 async def ausgewertet(hass, kern, name="Rechnung.pdf", auswertung=AUSWERTUNG, inhalt=PDF):
-    erg = await kern.async_hochladen(inhalt, name, von="Peter")
+    erg = await kern.async_hochladen(inhalt, name, von="Pia")
     await fertig(kern)
     antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=auswertung)
     assert antwort["ok"], antwort
@@ -287,7 +287,7 @@ async def test_zweite_ablage_aus_ordnerstruktur(hass, paperless, webdav):
 
     # Auswertung mit Ordner im gemeinsamen Bereich; ein unbekannter Bereich wird abgelehnt
     falsch = {**AUSWERTUNG, "ablage": {"ordner": "/Woanders/Haus", "neu": False, "grund": "x"}}
-    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Pia")
     await fertig(kern)
     antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=falsch)
     assert not antwort["ok"] and "ablage.weitere" in antwort["fehler"]

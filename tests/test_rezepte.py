@@ -103,14 +103,14 @@ def test_geteiltes_und_von_hand_bleibt_bei_der_auswertung():
     RL.rezepte_uebernehmen(bestand, geteilt, quelle="geteilt", jetzt=JETZT)
     (r,) = bestand.values()
     assert r["quelle"] == "geteilt" and r["medikament"] == "" and r["einloesbar_bis"] == ""
-    ok, fehler, _ = RL.rezept_aendern(r, {"fuer": "Peter", "einloesbar_bis": "2026-12-20"}, heute=HEUTE, jetzt=JETZT)
+    ok, fehler, _ = RL.rezept_aendern(r, {"fuer": "Pia", "einloesbar_bis": "2026-12-20"}, heute=HEUTE, jetzt=JETZT)
     assert ok and not fehler and r["hand"] and r["einloesbar_bis"] == "2026-12-20"
     aus_dok, _ = RL.rezepte_pruefen([{"medikament": "Ibuprofen 600 mg", "rezept_id": RID, "ausgestellt": "2026-12-05",
                                       "fuer": "Gast"}], HEUTE)
     erg = RL.rezepte_uebernehmen(bestand, aus_dok, quelle="auswertung", jetzt=JETZT, dokument="d1")
     assert erg["neu"] == 0 and len(bestand) == 1
     assert r["medikament"] == "Ibuprofen 600 mg" and r["dokument"] == "d1"  # Leeres ergänzt
-    assert r["fuer"] == "Peter" and r["einloesbar_bis"] == "2026-12-20"  # von Hand Gesetztes bleibt
+    assert r["fuer"] == "Pia" and r["einloesbar_bis"] == "2026-12-20"  # von Hand Gesetztes bleibt
     # leeres „einlösbar bis“ von Hand: wieder berechnen
     RL.rezept_aendern(r, {"einloesbar_bis": ""}, heute=HEUTE, jetzt=JETZT)
     assert r["einloesbar_bis"] == "2027-01-02" and r["bis_berechnet"]
@@ -209,18 +209,18 @@ def test_anleitung_nutzt_keine_dienste():
 
 REZEPT_AUSWERTUNG = {
     "art": "E-Rezept", "titel": "E-Rezept Ibuprofen 600 mg", "absender": "Praxis Dr. Muster", "datum": "2026-12-05",
-    "fuer": "Peter", "zusammenfassung": "E-Rezept über Ibuprofen 600 mg, ausgestellt am 05.12.2026.",
+    "fuer": "Pia", "zusammenfassung": "E-Rezept über Ibuprofen 600 mg, ausgestellt am 05.12.2026.",
     "handlung": {"stufe": "sollte", "text": "Rezept in der Apotheke einlösen."},
     "aufgaben": [{"text": "Rezept einlösen: Ibuprofen 600 mg", "stufe": "sollte"}],
     "rezepte": [{"medikament": "Ibuprofen 600 mg Filmtabletten", "menge": "N1", "praxis": "Praxis Dr. Muster",
-                 "fuer": "Peter", "ausgestellt": "2026-12-05", "art": "kasse", "rezept_id": RID}],
+                 "fuer": "Pia", "ausgestellt": "2026-12-05", "art": "kasse", "rezept_id": RID}],
     "sicherheit": "hoch",
 }
 
 
 async def _ausgewertet(hass, paperless, webdav, **optionen):
     kern = await einrichten(hass, paperless, webdav, optionen or None)
-    erg = await kern.async_hochladen(PDF, "Rezept.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Rezept.pdf", von="Pia")
     await fertig(kern)
     offen = await dienst(hass, "offene_dokumente")
     assert "Zugangscode" in offen["rezept_anleitung"]
@@ -316,7 +316,7 @@ async def test_teilen_aus_der_app(hass, paperless, webdav):
     assert g["neu"] == 1 and g["app"] == "de.gematik.ti.erezept" and CODE not in g["text"]
     assert CODE not in str(kern.daten) and CODE not in str(kern.ergebnis())
     # später kommt der Screenshot dazu: dasselbe Rezept (Rezept-ID), ergänzt um die Ausstellung
-    erg = await kern.async_hochladen(PDF, "Screenshot.png", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Screenshot.png", von="Pia")
     await fertig(kern)
     antwort = await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=REZEPT_AUSWERTUNG)
     assert antwort["rezepte"]["neu"] == 0 and antwort["rezepte"]["ergaenzt"] == 1

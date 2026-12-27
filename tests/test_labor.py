@@ -46,8 +46,8 @@ def test_labor_pruefen():
     assert "markierung" not in lab["werte"][1]  # nur hoch oder niedrig
     assert lab["werte"][2]["datum"] == "2026-12-14" and not h
     # lange Nummern im Namen werden maskiert, ohne Datum ein Hinweis, Person aus „Werte lesen“
-    lab, h = logik.labor_pruefen({"werte": [{"name": "Probe 1234567890123456", "wert": "1"}], "fuer": "Peter"}, HEUTE)
-    assert "1234567890123456" not in lab["werte"][0]["name"] and lab["fuer"] == "Peter" and h
+    lab, h = logik.labor_pruefen({"werte": [{"name": "Probe 1234567890123456", "wert": "1"}], "fuer": "Pia"}, HEUTE)
+    assert "1234567890123456" not in lab["werte"][0]["name"] and lab["fuer"] == "Pia" and h
     assert logik.labor_pruefen(None, HEUTE) == (None, [])
     assert logik.labor_pruefen({"werte": [{"name": "X", "wert": ""}]}, HEUTE)[0] is None
     assert logik.labor_pruefen("text", HEUTE)[0] is None
@@ -66,7 +66,7 @@ def test_labor_kandidat():
 @pytest.mark.asyncio
 async def test_laborbefund_auswerten_und_belege(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Labor.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Labor.pdf", von="Pia")
     await fertig(kern)
     offen = await dienst(hass, "offene_dokumente")
     assert "labor_anleitung" not in offen  # ohne peBs Laborwerte keine Laborwerte
@@ -78,7 +78,7 @@ async def test_laborbefund_auswerten_und_belege(hass, paperless, webdav):
     belege = await dienst(hass, "labor_belege")
     assert belege["ok"] and belege["anzahl"] == 1
     b = belege["dokumente"][0]
-    assert b["id"] == erg["id"] and b["person"] == "Peter" and b["datum"] == "2026-12-15" and b["stand"]
+    assert b["id"] == erg["id"] and b["person"] == "Pia" and b["datum"] == "2026-12-15" and b["stand"]
     assert b["labor"]["labor"] == "Labor Musterstadt GmbH" and len(b["labor"]["werte"]) == 3
     # die Karte des Assistenten bekommt nur die Kurzform (die Werte zeigt peBs Laborwerte)
     karte = next(d for d in kern.ergebnis()["dokumente"] if d["id"] == erg["id"])
@@ -95,7 +95,7 @@ async def test_laborbefund_lesen_und_nachholen(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     _namen_anmelden(hass)
     # ein Dokument, das vor 1.74.0 als Laborbefund ausgewertet wurde (ohne Werte)
-    erg = await kern.async_hochladen(PDF, "Alt.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Alt.pdf", von="Pia")
     await fertig(kern)
     alt = dict(BEFUND)
     alt.pop("labor")
@@ -122,20 +122,20 @@ async def test_laborbefund_lesen_und_nachholen(hass, paperless, webdav):
     wl = auftrag["dokument"]["werte_lesen"]
     assert wl["anleitung"] == logik.LABOR_LESEN_ANLEITUNG and "felder" not in wl
     assert wl["labor_anleitung"] == logik.LABOR_ANLEITUNG and wl["labor_namen"][0]["name"] == "HbA1c"
-    assert "Peter" in wl["haushalt"]
+    assert "Pia" in wl["haushalt"]
     gut = await dienst(hass, "auftrag_speichern", auftrag=auftrag["auftrag"], antwort="Labor Musterstadt, 3 Werte.",
-                       labor=dict(LABOR, fuer="Peter"))
+                       labor=dict(LABOR, fuer="Pia"))
     assert gut["ok"] and gut["laborwerte"] == 3, gut
     assert ereignisse and ereignisse[-1]["herkunft"] == "pebs_laborwerte" and ereignisse[-1]["anzahl"] == 3
     stand = await dienst(hass, "werte_lesen", aktion="stand", herkunft="pebs_laborwerte")
     e = next(x for x in stand["eintraege"] if x["auftrag"] == auftrag["auftrag"])
-    assert e["art"] == "labor" and len(e["labor"]["werte"]) == 3 and e["labor"]["fuer"] == "Peter"
-    assert e["schluessel"] == erg["id"] and e["dok"] == erg["id"] and e["person"] == "Peter"
+    assert e["art"] == "labor" and len(e["labor"]["werte"]) == 3 and e["labor"]["fuer"] == "Pia"
+    assert e["schluessel"] == erg["id"] and e["dok"] == erg["id"] and e["person"] == "Pia"
     # ab 1.74.1: die Werte stehen jetzt auch in der Auswertung des Dokuments – labor_belege liefert es, die Karte
     # zeigt den Chip, und es ist kein Kandidat fürs Nachholen mehr
     belege = (await dienst(hass, "labor_belege"))["dokumente"]
     assert [b["id"] for b in belege] == [erg["id"]] and len(belege[0]["labor"]["werte"]) == 3
-    assert belege[0]["labor"]["fuer"] == "Peter" and belege[0]["person"] == "Peter"
+    assert belege[0]["labor"]["fuer"] == "Pia" and belege[0]["person"] == "Pia"
     assert not logik.labor_kandidat(kern.daten["dokumente"][erg["id"]])
     # kein Laborbefund: ohne labor, nur die Antwort
     leer = await dienst(hass, "auftrag_speichern", auftrag=lesen[1]["auftrag"], antwort="Kein Laborbefund.")

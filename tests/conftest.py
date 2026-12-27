@@ -496,7 +496,7 @@ def hass(tmp_path: Path) -> ha_attrappe.FakeHass:
     h.config_entries.liste.append(ha_attrappe.ConfigEntry(
         h, {}, domain="webdav", entry_id="wd1", title="Drive",
         data={"url": "https://drive.test:5006", "username": "u", "password": "p", "verify_ssl": True}))
-    h.states.setzen("person.peter", "home", {"friendly_name": "Peter"})
+    h.states.setzen("person.pia", "home", {"friendly_name": "Pia"})
     h.states.setzen("person.gast", "not_home", {"friendly_name": "Gast"})
     return h
 
@@ -551,7 +551,7 @@ AUSWERTUNG = {
     "titel": "Stromrechnung Dezember 2026",
     "absender": "Stadtwerke Musterstadt",
     "datum": "2026-12-01",
-    "fuer": "Peter",
+    "fuer": "Pia",
     "zusammenfassung": "Abrechnung für Strom. Betrag 123,45 €, zahlbar bis 20.12.2026 per Überweisung.",
     "handlung": {"stufe": "muss", "text": "Rechnung bis 20.12. überweisen."},
     "aufgaben": [{"text": "123,45 € an Stadtwerke Musterstadt überweisen", "bis": "2026-12-20", "stufe": "muss"},

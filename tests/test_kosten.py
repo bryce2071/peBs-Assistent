@@ -59,7 +59,7 @@ def test_kosten_beleg():
 @pytest.mark.asyncio
 async def test_gruppen_fuer_claude_und_kosten_belege(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
-    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Peter")
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Pia")
     await fertig(kern)
     # ohne Kostenaufstellung: keine Gruppen, keine Anleitung
     offen = await dienst(hass, "offene_dokumente")

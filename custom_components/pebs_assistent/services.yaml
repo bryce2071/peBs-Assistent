@@ -230,7 +230,7 @@ einstellungen:
           max: 180
           mode: box
     geburtsdaten:
-      example: '{"Peter": "1980-05-17"}'
+      example: '{"Max": "1980-01-01"}'
       selector:
         object:
 verbindung_pruefen:
