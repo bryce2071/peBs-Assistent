@@ -23,7 +23,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
-| Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
+| Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Ohne Buchung ab`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
 | Doppelte Rechnungen | `Doppelte Rechnungen` | `logik.py`, `kern.py`, Karte |
 | Beleg suchen | ``Dienst `beleg_suchen` `` | `kern.py`, `logik.py`, Karte |
 | Beträge vorher → nachher | `Vorher → nachher` | `logik.py` |
@@ -374,8 +374,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   (`_keine_zahlung`).
 - Mails im Zahlungsabgleich ab 1.42.0: `_rechnungen_mails` – Mails mit Zahlungsaufgabe (`_mail_zahlbar`: ausgewertet,
   kein Spam/Phishing, nicht im Spam-Ordner), nach den Dokumenten (was ein Dokument hat, bekommt keine Mail; eigene
-  Nummern zählen für die anderen Mails als fremd). Gefunden: Aufgaben abgehakt, Mail erledigt – kein Beleg an der
-  Buchung und keine Tags. Übernimmt ein Dokument die Aufgaben (`uebergeben`), fällt die Mail heraus. `zahlung` darf
+  Nummern zählen für die anderen Mails als fremd). Gefunden: Aufgaben abgehakt, Mail erledigt, keine Tags; der
+  Beleg hängt ab 1.90.0 auch an der Buchung (siehe „Ohne Buchung ab“). Übernimmt ein Dokument die Aufgaben (`uebergeben`), fällt die Mail heraus. `zahlung` darf
   Claude ab 1.42.0 auch bei Mails liefern (`mail_logik.MAIL_ANLEITUNG`), nur wenn noch etwas zu zahlen ist.
 - Doppelte Rechnungen ab 1.63.0 (Regeln ohne HA in `logik.py`: `doppelt_merkmale`, `gleiche_rechnung`,
   `doppelte_rechnungen`, `doppelt_text`, `DOPPELT_AUSSORTIERBAR`; Ablauf in `kern.py`: `_doppelte_pruefen`,
@@ -921,7 +921,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Wunsch des Nutzers: Jede Zahl im Menü führt über Tab → Reiter der Karte → Bereich bis zum einzelnen Eintrag; auf jeder
   Ebene ergibt die Summe die Zahl darüber. Keine Zahl neben der Kartenüberschrift. Orange (`.g-zahl`) zählt im Menü mit,
   `.g-zahl.grau` ist nur eine Anzahl. Die Zahl links, am Tab und die Farben setzt „peBs Menü-Zahlen“
-  (`www/peBs-menue-zahlen/peBs-menue-zahlen.js` in Home Assistant, Liste PUNKTE) – ändert sich hier, was zählt, dort mitziehen.
+  (`www/peBs-menue-zahlen/peBs-menue-zahlen.js` in Home Assistant, Liste KARTEN) – ändert sich hier, was zählt, dort mitziehen.
 - Ab 1.86.0 (Menü-Zahlen 2.0.0): Jeder Reiter ist ein eigener Unterpunkt mit Schalter „zählt mit“ (Liste KARTEN statt
   PUNKTE; Balken `pebs-zahlen-schalter` über jeder Karte und gesammelt in `custom:pebs-menue-zahlen`; gespeichert je
   Benutzer in `frontend/set_user_data`, Schlüssel `pebs_menue_zahlen`). Hier zählen Zu tun, Zahlungen, E-Mails, Dokumente
