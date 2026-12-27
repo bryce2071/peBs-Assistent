@@ -90,6 +90,9 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   beide Dokumente (`.dub-paar`, Schlüssel `dubn:`/`duba:`, Wahl in `_dubAnsicht`), auch direkt unter der Zeile in „Zu tun“
   (`_dubletteInZeile`; Wunsch des Nutzers: entscheiden, ohne hin und her zu springen). Tests:
   `tests/test_dubletten.py`.
+  Seit 27.12.2026 Regel für ALLE peBs-Integrationen (Wunsch des Nutzers): sicher doppelt → selbst löschen und nur melden,
+  unsicher → fragen, beides direkt darunter zeigen. Steht im Abschnitt „Dubletten“ in der CLAUDE.md der übrigen
+  Integrationen; dieser Teil hier ist das Vorbild.
 - Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
   `PAPERLESS_EINGANG_S` fragt er Paperless nach Dokumenten ohne den Import-Tag (`Paperless.neue_dokumente`, Filter
   `added__gt` und `tags__id__none`, Rückfall auf `added__date__gte`), seit `beginn` (erster Start: minus
