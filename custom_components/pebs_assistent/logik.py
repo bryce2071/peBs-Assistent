@@ -3068,6 +3068,7 @@ def differenz_text(differenz: Any, richtung: str = "aus") -> str:
 # abgehakt): Der Abgleich sucht die Buchung trotzdem weiter. Fehlt sie, wenn die Kontoauszüge eine Woche weiter
 # reichen, gibt es einen Hinweis – bei älteren Markierungen nicht mehr (z. B. bar oder von einem anderen Konto bezahlt).
 HAND_NACHFRIST_TAGE = 7
+OHNE_FAELLIG_TAGE = 30  # ab 1.90.0: Lastschrift/Gutschrift ohne Termin – so lange nach dem Rechnungsdatum warten
 HAND_WARNEN_TAGE = 60
 HAND_ARTEN = ("ueberwiesen", "keine", "bar")  # überwiesen (Buchung erwartet), keine Zahlung nötig (storniert,
 # verrechnet) bzw. ab 1.71.0 bar bezahlt (keine Buchung zu erwarten – Stand „bar“)
@@ -3166,6 +3167,34 @@ def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
 
 def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "", ab: str = ""
                     ) -> dict[str, Any] | None:
+    """Stand der Zahlung (_stand_der_zahlung) – ab 1.90.0 mit ohne_buchung: True, wenn die Buchung längst da sein müsste
+    und nicht gefunden ist (Gruppe „Ohne Buchung“, zählt mit). Der Stand selbst bleibt, wie er war."""
+    status = _stand_der_zahlung(dok, r, heute, bis, ab)
+    if status and _ohne_buchung(status, dok, r, bis):
+        status["ohne_buchung"] = True
+    return status
+
+
+def _ohne_buchung(status: dict[str, Any], dok: dict[str, Any], r: dict[str, Any] | None, bis: str) -> bool:
+    """Lastschrift oder Gutschrift überfällig, laut Beleg bezahlt oder abgeschlossen/abgehakt – und die Kontoauszüge (bis)
+    reichen weit genug darüber hinaus. Nie: älter als die Kontoauszüge (status.ab), ohne Betrag (wird nicht
+    abgeglichen), von Hand bestätigt („trotzdem erledigt“). „fehlt“ hat seine eigene Gruppe."""
+    if not r or not bis or not r.get("betrag") or status.get("ab"):
+        return False
+    stand, tag = status["stand"], str(r.get("datum") or r.get("hochgeladen") or "")[:10]
+    if stand == "erwartet":
+        frist = _plus(r["faellig"], HAND_NACHFRIST_TAGE) if r.get("faellig") else _plus(tag, OHNE_FAELLIG_TAGE)
+    elif stand == "beleg":
+        frist = _plus(tag, HAND_NACHFRIST_TAGE)
+    elif stand == "erledigt" and not (dok.get("zahlung_hand") or {}).get("bestaetigt"):
+        frist = _plus(max(tag, str(r.get("faellig") or ""), status.get("markiert") or ""), HAND_NACHFRIST_TAGE)
+    else:
+        return False
+    return bool(frist) and bis >= frist
+
+
+def _stand_der_zahlung(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, bis: str = "", ab: str = ""
+                       ) -> dict[str, Any] | None:
     """Stand der Zahlung für Karte und Übersicht: bezahlt, teilweise, doppelt (ab 1.63.0: dieselbe Rechnung wie ein
     anderer Eintrag – mit doppelt_von, doppelt_hand, doppelt_grund, doppelt_zeit), vorschlag, keine (von Hand: keine
     Zahlung nötig), markiert (von Hand als bezahlt markiert bzw. abgehakt – die Buchung wird noch gesucht), fehlt

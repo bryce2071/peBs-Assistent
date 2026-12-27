@@ -44,6 +44,7 @@ from . import dateien, logik, postfach
 from . import mail_logik as ML
 from . import steuer_logik as SL
 from .const import (
+    AUFBEWAHREN_TAGE,
     CONF_MAIL_AUFBEWAHREN,
     CONF_MAIL_CLAUDE,
     CONF_MAIL_UEBERNEHMEN,
@@ -1321,6 +1322,10 @@ class Mailkorb:
                 continue
             d = _zeit(m.get("datum")) or _zeit(m.get("geholt"))
             if d is None:
+                continue
+            # ab 1.90.0: Rechnung ohne gefundene Zahlung bleibt, eine gefundene so lange wie ein Dokument (Link an der Buchung)
+            if self.k.zahlung_offen(m) or ((m.get("zahlung") or {}).get("beleg")
+                                           and d > jetzt - timedelta(days=AUFBEWAHREN_TAGE)):
                 continue
             kandidaten.append((d, m["id"]))
             if d < grenze or (m.get("kategorie") in ML.WERBUNG and not m.get("aufgaben") and d < werbung):

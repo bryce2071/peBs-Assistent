@@ -1490,3 +1490,26 @@ def test_ziele_aufteilen_sicher_automatisch_unsicher_fragen():
     assert f(["versicherungen"], [], "niedrig", {"versicherungen": "ja"}) == (["versicherungen"], [])
     assert f(["versicherungen"], [], "hoch", {"versicherungen": "nein"}) == ([], [])
     assert f([], [], "hoch", {"strom_wasser": "ja"}) == (["strom_wasser"], [])
+
+
+def test_ohne_buchung():
+    """Ab 1.90.0: Buchung überfällig und nicht gefunden – auch abgeschlossen; nie älter als die Kontoauszüge, bestätigt
+    oder ohne Betrag."""
+    heute = date(2026, 12, 24)
+
+    def st(r, dok=None, bis="2026-12-23", ab="2022-01-01"):
+        r = {"betrag": 10.0, "richtung": "aus", "art": "lastschrift", "datum": "2026-12-01", "faellig": "", "empfaenger": [],
+             "aufgaben": [], "zahlungsaufgaben": [], **r}
+        return logik.rechnung_status({"auswertung": {}, **(dok or {})}, r, heute, bis, ab)
+
+    assert st({"faellig": "2026-12-10"})["ohne_buchung"] and st({"faellig": "2026-12-10"})["stand"] == "erwartet"
+    assert "ohne_buchung" not in st({"faellig": "2026-12-20"})  # noch keine Woche
+    assert "ohne_buchung" not in st({}) and st({"datum": "2026-11-01"})["ohne_buchung"]  # ohne Termin 30 Tage
+    assert st({"art": "beleg"})["ohne_buchung"] and "ohne_buchung" not in st({"art": "beleg", "datum": "2026-12-20"})
+    zu = {"abgeschlossen": "2026-12-05T10:00:00+01:00"}
+    assert st({"art": ""}, zu)["ohne_buchung"] and st({"art": ""}, zu)["stand"] == "erledigt"
+    assert "ohne_buchung" not in st({"art": "", "betrag": None}, zu)
+    assert "ohne_buchung" not in st({"faellig": "2026-12-10"}, bis="")
+    assert "ohne_buchung" not in st({"art": "beleg", "datum": "2021-12-01"})
+    for hand in ({"art": "bar"}, {"art": "keine"}, {"art": "ueberwiesen", "bestaetigt": "2026-12-20", "grund": "nicht_gefunden"}):
+        assert "ohne_buchung" not in st({"faellig": "2026-12-10"}, {"zahlung_hand": {"datum": "2026-12-20", **hand}})

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.89.0";
+const VERSION = "1.90.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -132,6 +132,8 @@ const ZAHLUNGS_GRUPPEN = [
   ["fehlt", "Buchung fehlt", "mdi:bank-remove", ["fehlt"], false],
   ["bestaetigen", "Zahlung gefunden? Bitte bestätigen", "mdi:bank-transfer", ["vorschlag"], false],
   ["ueberweisen", "Zu überweisen", "mdi:bank-transfer-out", ["ueberfaellig", "offen", "teilweise"], false],
+  // ab 1.90.0: Buchung müsste längst da sein und ist nicht gefunden (Feld ohne_buchung) – auch schon Abgeschlossenes
+  ["ohne", "Ohne Buchung", "mdi:bank-off-outline", [], true],
   ["markiert", "Bezahlt – Buchung wird gesucht", "mdi:timer-sand", ["markiert"], false],
   ["erwartet", "Lastschriften & Gutschriften", "mdi:calendar-sync-outline", ["erwartet"], true],
   ["archiv", "Bezahlt & archiviert", "mdi:archive-check-outline", ["bezahlt", "erledigt", "beleg", "bar", "keine"], true],
@@ -139,6 +141,9 @@ const ZAHLUNGS_GRUPPEN = [
   // ab 1.64.0: Rechnungen vor der ersten Buchung in peBs Kontoauszüge (etwa aus dem Altbestand) – nicht zu überweisen
   ["vermutlich", "Vermutlich erledigt – älter als die Kontoauszüge", "mdi:history", ["vermutlich"], true],
 ];
+// Gruppe einer Zahlung im Reiter Zahlungen: „Ohne Buchung“ geht vor dem Stand (ab 1.90.0)
+const zGruppe = (r) => (r?.ohne_buchung ? "ohne" : (ZAHLUNGS_GRUPPEN.find(([, , , staende]) => staende.includes(r?.stand)) || [])[0] || null);
+const Z_ZAEHLT = ["fehlt", "bestaetigen", "ueberweisen", "ohne"]; // diese Gruppen ergeben die Zahl am Reiter (orange)
 // ab 1.63: Stände, bei denen eine Zahlung von Hand als Doppel einer anderen aussortiert werden kann (Knopf „Doppelt“)
 const DOPPELT_KNOPF = ["offen", "ueberfaellig", "vorschlag", "erwartet", "markiert", "fehlt"];
 // ab 1.67: Stände ohne gefundene Zahlung, bei denen „Nochmals suchen“ steht – und danach, wenn nichts gefunden wurde,
@@ -2912,7 +2917,11 @@ class PebsAssistentKarte extends HTMLElement {
       this._formAuf = null;
       this._entsLaden(true);
     }
-    if (art === "dokument") { // das Dokument aufklappen (etwa die Rechnung zu einer Buchung)
+    const alsMail = art === "dokument" && /^m/.test(this._kontext.dok); // ab 1.90.0: Rechnung nur in einer Mail
+    if (alsMail) {
+      Object.assign(this, { _tab: "mails", _mailFilter: "alle", _mailSuche: "", _mSammel: null, _mailAuf: this._kontext.dok, _aufAufgabe: null });
+      if (this._hass) this._mailZeigen(this._kontext.dok);
+    } else if (art === "dokument") { // das Dokument aufklappen (etwa die Rechnung zu einer Buchung)
       this._tab = "dokumente";
       this._filter = "alle";
       this._suche = "";
@@ -2921,7 +2930,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     if (this._hass) {
       this._zielSetzen(art === "dokument" && this._kontext.dok
-        ? `[data-anker="dok:${CSS.escape(this._kontext.dok)}"]` : '[data-anker="kontext"]', "oben", 4000);
+        ? `[data-anker="${alsMail ? "mail" : "dok"}:${CSS.escape(this._kontext.dok)}"]` : '[data-anker="kontext"]', "oben", 4000);
       this._render();
     }
   }
@@ -2943,7 +2952,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._fehler = err?.message || String(err);
     }
     if (!this._tab) this._tab = this._offeneAufgaben().length || this._rueckfragen().oben.length ? "zu_tun" : "dokumente";
-    if (this._tab === "mails") await this._mailsLaden();
+    if (this._tab === "mails") await this._mailsLaden(this._kontext?.art === "dokument" && this._mailAuf === this._kontext.dok ? this._mailAuf : null);
     // Hat eine Weitergabe etwas ergeben (z. B. Tankung vorgeschlagen), die Entscheidungen gleich neu holen
     const sig = JSON.stringify(this._dokumente().map((d) => [d.id, d.status, (d.weitergaben || []).map((w) => w.status)]));
     if (!this._nurTab()) this._entsLaden(sig !== this._weiterSig && this._weiterSig !== undefined);
@@ -3345,8 +3354,8 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d ? `${nur ? "" : `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
           // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
           const zu = this._d.zahlungen || {};
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rfNeu().length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
-          const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rfNeu().length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) + (zu.ohne_buchung || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
+          const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} als bezahlt markiert, Buchung fehlt` : "", zu.ohne_buchung ? `${zu.ohne_buchung} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"${titelZahl ? ` title="${esc(titelZahl)}"` : ""}><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>`}
         <div class="inhalt">${this._hilfeTab(this._tab)}${this._tab === "zu_tun" ? this._zuTunHtml() : this._tab === "zahlungen" ? this._zahlungenHtml() : this._tab === "einstellungen" ? this._einstellungenHtml() : this._tab === "mails" ? this._mailsHtml() : this._tab === "rezepte" ? this._rezepteHtml() : this._tab === "steuer" ? this._steuerHtml() : this._dokumenteHtml()}</div>` : `<div class="leer">${this._fehler ? "" : "Lade …"}</div>`}
@@ -4083,9 +4092,10 @@ class PebsAssistentKarte extends HTMLElement {
     if (!r) return "";
     const [, klasse, icon, text] = RECHNUNG_STAND[r.stand] || [];
     if (!text) return "";
-    if (!["bezahlt", "teilweise", "vorschlag", "erwartet", "fehlt", "markiert", "doppelt"].includes(r.stand) && this._filter !== "rechnungen") return "";
+    if (!["bezahlt", "teilweise", "vorschlag", "erwartet", "fehlt", "markiert", "doppelt"].includes(r.stand) && !r.ohne_buchung && this._filter !== "rechnungen") return "";
     let wort = text;
-    if (r.stand === "bezahlt") wort = `${d.zahlung?.richtung === "ein" ? "eingegangen" : "bezahlt"}${d.zahlung?.datum ? ` ${datum(d.zahlung.datum)}` : ""}`;
+    if (r.ohne_buchung) wort = "ohne Buchung"; // ab 1.90.0
+    else if (r.stand === "bezahlt") wort = `${d.zahlung?.richtung === "ein" ? "eingegangen" : "bezahlt"}${d.zahlung?.datum ? ` ${datum(d.zahlung.datum)}` : ""}`;
     else if (r.stand === "erwartet") wort = `${r.richtung === "ein" ? "Gutschrift" : "Lastschrift"} erwartet${r.faellig ? ` ${datum(r.faellig)}` : ""}`;
     else if (r.stand === "ueberfaellig" && r.faellig) wort = `überfällig seit ${datum(r.faellig)}`;
     else if (r.stand === "offen" && r.faellig) wort = `offen · fällig ${datum(r.faellig)}`;
@@ -4163,7 +4173,7 @@ class PebsAssistentKarte extends HTMLElement {
     }
     const [, klasse, icon] = RECHNUNG_STAND[r.stand] || [];
     const betrag = r.betrag ? `${r.richtung === "ein" ? "Erwartet" : "Rechnung über"} ${esc(euro(r.betrag))}` : "Betrag nicht erkannt – abgeglichen wird erst mit Betrag";
-    const satz = r.ab ? "Die Kontoauszüge beginnen erst nach dem Rechnungsdatum – dort kann die Zahlung nicht stehen. Deshalb steht die Rechnung nicht unter „Zu überweisen“." : {
+    const satz = r.ab ? "Die Kontoauszüge beginnen erst nach dem Rechnungsdatum – dort kann die Zahlung nicht stehen. Deshalb steht die Rechnung nicht unter „Zu überweisen“." : r.ohne_buchung ? "Die Buchung müsste längst da sein. Der Assistent sucht nach jedem Import weiter – im Reiter Zahlungen steht die Rechnung unter „Ohne Buchung“." : {
       markiert: "Die Buchung wird trotzdem in peBs Kontoauszüge gesucht – gefunden steht sie hier mit Datum.",
       fehlt: "Reichen die Kontoauszüge eine Woche weiter und die Überweisung ist nicht da, ist sie vielleicht nicht rausgegangen.",
       keine: "Es wird keine Buchung erwartet.",
@@ -4231,18 +4241,22 @@ class PebsAssistentKarte extends HTMLElement {
       markiert: (a, b) => String(b.rechnung.markiert).localeCompare(String(a.rechnung.markiert)),
       archiv: (a, b) => this._zahlungTag(b).localeCompare(this._zahlungTag(a)),
       doppelt: (a, b) => this._zahlungTag(b).localeCompare(this._zahlungTag(a)),
+      ohne: (a, b) => (b.rechnung.faellig || b.rechnung.datum || "").localeCompare(a.rechnung.faellig || a.rechnung.datum || ""),
     };
     let zahl = 0;
-    for (const [key, name, icon, staende, zu] of ZAHLUNGS_GRUPPEN) {
-      let liste = alle.filter((x) => staende.includes(x.rechnung.stand));
+    for (const [key, name, icon, , zu] of ZAHLUNGS_GRUPPEN) {
+      let liste = alle.filter((x) => zGruppe(x.rechnung) === key);
       if (key === "archiv" || key === "doppelt") liste = liste.filter((x) => this._zahlungTag(x) >= grenze);
       if (!liste.length) continue;
       zahl += liste.length;
       liste.sort(ordnen[key] || ((a, b) => faellig(a).localeCompare(faellig(b))));
       const auf = !zu || this._zAuf.has(key);
       const grau = Z_GRAU.includes(key);
-      if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: `${name} (${liste.length})`, grau });
-      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name}<span class="g-zahl${this._nurTab() && key === "ueberweisen" ? "" : " grau"}">${liste.length}</span></h4>`;
+      const orange = this._nurTab() ? key === "ueberweisen" : Z_ZAEHLT.includes(key);
+      const anzahl = `<span class="g-zahl${orange ? "" : " grau"}">${liste.length}</span>`;
+      if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: orange || key === "ohne" ? `${name} ${anzahl}` : `${name} (${liste.length})`, grau });
+      else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name}${anzahl}</h4>`;
+      if (auf && key === "ohne") html += `<div class="klein z-erklaerung">Zu diesen Rechnungen müsste die Buchung längst in den Kontoauszügen stehen, gefunden ist sie nicht. Der Assistent sucht nach jedem Import weiter. Ist eine trotzdem erledigt, nimmt „Bar bezahlt“, „Trotzdem erledigt“ oder „Keine Zahlung nötig“ sie hier weg.</div>`;
       if (auf && key === "vermutlich") html += `<div class="klein z-erklaerung">Diese Rechnungen sind älter als die erste Buchung in peBs Kontoauszüge${ab.ab ? ` (${esc(datum(ab.ab))})` : ""} – die Zahlung kann dort nicht stehen. Deshalb gelten sie als vermutlich erledigt und stehen nicht unter „Zu überweisen“.</div>`;
       if (auf) html += liste.map((x) => this._zahlungZeileHtml(x, key, ka)).join("") + (zu ? this._fussKnopf({ aktion: "z-gruppe", wert: key, text: `„${name}“ zuklappen`, grau }) : "");
     }
@@ -4264,7 +4278,7 @@ class PebsAssistentKarte extends HTMLElement {
     const betrag = rest ? euro(r.rest) : r.betrag ? euro(r.betrag) : "";
     const chips = [];
     if (["ueberweisen", "bestaetigen"].includes(gruppe) && r.faellig) chips.push(`<span class="chip frist ${fristKlasse(r.faellig)}"><ha-icon icon="mdi:calendar-clock"></ha-icon>${esc(fristText(r.faellig))}</span>`);
-    if (gruppe === "erwartet") chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-sync-outline"></ha-icon>${r.richtung === "ein" ? "Gutschrift" : "Lastschrift"}${r.faellig ? ` ${esc(datum(r.faellig))}` : ""}</span>`);
+    if (gruppe === "erwartet" || (gruppe === "ohne" && r.stand === "erwartet")) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-sync-outline"></ha-icon>${r.richtung === "ein" ? "Gutschrift" : "Lastschrift"}${r.faellig ? ` ${esc(datum(r.faellig))}` : ""}</span>`);
     if (rest) chips.push(`<span class="chip sollte"><ha-icon icon="mdi:circle-half-full"></ha-icon>Rest von ${esc(euro(r.betrag))}</span>`);
     if (r.zweck) chips.push(`<span class="chip" title="${esc(r.zweck_name || "Verwendungszweck")}"><ha-icon icon="mdi:pound"></ha-icon>${esc(r.zweck)}</span>`);
     // ab 1.62: woher die Zahlung kommt, ist ein Knopf – Dokument bzw. Mail gleich hier unter den Chips ansehen (etwa bevor
@@ -4279,7 +4293,7 @@ class PebsAssistentKarte extends HTMLElement {
       const doppel = this._doppelVon(e.id);
       if (doppel.length) chips.push(`<button class="chip sprung" data-aktion="z-doppelt-zeigen" data-wert="${esc(doppel[0].id)}" title="Dieselbe Rechnung kam noch ${doppel.length === 1 ? "einmal" : `${doppel.length}-mal`} – steht unter „Doppelt – aussortiert“"><ha-icon icon="mdi:content-duplicate"></ha-icon>${doppel.length} Doppel aussortiert</button>`);
     }
-    if (["archiv", "markiert"].includes(gruppe) && (e.mail ? e.erledigt : e.abgeschlossen)) chips.push(`<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>archiviert</span>`);
+    if (["archiv", "markiert", "ohne"].includes(gruppe) && (e.mail ? e.erledigt : e.abgeschlossen)) chips.push(`<span class="chip gut"><ha-icon icon="mdi:archive-check-outline"></ha-icon>archiviert</span>`);
     // Offene sagen ihre Fälligkeit im Chip – der Text („Offen – fällig am …“) wäre doppelt
     const text = (gruppe === "ueberweisen" && !rest) || gruppe === "bestaetigen" ? "" : r.text;
     const kopieren = ["ueberweisen", "fehlt"].includes(gruppe) && !auf ? [
@@ -4376,9 +4390,13 @@ class PebsAssistentKarte extends HTMLElement {
     const k = [];
     const id = esc(e.id);
     // ab 1.67: Nochmals suchen – nur mit peBs Kontoauszüge und erkanntem Betrag (ohne Betrag wird nicht abgeglichen)
-    const suchbar = !!this._d?.einstellungen?.kontoauszuege && !!r.betrag && SUCHE_STAENDE.includes(r.stand);
+    const suchbar = !!this._d?.einstellungen?.kontoauszuege && !!r.betrag && (SUCHE_STAENDE.includes(r.stand) || !!r.ohne_buchung);
     const s = suchbar && e.zahlung_suche?.zeit && !(e.zahlung_vorschlaege || []).length ? e.zahlung_suche : null;
-    if (s && r.stand !== "fehlt") k.push(`<button class="knopf klein" data-aktion="z-erledigt" data-dok="${id}" title="Die Zahlung steht nicht in den Kontoauszügen, ist aber erledigt (bar, von einem anderen Konto, verrechnet …): abhaken und archivieren – ohne „Buchung fehlt“ und ohne weitere Vorschläge"><ha-icon icon="mdi:check-decagram-outline"></ha-icon>Keine Zahlung gefunden – trotzdem erledigt</button>`);
+    if (r.ohne_buchung) { // ab 1.90.0: gleich beenden können, auch ohne vorher nochmals zu suchen
+      k.push(`<button class="knopf klein" data-aktion="z-erledigt" data-dok="${id}" title="Die Zahlung steht nicht in den Kontoauszügen, ist aber erledigt (von einem anderen Konto, verrechnet …): abhaken und archivieren – ohne weitere Hinweise"><ha-icon icon="mdi:check-decagram-outline"></ha-icon>Trotzdem erledigt</button>`);
+      if (r.richtung !== "ein") k.push(BAR_KNOPF(id));
+      k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
+    } else if (s && r.stand !== "fehlt") k.push(`<button class="knopf klein" data-aktion="z-erledigt" data-dok="${id}" title="Die Zahlung steht nicht in den Kontoauszügen, ist aber erledigt (bar, von einem anderen Konto, verrechnet …): abhaken und archivieren – ohne „Buchung fehlt“ und ohne weitere Vorschläge"><ha-icon icon="mdi:check-decagram-outline"></ha-icon>Keine Zahlung gefunden – trotzdem erledigt</button>`);
     if (["ueberfaellig", "offen", "teilweise"].includes(r.stand) && r.richtung !== "ein") {
       // nach einer Suche ohne Treffer ist „trotzdem erledigt“ der Hauptknopf (ab 1.67)
       k.push(`<button class="knopf klein${s ? " flach" : ""}" data-aktion="z-bezahlt" data-dok="${id}"><ha-icon icon="mdi:check"></ha-icon>Als bezahlt markieren</button>`);
@@ -4399,12 +4417,12 @@ class PebsAssistentKarte extends HTMLElement {
     // ab 1.71: laut Auswertung bar bezahlt, stimmt aber nicht – dann wie jede andere Rechnung (zu überweisen, Buchung wird gesucht)
     if (r.stand === "bar" && r.bar === "beleg") k.push(`<button class="knopf klein flach" data-aktion="z-nicht-bar" data-dok="${id}" title="Die Auswertung sagt bar bezahlt – das stimmt nicht: wieder wie jede andere Rechnung behandeln"><ha-icon icon="mdi:cash-remove"></ha-icon>Doch nicht bar bezahlt</button>`);
     // ab 1.63: dieselbe Rechnung steht schon in der Liste – diese aussortieren bzw. zurückholen
-    if (DOPPELT_KNOPF.includes(r.stand) && !e.zahlung && this._zahlungsEintraege().some((x) => x.id !== e.id && x.rechnung.stand !== "doppelt")) k.push(`<button class="knopf klein flach" data-aktion="z-doppelt-wahl" data-dok="${id}" aria-expanded="${this._zDoppeltWahl === e.id ? "true" : "false"}" title="Dieselbe Rechnung steht schon in der Liste – diese aussortieren"><ha-icon icon="mdi:content-duplicate"></ha-icon>Doppelt</button>`);
+    if ((DOPPELT_KNOPF.includes(r.stand) || r.ohne_buchung) && !e.zahlung && this._zahlungsEintraege().some((x) => x.id !== e.id && x.rechnung.stand !== "doppelt")) k.push(`<button class="knopf klein flach" data-aktion="z-doppelt-wahl" data-dok="${id}" aria-expanded="${this._zDoppeltWahl === e.id ? "true" : "false"}" title="Dieselbe Rechnung steht schon in der Liste – diese aussortieren"><ha-icon icon="mdi:content-duplicate"></ha-icon>Doppelt</button>`);
     if (r.stand === "doppelt") k.push(`<button class="knopf klein flach" data-aktion="z-nicht-doppelt" data-dok="${id}" title="Doch eine eigene Rechnung – zurück in die Liste"><ha-icon icon="mdi:undo-variant"></ha-icon>Nicht doppelt</button>`);
     if (suchbar) k.push(`<button class="knopf klein flach" data-aktion="z-suchen" data-dok="${id}" title="Jetzt mit peBs Kontoauszüge abgleichen und für diese Rechnung weiter gefasst suchen – auch lange nach der Fälligkeit und mit anderem Betrag"><ha-icon icon="mdi:magnify"></ha-icon>Nochmals suchen</button>`);
-    const suche = e.zahlung ? this._kontoSuche(e.zahlung) : r.stand === "fehlt" ? this._kontoSuche({ gegenpartei: r.empfaenger, betrag: r.betrag }) : "";
+    const suche = e.zahlung ? this._kontoSuche(e.zahlung) : r.stand === "fehlt" || r.ohne_buchung ? this._kontoSuche({ gegenpartei: r.empfaenger, betrag: r.betrag }) : "";
     // (bis 1.66 hieß der Knopf bei „Buchung fehlt“ „Suchen“ – seit „Nochmals suchen“ wie sonst „Kontoauszüge“)
-    if (ka?.ort && suche && ["bezahlt", "fehlt", "teilweise"].includes(r.stand)) k.push(`<button class="knopf klein flach" data-aktion="kontoauszug" data-pfad="${esc(ka.ort.pfad)}" data-suche="${esc(suche)}"><ha-icon icon="mdi:bank-outline"></ha-icon>Kontoauszüge</button>`);
+    if (ka?.ort && suche && (["bezahlt", "fehlt", "teilweise"].includes(r.stand) || r.ohne_buchung)) k.push(`<button class="knopf klein flach" data-aktion="kontoauszug" data-pfad="${esc(ka.ort.pfad)}" data-suche="${esc(suche)}"><ha-icon icon="mdi:bank-outline"></ha-icon>Kontoauszüge</button>`);
     const gesucht = s ? `<div class="klein z-gesucht"><ha-icon icon="mdi:magnify-remove-outline"></ha-icon>Nochmals gesucht ${esc(zeit(s.zeit))}${s.bis ? ` (Kontoauszüge bis ${esc(datum(s.bis))})` : ""}: ${Number(s.treffer) > 0 ? `${s.treffer === 1 ? "eine mögliche Zahlung" : `${esc(String(s.treffer))} mögliche Zahlungen`} – keine war es` : "keine passende Zahlung gefunden"}.</div>` : "";
     return gesucht + (k.length ? `<div class="knoepfe">${k.join("")}</div>` : "") + (this._zDoppeltWahl === e.id && r.stand !== "doppelt" ? this._doppeltWahlHtml(e) : "");
   }
@@ -4415,7 +4433,7 @@ class PebsAssistentKarte extends HTMLElement {
   _doppelVon(id) { return this._zahlungsEintraege().filter((x) => x.rechnung.stand === "doppelt" && x.rechnung.doppelt_von === id); }
 
   /* Gruppe im Reiter Zahlungen, in der ein Eintrag steht (für den Sprung zwischen Doppel und behaltener Zahlung). */
-  _zGruppeVon(e) { return (ZAHLUNGS_GRUPPEN.find(([, , , staende]) => staende.includes(e?.rechnung?.stand)) || [])[0] || null; }
+  _zGruppeVon(e) { return zGruppe(e?.rechnung); }
 
   /* Unter dem Text eines Doppels: warum aussortiert und wie es um die behaltene Zahlung steht. */
   _doppeltInfoHtml(r) {
@@ -7116,7 +7134,9 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Noch nicht geprüft:</b> Dokumente, die vor 1.66 ausgewertet wurden oder bei denen die Angabe fehlte, nennt ein Hinweis oben – mit „Neu auswerten lassen“.`,
     ]);
     if (tab === "zahlungen") return this._hilfe("zahlungen", "So funktioniert's", [
-      `<b>Zahlen an den Bereichen (neu in 1.84):</b> Im Dashboard Finanzen ist die Zahl an „Zu überweisen“ orange – genau diese Zahlungen zählen am Tab und links bei „Finanzen“. Graue Zahlen („Buchung fehlt“, „Bitte bestätigen“, „Buchung wird gesucht“) sind nur eine Anzahl.`,
+      `<b>Zahlen an den Bereichen:</b> Orange zählt mit – im Assistenten „Buchung fehlt“, „Bitte bestätigen“, „Zu überweisen“ und „Ohne Buchung“; zusammen ergeben sie die Zahl am Reiter. Im Dashboard Finanzen zählt nur „Zu überweisen“. Graue Zahlen sind nur eine Anzahl.`,
+      `<b>Ohne Buchung (neu in 1.90):</b> Alle Rechnungen, deren Buchung längst da sein müsste und nicht gefunden ist – auch schon abgeschlossene: Lastschriften und Gutschriften eine Woche nach dem Termin (ohne Termin 30 Tage nach dem Rechnungsdatum), laut Beleg bezahlte und abgeschlossene nach einer Woche. Gerechnet wird bis zum Ende der Kontoauszüge. <b>„Abschließen“ beendet die Suche nicht:</b> Es nimmt das Dokument nur aus der Liste „Dokumente“. Gesucht wird nach jedem Import weiter, und solange die Buchung fehlt, bleibt die Rechnung hier – auch nach 400 Tagen. Weg nehmen sie „Trotzdem erledigt“, „Bar bezahlt“ und „Keine Zahlung nötig“.`,
+      `<b>Von der Buchung zur Rechnung:</b> In peBs Kontoauszüge steht an jeder zugeordneten Buchung die Rechnung mit Link hierher – seit 1.90 auch, wenn sie nur in einer E-Mail steckt. Umgekehrt führt „Kontoauszüge“ von der Rechnung zur Buchung.`,
       `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,
       `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: den blauen Chip mit dem Dokument antippen, sie steht dann gleich darunter.`,
       `<b>Dokument gleich darunter (neu in 1.62):</b> Der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ist ein Knopf: Antippen zeigt die Datei direkt unter der Zahlung – mit Seiten, Zoom und „Öffnen“ für ein eigenes Fenster –, bei einer E-Mail ihren Text samt „In Gmail öffnen“; nochmal antippen blendet sie aus. So siehst du bei „Zahlung gefunden? Bitte bestätigen“ die Rechnung, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst – ohne den Eintrag aufzuklappen. Im aufgeklappten Dokument steht dafür „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden – ist es diese?“.`,
@@ -7137,7 +7157,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Was mit dem Doppel passiert:</b> Es steht zugeklappt unter „Doppelt – aussortiert“ (durchgestrichener Betrag) mit dem Grund und dem Stand der behaltenen Zahlung; der Chip „behalten: …“ springt zu ihr, „1 Doppel aussortiert“ an der behaltenen zurück. Seine Zahlungsaufgabe steht auf „nichts zu tun“ (mit Notiz), ohne weitere offene Aufgaben ist es archiviert. Es zählt weder in der Summe noch im Sensor noch in peBs Kostenaufstellung, und der Abgleich ordnet die Buchung der behaltenen zu – so meldet keine von beiden später „Buchung fehlt“.`,
       `<b>Doppelt von Hand:</b> Erkennt der Assistent ein Doppel nicht selbst (etwa ohne gemeinsame Nummer), tippst du an der Zahlung auf <b>Doppelt</b> und wählst die andere – gleicher Betrag, Verwendungszweck und Empfänger stehen oben. <b>Nicht doppelt</b> holt eine aussortierte zurück (Aufgabe wieder offen, mit deiner alten Notiz); dieses Paar sortiert er danach nie wieder von selbst aus. Öffnest du die Zahlungsaufgabe des Doppels unter „Zu tun“ wieder, gilt dasselbe. Hast du eine der beiden schon mit „Keine Zahlung nötig“ erledigt, bleibt es dabei.`,
       `<b>Rückgängig:</b> Gleich nach dem Tippen steht oben „Rückgängig“, später an jeder Zahlung „Wieder offen“: Die Aufgabe ist wieder offen (mit deiner alten Notiz), das Dokument steht wieder in der Liste, die Mail nicht mehr unter „Erledigt“. Eine gefundene Zahlung nimmst du im aufgeklappten Eintrag mit „Zuordnung lösen“ zurück. Hakst du die Zahlungsaufgabe unter „Zu tun“ ab, gilt sie hier ebenso als bezahlt – mit derselben Prüfung. Schließt du sie dort mit „nichts zu tun“, „nein – mache ich nicht“ oder „ignoriert“ ab (neu in 1.59), steht sie unter „Bezahlt &amp; archiviert“ als „keine Zahlung“ – ohne Suche nach einer Buchung.`,
-      `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, steht dabei „bis … nicht in den Kontoauszügen“.`,
+      `<b>Lastschriften &amp; Gutschriften</b> (zugeklappt): Rechnungen, die abgebucht werden, und erwartete Erstattungen – nichts zu tun; sie wandern von selbst zu „Bezahlt &amp; archiviert“, sobald die Buchung da ist. Bleibt eine aus, wandert sie zu „Ohne Buchung“.`,
       `<b>Bezahlt &amp; archiviert</b> (zugeklappt): alles der letzten ${ARCHIV_TAGE} Tage, neueste zuerst. Der Pfeil rechts klappt jeden Eintrag ganz auf – Dokument bzw. Mail mit Auswertung, Aufgaben, „Ansehen“ und „In den Kontoauszügen ansehen“.`,
       `<b>Vermutlich erledigt – älter als die Kontoauszüge</b> (neu in 1.64, zugeklappt, ganz unten): Liegt eine Rechnung vor der ersten Buchung in peBs Kontoauszüge${this._d?.abgleich?.ab ? ` (bei dir der ${esc(datum(this._d.abgleich.ab))})` : ""} – etwa aus dem Altbestand –, kann ihre Zahlung dort nicht stehen. Findet der Abgleich keine Zahlung, steht sie deshalb nicht unter „Zu überweisen“ und nicht bei den Lastschriften, sondern hier mit „Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden“; im Sensor zählt sie nicht mit, und es gibt weder „überfällig“ noch „Buchung fehlt“ oder unsichere Vorschläge dazu. Maßgeblich ist das Rechnungsdatum (ohne eines die Fälligkeit). Eine sicher gefundene Zahlung – etwa mit der Rechnungsnummer im Verwendungszweck – zählt trotzdem als bezahlt. „Ist bezahlt“ bzw. „Keine Zahlung nötig“ archivieren sie wie sonst; was du als bezahlt markiert oder abgehakt hast, steht als erledigt unter „Bezahlt &amp; archiviert“, ohne dass eine Buchung gesucht wird. Gesucht wird in allen Kontoauszügen ab der ersten Buchung (bis 1.62 nur in den letzten drei Jahren).`,
       `Ein Dokument, das du selbst abgeschlossen hast und an dem keine Zahlungsaufgabe mehr offen ist, gilt als erledigt („Abgeschlossen am … – keine Buchung gefunden“) und steht nicht unter „Zu überweisen“.`,
@@ -9118,8 +9138,9 @@ class PebsAssistentKarte extends HTMLElement {
     if (!k) return "";
     const zurueck = k.zurueck ? `<button class="knopf klein" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${esc(k.zurueckText || "Zurück")}</span></button>` : "";
     if (k.art === "dokument") {
-      const d = this._dokumente().find((x) => x.id === k.dok);
-      const text = d ? `Aufgeklappt unten${k.herkunft ? ` – geöffnet aus „${esc(k.herkunft)}“` : ""}.` : this._d ? "Dieses Dokument steht nicht mehr in der Liste (entfernt oder älter als 400 Tage) – in Paperless ist es noch da." : "Lade …";
+      const mail = /^m/.test(k.dok || "");
+      const d = mail ? this._mailFinden(k.dok) : this._dokumente().find((x) => x.id === k.dok);
+      const text = mail && !d ? (this._mailListe ? "Diese E-Mail steht nicht mehr in der Liste." : "Lade …") : d ? `Aufgeklappt unten${k.herkunft ? ` – geöffnet aus „${esc(k.herkunft)}“` : ""}.` : this._d ? "Dieses Dokument steht nicht mehr in der Liste (entfernt oder älter als 400 Tage) – in Paperless ist es noch da." : "Lade …";
       return `<div class="kontext" data-anker="kontext"><div class="k-titel"><ha-icon icon="mdi:file-document-outline"></ha-icon><b>${esc(d ? this._titelVon(d) : k.titel || "Dokument")}</b></div>
         <div class="k-text">${text}</div>${zurueck ? `<div class="knoepfe">${zurueck}</div>` : ""}</div>`;
     }

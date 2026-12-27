@@ -599,8 +599,7 @@ async def test_aufgaben_gehen_mit_dem_dokument(hass, paperless, webdav, fach):
 @pytest.mark.asyncio
 async def test_zahlung_aus_mail_abgleichen_und_archivieren(hass, paperless, webdav, fach):
     """Rechnung nur in der Mail (Anhang nicht übernommen): steht im Reiter Zahlungen, wird mit den Kontoauszügen
-    abgeglichen; gefunden ist die Aufgabe abgehakt und die Mail erledigt – ohne Beleg an der Buchung (der gehört einem
-    Dokument). Spam zählt nie."""
+    abgeglichen; gefunden ist die Aufgabe abgehakt und die Mail erledigt – ab 1.90.0 mit Beleg an der Buchung. Spam zählt nie."""
     from test_kern import FakeKontoauszuege, buchung  # noqa: PLC0415
 
     kern = await mit_postfach(hass, paperless, webdav)
@@ -631,7 +630,17 @@ async def test_zahlung_aus_mail_abgleichen_und_archivieren(hass, paperless, webd
     await hass.spaeter_ausloesen()
     assert m["zahlung"]["buchung"] == "fg:5" and m["aufgaben"][0]["erledigt"] and m["erledigt"]
     assert m["aufgaben"][0]["notiz"].startswith("Automatisch: bezahlt am 11.12.2026")
-    assert m["zahlung_archiv"]["mail_erledigt"] and ka.belege == []
+    assert m["zahlung_archiv"]["mail_erledigt"] 
+    assert ka.belege[-1]["buchung"] == "fg:5" and ka.belege[-1]["id"] == m["id"] and m["zahlung"]["beleg"]
+    assert ka.belege[-1]["art"] == "Rechnung (E-Mail)"
+    # zählt die Mail nicht mehr (Dokument hat sie übernommen), geht der Beleg weg – und kommt danach wieder
+    await kern._mail_belege_pruefen(set())
+    assert ka.belege[-1] == {"quelle": "pebs_assistent", "id": m["id"], "entfernen": True} and not m["zahlung"]["beleg"]
+    await dienst(hass, "zahlung", aktion="pruefen")
+    assert m["zahlung"]["beleg"]
+    ha_attrappe.UHR.vor(days=100)
+    kern.mail.aufraeumen(ha_attrappe.UHR.now() if hasattr(ha_attrappe.UHR, "now") else dt_util.now())
+    assert kern.mail.mail(m["id"]) is m  # der Link an der Buchung bleibt gültig
     assert kern.mail.fuer_karte(m)["rechnung"]["stand"] == "bezahlt" and kern.zahlungen_uebersicht()["anzahl"] == 0
     # Zuordnung lösen: Aufgabe und Mail wieder offen
     assert (await dienst(hass, "zahlung", aktion="loesen", id=m["id"]))["ok"]

@@ -321,6 +321,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   heißt „Kontoauszüge“ (bis 1.66 „Suchen“). Hilfe: „So funktioniert's“ (Zahlungen) und „Wichtig zu wissen“. Tests:
   `test_haeufige_nummern_buendel`, `test_zahlung_finden_mahnung_doppelt_und_rueckzahlung`, `test_zahlung_suchen`,
   `test_rechnung_status_trotzdem_erledigt` (logik), `test_nochmals_suchen_*` (kern).
+- Ohne Buchung ab 1.90.0 (Wunsch des Nutzers: möglichst jede Rechnung hat ihre Buchung, auch abgeschlossene fallen auf):
+  `logik.rechnung_status` setzt `ohne_buchung: True` zusätzlich zum Stand (`_ohne_buchung`; der Stand selbst bleibt, weil
+  andere ihn lesen). Zählt in `zahlungen_uebersicht`, Sensor (`ohne_buchung`), Reiterzahl und „peBs Menü-Zahlen“. Karte:
+  Gruppe „ohne“ über `zGruppe(r)` (nie direkt über den Stand), orange Gruppen `Z_ZAEHLT`. `kern.zahlung_offen` hält
+  solche Dokumente und Mails über die Aufbewahrung hinaus. Mails hängen ab 1.90.0 auch als Beleg an der Buchung (id „m…“,
+  Art mit „(E-Mail)“); löst ein Dokument die Mail ab, nimmt `_mail_belege_pruefen` ihn weg. Sprung `ansicht: "dokument"`
+  mit „m…“ öffnet den Reiter E-Mails. Tests: `test_ohne_buchung*`, `test_zahlung_aus_mail_*`.
 - Bar bezahlt ab 1.71.0 (Anlass: eine bar bezahlte Restaurantrechnung, Dokumenttyp „Kassenzettel“, ohne Feld
   `zahlung`, mit „Zahlart: bar“ in den Eckdaten – der Abgleich führte sie als offene Rechnung, nach „Als bezahlt
   markieren“ suchte er die Buchung, bald wäre „Buchung fehlt“ gekommen): `logik.bar_bezahlt(aus)` (`zahlung.art` „bar“,

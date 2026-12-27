@@ -1305,7 +1305,8 @@ class Dokumentenimport:
             hoch = _zeit(dok.get("hochgeladen"))
             if hoch and hoch < grenze and not offene_aufgaben(dok) and dok.get("status") in ("ausgewertet",
                                                                                              "abgelegt") \
-                    and not SL.behalten(dok, jetzt.date()):  # ab 1.66.0: Steuerliste – bleibt, bis die Erklärung durch ist
+                    and not SL.behalten(dok, jetzt.date()) \
+                    and not self.zahlung_offen(dok):  # Steuerliste (ab 1.66.0) und Rechnung ohne Buchung (ab 1.90.0)
                 self.daten["dokumente"].pop(dok["id"], None)
         # Rezeptliste: eingelöste und abgelaufene Rezepte nach REZEPT_AUFBEWAHREN_TAGE aus der Liste
         RL.aufraeumen(self.daten["rezepte"], jetzt.date(), REZEPT_AUFBEWAHREN_TAGE, REZEPT_MAX)
@@ -4774,7 +4775,9 @@ class Dokumentenimport:
         mails_pruefen = [(m, r) for m, r in mails if not self._vollstaendig(m) and not self._doppelt(m)]
         # schon zugeordnet, aber die Rechnung hängt noch nicht an der Buchung (z. B. aus 1.14 mit Notiz)
         hat_belege = self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege")
-        belege_fehlen = [(d, r) for d, r in rechnungen if self._vollstaendig(d) and not d["zahlung"].get("beleg")
+        await self._mail_belege_pruefen({m["id"] for m, _r in mails})  # ab 1.90.0
+        belege_fehlen = [(d, r) for d, r in rechnungen + (mails if hat_belege else [])
+                         if self._vollstaendig(d) and not d["zahlung"].get("beleg")
                          and (hat_belege or not d["zahlung"].get("im_kontoauszug"))]
         starts = [logik.fenster(r, heute)[0] for _d, r in pruefen + mails_pruefen]
         starts += [str(d["zahlung"].get("erste") or d["zahlung"].get("datum") or "")[:10] for d, _r in belege_fehlen]
@@ -4854,8 +4857,8 @@ class Dokumentenimport:
                 vorschlaege += 1
             else:
                 dok.pop("zahlung_vorschlaege", None)
-        # Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem nicht übernommenen Anhang) – ohne Beleg an der
-        # Buchung, der gehört dem Dokument
+        # Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem nicht übernommenen Anhang) – ab 1.90.0 auch mit
+        # Beleg an der Buchung, bis ein Dokument die Mail ablöst (_mail_belege_pruefen)
         nummern_mails = {**nummern, **{m["id"]: {x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in
                                                  haeufig} for m, r in mails if not self._doppelt(m)}}
         vergeben |= {i for m, _r in mails for i in self._zahlung_ids(m)}
@@ -4866,8 +4869,9 @@ class Dokumentenimport:
                                        abgelehnt=set(m.get("zahlung_abgelehnt") or []), haeufig=haeufig,
                                        fremde_nummern=fremde, dok_id=m["id"], heute=heute)
             if erg["stand"] in ("bezahlt", "teilweise"):
-                self._zahlung_setzen(m, r, erg["buchungen"], grund=erg.get("grund") or "",
-                                     hinweis=erg.get("hinweis") or "", vollstaendig=erg["stand"] == "bezahlt")
+                neu_belege += self._zahlung_setzen(m, r, erg["buchungen"], grund=erg.get("grund") or "",
+                                                   hinweis=erg.get("hinweis") or "",
+                                                   vollstaendig=erg["stand"] == "bezahlt")
                 vergeben |= {b["id"] for b in erg["buchungen"]}
                 if erg["stand"] == "bezahlt":
                     bezahlt.append((m.get("auswertung") or {}).get("titel") or m.get("betreff") or "E-Mail")
@@ -4997,10 +5001,12 @@ class Dokumentenimport:
         dok.pop("zahlung_vorschlaege", None)
         if vollstaendig:  # bezahlt: alles dazu als erledigt ablegen (ab 1.42.0)
             self._zahlung_archivieren(dok, "bestaetigt" if manuell else "gefunden")
-        if dok.get("mail"):  # Mails: kein Beleg an der Buchung, keine Tags in Paperless
+        if dok.get("mail"):  # Mails: keine Tags in Paperless; Beleg an der Buchung ab 1.90.0
             self.mail.speichern()
-            return []
-        self._tags_abgleichen_planen(dok["id"])
+            if not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege"):
+                return []
+        else:
+            self._tags_abgleichen_planen(dok["id"])
         return self._beleg_eintraege(dok, r, buchungen)
 
     def _beleg_eintraege(self, dok: dict[str, Any], r: dict[str, Any], buchungen: list[dict[str, Any]]
@@ -5015,7 +5021,8 @@ class Dokumentenimport:
             if len(buchungen) > 1:
                 hinweis = f"in {len(buchungen)} Zahlungen" + (f", {hinweis}" if hinweis else "")
         return [{"buchung": str(b.get("id")), "quelle": DOMAIN, "id": dok["id"],
-                 "titel": txt(aus.get("titel") or dok.get("name"), 160), "art": txt(aus.get("art") or "Rechnung", 60),
+                 "titel": txt(aus.get("titel") or dok.get("betreff") or dok.get("name"), 160),
+                 "art": txt(aus.get("art") or "Rechnung", 40) + (" (E-Mail)" if dok.get("mail") else ""),
                  "datum": aus.get("datum") or "", "betrag": r["betrag"], "hinweis": txt(hinweis, 200)}
                 for b in buchungen if b.get("id")]
 
@@ -5034,8 +5041,10 @@ class Dokumentenimport:
                 return
             fehlend = set((erg or {}).get("fehlend") or []) if isinstance(erg, dict) else set()
             for dok_id in dok_ids:
-                if (dok := self._dok(dok_id)) and isinstance(dok.get("zahlung"), dict):
+                if (dok := self._eintrag(dok_id)) and isinstance(dok.get("zahlung"), dict):
                     dok["zahlung"].update(beleg=True, im_kontoauszug=not set(self._zahlung_ids(dok)) <= fehlend)
+                    if dok.get("mail"):
+                        self.mail.speichern()
             await self._alte_notizen_aufraeumen(eintraege, nach_id)
             return
         if not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "buchung"):
@@ -5068,6 +5077,22 @@ class Dokumentenimport:
                                                     {"id": e["buchung"], "notiz": rest.strip() or None}, blocking=True)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("peBs Assistent: alte Notiz nicht entfernt: %s", err)
+
+    async def _mail_belege_pruefen(self, gueltig: set[str]) -> None:
+        """Ab 1.90.0: Zählt eine Mail nicht mehr als Rechnung (ein Dokument hat sie übernommen, Spam), nimmt der Abgleich
+        ihren Beleg von der Buchung – die gehört dann dem Dokument."""
+        for m in self.mail.aelteste_zuerst():
+            z = m.get("zahlung")
+            if m["id"] not in gueltig and isinstance(z, dict) and z.get("beleg"):
+                await self._belege_loesen(m["id"])
+                z["beleg"] = False
+
+    def zahlung_offen(self, e: dict[str, Any]) -> bool:
+        """Ab 1.90.0: Rechnung, deren Zahlung noch nicht gefunden ist – bleibt über die Aufbewahrung hinaus in der Liste,
+        damit weiter gesucht wird. Bestätigtes, bar Bezahltes und Doppel nicht."""
+        st = self.zahlung_status(e, dt_util.now().date(), str(self.daten.get("abgleich", {}).get("bis") or ""))
+        return bool(st) and (bool(st.get("ohne_buchung")) or st["stand"] in (
+            "vorschlag", "fehlt", "markiert", "erwartet", "offen", "ueberfaellig", "teilweise"))
 
     async def _belege_loesen(self, dok_id: str) -> None:
         if not self.hass.services.has_service(KONTOAUSZUEGE_DOMAIN, "belege"):
@@ -5125,8 +5150,7 @@ class Dokumentenimport:
                     if buchung:
                         self._ablehnen(dok, [buchung])
                         self._speichern(dok)
-                    if not mail:
-                        await self._belege_loesen(dok["id"])  # z. B. aus peBs Kontoauszüge: dort sicher lösen
+                    await self._belege_loesen(dok["id"])  # z. B. aus peBs Kontoauszüge: dort sicher lösen
                     return {"ok": True, "text": "Keine Zuordnung mehr vorhanden."}
                 self._ablehnen(dok, self._zahlung_ids(dok))
                 for aufgabe in dok.get("aufgaben") or []:  # automatisch abgehakte Aufgaben wieder öffnen
@@ -5139,7 +5163,7 @@ class Dokumentenimport:
                 self._speichern(dok)
                 if not mail:
                     self._tags_abgleichen_planen(dok["id"])
-                    await self._belege_loesen(dok["id"])
+                await self._belege_loesen(dok["id"])
                 return {"ok": True, "text": "Zuordnung gelöst."}
             if aktion == "bezahlt":
                 return self._bezahlt_markieren(dok, daten)
@@ -5641,11 +5665,13 @@ class Dokumentenimport:
         bis = str(self.daten.get("abgleich", {}).get("bis") or "")
         staende: dict[str, int] = {}
         offen: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        ohne = 0  # ab 1.90.0: Gruppe „Ohne Buchung“
         for e in list(self.daten["dokumente"].values()) + list(self.mail.daten["mails"].values()):
             st = self.zahlung_status(e, heute, bis)
             if not st:
                 continue
             staende[st["stand"]] = staende.get(st["stand"], 0) + 1
+            ohne += bool(st.get("ohne_buchung"))
             if logik.zu_ueberweisen(st):
                 offen.append((e, st))
         offen.sort(key=lambda x: x[1].get("faellig") or "9999-12-31")
@@ -5657,6 +5683,7 @@ class Dokumentenimport:
             "zu_bestaetigen": staende.get("vorschlag", 0), "buchung_fehlt": staende.get("fehlt", 0),
             "markiert": staende.get("markiert", 0), "erwartet": staende.get("erwartet", 0), "staende": staende,
             "doppelt": staende.get("doppelt", 0),  # ab 1.63.0: als doppelt aussortiert (zählen nicht mit)
+            "ohne_buchung": ohne,
             "bis": bis or None, "ab": self._kontoauszuege_ab() or None,
             "vermutlich": staende.get("vermutlich", 0),  # ab 1.64.0: älter als die Kontoauszüge
         }
