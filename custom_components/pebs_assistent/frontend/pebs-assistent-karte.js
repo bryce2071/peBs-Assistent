@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.91.0";
+const VERSION = "1.92.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -1110,6 +1110,16 @@ PebsAktualisieren.STIL = `
     .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
   }
 `;
+
+// ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+// Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+// zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+const pebsStand = (zeit) => {
+  const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+  if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+  const z = (n) => String(n).padStart(2, "0");
+  return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+};
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
@@ -3343,7 +3353,7 @@ class PebsAssistentKarte extends HTMLElement {
       <style>${this._css()}</style>
       <ha-card>
         <div class="kopf" data-anker="kopf">
-          <div><div class="titel"><ha-icon icon="${nur && this._tab === "zahlungen" ? "mdi:bank-transfer-out" : "mdi:file-document-check-outline"}"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div></div>
+          <div><div class="titel"><ha-icon icon="${nur && this._tab === "zahlungen" ? "mdi:bank-transfer-out" : "mdi:file-document-check-outline"}"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div>${this._geladenUm ? `<div class="unter">${pebsStand(this._geladenUm)}</div>` : ""}</div>
           <div class="knoepfe"><button class="rund" data-aktion="laden" data-pebs-ak title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
         </div>
         ${this._kontextHtml()}
@@ -7173,6 +7183,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
       `<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.`,
+      `<b>Zuletzt aktualisiert (neu in 1.92):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.`,
       `<b>Neu laden und Neu auswerten:</b> Drückst du das ⟳ oben, dreht es sich mit pulsierendem Ring, bis Dokumente und Entscheidungen neu geladen sind – danach kurz ein grünes ✓. „Neu auswerten“ an einem Dokument dreht sein ⟳ mit Lichtstreifen, bis die neue Auswertung angefordert ist („Angefordert“ mit ✓, sonst rot mit dem Grund).`,
       `<b>Ruhiges Aufklappen:</b> Was du aufklappst – ein Dokument, eine Aufgabe mit ihrem Dokument, einen Eintrag unter „Zu entscheiden“ oder „Erledigt“ –, bleibt erst an seinem Platz und gleitet dann sanft so weit, dass sein Anfang gut zu sehen ist. Solange es offen ist, trägt es einen kräftigen farbigen Rahmen. Zuklappen lässt es stehen, wo es ist; ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt. Wischst oder tippst du während des Gleitens, hört es auf. Ist am Gerät „Bewegung reduzieren“ an, springt es ohne Gleiten nach oben.`,
       `<b>Nichts verrutscht:</b> Aktualisiert sich die Karte, während du liest (neue Daten, eine Meldung oben, eine Antwort von Claude), bleibt stehen, was du gerade siehst. Der Fokus bleibt auf dem Knopf, den du angetippt hast – mit der Tastatur geht es dort weiter.`,
