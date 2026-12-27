@@ -2563,6 +2563,9 @@ class Dokumentenimport:
                 return {"ok": False, "fehler": fehler}
         war_mit_zahlung = bool(aufgabe.get("mit_zahlung")) and bool(aufgabe.get("erledigt"))
         war_mit_doppelt = bool(aufgabe.get("mit_doppelt")) and bool(aufgabe.get("erledigt"))
+        # ab 1.96.0: von selbst als vermutlich erledigt abgeschlossen – gehört dir, sobald du sie öffnest oder umstellst
+        mit_vermutung = (logik.aufgabe_status(aufgabe), aufgabe.get("erledigt")) if aufgabe.get("mit_vermutung") \
+            else None
         if "status" in daten or "erledigt" in daten:
             aufgabe.pop("mit_mail", None)  # von Hand geändert: „Wieder öffnen“ einer erledigten Mail lässt sie in Ruhe
             aufgabe.pop("mit_zahlung", None)  # ebenso „Wieder offen“ im Reiter Zahlungen
@@ -2597,6 +2600,8 @@ class Dokumentenimport:
             self._spaeter_setzen(aufgabe, spaeter, heute)
         elif aufgabe.get("spaeter") and (spaeter == "" or "status" in daten or "erledigt" in daten):
             self._spaeter_weg(aufgabe, heute)  # „jetzt zurückholen“, ein anderer Zustand oder abgehakt
+        if mit_vermutung and (logik.aufgabe_status(aufgabe), aufgabe.get("erledigt")) != mit_vermutung:
+            self._vermutung_loesen(dok, aufgabe)
         if "notiz" in daten:
             aufgabe["notiz"] = maskieren(txt(daten.get("notiz"), 300))
         if "geloescht" in daten:
@@ -4767,16 +4772,71 @@ class Dokumentenimport:
         return [(m, r) for m in self.mail.aelteste_zuerst()
                 if self._mail_zahlbar(m) and (r := logik.rechnung_aus_dokument(m)) is not None]
 
-    def zahlung_status(self, e: dict[str, Any], heute: date, bis: str) -> dict[str, Any] | None:
-        """Stand der Zahlung eines Dokuments oder einer Mail (Karte, Sensor, Übersicht) – None: es geht um kein Geld."""
+    def zahlung_status(self, e: dict[str, Any], heute: date, bis: str, ab: str | None = None) -> dict[str, Any] | None:
+        """Stand der Zahlung eines Dokuments oder einer Mail (Karte, Sensor, Übersicht) – None: es geht um kein Geld.
+        ab: erster Tag der Kontoauszüge (sonst der vom letzten Abgleich)."""
         if not e.get("auswertung") or e.get("warte_auf_neu") or e.get("frage"):
             return None
         if e.get("mail") and not self._mail_zahlbar(e):
             return None
-        st = logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis, self._kontoauszuege_ab())
+        st = logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis,
+                                   self._kontoauszuege_ab() if ab is None else ab)
         if st and st.get("stand") == "doppelt":  # ab 1.63.0: die behaltene Rechnung dazu (Karte: Text und Sprung)
             st["doppelt_zu"] = self._doppelt_zu(e, heute, bis)
         return st
+
+    def _vermutlich_abhaken(self, heute: date, bis: str, ab: str) -> int:
+        """Ab 1.96.0 (Wunsch des Nutzers): Offene Zahlungsaufgaben von Rechnungen, die als vermutlich erledigt gelten
+        (älter als die Kontoauszüge, keine Zahlung gefunden – Stand „vermutlich“), mit „hat sich erledigt“ abschließen:
+        Marke mit_vermutung (logik.markierung zählt sie nicht – der Stand bleibt „vermutlich“), Notiz
+        logik.vermutung_notiz, die alte Notiz in zahlung_vermutlich (zeit, ab, aufgaben, notizen). Von Hand geänderte
+        Aufgaben (vermutlich_nein, aufgabe_aendern) bleiben, wie sie sind. Antwort: Zahl der abgeschlossenen."""
+        if not ab:
+            return 0
+        jetzt, notiz = _iso(), logik.vermutung_notiz(ab)
+        anzahl, docs, mails = 0, False, False
+        for e in [*self.daten["dokumente"].values(), *self.mail.daten["mails"].values()]:
+            offen = [a for a in logik.zahlungsaufgaben(e, offen=True) if not a.get("vermutlich_nein")]
+            if not offen or (self.zahlung_status(e, heute, bis, ab) or {}).get("stand") != "vermutlich":
+                continue
+            v = e["zahlung_vermutlich"] if isinstance(e.get("zahlung_vermutlich"), dict) else {}
+            v.update(zeit=jetzt, ab=ab)
+            for a in offen:
+                v.setdefault("notizen", {})[a["id"]] = a.get("notiz") or ""
+                v["aufgaben"] = [*(x for x in v.get("aufgaben") or [] if x != a["id"]), a["id"]]
+                if a.get("spaeter"):
+                    self._spaeter_weg(a, heute)
+                a.update(erledigt=jetzt, status="hat_sich_erledigt", notiz=notiz, mit_vermutung=True)
+                a.pop("mit_mail", None)
+                anzahl += 1
+            e["zahlung_vermutlich"] = v
+            if e.get("mail"):
+                mails = True
+            else:
+                docs = True
+                self._tags_abgleichen_planen(e["id"])
+        if docs:
+            self._speichern()
+        if mails:
+            self.mail.speichern()
+        if anzahl:
+            _LOGGER.info("peBs Assistent: %s Zahlungsaufgaben vermutlich erledigter Rechnungen abgeschlossen", anzahl)
+        return anzahl
+
+    def _vermutung_loesen(self, e: dict[str, Any], aufgabe: dict[str, Any]) -> None:
+        """Ab 1.96.0: Eine von selbst als vermutlich erledigt abgeschlossene Zahlungsaufgabe hast du geändert – sie gehört
+        jetzt dir: Marke weg, nie wieder von selbst (vermutlich_nein), die alte Notiz statt „Automatisch: vermutlich
+        erledigt …“."""
+        aufgabe.pop("mit_vermutung", None)
+        aufgabe["vermutlich_nein"] = True
+        v = e.get("zahlung_vermutlich") if isinstance(e.get("zahlung_vermutlich"), dict) else {}
+        notizen = v.get("notizen") or {}
+        if str(aufgabe.get("notiz") or "").startswith(logik.VERMUTUNG_NOTIZ_ANFANG):
+            aufgabe["notiz"] = notizen.get(aufgabe["id"], "")
+        notizen.pop(aufgabe["id"], None)
+        v["aufgaben"] = [x for x in v.get("aufgaben") or [] if x != aufgabe["id"]]
+        if not v["aufgaben"]:
+            e.pop("zahlung_vermutlich", None)
 
     def _kontoauszuege_ab(self) -> str:
         """Ab 1.64.0: erster Tag, ab dem Zahlungen gesucht werden – die erste Buchung in peBs Kontoauszüge (vom letzten
@@ -5029,6 +5089,7 @@ class Dokumentenimport:
             gesucht = self._gruendlich_suchen(suche, [x for x in pruefen + mails_pruefen if x[0]["id"] == suche],
                                               buchungen, haeufig, nummern_mails, vergeben, heute, bis)
         pruefen = pruefen + mails_pruefen
+        abgehakt = self._vermutlich_abhaken(heute, bis, ab)  # ab 1.96.0
         ohne = [(d, r) for d, r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege")]
         # ab 1.64.0: älter als die Kontoauszüge – ohne Markierung vermutlich erledigt, mit ihr erledigt
         alt = [(d, r) for d, r in ohne if logik.vor_kontoauszuegen(r, ab)]
@@ -5046,12 +5107,15 @@ class Dokumentenimport:
             teile.append(f"{offen} noch ohne Zahlung")
         if vor:
             teile.append(f"{vor} älter als die Kontoauszüge (vermutlich erledigt)")
+        if abgehakt:
+            teile.append(f"{abgehakt} Zahlungsaufgabe{'n' if abgehakt != 1 else ''} vermutlich erledigter Rechnungen "
+                         f"als „hat sich erledigt“ abgeschlossen")
         if bis:
             teile.append(f"Kontoauszüge {'vom ' + logik.datum_de(ab) + ' ' if ab else ''}bis {logik.datum_de(bis)}")
         self.daten["abgleich"] = {"zeit": _iso(), "text": ", ".join(teile), "bezahlt": bezahlt[-10:],
                                   "bis": bis or self.daten.get("abgleich", {}).get("bis", ""), "ab": ab,
                                   "rechnungen": len(rechnungen) + len(mails), "vorschlaege": vorschlaege,
-                                  "vermutlich": vor}
+                                  "vermutlich": vor, "vermutlich_abgehakt": abgehakt}
         self._speichern()
         if bezahlt:
             _LOGGER.info("peBs Assistent: %s Rechnungen in peBs Kontoauszüge bezahlt gefunden", len(bezahlt))

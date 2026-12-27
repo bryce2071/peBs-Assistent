@@ -3114,6 +3114,15 @@ ZAHLUNG_FERTIG = ("bezahlt", "erledigt", "beleg", "bar", "keine", "doppelt", "ve
 VOR_KONTOAUSZUG_TEXT = "Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden"
 
 
+VERMUTUNG_NOTIZ_ANFANG = "Automatisch: vermutlich erledigt"
+
+
+def vermutung_notiz(ab: str) -> str:
+    """Ab 1.96.0 (Wunsch des Nutzers): Offene Zahlungsaufgaben solcher Rechnungen schließt der Abgleich als „hat sich
+    erledigt“ ab (Marke mit_vermutung) – mit dieser Notiz; öffnest du eine wieder, bleibt sie offen (vermutlich_nein)."""
+    return f"{VERMUTUNG_NOTIZ_ANFANG} – {VOR_KONTOAUSZUG_TEXT} (Kontoauszüge ab {datum_de(ab)})"
+
+
 def vor_kontoauszuegen(r: dict[str, Any] | None, ab: str) -> bool:
     """Liegt die Rechnung vor dem ersten Tag der Kontoauszüge (ab, JJJJ-MM-TT)? Maßgeblich ist das Rechnungsdatum,
     ohne eines die Fälligkeit, sonst der Eingang (Mail bzw. Hochladen) – keins davon liegt vor dem Rechnungsdatum."""
@@ -3187,7 +3196,10 @@ def markierung(dok: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
         return {"datum": str(h.get("datum") or h.get("zeit") or "")[:10], "art": h.get("art") or "ueberwiesen",
                 "bestaetigt": str(h.get("bestaetigt") or "")[:10], "hand": True, "wie": "",
                 "grund": str(h.get("grund") or "")}
-    alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])]
+    # (ab 1.96.0 ohne die, die der Assistent selbst als vermutlich erledigt abgeschlossen hat – Marke mit_vermutung:
+    # das ist keine Markierung von dir, die Rechnung bleibt „vermutlich erledigt“)
+    alle = [a for a in dok.get("aufgaben") or [] if a.get("id") in (r.get("zahlungsaufgaben") or [])
+            and not a.get("mit_vermutung")]
     if alle and all(a.get("erledigt") for a in alle):
         zustaende = {aufgabe_status(a) for a in alle}
         keine = "erledigt" not in zustaende
@@ -3352,12 +3364,17 @@ def _vor_kontoauszug_status(status: dict[str, Any], dok: dict[str, Any], r: dict
         status.update(stand="erledigt", text=f"{wer} – {VOR_KONTOAUSZUG_TEXT}")
     elif r.get("art") == "beleg":
         status.update(stand="beleg", text=f"Laut Beleg bezahlt – {VOR_KONTOAUSZUG_TEXT}")
-    elif dok.get("abgeschlossen") and not dok.get("mail") and not r.get("aufgaben"):
+    elif dok.get("abgeschlossen") and dok.get("abgeschlossen") != dok.get("auto_zu") and not dok.get("mail") \
+            and not r.get("aufgaben"):  # von dir abgeschlossen (von selbst abgeschlossen ab 1.94.0 bleibt „vermutlich“)
         status.update(stand="erledigt", text=f"Abgeschlossen am {datum_de(str(dok['abgeschlossen'])[:10])} – "
                                              f"{VOR_KONTOAUSZUG_TEXT}")
     else:
         status.update(stand="vermutlich", text=f"Vermutlich erledigt – {VOR_KONTOAUSZUG_TEXT} (Kontoauszüge ab "
                                                f"{datum_de(ab)})")
+        v = dok.get("zahlung_vermutlich") if isinstance(dok.get("zahlung_vermutlich"), dict) else {}
+        if n := len(v.get("aufgaben") or []):  # ab 1.96.0: Zahlungsaufgaben von selbst abgeschlossen
+            status["abgehakt"] = n
+            status["text"] += f" · {'Zahlungsaufgabe' if n == 1 else f'{n} Zahlungsaufgaben'} von selbst abgeschlossen"
     return status
 
 

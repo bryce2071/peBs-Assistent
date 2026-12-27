@@ -435,6 +435,10 @@ German user interface.*
     bis 1.62: 3 Jahre). Der Abgleich ist dafür schneller geworden: Empfänger (Ähnlichkeit der Namen) und fremde
     Rechnungsnummern prüft er nur noch bei Buchungen, die sonst passen könnten – bei vielen alten Rechnungen stand Home
     Assistant sonst einige Sekunden.
+    Ab 1.96.0 schließt der Abgleich offene Zahlungsaufgaben solcher Rechnungen selbst als „hat sich erledigt“ ab (Notiz
+    „Automatisch: vermutlich erledigt …“, gemerkt in `zahlung_vermutlich`); die Rechnung bleibt „vermutlich erledigt“.
+    Öffnest oder änderst du so eine Aufgabe, gehört sie dir: alte Notiz zurück, nie wieder von selbst
+    (`vermutlich_nein`).
 - **Zahlungen** (Reiter „Zahlungen“, ab 1.42.0 – im Dashboard Finanzen als eigene Karte
   `custom:pebs-zahlungen-karte`, z. B. Ansicht „Zu überweisen“): alles, was zu überweisen ist, an einer Stelle – jede
   Rechnung aus Dokumenten und jede Mail mit Zahlungsaufgabe, nach Fälligkeit, mit Summe, Empfänger, Verwendungszweck

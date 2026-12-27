@@ -1101,8 +1101,9 @@ async def test_rechnungen_vor_den_kontoauszuegen(hass, paperless, webdav):
     heute = ha_attrappe.UHR.jetzt.date()
     st_a = kern.zahlung_status(a, heute, abgl["bis"])
     assert st_a["stand"] == "vermutlich" and "zahlung_vorschlaege" not in a  # kein unsicherer Vorschlag
+    # (ab 1.96.0 ist die Zahlungsaufgabe dabei von selbst als „hat sich erledigt“ abgeschlossen worden)
     assert st_a["text"] == ("Vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden "
-                            "(Kontoauszüge ab 24.05.2022)")
+                            "(Kontoauszüge ab 24.05.2022) · Zahlungsaufgabe von selbst abgeschlossen")
     assert kern.zahlung_status(c, heute, abgl["bis"])["stand"] == "vermutlich"  # keine Lastschrift erwartet
     assert kern.zahlung_status(b, heute, abgl["bis"])["stand"] == "bezahlt"
     u = kern.zahlungen_uebersicht(liste=True)
@@ -1114,7 +1115,7 @@ async def test_rechnungen_vor_den_kontoauszuegen(hass, paperless, webdav):
     # „Ist bezahlt“: erledigt und archiviert – ohne Suche nach einer Buchung; zurücknehmen: wieder vermutlich erledigt
     antwort = await dienst(hass, "zahlung", aktion="bezahlt", id=a["id"])
     assert antwort["ok"] and antwort["text"] == "Als bezahlt markiert und archiviert." and a["abgeschlossen"]
-    assert a["aufgaben"][0]["notiz"] == "Von dir als bezahlt markiert (07.12.2026)"
+    assert a["aufgaben"][0]["notiz"].startswith("Automatisch: vermutlich erledigt")  # schon abgeschlossen, bleibt so
     st_a = kern.zahlung_status(a, heute, abgl["bis"])
     assert st_a["stand"] == "erledigt" and st_a["text"] == \
         "Als bezahlt markiert am 07.12.2026 – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden"
@@ -1127,6 +1128,69 @@ async def test_rechnungen_vor_den_kontoauszuegen(hass, paperless, webdav):
     ka.beginn = None
     await dienst(hass, "zahlungen_abgleichen")
     assert kern.daten["abgleich"]["ab"] == "2022-05-24"
+
+
+@pytest.mark.asyncio
+async def test_vermutlich_erledigte_zahlungsaufgaben_schliessen_sich_ab(hass, paperless, webdav):
+    """Ab 1.96.0 (Wunsch des Nutzers): Offene Zahlungsaufgaben von Rechnungen, die älter als die Kontoauszüge sind und
+    als vermutlich erledigt gelten, schließt der Abgleich als „hat sich erledigt“ ab – der Stand bleibt „vermutlich“.
+    Öffnest oder änderst du eine, gehört sie dir: alte Notiz zurück, nie wieder von selbst."""
+    from custom_components.pebs_assistent import logik  # noqa: PLC0415
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(1, "2026-12-05", -10.0, "Musterladen", "Kartenzahlung")], beginn="2022-05-24")
+    a = await ausgewertet(hass, kern, name="A.pdf", auswertung=_rechnung_von(
+        "Rechnung Musterfirma März 2022", "Musterfirma", "2022-03-01",
+        [{"name": "Betrag", "wert": "42,50 €"}, {"name": "Zahlbar bis", "wert": "15.03.2022"}],
+        [{"text": "42,50 € an Musterfirma überweisen", "bis": "2022-03-15", "stufe": "muss"}]))
+    n = await ausgewertet(hass, kern, name="N.pdf", auswertung={**_rechnung_von(
+        "Beitrag Musterverein 2021", "Musterverein", "2021-09-01", [],
+        [{"text": "Mitgliedsbeitrag an den Musterverein überweisen", "bis": "2021-09-30", "stufe": "muss"}]),
+        "art": "Brief"})  # ohne Betrag: steht nur über die Zahlungsaufgabe im Reiter Zahlungen
+    d = await ausgewertet(hass, kern, name="D.pdf", auswertung=_rechnung_von(
+        "Stromrechnung Dezember 2026", "Stadtwerke Musterstadt", "2026-12-01",
+        [{"name": "Betrag", "wert": "123,45 €"}, {"name": "Rechnungsnummer", "wert": "SW-4711"}],
+        [{"text": "123,45 € an Stadtwerke Musterstadt überweisen", "bis": "2026-12-20", "stufe": "muss"}]))
+    ta, tn, td = a["aufgaben"][0], n["aufgaben"][0], d["aufgaben"][0]
+    ta["notiz"] = "Beleg liegt im Ordner"
+    await hass.spaeter_ausloesen()  # nach der Auswertung wird abgeglichen
+    heute = ha_attrappe.UHR.jetzt.date()
+    bis = kern.daten["abgleich"]["bis"]
+    notiz = ("Automatisch: vermutlich erledigt – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden "
+             "(Kontoauszüge ab 24.05.2022)")
+    for e, t in ((a, ta), (n, tn)):
+        assert t["erledigt"] and t["status"] == "hat_sich_erledigt" and t["mit_vermutung"] and t["notiz"] == notiz
+        st = kern.zahlung_status(e, heute, bis)
+        assert st["stand"] == "vermutlich" and st["abgehakt"] == 1 and st["text"].endswith(
+            " · Zahlungsaufgabe von selbst abgeschlossen")
+        assert logik.handlung_gesamt(e) == "nein"  # nichts mehr zu tun
+    assert a["zahlung_vermutlich"]["notizen"] == {ta["id"]: "Beleg liegt im Ordner"}
+    assert not td["erledigt"] and kern.zahlung_status(d, heute, bis)["stand"] in ("offen", "ueberfaellig")
+    assert kern.daten["abgleich"]["vermutlich_abgehakt"] == 2
+    assert "2 Zahlungsaufgaben vermutlich erledigter Rechnungen als „hat sich erledigt“ abgeschlossen" in \
+        kern.daten["abgleich"]["text"]
+    assert kern.zahlungen_uebersicht()["anzahl"] == 1  # nur die Stromrechnung
+    erg = await dienst(hass, "zahlungen_abgleichen")  # nichts Neues abzuschließen
+    assert erg["ok"] and kern.daten["abgleich"]["vermutlich_abgehakt"] == 0 and "abgeschlossen" not in erg["text"]
+    # Umbenennen über die To-do-Liste (schickt den Haken mit) lässt eine von selbst abgeschlossene, wie sie ist
+    assert (await dienst(hass, "aufgabe", id=a["id"], aufgabe=ta["id"], erledigt=True,
+                         text="42,50 € an Musterfirma überweisen (März)"))["ok"]
+    assert ta["mit_vermutung"] and ta["status"] == "hat_sich_erledigt" and ta["notiz"] == notiz
+    assert kern.zahlung_status(a, heute, bis)["stand"] == "vermutlich"
+
+    # wieder geöffnet: gehört dir – alte Notiz zurück, Stand weiter „vermutlich“, nie wieder von selbst
+    assert (await dienst(hass, "aufgabe", id=a["id"], aufgabe=ta["id"], status="offen"))["ok"]
+    assert not ta["erledigt"] and ta["notiz"] == "Beleg liegt im Ordner" and ta["vermutlich_nein"]
+    assert "mit_vermutung" not in ta and "zahlung_vermutlich" not in a
+    st = kern.zahlung_status(a, heute, bis)
+    assert st["stand"] == "vermutlich" and "abgehakt" not in st and "von selbst" not in st["text"]
+    await dienst(hass, "zahlungen_abgleichen")
+    assert not ta["erledigt"] and kern.daten["abgleich"]["vermutlich_abgehakt"] == 0
+    # auf „erledigt“ umgestellt (doch bezahlt): eine Markierung von dir – erledigt, ohne Suche nach einer Buchung
+    assert (await dienst(hass, "aufgabe", id=n["id"], aufgabe=tn["id"], status="erledigt"))["ok"]
+    assert tn["status"] == "erledigt" and tn["notiz"] == "" and tn["vermutlich_nein"] and "mit_vermutung" not in tn
+    st = kern.zahlung_status(n, heute, bis)
+    assert st["stand"] == "erledigt" and st["text"] == \
+        "Abgehakt am 07.12.2026 – Zahlungsdatensätze erst nach dem Rechnungsdatum vorhanden"
 
 
 @pytest.mark.asyncio

@@ -27,6 +27,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
 | Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Ohne Buchung ab`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
+| Rechnungen älter als die Kontoauszüge („vermutlich erledigt“, Zahlungsaufgaben selbst abschließen) | `älter als die Kontoauszüge`, `_vermutlich_abhaken` | `logik.py`, `kern.py`, Karte |
 | Doppelte Rechnungen | `Doppelte Rechnungen` | `logik.py`, `kern.py`, Karte |
 | Beleg suchen | ``Dienst `beleg_suchen` `` | `kern.py`, `logik.py`, Karte |
 | Beträge vorher → nachher | `Vorher → nachher` | `logik.py` |
@@ -295,8 +296,21 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Gruppe `vermutlich` ganz unten im Reiter Zahlungen (zugeklappt, grau über `Z_GRAU`, Knöpfe „Ist bezahlt“/„Keine
   Zahlung nötig“), `_kontoauszugZeitraum` („Kontoauszüge vom … bis …“). `_bezahlt_markieren`/`_markierung_loesen`
   sagen bei solchen Rechnungen nicht, dass die Buchung gesucht wird. peBs Kostenaufstellung zeigt den Stand roh
-  („Zahlung: vermutlich“). Offene Zahlungsaufgaben solcher Rechnungen bleiben unter „Zu tun“ (nicht automatisch
-  abgehakt).
+  („Zahlung: vermutlich“). Von selbst abgeschlossen (`auto_zu`, ab 1.94.0) zählt in `_vor_kontoauszug_status` nicht
+  als „von dir abgeschlossen“ – die Rechnung bleibt „vermutlich“ (ab 1.96.0).
+  Ab 1.96.0 (Wunsch des Nutzers: „Ja“ auf die Frage, solche Zahlungsaufgaben selbst abzuhaken): `_abgleichen` ruft vor
+  dem Text `kern._vermutlich_abhaken(heute, bis, ab)` – für jedes Dokument und jede Mail mit Stand „vermutlich“
+  (`zahlung_status(…, ab)` mit dem neuen `ab`) werden die offenen Zahlungsaufgaben (`logik.zahlungsaufgaben`, ohne
+  `vermutlich_nein`) „hat_sich_erledigt“ mit Marke `mit_vermutung` und Notiz `logik.vermutung_notiz(ab)` („Automatisch:
+  vermutlich erledigt – …“, Anfang `VERMUTUNG_NOTIZ_ANFANG`); gemerkt in `zahlung_vermutlich` (zeit, ab, aufgaben,
+  notizen = alte Notizen), `spaeter` über `_spaeter_weg` weg, Tags neu. `logik.markierung` zählt Aufgaben mit
+  `mit_vermutung` nicht – sonst wäre der Stand „keine“; `_vor_kontoauszug_status` hängt „· Zahlungsaufgabe von selbst
+  abgeschlossen“ an (Feld `abgehakt`). Text des Abgleichs „N Zahlungsaufgaben vermutlich erledigter Rechnungen als „hat
+  sich erledigt“ abgeschlossen“, `abgleich.vermutlich_abgehakt`. Danach greift „Alte selbst abschließen“ (1.94.0), wenn
+  das Dokument alt ist. `aufgabe_aendern`: Ändert sich Zustand oder Haken einer Aufgabe mit `mit_vermutung` wirklich
+  (Umbenennen über die To-do-Liste mit Haken lässt sie, wie sie ist), ruft es `_vermutung_loesen` – Marke weg,
+  `vermutlich_nein` (nie wieder von selbst), alte Notiz statt der automatischen, aus `zahlung_vermutlich` austragen
+  (leer → weg); eine neue Notiz im selben Aufruf gilt danach. Test: `test_vermutlich_erledigte_zahlungsaufgaben_*`.
   Ab 1.64.0 schneller: `zahlung_finden` rechnet die Merkmale einer Buchung (`_Merkmale`, dict mit `__missing__`) erst,
   wenn sie gebraucht werden, und prüft fremde Rechnungsnummern (`nicht_fremd`) erst bei Buchungen mit passendem Betrag –
   bei alten Rechnungen kommen alle Buchungen in Frage, und `_empfaenger_passt` (SequenceMatcher) brauchte für 120 alte
