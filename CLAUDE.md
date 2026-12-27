@@ -93,6 +93,10 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Seit 27.12.2026 Regel für ALLE peBs-Integrationen (Wunsch des Nutzers): sicher doppelt → selbst löschen und nur melden,
   unsicher → fragen, beides direkt darunter zeigen. Steht im Abschnitt „Dubletten“ in der CLAUDE.md der übrigen
   Integrationen; dieser Teil hier ist das Vorbild.
+  Ab 1.91.0 zeigt die Karte das für alle Integrationen (`docs/verbund.md`, Abschnitt „Dubletten“): Feld `meldungen` von
+  `assistent_offen` (`_entMeldungenHtml`, `_entMeldungTun`, Aktion `ent-meldung`, Gruppe „meldung“; oben in „Zu tun“,
+  zählt nicht) und Feld `paar` eines Eintrags (`_entPaarHtml`: beide direkt unter der Frage, der oberste offen, Wahl in
+  `_dubAnsicht` mit Schlüssel `ent:…`).
 - Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
   `PAPERLESS_EINGANG_S` fragt er Paperless nach Dokumenten ohne den Import-Tag (`Paperless.neue_dokumente`, Filter
   `added__gt` und `tags__id__none`, Rückfall auf `added__date__gte`), seit `beginn` (erster Start: minus

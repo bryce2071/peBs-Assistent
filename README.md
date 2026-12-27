@@ -704,6 +704,9 @@ Passwort kann die Karte nicht zeigen – sie sagt das dann ausdrücklich, statt 
 bietet sie Administratoren dort „Entsperren und neu einlesen“ an (Dienst `pebs_assistent.entsperren`) bzw. „Passwort
 hinterlegen“, solange keins hinterlegt ist.
 
+Ab 1.91.0: `paar` je Eintrag (beide Dokumente direkt unter der Frage „Ist das doppelt?“) und `meldungen` neben `gruppen`
+(von selbst aussortierte Dubletten mit „OK“ und „Zurückholen“) – Aufbau in [docs/verbund.md](docs/verbund.md), „Dubletten“.
+
 Ab 1.46.0 kann ein Eintrag `details` mitbringen – Zeilen `{id, datum, titel, text, betrag, angaben: [[Name, Wert]],
 link: {pfad, suche, text, icon}, aktionen: [{key, name, icon}]}` (z. B. die einzelnen Zahlungen eines Vertrags) und
 `details_titel` für den Knopf. Die Karte zeigt sie aufklappbar unter dem Eintrag („Details immer zeigen“ je Bereich,

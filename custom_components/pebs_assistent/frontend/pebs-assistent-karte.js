@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.90.0";
+const VERSION = "1.91.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -3539,7 +3539,7 @@ class PebsAssistentKarte extends HTMLElement {
     const rf = this._rueckfragen();
     // Ab 1.58.1: oben, was zu keinem Bereich gehört (Übersicht zum Hinspringen, Hinweise) – stand ein Hinweis zwischen
     // „Zu entscheiden“ und „Rückfragen an Claude“, sah er aus wie das Ende von „Kosten zuordnen“.
-    let html = this._dublettenHtml() + this._zuTunUebersicht(offen);
+    let html = this._dublettenHtml() + this._entMeldungenHtml() + this._zuTunUebersicht(offen);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     const zuBestaetigen = this._eintraege().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
@@ -3781,6 +3781,70 @@ class PebsAssistentKarte extends HTMLElement {
       <button class="link" data-aktion="dub-auf" data-dok="${esc(d.id)}" data-wert="${auf ? "0" : "1"}" aria-expanded="${auf ? "true" : "false"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:file-compare"}"></ha-icon>${auf ? "Dokumente ausblenden" : "Beide Dokumente zeigen"}</button>
       ${auf ? `<div class="dub-paar">${seite(`dubn:${d.id}`, "Neu – „Ja“ löscht dieses", `${esc(d.name)} · ${esc(zeit(d.hochgeladen))}`, `/api/${DOMAIN}/datei/${encodeURIComponent(d.id)}`)}${seite(`duba:${d.id}:${f.id}`, "Schon vorhanden – bleibt", `${esc(f.titel)} · Paperless #${esc(String(f.id))}`, alt)}</div>` : ""}
       <div class="knoepfe"><button class="knopf klein" data-aktion="dub-ja" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Ja, das neue löschen</button><button class="knopf klein flach" data-aktion="dub-nein" data-dok="${esc(d.id)}">Nein, beide behalten</button></div>${this._dubletteHilfe("frage")}</div></div>`;
+  }
+
+  /* Ab 1.91.0: dieselbe Meldung aus anderen peBs-Integrationen (assistent_offen, Feld meldungen) – was sie selbst als
+     Dublette aussortiert haben. Keine Aufgabe, zählt nirgends mit; „OK“ und „Zurückholen“ gehen an die Integration. */
+  _entMeldungenHtml() {
+    const alle = (this._ents || []).flatMap((a) => (Array.isArray(a.meldungen) ? a.meldungen : []).map((m) => ({ a, m })));
+    if (!alle.length) return "";
+    const zeile = ({ a, m }) => {
+      const key = `${a.domain}|${m.id}`;
+      const busy = this._entsBusy === `meldung:${key}`;
+      const pfad = this._entDokPfad(m);
+      const auf = !!pfad && this._entDokAuf.has(`meldung:${key}`);
+      return `<div class="dub-zeile" data-anker="entmeldung:${esc(key)}"><div><b>${esc(m.titel || "War eine Dublette")}</b></div>
+        <div class="klein">${esc(a.name)}${m.text ? ` · ${esc(m.text)}` : ""}</div>
+        <div class="knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : `<button class="knopf klein" data-aktion="ent-meldung" data-key="${esc(key)}" data-ent="ok"><ha-icon icon="mdi:check"></ha-icon>OK</button>
+          ${m.zurueck ? `<button class="knopf klein flach" data-aktion="ent-meldung" data-key="${esc(key)}" data-ent="zurueck"><ha-icon icon="mdi:undo-variant"></ha-icon>Doch keine – zurückholen</button>` : ""}`}${pfad ? this._entDokKnopf(`meldung:${key}`, m, pfad, auf) : ""}</div>
+        ${auf ? `<div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="meldung:${esc(key)}"></div>` : ""}</div>`;
+    };
+    const mehr = alle.length > 5 ? `<div class="klein">… und ${alle.length - 5} weitere – sie rücken nach, sobald du oben „OK“ tippst.</div>` : "";
+    const ok = alle.length > 1 ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ent-meldung" data-key="" data-ent="ok"><ha-icon icon="mdi:check-all"></ha-icon>Alle ${alle.length} OK</button></div>` : "";
+    return `<div class="hinweis-box gut" data-anker="entmeldungen"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-liste">${alle.slice(0, 5).map(zeile).join("")}${mehr}${ok}</div></div>`;
+  }
+
+  async _entMeldungTun(key, aktion) {
+    const ziele = (this._ents || []).flatMap((a) => (a.meldungen || []).map((m) => ({ a, m }))).filter(({ a, m }) => !key || `${a.domain}|${m.id}` === key);
+    this._entsBusy = `meldung:${key}`;
+    this._render();
+    let text = "";
+    let fehler = "";
+    for (const { a, m } of ziele) {
+      try {
+        const r = (await this._hass.callWS({ type: "call_service", domain: a.domain, service: "assistent_entscheiden", service_data: { gruppe: "meldung", id: String(m.id), aktion }, return_response: true }))?.response;
+        if (r?.ok) text = r.text || text;
+        else fehler = r?.fehler || "Nicht gespeichert.";
+      } catch (err) {
+        fehler = err?.message || String(err);
+      }
+    }
+    this._entsBusy = null;
+    if (fehler) this._meldung(fehler, true);
+    else this._meldung(aktion === "ok" ? "Gesehen." : text || "Zurückgeholt.");
+    await this._entsLaden(true);
+    this._render();
+  }
+
+  /* Ab 1.91.0: Feld paar eines Eintrags – die beiden (höchstens vier) Dokumente bzw. Einträge, um die es geht, direkt
+     unter der Frage: nebeneinander, schmal untereinander. Der oberste solche Eintrag ist gleich offen, die weiteren mit
+     einem Tipp (sonst lüde die Liste alle Dokumente). */
+  _entPaarHtml(key, e, praefix) {
+    const paar = (Array.isArray(e.paar) ? e.paar : []).filter((x) => x && typeof x === "object").slice(0, 4);
+    if (paar.length < 2) return "";
+    const k = `ent:${key}`;
+    const erster = praefix || !this._entPaarErster || this._entPaarErster === key;
+    if (!praefix && !this._entPaarErster) this._entPaarErster = key;
+    const auf = this._dubAnsicht.has(k) ? this._dubAnsicht.get(k) : !!erster;
+    const seite = (x, nr) => {
+      const pfad = this._entDokPfad(x);
+      const angaben = (Array.isArray(x.angaben) ? x.angaben : []).filter((y) => Array.isArray(y) && y[1] !== undefined && y[1] !== null && String(y[1]).trim() !== "");
+      return `<div class="dub-seite"><div><b>${esc(x.titel || `Nr. ${nr + 1}`)}</b></div>${x.text ? `<div class="klein">${esc(x.text)}</div>` : ""}
+        ${angaben.length ? `<div class="ent-d-angaben dub-angaben">${angaben.map(([n, v, anders]) => `<span class="${anders ? "orange-text" : ""}"><i>${esc(n)}:</i> ${esc(v)}</span>`).join("")}</div>` : ""}
+        ${pfad ? `<div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(`${praefix}paar:${key}:${nr}`)}"></div>` : `<div class="klein">Kein Dokument dazu.</div>`}</div>`;
+    };
+    return `<div class="ent-paar" data-anker="${praefix}entpaar:${esc(key)}"><button class="link" data-aktion="dub-auf" data-dok="${esc(k)}" data-wert="${auf ? "0" : "1"}" aria-expanded="${auf ? "true" : "false"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:file-compare"}"></ha-icon>${auf ? "Vergleich ausblenden" : paar.length === 2 ? "Beide zeigen" : `Alle ${paar.length} zeigen`}</button>
+      ${auf ? `<div class="dub-paar">${paar.map(seite).join("")}</div>` : ""}</div>`;
   }
 
   /* In „Zu tun“ sind die Dokumente der obersten Frage gleich offen, bei weiteren mit einem Tipp – sonst lüde die Liste alle. */
@@ -7055,6 +7119,7 @@ class PebsAssistentKarte extends HTMLElement {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
       "<b>Verarbeitet und weitergeleitet an (neu in 1.85):</b> Jedes aufgeklappte Dokument listet untereinander auf, wo es überall angekommen ist – jede peBs-Integration mit dem Bereich dort (z. B. Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025, der Vertrag in den Versicherungen, die Gruppe in der Kostenaufstellung), dazu Zahlungen, Steuer, Rezepte, Paperless und der Ordner in Drive. „Öffnen“ springt hin. So siehst du beim Kontrollieren der Importe gleich, ob alles richtig gelandet ist. Ist Claude unsicher, wohin ein Dokument gehört, wird nichts automatisch weitergeleitet: „Weiterleiten an …?“ steht dann im Dokument und unter „Zu tun“ und wartet auf dein Ja oder Nein.",
       this._hass?.services?.pebs_geraeteverwaltung && "<b>Als Gerät übernehmen (neu in 1.81):</b> Unter jedem ausgewerteten Dokument (z. B. Rechnung, Typenschild, Systembericht) legt der Knopf ein Gerät in peBs Geräteverwaltung an – mit Seriennummer, Modell, Kaufpreis usw. aus den Eckdaten und dem Dokument gleich dabei. Danach öffnet sich das Gerät dort zum Prüfen und Ergänzen. Gibt es das Gerät schon (gleiche Seriennummer), werden nur leere Felder gefüllt.",
+      this._anbieter().length && `<b>Dubletten aus allen Integrationen (neu in 1.91):</b> Auch die anderen peBs-Integrationen prüfen ihre Einträge auf Doppeltes. Was sicher doppelt ist, sortieren sie selbst aus – oben unter „Zu tun“ steht dann nur eine Meldung mit „OK“ und „Doch keine – zurückholen“, keine Aufgabe. Ist es nicht sicher, steht unter „Zu entscheiden“ die Frage „Ist das doppelt?“, und direkt darunter siehst du beide Dokumente nebeneinander (am Handy untereinander).`,
       "<b>Nach einem Neustart (neu in 1.78):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
       `Was du hochlädst, landet in Synology Drive im Import-Ordner „${esc(ordnerName(e.import_ordner) || "HA Dokumentenimport")}“ und in Paperless-ngx (Texterkennung, Tag „HA-Import“). Mehrere Fotos werden auf Wunsch zu <b>einem</b> PDF, große Fotos vorher verkleinert.`,
       `Ausgewertet wird von einer geplanten Claude-Aufgabe: Was ist es, was steht drin und vor allem, ob du etwas tun <b>musst</b> oder <b>solltest</b> und bis wann. Mit Token (Einstellungen) startet sie gleich nach dem Hochladen, sonst beim nächsten geplanten Lauf${plan ? ` (${esc(plan)} Uhr)` : ""}.`,
@@ -8491,6 +8556,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._entTun(el.dataset.key, el.dataset.ent, { id: el.dataset.teil });
       return;
     }
+    if (a === "ent-meldung") { await this._entMeldungTun(el.dataset.key, el.dataset.ent); return; } // ab 1.91.0
     if (a === "ent-link") {
       const pfad = el.dataset.pfad;
       if (!pfadOk(pfad)) return;
@@ -9200,7 +9266,7 @@ class PebsAssistentKarte extends HTMLElement {
       try {
         const r = await this._hass.callWS({ type: "call_service", domain, service: "assistent_offen", service_data: { mit_verworfen: true }, return_response: true });
         const res = r?.response;
-        if (res?.ok) aus.push({ domain, name: res.name || domain, gruppen: res.gruppen || [] });
+        if (res?.ok) aus.push({ domain, name: res.name || domain, gruppen: res.gruppen || [], meldungen: res.meldungen || [] });
         else aus.push({ domain, name: domain, gruppen: [], fehler: res?.fehler || "keine Antwort" });
       } catch (err) {
         aus.push({ domain, name: domain, gruppen: [], fehler: err?.message || String(err) });
@@ -9247,6 +9313,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (this._ents === null) return this._anbieter().length ? `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Lade Entscheidungen …</div>` : "";
     let html = "";
     let anzahl = 0;
+    this._entPaarErster = null;
     for (const a of this._ents) {
       if (k && k.ziel && k.ziel !== a.domain) continue;
       if (a.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>${esc(a.name)}</b><div>${esc(a.fehler)}</div></div></div>`;
@@ -9686,10 +9753,11 @@ class PebsAssistentKarte extends HTMLElement {
     const offeneFrage = this._bestaetigen?.startsWith(`${key}§`) ? (e.aktionen || []).find((x) => `${key}§${x.key}` === this._bestaetigen) : null;
     const art = e.art === "vorschlag" ? "vorschlag" : e.art === "regel" ? "regel" : "";
     // Dokument des Eintrags (Paperless bzw. Datei der Integration): mit offenem Formular immer, sonst auf Wunsch
-    const dokPfad = verworfen ? "" : this._entDokPfad(e);
+    const paar = verworfen ? "" : this._entPaarHtml(key, e, praefix); // ab 1.91.0: beide Dokumente unter der Frage
+    const dokPfad = verworfen || paar ? "" : this._entDokPfad(e);
     const dokAuf = !!dokPfad && (auf || this._entDokAuf.has(key));
     const dokKnopf = dokPfad && !auf ? this._entDokKnopf(key, e, dokPfad, dokAuf) : "";
-    const suche = !verworfen && !dokPfad && !(Array.isArray(e.details) && e.details.length) && this._belegSucheMoeglich(e)
+    const suche = !verworfen && !paar && !dokPfad && !(Array.isArray(e.details) && e.details.length) && this._belegSucheMoeglich(e)
       ? this._belegSucheTeile(key, e, `${e.titel || ""} ${e.unter || ""} ${e.hinweis || ""}`) : null;
     return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
       <div class="ent-zeile">
@@ -9707,6 +9775,7 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
       ${verworfen ? "" : this._entTabelleHtml(e)}
+      ${paar}
       ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
       ${verworfen ? "" : this._entVerbundHtml(a, e)}
       <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
@@ -10188,7 +10257,7 @@ class PebsAssistentKarte extends HTMLElement {
       .herkunft-zeile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
       .chip.akzent { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .hinweis-box.akzent { border-left-color: var(--akzent); } .hinweis-box.akzent > ha-icon { color: var(--akzent); }
-      .dub-liste, .dub-frage { min-width: 0; flex: 1; } .dub-paar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; margin: 6px 0; } .dub-seite { min-width: 0; } .dub-seite .ent-dok-seiten { max-height: 60vh; }
+      .dub-liste, .dub-frage { min-width: 0; flex: 1; } .dub-paar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; margin: 6px 0; } .dub-seite { min-width: 0; } .dub-angaben { margin: 4px 0; } .ent-paar { margin: 6px 0; font-size: 13.5px; } .dub-seite .ent-dok-seiten { max-height: 60vh; }
       @media (max-width: 760px) { .dub-seite .ent-dok-seiten { max-height: 42vh; } } .dub-zeile { overflow-wrap: anywhere; } .dub-zeile + .dub-zeile { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
       .hinweis-box .knoepfe { margin-top: 6px; } .akzent-text { color: var(--akzent); font-weight: 600; } .orange-text { color: var(--orange); }
       .z-vorschlag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; margin-top: 6px; background: var(--wash); }

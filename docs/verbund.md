@@ -158,3 +158,18 @@ Wasser ab 1.23.0.
 - Ab 1.73.2 fasst sie ab drei Treffern einer Integration mit gleichem `titel` (z. B. „Kosten: Haus · Versicherung“ je
   Zahlung eines Vertrags) eine Zeile zusammen: „12 Einträge vom … bis …, zusammen … €“ (`verbund_logik.buendeln`,
   Feld `anzahl`; Link des neuesten). Integrationen liefern deshalb Einzeltreffer, keine eigenen Summenzeilen.
+
+## Dubletten (ab Assistent 1.91.0, gilt für alle Integrationen)
+
+Jede Integration prüft ihre eigenen Einträge. Dokumente in Paperless und Synology Drive löscht nur der Assistent.
+
+- **Sicher doppelt**: selbst aussortieren (der ältere Eintrag bleibt) und melden – `assistent_offen` liefert neben
+  `gruppen` das Feld `meldungen`: `[{id, titel, text, paperless_id | dokument | datei, zurueck}]`. Die Karte zeigt sie oben
+  in „Zu tun“ mit „OK“ und (bei `zurueck: true`) „Doch keine – zurückholen“. Beides kommt als
+  `assistent_entscheiden` mit `gruppe: "meldung"`, `id` und `aktion: ok | zurueck` zurück. Meldungen zählen nirgends mit
+  (`nur_anzahl`, Sensoren); nach „OK“ liefert die Integration sie nicht mehr. Zurückgeholtes wird nie wieder von selbst
+  aussortiert.
+- **Unsicher**: ein Eintrag in `gruppen` mit der Frage „Ist das doppelt?“ und dem Feld `paar`: zwei bis vier
+  `{titel, text, angaben: [[Name, Wert, anders?]], paperless_id | dokument | datei}`. Die Karte zeigt sie direkt unter der
+  Frage nebeneinander, am Handy untereinander; `anders` (wahr) hebt eine abweichende Angabe hervor.
+- **Kein Doppel**: anderes Datum, anderer Betrag, andere Nummer oder eine andere Person – nicht fragen.
