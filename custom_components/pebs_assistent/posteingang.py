@@ -779,6 +779,15 @@ class Posteingang:
             self.k._speichern(dok)
         return {"ok": True, "text": f"Wird an {ZIELE[ziel]['name']} übergeben …"}
 
+    def nicht_weiterleiten(self, dok: dict[str, Any], ziel: str) -> None:
+        """Ab 1.88.0: „Gehört nicht dorthin“ – gilt auch nach dem neuen Auswerten, bis er es wieder dorthin gibt."""
+        dok.setdefault("ziele_antwort", {})[ziel] = "nein"
+        dok["ziele"] = [z for z in dok.get("ziele") or [] if z != ziel]
+        dok["weitergaben"] = [w for w in dok.get("weitergaben") or [] if w.get("ziel") != ziel]
+        self._offen.get(ziel, set()).discard(dok["id"])
+        if ziel == ZIEL_FAHRTENBUCH:
+            self._aufgabe_weg(dok)
+
     @callback
     def _planen(self, ziel: str, dok_id: str, pause: float = WEITERGABE_PAUSE_S) -> None:
         """Kurz sammeln, dann die Integration einmal für alle gesammelten Dokumente anstoßen."""

@@ -32,6 +32,8 @@ from . import verbund_logik as VL
 from .const import (
     DOMAIN,
     FAMILIENAUFGABEN_DOMAIN,
+    GERAETE_DOMAIN,
+    KORRIGIEREN_S,
     KONTOAUSZUEGE_DOMAIN,
     MEDIKAMENTE_DOMAIN,
     NAME,
@@ -41,8 +43,10 @@ from .const import (
     VERBUND_LOG_MAX,
     VERBUND_ORTE_S,
     VERBUND_SUCHEN_S,
+    VERBUND_KORREKTUR,
     VERBUND_ZEITLIMIT_S,
     ZIELE,
+    ZIELE_AUSWERTUNG,
 )
 from .nach_start import async_call_later, async_track_time_interval
 from .posteingang import _kartentypen
@@ -100,11 +104,11 @@ class Verbund:
     def _domains(self, dienst: str) -> list[str]:
         return sorted(d for d, s in self.hass.services.async_services().items() if dienst in s and d != DOMAIN)
 
-    async def _rufen(self, domain: str, dienst: str, daten: dict[str, Any]) -> dict[str, Any] | None:
+    async def _rufen(self, domain: str, dienst: str, daten: dict[str, Any], zeit: float = VERBUND_ZEITLIMIT_S) -> dict[str, Any] | None:
         if not self.hass.services.has_service(domain, dienst):
             return None
         try:
-            async with asyncio.timeout(VERBUND_ZEITLIMIT_S):
+            async with asyncio.timeout(zeit):
                 r = await self.hass.services.async_call(domain, dienst, daten, blocking=True, return_response=True)
         except Exception as err:  # noqa: BLE001 – eine Integration darf die Zentrale nicht stören
             _LOGGER.debug("peBs-Verbund: %s.%s fehlgeschlagen: %s", domain, dienst, err)
@@ -440,10 +444,10 @@ class Verbund:
                 if k in gesehen:
                     continue
                 gesehen.add(k)
-                passend.append({**{x: t.get(x) for x in ("art", "titel", "text", "datum", "betrag")},
+                passend.append({**{x: t.get(x) for x in ("id", "art", "titel", "text", "datum", "betrag")},
                                 "link": {"pfad": self._pfad(t.get("link"))}})
             orte = [{"titel": str(t.get("titel") or "")[:200], "text": str(t.get("text") or "")[:300],
-                     "pfad": (t.get("link") or {}).get("pfad") or ""} for t in VL.buendeln(passend)[:12]]
+                     "pfad": (t.get("link") or {}).get("pfad") or "", "id": str(t.get("id") or "")} for t in VL.buendeln(passend)[:12]]
             treffer[d] = {"name": str(r.get("name") or self._name(d))[:60], "orte": orte}
         ziele = VL.verteilung(treffer, dok.get("weitergaben") or [], {z: i["domain"] for z, i in ZIELE.items()}, gefragt)
         packung = dok.get("packung_stand")
@@ -451,11 +455,127 @@ class Verbund:
             ziele.append({"domain": MEDIKAMENTE_DOMAIN, "name": "peBs Medikamente",
                           "status": "ok" if packung.get("ok") else "fehler",
                           "text": packung.get("text") or "Packungsfoto übergeben.", "orte": []})
+        geraete = dok.get("geraete_stand")
+        if isinstance(geraete, dict) and not geraete.get("ok"):
+            ziele.append({"domain": GERAETE_DOMAIN, "name": "peBs Geräteverwaltung", "status": "fehler",
+                          "text": geraete.get("text") or "Geräte noch nicht übergeben – wird wiederholt.", "orte": []})
+        moeglich = await self._korrekturen(dok, ziele)
         ab = dok.get("ablage") or {}
         pfad = str(dok.get("drive_pfad") or "")
-        return {"ok": True, "id": dok["id"], "ziele": ziele, "eigen": self._eigene_bereiche(dok),
+        return {"ok": True, "id": dok["id"], "ziele": ziele, "moeglich": moeglich, "eigen": self._eigene_bereiche(dok),
                 "paperless": dok.get("paperless_id"), "drive": pfad.rsplit("/", 1)[0] if "/" in pfad else "",
                 "einsortiert": bool(ab.get("erledigt")), "stumm": sorted(stumm)}
+
+    # ------------------------------------------------------------------ Korrigieren (ab 1.88.0)
+
+    @staticmethod
+    def _dok_angaben(dok: dict[str, Any]) -> dict[str, Any]:
+        return {"dokument": dok["id"], "paperless_id": dok.get("paperless_id") or None}
+
+    async def _korrekturen(self, dok: dict[str, Any], ziele: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Je Integration fragen, was sich zurücknehmen lässt (in ``ziele`` eingesetzt) und welche das Dokument noch
+        annehmen könnten → Liste für „Gehört zu“ [{domain, name, wahl}]."""
+        domains = self._domains(VERBUND_KORREKTUR)
+        antworten = await asyncio.gather(*(self._rufen(d, VERBUND_KORREKTUR, {"aktion": "stand", **self._dok_angaben(dok)})
+                                           for d in domains))
+        moeglich: dict[str, dict[str, Any]] = {}
+        for d, r in zip(domains, antworten, strict=True):
+            if not r or not r.get("ok"):
+                continue
+            name = str(r.get("name") or self._name(d))[:60]
+            VL.posten_einsetzen(ziele, d, name, [p for p in r.get("posten") or [] if isinstance(p, dict)])
+            if r.get("annehmen"):
+                moeglich[d] = {"domain": d, "name": name, "wahl": r.get("annehmen_wahl") or []}
+        for z in ziele:
+            if z["domain"] == KONTOAUSZUEGE_DOMAIN and z["orte"] and isinstance(dok.get("zahlung"), dict):
+                z["orte"][0]["korrektur"] = {"id": "zahlung", "weg_text": "Falsche Zahlung"}
+        je_domain = {i["domain"]: z for z, i in ZIELE.items() if z in ZIELE_AUSWERTUNG}
+        for d, z in je_domain.items():
+            g = next((x for x in ziele if x["domain"] == d), None)
+            if g is None and self.k.post.da(z):
+                moeglich[d] = {"domain": d, "name": ZIELE[z]["name"], "wahl": []}
+            elif g is not None and not any(o.get("korrektur") for o in g["orte"]):
+                g["korrektur"] = {"id": "", "weg_text": "Gehört nicht dorthin"}  # übergeben, dort aber (noch) nichts
+        if not dok.get("auswertung") or not dok.get("paperless_id"):
+            return []
+        # was schon dort liegt, wird nicht noch einmal angeboten – ganz Zurückgenommenes hat „Rückgängig“ in der Zeile
+        da = {z["domain"] for z in ziele}
+        fragen = {ZIELE[a["ziel"]]["domain"] for a in dok.get("aufgaben") or []
+                  if a.get("system") == "weiterleiten" and not a.get("erledigt") and a.get("ziel") in ZIELE}
+        return sorted((m for d, m in moeglich.items() if d not in fragen and (d not in da or d == GERAETE_DOMAIN and not any(
+            z["domain"] == d and z["orte"] for z in ziele))), key=lambda m: m["name"].lower())
+
+    async def korrigieren(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst ``korrigieren`` (id, domain, aktion weg|zurueck|aendern|annehmen, eintrag, wert): was ein Dokument in
+        einer Integration bewirkt hat, von hier aus zurücknehmen, ändern oder das Dokument dorthin geben."""
+        dok = self.k._dok(str(daten.get("id") or ""))
+        if dok is None or dok.get("frage"):
+            return {"ok": False, "fehler": "Unbekanntes Dokument (Kennung d…)."}
+        domain, aktion = str(daten.get("domain") or ""), str(daten.get("aktion") or "")
+        eintrag, wert = str(daten.get("eintrag") or ""), str(daten.get("wert") or "")
+        if aktion not in ("weg", "zurueck", "aendern", "annehmen"):
+            return {"ok": False, "fehler": "Unbekannte Aktion (weg, zurueck, aendern, annehmen)."}
+        if domain == DOMAIN:
+            if eintrag != "steuer" or aktion not in ("weg", "zurueck"):
+                return {"ok": False, "fehler": "Das lässt sich hier nicht ändern."}
+            if aktion == "weg":
+                r = self.k._steuer_dienst({"aktion": "setzen", "id": dok["id"], "relevant": False})
+                return {**r, "text": "Steht nicht mehr in der Steuerliste."} if r.get("ok") else r
+            r = self.k._steuer_dienst({"aktion": "automatisch", "id": dok["id"]})
+            return {**r, "text": "Steht wieder in der Steuerliste."} if r.get("ok") else r
+        if domain == KONTOAUSZUEGE_DOMAIN:
+            if aktion != "weg":
+                return {"ok": False, "fehler": "Eine andere Zahlung wählst du unten unter „Zahlung“."}
+            r = await self.k._zahlung_dienst({"aktion": "loesen", "id": dok["id"]})
+            return {**r, "text": "Zahlung gelöst – eine andere wählst du unter „Zahlung“."} if r.get("ok") else r
+        ziel = next((z for z in ZIELE_AUSWERTUNG if ZIELE[z]["domain"] == domain), "")
+        if not ziel and domain not in self._domains(VERBUND_KORREKTUR):
+            return {"ok": False, "fehler": "Diese Integration ist nicht da oder nimmt keine Korrekturen an."}
+        if aktion == "annehmen":
+            return await self._annehmen(dok, domain, ziel, wert)
+        text = "Wird nicht mehr dorthin gegeben."
+        if eintrag:
+            r = await self._rufen(domain, VERBUND_KORREKTUR, {"aktion": aktion, "id": eintrag, "wert": wert,
+                                                              **self._dok_angaben(dok)}, KORRIGIEREN_S)
+            if not r or not r.get("ok"):
+                return {"ok": False, "fehler": str((r or {}).get("fehler") or f"{self._name(domain)} hat nicht geantwortet – "
+                                                                              "bitte gleich noch einmal ansehen.")}
+            text = str(r.get("text") or "Gespeichert.")
+        elif not ziel or aktion != "weg":
+            return {"ok": False, "fehler": "Welcher Eintrag?"}
+        if ziel:
+            if aktion == "weg":
+                self.k.post.nicht_weiterleiten(dok, ziel)
+            else:
+                (dok.get("ziele_antwort") or {}).pop(ziel, None)
+        self.k._speichern(dok)
+        return {"ok": True, "text": text}
+
+    async def _annehmen(self, dok: dict[str, Any], domain: str, ziel: str, wert: str) -> dict[str, Any]:
+        if ziel:
+            return self.k.post.weiterleiten({"id": dok["id"], "ziel": ziel})
+        kopf = self._dok_angaben(dok)
+        stand = await self._rufen(domain, VERBUND_KORREKTUR, {"aktion": "stand", **kopf}) or {}
+        name = str(stand.get("name") or self._name(domain))
+        if stand.get("annehmen") == "lesen":  # braucht Werte, die Claude lesen muss: gezielt neu auswerten
+            wunsch = [w for w in dok.get("ziel_wunsch") or [] if w.get("domain") != domain]
+            dok["ziel_wunsch"] = [*wunsch, {"domain": domain, "name": name,
+                                            "hinweis": str(stand.get("lesen_hinweis") or "")[:600]}]
+            r = self.k._neu_auswerten({"ids": [dok["id"]]})
+            if not r.get("ok"):
+                dok["ziel_wunsch"] = wunsch
+                return r
+            return {"ok": True, "text": f"Claude liest das Dokument noch einmal für {name} – danach steht es dort."}
+        if stand.get("annehmen") != "direkt":
+            return {"ok": False, "fehler": f"{name} kann mit diesem Dokument nichts anfangen."}
+        if stand.get("annehmen_wahl") and not wert:
+            return {"ok": False, "fehler": "Bitte auswählen, wohin genau."}
+        r = await self._rufen(domain, VERBUND_KORREKTUR, {
+            "aktion": "annehmen", "wert": wert, "angaben": self.k.angaben_fuer_integration(dok), **kopf}, KORRIGIEREN_S)
+        if not r or not r.get("ok"):
+            return {"ok": False, "fehler": str((r or {}).get("fehler") or f"{name} hat nicht geantwortet.")}
+        self.k._speichern(dok)
+        return {"ok": True, "text": str(r.get("text") or f"An {name} gegeben.")}
 
     def _eigene_bereiche(self, dok: dict[str, Any]) -> list[dict[str, str]]:
         """Reiter des Assistenten, in denen das Dokument auch steht: Zahlungen, Steuer, Rezepte."""
@@ -472,7 +592,11 @@ class Verbund:
         if s and s.get("relevant"):
             namen = list(dict.fromkeys(p["name"] for p in s.get("posten") or []))
             aus.append({"reiter": "steuer", "titel": f"Steuer {s['jahr']}" if s.get("jahr") else "Steuer",
-                        "text": ", ".join(namen)})
+                        "text": ", ".join(namen), "korrektur": {"id": "steuer", "weg_text": "Nicht für die Steuer"}})
+        elif isinstance(dok.get("steuer_hand"), dict) and dok["steuer_hand"].get("relevant") is False and (
+                (dok.get("auswertung") or {}).get("steuer") or {}).get("relevant"):
+            aus.append({"reiter": "steuer", "titel": "Steuer", "text": "von dir herausgenommen",
+                        "korrektur": {"id": "steuer", "weg": True}})
         n = sum(1 for x in self.k.daten.get("rezepte", {}).values() if x.get("dokument") == dok["id"])
         if n:
             aus.append({"reiter": "rezepte", "titel": "Rezepte", "text": f"{n} {'Rezept' if n == 1 else 'Rezepte'}"})

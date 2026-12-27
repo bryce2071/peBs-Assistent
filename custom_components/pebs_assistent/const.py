@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.87.0"
+VERSION = "1.88.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -381,11 +381,18 @@ EREIGNIS_WERTE = "pebs_assistent_werte_gelesen"  # nach jeder Antwort (herkunft,
 LESEN_PLAETZE = 6  # Bild-Entitäten für Seiten (3 Seiten je Dokument, je zwei Hälften)
 LESEN_TEXT_MAX = 6000  # Zeichen Texterkennung, die Claude zu den Bildern bekommt
 LESEN_PLATZ_S = 75 * 60  # so lange bleibt ein Seitenbild höchstens liegen (Rückfragen gelten eine Stunde als in Arbeit)
+DIENST_KORRIGIEREN = "korrigieren"  # ab 1.88.0: Verarbeitetes zurücknehmen, ändern oder an eine Integration geben
+VERBUND_KORREKTUR = "verbund_korrektur"  # Dienst der Integrationen dafür (docs/verbund.md)
+KORRIGIEREN_S = 90  # manche rechnen danach neu oder laden das Dokument aus Paperless
+GERAETE_DOMAIN = "pebs_geraeteverwaltung"
+GERAETE_ERKANNT = "geraete_erkannt"  # ab 1.88.0: Geräte aus Dokumenten (anlegen, verknüpfen oder fragen)
+GERAETE_VERSUCHE = 20
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
              DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_LABOR_NACHHOLEN,
              DIENST_BELEG_SUCHEN,
              DIENST_UEBERALL_LOESCHEN, DIENST_DUBLETTE, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
+             DIENST_KORRIGIEREN,
              DIENST_STEUER_NACHTRAGEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,

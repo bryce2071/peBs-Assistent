@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.87.0";
+const VERSION = "1.88.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -161,7 +161,6 @@ const NICHTS_GRUND = [
 ];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
-const WEITERLEITEN_ZIELE = ["fahrtenbuch", "krankenkasse", "versicherungen", "strom_wasser"]; // wie const.ZIELE_AUSWERTUNG
 const VERTEILUNG_MERKEN_MS = 60000; // „Verarbeitet und weitergeleitet an“: Antwort der Integrationen so lange merken
 const WEITER_KLASSE = { ok: "gut", fehler: "fehler", hinweis: "sollte" };
 const WEITER_ICON = { ok: "mdi:share-circle", fehler: "mdi:alert-circle-outline", hinweis: "mdi:alert-outline", laeuft: "mdi:progress-clock", geplant: "mdi:timer-sand" };
@@ -5191,16 +5190,16 @@ class PebsAssistentKarte extends HTMLElement {
   _verteilungHtml(d) {
     const v = this._verteilungHolen(d);
     const r = v?.daten;
-    const stand = (st) => ({ ok: ["mdi:check-circle", "gut"], hinweis: ["mdi:alert-outline", "sollte"], fehler: ["mdi:alert-circle-outline", "fehler"] }[st] || ["mdi:progress-clock", ""]);
-    const zeile = (name, orte, { status = "ok", text = "" } = {}) => {
+    const stand = (st) => ({ ok: ["mdi:check-circle", "gut"], hinweis: ["mdi:alert-outline", "sollte"], fehler: ["mdi:alert-circle-outline", "fehler"], weg: ["mdi:close-circle-outline", "aus"] }[st] || ["mdi:progress-clock", ""]);
+    const zeile = (name, orte, { status = "ok", text = "", korrektur = "" } = {}) => {
       const [icon, klasse] = stand(status);
-      return `<li class="vt-ziel ${klasse}"><ha-icon icon="${icon}"></ha-icon><div class="vt-text"><b>${esc(name)}</b>${text ? `<div class="klein">${esc(text)}</div>` : ""}${orte.map((o) => `<div class="vt-ort"><span>${esc(o.titel)}${o.text ? ` <span class="klein">${esc(o.text)}</span>` : ""}</span>${o.knopf || ""}</div>`).join("")}</div></li>`;
+      return `<li class="vt-ziel ${klasse}"><ha-icon icon="${icon}"></ha-icon><div class="vt-text"><b>${esc(name)}</b>${text ? `<div class="klein">${esc(text)}</div>` : ""}${korrektur}${orte.map((o) => `<div class="vt-ort ${o.korrektur?.weg ? "weg" : ""}"><span>${esc(o.titel)}${o.text ? ` <span class="klein">${esc(o.text)}</span>` : ""}</span>${o.knopf || ""}</div>${o.kKnopf || ""}`).join("")}</div></li>`;
     };
     const sprung = (pfad) => (pfad ? `<button class="link" data-aktion="ort" data-pfad="${esc(pfad)}">Öffnen</button>` : "");
     let zeilen = "";
     if (r) {
-      zeilen += (r.ziele || []).map((z) => zeile(z.name, (z.orte || []).map((o) => ({ ...o, knopf: sprung(o.pfad) })), z)).join("");
-      if ((r.eigen || []).length) zeilen += zeile("peBs Assistent", r.eigen.map((o) => ({ ...o, titel: `Reiter ${o.titel}`, knopf: this._nurTab() ? "" : `<button class="link" data-aktion="tab" data-wert="${esc(o.reiter)}">Öffnen</button>` })));
+      zeilen += (r.ziele || []).map((z) => zeile(z.name, (z.orte || []).map((o) => ({ ...o, knopf: sprung(o.pfad), kKnopf: this._korrekturHtml(d, z.domain, o.korrektur) })), { status: z.status, text: z.text, korrektur: this._korrekturHtml(d, z.domain, z.korrektur) })).join("");
+      if ((r.eigen || []).length) zeilen += zeile("peBs Assistent", r.eigen.map((o) => ({ ...o, titel: `Reiter ${o.titel}`, kKnopf: this._korrekturHtml(d, DOMAIN, o.korrektur), knopf: this._nurTab() ? "" : `<button class="link" data-aktion="tab" data-wert="${esc(o.reiter)}">Öffnen</button>` })));
     } else {
       zeilen += (d.weitergaben || []).filter((w) => w.text).map((w) => zeile(w.name, [], { status: w.status, text: w.text })).join("");
     }
@@ -5211,11 +5210,12 @@ class PebsAssistentKarte extends HTMLElement {
     const offen = (d.aufgaben || []).filter((x) => x.system === "weiterleiten" && !x.erledigt && !x.geloescht);
     const frage = offen.length ? `<div class="vt-frage" data-anker="vtfrage:${esc(d.id)}"><div class="person-kopf"><ha-icon icon="mdi:help-circle-outline"></ha-icon><b>Weiterleiten an?</b><span class="klein">noch nicht weitergeleitet – Claude ist unsicher</span></div>
       ${offen.map((x) => `<div class="vt-ort"><span>${esc((this._d?.ziele || []).find((z) => z.ziel === x.ziel)?.name || x.text)}</span>${this._weiterleitenKnoepfe(x, d)}</div>`).join("")}</div>` : "";
-    // von Hand: Ziele, an die es weder ging noch gefragt wird
-    const schon = new Set([...(r?.ziele || []).map((z) => z.domain)]);
-    const wahl = d.auswertung && d.paperless_id && this._hass?.services?.[DOMAIN]?.weiterleiten
-      ? (this._d?.ziele || []).filter((z) => z.da && WEITERLEITEN_ZIELE.includes(z.ziel) && !schon.has(z.domain) && !offen.some((x) => x.ziel === z.ziel) && !(d.weitergaben || []).some((w) => w.ziel === z.ziel)) : [];
-    const hand = wahl.length ? `<div class="vt-hand"><span class="klein">Fehlt etwas? Weiterleiten an:</span> ${wahl.map((z) => `<button class="pchip" data-aktion="weiterleiten" data-dok="${esc(d.id)}" data-wert="${esc(z.ziel)}" title="${esc(z.was)}">${esc(z.kurz || z.name)}</button>`).join("")}</div>` : "";
+    // „Gehört zu“ (ab 1.88.0): alle peBs-Integrationen, die Dokumente annehmen und dieses noch nicht haben
+    const wahl = this._korrigierenDa() ? r?.moeglich || [] : [];
+    const zurueck = (r?.ziele || []).some((z) => z.status === "weg");
+    const auf = this._vtWahl?.dok === d.id ? wahl.find((z) => z.domain === this._vtWahl.domain && z.wahl?.length) : null;
+    const hand = wahl.length ? `<div class="vt-hand" data-anker="vthand:${esc(d.id)}"><span class="klein">${zurueck ? "Gehört stattdessen zu:" : "Fehlt etwas? Gehört auch zu:"}</span> ${wahl.map((z) => `<button class="pchip ${auf?.domain === z.domain ? "an" : ""}" data-aktion="korr" data-tun="${z.wahl?.length ? "wahl" : "annehmen"}" data-dok="${esc(d.id)}" data-domain="${esc(z.domain)}">${esc(z.name.replace(/^peBs /, ""))}</button>`).join("")}</div>
+      ${auf ? `<label class="vt-korr"><span class="klein">${esc(auf.name.replace(/^peBs /, ""))} – wohin?</span>${this._korrekturWahl(d, auf.domain, "", "annehmen", "Bitte wählen …", auf.wahl, "")}</label>` : ""}` : "";
     if (!zeilen && !pl && !dr && !frage) return "";
     const laedt = !r && v?.laedt ? `<div class="klein">Die Integrationen werden gefragt …</div>` : "";
     const fehler = v?.fehler && !r ? `<div class="klein rot">Die Integrationen ließen sich nicht fragen: ${esc(v.fehler)}</div>` : "";
@@ -5228,11 +5228,57 @@ class PebsAssistentKarte extends HTMLElement {
         `Hier steht jede Stelle, an der <b>genau dieses Dokument</b> angekommen ist, mit dem Bereich dort – etwa „Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025“ oder der Vertrag in den Versicherungen. „Öffnen“ springt hin. Gefragt wird beim Aufklappen, die Liste ist also immer der jetzige Stand.`,
         `<b>Grüner Haken</b>: liegt dort. <b>Uhr</b>: wird gerade übergeben. <b>Orange</b>: übergeben, aber dort gibt es keinen Eintrag zu diesem Dokument – dann lohnt ein Blick, ob es richtig erkannt wurde. <b>Rot</b>: hat nicht geklappt, „Erneut versuchen“ steht unten.`,
         `<b>Weiterleiten an?</b> Ist Claude sicher, geht das Dokument automatisch weiter. Ist Claude unsicher (oder das Dokument schlecht lesbar), wird nichts weitergegeben, bis du mit <b>Ja</b> oder <b>Nein</b> antwortest – hier oder unter „Zu tun“, dort steht dieselbe Frage. Eine Tankung schlägt das Fahrtenbuch immer nur vor, sie steht unter „Zu entscheiden“.`,
-        `<b>Fehlt etwas?</b> Mit den Knöpfen gibst du das Dokument selbst an eine weitere Integration. Sie liest dann Paperless neu ein; erkennt sie das Dokument nicht, steht sie danach orange in der Liste.`,
-        `<b>Nein</b> heißt: Der Assistent gibt es nicht weiter. Krankenkasse, Versicherungen und Strom &amp; Wasser sehen Paperless aber auch selbst durch – übernimmt eine davon das Dokument trotzdem, siehst du es hier.`,
+        `<b>Falsch erkannt?</b> (neu in 1.88) Unter jedem Eintrag steht, wie du ihn zurücknimmst – „War kein Gerät“, „Keine Versicherung“, „Kein Einkauf“ … Das Dokument zählt dort dann nicht mehr, auch nach einem neuen Auswerten; gelöscht wird es nicht, und <b>Rückgängig</b> holt es zurück. Stimmt nur die Zuordnung nicht, wählst du daneben den richtigen Vertrag, das richtige Gerät oder die richtige Kostengruppe.`,
+        `<b>Gehört auch zu / Gehört stattdessen zu</b>: Hier stehen alle peBs-Integrationen, die Dokumente annehmen und dieses noch nicht haben. Ein Tipp gibt es dorthin. Braucht die Integration gelesene Werte (Einkäufe, Laborwerte, Medikamente, Gehaltsabrechnungen), liest Claude das Dokument dafür noch einmal – das dauert ein paar Minuten. Bleibt eine Integration danach orange, hat sie darin nichts gefunden.`,
+        `<b>Geräte</b>: Nennt ein Dokument ein Gerät, prüft die Geräteverwaltung, ob es schon in der Liste steht. Neu und eindeutig: automatisch angelegt. Schon da: Dokument angehängt. Vielleicht schon da: Du wirst gefragt, ob es dasselbe ist.`,
+        `<b>Passt es nirgends hin</b>, bleibt es einfach in Paperless abgelegt; ist etwas zu tun, steht es unter „Zu tun“.`,
         `Manche Integrationen holen sich neue Dokumente erst nach einigen Minuten (die Gehaltsabrechnungen z. B. etwa anderthalb Minuten nach der Auswertung). Fehlt etwas gleich nach dem Import, klappe das Dokument kurz darauf noch einmal auf.`,
         `<b>Unterschied zu „Dazu in anderen Integrationen“</b> weiter unten: Dort steht auch Verwandtes, etwa eine Buchung mit derselben Rechnungsnummer, dazu Fragen und Aufgaben.`,
       ])}</div>`;
+  }
+
+  _korrigierenDa() {
+    return !!this._hass?.services?.[DOMAIN]?.korrigieren && !!this._hass?.user?.is_admin;
+  }
+
+  /* Knöpfe an einem Ort (ab 1.88.0): „War kein Gerät“/„Keine Versicherung“ …, Auswahl „Anderer Vertrag …“ bzw. nach dem
+     Zurücknehmen „Rückgängig“. Offene Fragen beantwortet man im Kasten „Jetzt entscheiden“ oder gleich hier. */
+  _korrekturHtml(d, domain, k) {
+    if (!k || !this._korrigierenDa()) return "";
+    const laeuft = this._vtLaeuft === `${d.id}|${domain}|${k.id || ""}`;
+    if (laeuft) return `<div class="vt-korr"><span class="klein">Wird geändert …</span></div>`;
+    const knopf = (tun, icon, text) => `<button class="knopf klein flach" data-aktion="korr" data-tun="${tun}" data-dok="${esc(d.id)}" data-domain="${esc(domain)}" data-eintrag="${esc(k.id || "")}"><ha-icon icon="${icon}"></ha-icon>${esc(text)}</button>`;
+    if (k.weg) return `<div class="vt-korr">${knopf("zurueck", "mdi:undo", "Rückgängig")}</div>`;
+    return `<div class="vt-korr">${k.weg_text ? knopf("weg", "mdi:close", k.weg_text) : ""}${k.wahl?.length ? this._korrekturWahl(d, domain, k.id, "aendern", `${k.wahl_titel || "Ändern"} …`, k.wahl, k.aktuell) : ""}</div>`;
+  }
+
+  _korrekturWahl(d, domain, eintrag, tun, titel, wahl, aktuell) {
+    return `<select class="vt-wahl" data-tun="${tun}" data-dok="${esc(d.id)}" data-domain="${esc(domain)}" data-eintrag="${esc(eintrag || "")}" aria-label="${esc(titel)}"><option value="">${esc(titel)}</option>${wahl.filter((o) => String(o.wert) !== String(aktuell || "")).map((o) => `<option value="${esc(o.wert)}">${esc(o.name)}</option>`).join("")}</select>`;
+  }
+
+  async _korrigieren(dok, domain, aktion, eintrag = "", wert = "") {
+    if (this._vtLaeuft) return;
+    this._vtLaeuft = `${dok}|${domain}|${eintrag}`;
+    this._vtWahl = null;
+    this._render();
+    let r = null;
+    try {
+      r = await this._dienst("korrigieren", { id: dok, domain, aktion, eintrag, wert });
+    } finally {
+      this._vtLaeuft = "";
+    }
+    if (r) this._meldung(r.ok ? r.text || "Gespeichert." : r.fehler || "Nicht geändert.", !r.ok);
+    this._verteilungNeu(dok);
+    this._ladenBald();
+    // manche Integrationen rechnen kurz nach – dann stimmt die Liste ohne erneutes Aufklappen
+    setTimeout(() => this._verteilungNeu(dok), 4000);
+  }
+
+  /* Liste eines Dokuments neu holen; das Bisherige bleibt so lange stehen. */
+  _verteilungNeu(dok) {
+    const v = this._verteilung?.get(dok);
+    if (v && !v.laedt) v.zeit = 0;
+    if (this.isConnected) this._renderSchonend();
   }
 
   /* Ja/Nein zu „Weiterleiten an …?“ – schließt die Aufgabe (erledigt = ja, abgelehnt = nein). */
@@ -7262,6 +7308,9 @@ class PebsAssistentKarte extends HTMLElement {
     r.querySelectorAll("[data-rezept-feld]").forEach((el) => el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", () => {
       if (this._rezeptForm) this._rezeptForm.werte[el.dataset.rezeptFeld] = el.value;
     }));
+    r.querySelectorAll("select.vt-wahl").forEach((el) => el.addEventListener("change", () => {
+      if (el.value) this._korrigieren(el.dataset.dok, el.dataset.domain, el.dataset.tun, el.dataset.eintrag || "", el.value);
+    }));
     r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
       const ziel = { id: el.dataset.dok, aufgabe: el.dataset.aufgabe };
       const vorher = el.dataset.vorher || "offen";
@@ -8794,10 +8843,14 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
-    if (a === "weiterleiten") {
-      const r = await this._dienst("weiterleiten", { id: dok, ziel: el.dataset.wert });
-      if (r) this._meldung(r.ok ? r.text : r.fehler || "Nicht weitergeleitet.", !r.ok);
-      this._ladenBald();
+    if (a === "korr") { // „Verarbeitet und weitergeleitet an“ korrigieren (ab 1.88.0)
+      const { tun, domain, eintrag } = el.dataset;
+      if (tun === "wahl") {
+        this._vtWahl = this._vtWahl?.dok === dok && this._vtWahl.domain === domain ? null : { dok, domain };
+        this._render();
+        return;
+      }
+      await this._korrigieren(dok, domain, tun, eintrag || "");
       return;
     }
     if (a === "status-zurueck") { // „Rückgängig“ nach einem Wechsel in der Auswahl einer Aufgabe (ab 1.59.0)
@@ -9944,6 +9997,7 @@ class PebsAssistentKarte extends HTMLElement {
       .vt-ziel { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--rand); font-size: 13px; } .vt-ziel:first-child { border-top: 0; }
       .vt-ziel > ha-icon { flex: none; --mdc-icon-size: 18px; color: var(--ink2); } .vt-ziel.gut > ha-icon { color: var(--gruen); } .vt-ziel.sollte > ha-icon { color: var(--orange); } .vt-ziel.fehler > ha-icon { color: var(--rot); }
       .vt-frage { border-left: 4px solid var(--orange); background: color-mix(in srgb, var(--orange) 8%, transparent); border-radius: 8px; padding: 6px 10px; margin: 6px 0; font-size: 13px; } .vt-frage .vt-ort { align-items: center; margin-top: 4px; } .vt-ja { display: inline-flex; gap: 6px; flex: none; }
+      .vt-korr { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 6px; } .vt-wahl { max-width: min(100%, 260px); min-height: 32px; border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 0 6px; } .vt-wahl option { color: initial; } .vt-ort.weg > span { color: var(--ink2); text-decoration: line-through; } .vt-ort.weg > span .klein { text-decoration: none; display: inline-block; } .vt-ziel.aus > ha-icon { color: var(--ink2); }
       .vt-hand { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
       .vt-text { flex: 1; min-width: 0; } .vt-ort { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; overflow-wrap: anywhere; } .vt-ort > span { min-width: 0; } .vt-ort .link { flex: none; }
       .person-box .pchips { margin: 6px 0 2px; } .person-kosten { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }

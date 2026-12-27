@@ -40,6 +40,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Kosten, Einkäufe, Laborwerte | `peBs Kostenaufstellung ab`, `peBs Einkäufe ab`, `peBs Laborwerte ab` | `logik.py`, `kern.py`, `werte_lesen.py`, Karte |
 | Als Gerät übernehmen | `Als Gerät übernehmen` | Karte |
 | Verbund aller peBs-Integrationen | `peBs-Verbund` | `verbund.py`, `verbund_logik.py`, `docs/verbund.md` im Hauptordner |
+| Verarbeitetes korrigieren, Geräte aus Dokumenten | `Korrigieren ab`, `Geräte ab` | `verbund.py`, `verbund_logik.py`, `kern.py`, `logik.py`, Karte |
 | „Verarbeitet und weitergeleitet an“ | `Verteilung ab` | `verbund.py`, `verbund_logik.py`, Karte |
 | Sprung aus anderen Karten | `Zentrale Stelle` | Karte, `posteingang.py` |
 | Aussehen und Bedienung der Karte | `Überschriften ab`, `Position halten`, `Suchfelder behalten`, `Kein Knopf im Knopf` | Karte |
@@ -630,6 +631,20 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   „weiterleiten“ und `ziel` (zählt damit unter „Zu tun“); erledigt = ja, ohne Tun = nein, Stand in `dok["ziele_antwort"]`
   (gilt auch nach „Neu auswerten“). Dienst `weiterleiten` (id, ziel) gibt von Hand weiter. Nimmt eine neue Integration Dokumente an, dort `verbund_suchen` oder `verbund_dokumente`
   anbieten – dann erscheint sie von selbst. Tests: `test_verteilung_*`.
+- Korrigieren ab 1.88.0 (Wunsch des Nutzers: alles automatisch Verarbeitete im Dokument ansehen und dort mit einem Knopf
+  zurücknehmen, ändern oder einer anderen Integration geben – mit ALLEN peBs-Integrationen als Ziel): Vertrag
+  `<domain>.verbund_korrektur` in `docs/verbund.md`, Punkt 9. `Verbund._korrekturen` fragt je Integration `stand`, setzt
+  die Posten über `verbund_logik.posten_einsetzen` als `korrektur` an die Orte und liefert `moeglich` (für „Gehört auch
+  zu“). Dienst `korrigieren` (NUR_ADMIN; id, domain, aktion weg|zurueck|aendern|annehmen, eintrag, wert). Bei den Zielen
+  aus `ZIELE_AUSWERTUNG` merkt `post.nicht_weiterleiten` das „nein“ in `ziele_antwort`. `annehmen` mit „lesen“ setzt
+  `dok["ziel_wunsch"]` und wertet neu aus; Claude bekommt ihn als `wunsch` (Regel am Ende von `AUFGABEN_ANLEITUNG`).
+  Ohne eigenen Dienst: Kontoauszüge („Falsche Zahlung“ → `zahlung` loesen) und Steuer (`domain` = Assistent, `eintrag`
+  „steuer“). Karte: `_korrekturHtml`, `_korrekturWahl`, `_korrigieren`. Tests: `tests/test_korrigieren.py`.
+- Geräte ab 1.88.0: Feld `geraete` der Auswertung (`logik.geraete_pruefen`, Regeln `logik.GERAETE_ANLEITUNG`, kommen mit
+  `offene_dokumente` als `geraete_anleitung` – nur, wenn es `pebs_geraeteverwaltung.geraete_erkannt` gibt; Schritt 2u
+  verweist nur darauf). `kern._geraete_melden` gibt sie nach der Auswertung dorthin (Stand `dok["geraete_stand"]`, der
+  Takt wiederholt bis `GERAETE_VERSUCHE`); ob es das Gerät schon gibt, entscheidet allein die Geräteverwaltung
+  (`erkannt.py`): anlegen, verknüpfen oder über „Zu entscheiden“ fragen. Ältere Dokumente werden nicht nachgemeldet.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

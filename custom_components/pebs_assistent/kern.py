@@ -129,7 +129,11 @@ from .const import (
     DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS,
     DIENST_ZUSAMMENHANG,
+    DIENST_KORRIGIEREN,
     DIENST_VERTEILUNG,
+    GERAETE_DOMAIN,
+    GERAETE_ERKANNT,
+    GERAETE_VERSUCHE,
     DIENST_WEITERLEITEN,
     DIENST_EINKAUF_BELEGE,
     DIENST_EINKAUF_NACHHOLEN,
@@ -1274,6 +1278,9 @@ class Dokumentenimport:
             stand = dok.get("packung_stand") or {}
             if stand.get("ok") is False and int(stand.get("versuche") or 0) < PACKUNG_VERSUCHE:
                 await self._packung_melden(dok)
+            stand = dok.get("geraete_stand") or {}
+            if stand.get("ok") is False and int(stand.get("versuche") or 0) < GERAETE_VERSUCHE:
+                await self._geraete_melden(dok)
         await self._abgelaufene_pruefen(jetzt)
         await self._paperless_nachtragen()
         try:  # ab 1.56.0: nächster Schub aus dem Altbestand, wenn er dran ist
@@ -1352,6 +1359,8 @@ class Dokumentenimport:
             return await self.verbund.zusammenhang(daten)
         if name == DIENST_VERTEILUNG:
             return await self.verbund.verteilung(daten)
+        if name == DIENST_KORRIGIEREN:
+            return await self.verbund.korrigieren(daten)
         if name == DIENST_WEITERLEITEN:
             return self.post.weiterleiten(daten)
         if name == DIENST_AUSWERTUNG:
@@ -1638,6 +1647,35 @@ class Dokumentenimport:
         self._speichern()
         return {"ok": bool(r.get("ok")), "text": dok["packung_stand"]["text"]}
 
+    # ------------------------------------------------------------ Geräte für peBs Geräteverwaltung (ab 1.88.0)
+
+    @staticmethod
+    def angaben_fuer_integration(dok: dict[str, Any]) -> dict[str, Any]:
+        """Was eine Integration zum Anlegen braucht: Titel, Absender, Art, Datum, Zusammenfassung, Eckdaten."""
+        aus = dok.get("auswertung") or {}
+        return {k: aus.get(k) for k in ("titel", "absender", "art", "datum", "zusammenfassung", "eckdaten")}
+
+    async def _geraete_melden(self, dok: dict[str, Any]) -> dict[str, Any]:
+        """Geräte eines Dokuments an pebs_geraeteverwaltung.geraete_erkannt – dort wird geprüft, ob es sie schon gibt.
+        Auch mit leerer Liste, wenn vorher welche gemeldet waren (offene Fragen dazu fallen dann weg)."""
+        if not self.hass.services.has_service(GERAETE_DOMAIN, GERAETE_ERKANNT):
+            return {"ok": False}
+        daten = {**self.angaben_fuer_integration(dok), "dokument": dok["id"], "paperless_id": dok.get("paperless_id"),
+                 "geraete": (dok.get("auswertung") or {}).get("geraete") or []}
+        try:
+            r = await self.hass.services.async_call(GERAETE_DOMAIN, GERAETE_ERKANNT, daten, blocking=True,
+                                                    return_response=True)
+        except Exception as err:  # noqa: BLE001 – ein Fehler dort darf die Auswertung nicht aufhalten
+            _LOGGER.warning("peBs Assistent: peBs Geräteverwaltung hat die Geräte nicht übernommen: %s", err)
+            r = {"ok": False, "fehler": str(err)}
+        r = r if isinstance(r, dict) else {}
+        dok["geraete_stand"] = {"ok": bool(r.get("ok")), "text": txt(r.get("text") or r.get("fehler"), 400),
+                                "versuche": int((dok.get("geraete_stand") or {}).get("versuche") or 0) + 1}
+        if r.get("ok") and not daten["geraete"]:
+            dok.pop("geraete_stand")
+        self._speichern()
+        return {"ok": bool(r.get("ok")), "text": txt(r.get("text") or r.get("fehler"), 400)}
+
     # ------------------------------------------------------------ Laborbefunde für peBs Laborwerte (ab 1.74.0)
 
     def _labor_belege(self) -> dict[str, Any]:
@@ -1778,6 +1816,8 @@ class Dokumentenimport:
             antwort.update(self._labor_kontext(labor))
         if wartend and (packung := await self._packung_kontext()):  # Schritt 2t: Packungsfotos (ab 1.76.0)
             antwort.update(packung)
+        if wartend and self.hass.services.has_service(GERAETE_DOMAIN, GERAETE_ERKANNT):  # Schritt 2u (ab 1.88.0)
+            antwort["geraete_anleitung"] = logik.GERAETE_ANLEITUNG
         if mails_wartend and max_mails:
             antwort["mails"] = await self.mail.fuer_claude(max_mails)
             antwort["mail_anleitung"] = ML.MAIL_ANLEITUNG
@@ -1819,6 +1859,8 @@ class Dokumentenimport:
             if dok.get("warte_auf_neu") and dok.get("auswertung"):
                 eintrag["bisher"] = {k: dok["auswertung"].get(k) for k in ("titel", "art", "absender", "datum",
                                                                            "vergleich")}
+            if dok.get("ziel_wunsch"):  # ab 1.88.0: von Hand an eine Integration gegeben, die Claudes Felder braucht
+                eintrag["wunsch"] = [f"{w.get('name')}: {w.get('hinweis')}" for w in dok["ziel_wunsch"]]
             if (herkunft := self.mail.herkunft_fuer_claude(dok)) is not None:
                 eintrag["aus_mail"] = herkunft
             try:
@@ -2041,6 +2083,8 @@ class Dokumentenimport:
         hinweise += p_hinweise
         if packung is not None:
             aus["packung"] = packung
+        if geraete := logik.geraete_pruefen(roh.get("geraete")):  # ab 1.88.0 für peBs Geräteverwaltung
+            aus["geraete"] = geraete
         rezepte, r_hinweise = RL.rezepte_pruefen(roh.get("rezepte"), heute)
         hinweise += r_hinweise
         aus["rezepte"] = rezepte
@@ -2066,6 +2110,7 @@ class Dokumentenimport:
         self.dubletten.aufgabe_dazu(dok)  # ab 1.87.0: eine offene Dubletten-Frage bleibt eine Aufgabe
         dok["auswertung"] = aus
         dok["warte_auf_neu"] = False
+        dok.pop("ziel_wunsch", None)
         dok["fehler"] = ""
         ablage = dok.setdefault("ablage", {})
         if aus["ablage"] and not ablage.get("erledigt") and not dok.get("altbestand"):  # Altbestand: nur Paperless
@@ -2094,6 +2139,8 @@ class Dokumentenimport:
         dok.pop("packung_stand", None)
         if packung is not None:
             ergebnis["packung"] = await self._packung_melden(dok)
+        if aus.get("geraete") or dok.get("geraete_stand"):
+            ergebnis["geraete"] = await self._geraete_melden(dok)
         self._speichern()
         if logik.rechnung_aus_dokument(dok) is not None:  # vielleicht schon bezahlt – in peBs Kontoauszüge nachsehen
             self._abgleich_planen()

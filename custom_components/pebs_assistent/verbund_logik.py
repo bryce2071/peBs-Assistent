@@ -205,6 +205,40 @@ def wg_schluessel(quelle: str, eintrag_id: str) -> str:
 NICHT_GEFUNDEN = "Übergeben und dort eingelesen – einen Eintrag zu genau diesem Dokument gibt es dort aber nicht."
 
 
+def posten_einsetzen(ziele: list[dict[str, Any]], domain: str, name: str, posten: list[dict[str, Any]]) -> None:
+    """Ab 1.88.0: was eine Integration über ``verbund_korrektur`` zum Zurücknehmen anbietet, an die Orte hängen
+    (``korrektur`` je Ort). Ein Posten mit ``treffer`` gehört zu genau diesem Ort; ein einzelner ohne gilt für das ganze
+    Dokument (zurückgenommen: nur noch seine Zeile). Was keinen Ort hat, bekommt eine eigene Zeile."""
+    ganz = len(posten) == 1 and not posten[0].get("treffer")
+    g = next((z for z in ziele if z["domain"] == domain), None)
+    if g is None:
+        if not posten:
+            return
+        g = {"domain": domain, "name": name, "status": "ok", "text": "", "orte": []}
+        ziele.append(g)
+        ziele.sort(key=lambda z: str(z["name"]).lower())
+    for p in posten:
+        k = {x: p.get(x) for x in ("id", "weg", "weg_text", "wahl_titel", "wahl", "aktuell", "offen") if p.get(x) not in (None, "")}
+        if ganz and p.get("weg"):
+            g["orte"] = []
+        ort = g["orte"][0] if ganz and g["orte"] else next(
+            (o for o in g["orte"] if p.get("treffer") and o.get("id") == p["treffer"]), None)
+        if ort is None:
+            ort = {"titel": str(p.get("titel") or "")[:200], "text": "", "pfad": ""}
+            g["orte"].append(ort)
+        if p.get("text") and str(p["text"]) not in str(ort.get("text") or ""):
+            ort["text"] = " · ".join(x for x in (str(p["text"])[:300], ort.get("text")) if x)
+        ort["korrektur"] = k
+    if posten:
+        zustand = [o["korrektur"] for o in g["orte"] if o.get("korrektur")]
+        if all(k.get("weg") for k in zustand) and len(zustand) == len(g["orte"]):
+            g.update(status="weg", text="")
+        elif any(k.get("offen") for k in zustand):
+            g.update(status="hinweis", text="")
+        elif g["status"] == "hinweis" and g["orte"]:
+            g["text"] = ""
+
+
 def verteilung(treffer: dict[str, dict[str, Any]], weitergaben: list[dict[str, Any]], domains: dict[str, str],
                gefragt: set[str]) -> list[dict[str, Any]]:
     """Ziele eines Dokuments, je Integration eine Gruppe: status ok | hinweis | fehler | laeuft, text (nur, wenn er

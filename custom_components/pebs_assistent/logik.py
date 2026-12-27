@@ -400,7 +400,9 @@ AUFGABEN_ANLEITUNG = (
     "personen fehlt, rechne damit und sag in der Antwort, dass er das Geburtsdatum in der Karte unter Einstellungen › "
     "Haushalt hinterlegen kann. Weiterleiten: In ziel nur, was sicher zu einer Integration gehört – das geht automatisch "
     "dorthin. Kommt eine in Frage, bist du aber nicht sicher, nimm sie stattdessen in ziel_unsicher (gleiche Schlüssel); "
-    "er wird dann gefragt, ob es weitergeleitet werden soll. Dafür keine eigene Aufgabe anlegen."
+    "er wird dann gefragt, ob es weitergeleitet werden soll. Dafür keine eigene Aufgabe anlegen. Steht an einem Dokument "
+    "wunsch, hat er es selbst einer Integration zugeordnet: Das gilt, auch wenn du anders entschieden hättest – füll das "
+    "genannte Feld bzw. setz den genannten Dokumenttyp, soweit das Dokument es hergibt."
 )
 
 
@@ -656,6 +658,52 @@ def packung_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any]
     sicherheit = txt(roh.get("sicherheit"), 10).lower()
     aus["sicherheit"] = sicherheit if sicherheit in SICHERHEIT else "mittel"
     return aus, []
+
+
+# ---------------------------------------------------------------- Geräte für peBs Geräteverwaltung (ab 1.88.0)
+
+GERAETE_MAX = 20
+GERAETE_FELDER = {"name": 120, "hersteller": 80, "modell": 100, "artikelnummer": 60, "seriennummer": 60, "mac": 20,
+                  "standort": 60, "garantie_bis": 10, "hinweis": 200}
+GERAETE_ANLEITUNG = (
+    "geraete (Liste, nur wenn das Dokument von einem oder mehreren bestimmten Geräten handelt, die dem Haushalt gehören: "
+    "Rechnung, Kassenzettel, Bestell- oder Lieferbestätigung über ein Gerät, Handbuch, Typenschild, Garantiekarte, "
+    "Inbetriebnahme- oder Wartungsprotokoll, Reparaturrechnung). Gerät = etwas Langlebiges mit Hersteller oder Modell: "
+    "Elektro- und Haushaltsgeräte, Heizung, PV, Netzwerk, Smart Home, Computer, Handy, Unterhaltung, Werkzeug, "
+    "Gartengeräte, medizinische Geräte. Kein Gerät: Verbrauchsmaterial, Zubehör und Ersatzteile ohne eigene Funktion "
+    "(Kabel, Filter, Batterien, Hüllen), Möbel, Kleidung, Lebensmittel, Medikamente, Dienstleistungen, Verträge, Fahrzeuge "
+    "und deren Teile, Zähler des Versorgers, geliehene oder nur erwähnte Geräte, Werbung, Angebote, stornierte oder "
+    "zurückgegebene Ware. Je Gerät {name, hersteller, modell, artikelnummer, seriennummer, menge, kaufpreis, "
+    "garantie_monate, garantie_bis, mac, standort, sicherheit}. name: kurz und erkennbar mit Hersteller und Modell. "
+    "menge: Stückzahl gleicher Geräte (dann ein Eintrag; mit eigenen Seriennummern je Gerät einer). kaufpreis: Gesamtpreis "
+    "dieser Position. Nur, was dasteht – nichts nachschlagen, nichts erfinden, Unlesbares weglassen; der Händler ist nicht "
+    "der Hersteller. sicherheit: „hoch“ nur, wenn es eindeutig ein eigenes Gerät ist und Name oder Modell sicher lesbar "
+    "sind – dann legt peBs Geräteverwaltung es ohne Nachfrage an (oder hängt das Dokument an, wenn es das Gerät schon "
+    "gibt); sonst „mittel“ oder „niedrig“ – dann wird er gefragt. Keine Aufgabe dafür anlegen."
+)
+
+
+def geraete_pruefen(roh: Any) -> list[dict[str, Any]]:
+    """Feld „geraete“ der Auswertung bereinigen (ohne Namen und Modell fällt ein Eintrag weg)."""
+    aus: list[dict[str, Any]] = []
+    for g in roh if isinstance(roh, list) else [roh] if isinstance(roh, dict) else []:
+        if not isinstance(g, dict):
+            continue
+        e: dict[str, Any] = {k: w for k, n in GERAETE_FELDER.items() if (w := txt(g.get(k), n))}
+        e["name"] = e.get("name") or e.get("modell") or ""
+        if not e["name"]:
+            continue
+        for k, hoechstens in (("menge", 999), ("garantie_monate", 600), ("kaufpreis", 1000000)):
+            try:
+                wert = float(g.get(k))
+            except (TypeError, ValueError):
+                continue
+            if 0 < wert <= hoechstens:
+                e[k] = round(wert, 2) if k == "kaufpreis" else int(wert)
+        s = txt(g.get("sicherheit"), 10).lower()
+        e["sicherheit"] = s if s in SICHERHEIT else "mittel"
+        aus.append(e)
+    return aus[:GERAETE_MAX]
 
 
 # ---------------------------------------------------------------- Laborbefunde für peBs Laborwerte (ab 1.74.0)

@@ -791,6 +791,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | Dienst | Zweck |
 |---|---|
 | `pebs_assistent.offene_dokumente` | für die Claude-Aufgabe: wartende Dokumente mit Text und Rahmendaten |
+| `pebs_assistent.korrigieren` | ab 1.88.0: zurücknehmen, ändern oder weitergeben, was ein Dokument in einer anderen peBs-Integration bewirkt hat (nur Administratoren) |
 | `pebs_assistent.auswertung_speichern` | Ergebnis speichern, Paperless und Ablage aktualisieren |
 | `pebs_assistent.lauf` | Rückmeldung der Aufgabe nach jedem Lauf |
 | `pebs_assistent.aufgabe` | Aufgabe abhaken, Zustand (ab 1.59.0 auch abschließen ohne Tun: `hat_sich_erledigt`, `abgelehnt`, `ignoriert`), ab 1.61.0 `spaeter` (zurückstellen bis zu einem Tag), Frist/Text ändern, ausblenden |

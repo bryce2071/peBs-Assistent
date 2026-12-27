@@ -1628,6 +1628,32 @@
           "description": "lauf (with the next scheduled run) or sofort."
         }
       }
+    },
+    "korrigieren": {
+      "name": "Correct processing",
+      "description": "Undo or change what a document did in another peBs integration, or hand it over (administrators only).",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "Document ID (d…)."
+        },
+        "domain": {
+          "name": "Integration",
+          "description": "Integration domain, e.g. pebs_versicherungen."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "weg (does not belong there), zurueck (undo), aendern (other entry) or annehmen (hand over)."
+        },
+        "eintrag": {
+          "name": "Entry",
+          "description": "ID from “verteilung” (korrektur.id)."
+        },
+        "wert": {
+          "name": "New value",
+          "description": "For aendern or annehmen: choice from “verteilung”."
+        }
+      }
     }
   }
 }

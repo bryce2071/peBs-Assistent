@@ -1628,6 +1628,32 @@
           "description": "lauf (mit dem nächsten geplanten Lauf) oder sofort."
         }
       }
+    },
+    "korrigieren": {
+      "name": "Verarbeitung korrigieren",
+      "description": "Von hier aus zurücknehmen oder ändern, was ein Dokument in einer anderen peBs-Integration bewirkt hat, oder es dorthin geben (nur Administratoren).",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung des Dokuments (d…)."
+        },
+        "domain": {
+          "name": "Integration",
+          "description": "Domain der Integration, z. B. pebs_versicherungen."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "weg (gehört nicht dorthin), zurueck (rückgängig), aendern (anderer Eintrag) oder annehmen (dorthin geben)."
+        },
+        "eintrag": {
+          "name": "Eintrag",
+          "description": "Kennung aus „verteilung“ (korrektur.id)."
+        },
+        "wert": {
+          "name": "Neuer Wert",
+          "description": "Bei aendern bzw. annehmen: Auswahl aus „verteilung“."
+        }
+      }
     }
   }
 }

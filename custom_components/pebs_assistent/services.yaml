@@ -1283,6 +1283,34 @@ weiterleiten:
             - versicherungen
             - strom_wasser
 
+korrigieren:
+  fields:
+    id:
+      required: true
+      example: "d1a2b3c4d5e"
+      selector:
+        text:
+    domain:
+      required: true
+      example: "pebs_versicherungen"
+      selector:
+        text:
+    aktion:
+      required: true
+      selector:
+        select:
+          options:
+            - weg
+            - zurueck
+            - aendern
+            - annehmen
+    eintrag:
+      selector:
+        text:
+    wert:
+      selector:
+        text:
+
 verteilung:
   fields:
     id:

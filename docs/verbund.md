@@ -64,6 +64,21 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
    in dem das Dokument liegt („Lohnsteuerbescheinigungen · 2025“) – keine Beträge, Namen oder Inhalte. Der Assistent
    zeigt ihn unter „Verarbeitet und weitergeleitet an“ (Dienst `verteilung`); `zusammenhang` fragt diesen Dienst nicht.
    Jede Integration, die Dokumente übernimmt, bietet `verbund_suchen` (mit `paperless:`/`dokument:`) oder diesen an.
+9. **`<domain>.verbund_korrektur`** (ab Assistent 1.88.0) – damit lässt sich aus dem Dokument heraus zurücknehmen und
+   ändern, was es in der Integration bewirkt hat, und es dorthin geben. Felder: `aktion`, `dokument` (d…), `paperless_id`,
+   `id` (Posten), `wert`, `angaben` (nur `annehmen`: titel, absender, art, datum, zusammenfassung, eckdaten).
+   - `stand` (Standard, ändert nichts) → `{ok, name, posten, annehmen, annehmen_wahl, lesen_hinweis}`. `posten`: `[{id,
+     treffer, titel, text, weg, weg_text, wahl_titel, wahl: [{wert, name}], aktuell, offen}]` – `treffer` = `id` aus
+     `verbund_suchen`/`verbund_dokumente` (der Posten gehört zu genau dieser Zeile); ein einzelner Posten ohne `treffer`
+     gilt für das ganze Dokument. `weg: true` = zurückgenommen (die Karte zeigt „Rückgängig“).
+   - `annehmen`: „“ (nimmt nichts an bzw. läuft über `const.ZIELE`), „direkt“ (Aktion `annehmen`, bei `annehmen_wahl` mit
+     `wert`) oder „lesen“ (braucht ein Feld der Auswertung: Der Assistent lässt neu auswerten und gibt Claude
+     `lesen_hinweis` als `wunsch` mit).
+   - `weg`, `zurueck`, `aendern` (mit `wert`) → `{ok, text}` oder `{ok: false, fehler}`. `weg` löscht nie ein Dokument und
+     gilt auch nach dem neuen Auswerten bzw. Einlesen. Keine Beträge, Werte oder Personen in `titel`/`text`, wenn die
+     Daten in der Integration bleiben sollen.
+   Wer den Dienst anbietet, steht von selbst unter „Gehört zu“ und bekommt die Knöpfe – im Assistenten ist nichts
+   einzutragen.
 
 ## Was die Zentrale tut
 
