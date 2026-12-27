@@ -16,7 +16,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Texterkennung bei Scans | `Textebene ab` | `textebene.py`, `kern.py` |
 | PDFs mit Passwort | `PDFs mit Passwort` | `pdf_schutz.py`, `entsperren.py` |
 | Weitergabe an andere Integrationen, Tankbelege | `Weitergabe:`, `Fahrtenbuch nachsehen`, `Bestätigte Tankbelege` | `const.py`, `posteingang.py`, `logik.py` (`fahrtenbuch_aktion`) |
-| Ablage in Drive, Abschließen, „nichts zu tun“ | `Zwei Ablagen`, `Pfade nachziehen`, `Ablage & Abschluss` | `kern.py`, `logik.py`, Karte |
+| Ablage in Drive (Ordnerauswahl, Dateiname, Rückgängig, Alle einsortieren), Abschließen, „nichts zu tun“ | `Zwei Ablagen`, `Pfade nachziehen`, `Ablage & Abschluss`, `Ab 1.18.0` | `kern.py`, `logik.py`, Karte |
 | Alte Dokumente automatisch abschließen | `Alte selbst abschließen` | `kern.py`, `logik.py`, Karte |
 | Überall löschen | `Überall löschen` | `kern.py` |
 | „Zu tun“, Aufgaben, „Später“ | `Reiter „Zu tun“`, `Aufgaben-Zustände`, `„Später“ ab`, `„Zu tun“ ab` | `logik.py`, `kern.py`, `todo.py`, Karte |
@@ -265,7 +265,39 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   peBs Ordnerstruktur ruft ihn nach jedem Lauf auf – ändern sich Dienst oder Felder, dort (`koordinator`,
   `_assistent_melden`) mitziehen.
 - Ablage & Abschluss: `dok["abgeschlossen"]` (Zeitpunkt oder leer) nimmt ein Dokument nur aus der Liste – Auswertung,
-  Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte). Ab 1.65.0 „Alle mit „nichts zu tun“ abschließen“: Regel ohne HA
+  Aufgaben und Antworten bleiben (Filter „Abgeschlossen“ in der Karte).
+  Ab 1.18.0 (Grundlage; Wunsch des Nutzers am 9.12.2026: „Einsortieren und entfernen“ und weitere Schritte – „was noch
+  Sinn macht“): Bereich „Ablage & Abschluss“ unten in jedem Dokument (`_ablageHtml`, Anker `ablage:<id>`, ersetzt den
+  früheren Abschnitt „Synology Drive“) mit Ablauf-Leiste `_ablaufHtml` (hochgeladen → Paperless → ausgewertet → Aufgaben →
+  einsortiert → abgeschlossen; Finanzguru-Exporte: Kontoauszüge; der nächste offene Schritt blau, offene Aufgaben rot bzw.
+  orange), Feldern `_ablageFelder` (Ordner `data-ordner-feld`: beim Tippen passende vorhandene Ordner zum Antippen
+  `_ordnerTreffer`, darunter „Ordner ist vorhanden“ oder „Neuer Ordner – wird beim Einsortieren angelegt“ `_ordnerInfo`;
+  die Liste kommt vom Dienst `ordner`, 10 Minuten gemerkt in `_ordnerLaden`; Name: `_nameStart`, „Vorschlag übernehmen“
+  `_nameVorschlag` – Claudes `ablage.dateiname`, sonst „JJJJ-MM-TT Absender – Titel“ aus der Auswertung; `dateiname` geht
+  nur mit, wenn das Feld geändert wurde; Beschriftung „Nach:“/„Name:“ ab 1.53.0) und den Knöpfen „Einsortieren &
+  abschließen“, „Nur einsortieren“, „Nur abschließen“ (Aktionen `einsortieren-abschliessen`, `ablegen`, `abschliessen`).
+  Sind Aufgaben offen, kommt erst die Rückfrage `_abschlussFrageHtml` (Häkchen → `aufgaben_erledigen`, sonst bleiben sie
+  unter „Zu tun“). Schon einsortiert: „Anderer Ordner / Name“ (`ander-ordner`, dann `verschieben`) und „Zurück in den
+  Import-Ordner“ (`zurueck-import`); abgeschlossen: „Wieder in die Liste“ (`wieder-oeffnen`). `_meldung(text, fehler,
+  aktion)` zeigt dazu einen Knopf „Rückgängig“ (steht dann 15 statt 7 Sekunden). Eben Abgeschlossenes bleibt sichtbar, bis
+  das Dokument zugeklappt oder Filter bzw. Reiter gewechselt wird (`_ebenZu`); sonst zeigen Abgeschlossene nur der Filter
+  „Abgeschlossen (n)“, die Suche (Filter alle) und eine neue Antwort von Claude; die Zahl am Reiter Dokumente zählt sie
+  nicht. Oben in der Liste (Filter alle/import, ohne Suche) „Alle einsortieren …“ (`_sammelHtml`, `_sammelKandidaten`,
+  Aktionen `sammel-auf|zu|los`: Liste zum Abwählen, „danach abschließen, wenn nichts mehr zu tun ist“) und „Vorschläge
+  holen“ (`sammel-vorschlag` → `neu_auswerten` mit `alle_im_import` und `nur_ohne_vorschlag`). Dienste: `ablegen` –
+  `dateiname` gilt auch bei „Umbenennen“ aus (leer = Namen behalten, weggelassen = Einstellung), `abschliessen` mit
+  `aufgaben_erledigen`, schon einsortiert mit `ordner` = weiter verschieben, nur `dateiname` = am Ort umbenennen,
+  `zurueck` = zurück in den Import-Ordner (alter Name aus `ablage.von`; `post.eigene_datei`, damit der Posteingang die
+  Datei nicht neu einliest), `ids` = jedes in seinen Vorschlag (`_ablegen_alle`; mit `abschliessen` nur die ohne offene
+  Aufgaben, hakt nie etwas ab); `abschliessen` (`id`/`ids`, `aufgaben_erledigen`, `wieder_oeffnen`); `ordner` (nur
+  Antwort). `neu_auswerten` für ein einzelnes Dokument holt ein abgeschlossenes zurück in die Liste, `alle_im_import`
+  lässt Abgeschlossene aus. `zaehler()["abgeschlossen"]`; `WebDav.loeschen(…, ordner=True)` löscht samt Inhalt – nur nach
+  der Leer-Prüfung aufrufen. `ablage.von` ist der Pfad im Import-Ordner vor dem Einsortieren (für `ablegen` mit `zurueck`),
+  `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene löscht `_leere_ordner_weg` – nur diese, nur ganz
+  leere. `ordner` listet Ordner nur, wenn Einsortieren an ist. Tests: `tests/test_ablage.py`. Erklärt wird das zugeklappt
+  im Dokument („Ablage & Abschluss – so geht's“) und im Reiter Dokumente unter „So funktioniert's“ – bei Änderungen beide
+  Texte mitziehen.
+  Ab 1.65.0 „Alle mit „nichts zu tun“ abschließen“: Regel ohne HA
   in `logik.nichts_zu_tun_grund(dok, zahlung_stand, einsortieren)` – None (trägt nicht „nichts zu tun“ oder schon
   abgeschlossen), "" (kommt mit) oder ein Grund aus `NICHTS_ZU_TUN_GRUENDE` (arbeit, problem, rueckfrage, zahlung –
   Stand in `ZAHLUNG_NOCH_OFFEN`, abgeschlossen hieße die Rechnung sonst „erledigt“ –, einsortieren – nur wenn Einsortieren
@@ -277,9 +309,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `_nichtsHtml` (Kasten `.sammel.nichts` nur in den Filtern alle/import, gilt für die Auswahl samt Suche), Texte der
   Gründe `NICHTS_GRUND`, Aktionen `nichts-auf|zu|los|zurueck` (Rückgängig über `_nichtsZurueck`); Abwählen zeichnet nicht
   neu (nur der Knopf). Listen mit eigenem Rollbalken tragen `data-rollen` – `_render` behält ihren Rollstand. Neue
-  Gründe: hier, in `NICHTS_GRUND` und in „So funktioniert's“ (Dokumente) ergänzen. `ablage.von` ist der Pfad im Import-Ordner vor
-  dem Einsortieren (für `ablegen` mit `zurueck`), `ablage.angelegt` sammelt die dafür angelegten Ordner; leer gewordene
-  löscht `_leere_ordner_weg` – nur diese, nur ganz leere. `ordner` listet Ordner nur, wenn Einsortieren an ist.
+  Gründe: hier, in `NICHTS_GRUND` und in „So funktioniert's“ (Dokumente) ergänzen.
 - Zahlungsabgleich (jede Rechnung): Erkennen und Zuordnen in `logik.py` (`rechnung_aus_dokument`, `zahlung_finden`,
   `rechnung_status` – Reihenfolge: Rechnungsnummer, dann Betrag mit Empfänger, dann schwache Merkmale als Vorschlag),
   Ablauf in `kern.py` (`_abgleichen`, Dienst `zahlung`: zuordnen, ablehnen, loesen, pruefen). Die Rechnung hängt
