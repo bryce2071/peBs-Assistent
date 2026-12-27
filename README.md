@@ -724,6 +724,9 @@ ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `f
 `einheit`, `schritt`, `min`, `max`, `hinweis`; bei `auswahl` `optionen` [{wert, name}]) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
 `art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
 `trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
+Ab 1.8.0 darf ein Eintrag `art` tragen: `"vorschlag"` (z. B. eine vorgeschlagene Regel – orange umrandet, Glühbirne
+statt Datum, Chip „Vorschlag“) oder `"regel"` (eine angelegte Regel unter `verworfen`, Filter-Symbol); die Zeile zu
+`verworfen` zählt Regeln eigens („Regel (1)“ bzw. „Regeln (N)“). Vorbild: Regeln „kein Tankbeleg“ in peBs Fahrtenbuch.
 Ab 1.53.1 dürfen `hinweis` (je Eintrag) und `text` (je Gruppe) Zeilenumbrüche („\n“) enthalten: Der Hinweis zeigt sie
 als neue Zeilen, `text` jede Zeile als eigenen Punkt unter „Woher kommen die Einträge?“. Texte sagen, was jeder Knopf
 tut; ein Knopf mit `formular` öffnet erst die Felder und zeigt das im Namen („Kategorie wählen …“), eine `auswahl` ohne

@@ -207,6 +207,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   "rueckrufe"`; Knopf „Rückrufe im peBs Assistent eintragen“ liest `pebs_assistent/ort` und baut daraus den Link
   `<pfad>?pebs=entscheiden&pebs_ziel=pebs_fritzbox&pebs_gruppe=rueckrufe` für ihre Handy-Meldungen) – ändern sich
   `oeffnen`, `ort` oder diese Parameter, dort mitziehen.
+  Gebaut ab 1.7.0 (7.12.2026; Wunsch des Nutzers: alle Hochladen-Möglichkeiten der anderen Karten springen hierher,
+  Aufgaben danach hier, immer mit Link zurück; Entscheidungen zentral hier, in der Integration nur ein Hinweis mit
+  gefiltertem Sprung). Mit `ziel` krankenkasse, versicherungen oder strom_wasser (`ZIELE_SOFORT`, am Dokument
+  `ziel_hinweis`) gibt `posteingang.sofort_weitergeben` das Dokument nach Paperless gleich dorthin, ohne auf die
+  Auswertung zu warten; `herkunft` prüft `logik.herkunft_pruefen` (nur Pfade dieser Home-Assistant-Seite, für
+  „Zurück zu …“ auch im Dokument). Ab 1.8.0 zeigt „Zu entscheiden“ Einträge mit `art` „vorschlag“ bzw. „regel“
+  (README). Bewusst ohne Sprung blieb das Foto vom Typenschild in peBs Hausanalyse (Gerätedaten, kein Dokument).
 - Fragen aus anderen peBs-Karten (Knopf „Claude fragen“ im Baustein „Weitergeben“, der in allen peBs-Karten gleich
   ist): Dienst `frage` (herkunft, schluessel, titel, kontext, text, wann, stunden, pfad) legt je Eintrag eine Frage in
   `daten["fragen"]` an (weitere Fragen zum selben Eintrag kommen dazu). `offene_auftraege` gibt sie wie ein Dokument aus
