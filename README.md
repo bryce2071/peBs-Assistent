@@ -133,7 +133,8 @@ German user interface.*
     Assistenten nachsehen.
   - **Claude wertet alle anderen aus** – mit derselben Aufgabe wie die Dokumente, wählbar sofort (nach etwa 10
     Minuten), höchstens stündlich, höchstens alle 3 Stunden (Standard) oder nur bei den geplanten Läufen; nachts
-    (22:00–06:30) startet kein eigener Lauf. Ergebnis: Kategorie, Zusammenfassung, **muss / sollte / nichts zu tun**
+    (22:00–06:30) startet kein eigener Lauf, und steht ein geplanter Lauf in der nächsten Dreiviertelstunde an,
+    warten die Mails auf ihn (ab 1.21.2). Ergebnis: Kategorie, Zusammenfassung, **muss / sollte / nichts zu tun**
     mit Aufgaben (unter „Zu tun“ mit ✉ und in der To-do-Liste), wichtig, **Phishing-Verdacht**, ein **Gmail-Label**
     als Ablage-Vorschlag, welche **Anhänge** (oder der Mailtext als PDF) als Dokument abgelegt werden sollten und
     zu welcher **peBs-Integration** sie gehören. Die Regeln dafür liefert der Assistent der Aufgabe selbst mit

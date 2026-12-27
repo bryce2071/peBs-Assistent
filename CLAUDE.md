@@ -33,7 +33,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Doppelte Rechnungen | `Doppelte Rechnungen` | `logik.py`, `kern.py`, Karte |
 | Beleg suchen | ``Dienst `beleg_suchen` `` | `kern.py`, `logik.py`, Karte |
 | Beträge vorher → nachher | `Vorher → nachher` | `logik.py` |
-| E-Mails: Abruf, Spam, Abmelden, Gmail | `E-Mail-Postfach`, `Mails ab`, `Gmail-Stand` | `mails.py`, `mail_logik.py`, `postfach.py` |
+| E-Mails: Abruf, Spam, Abmelden, Gmail, wann Claude für Mails startet | `E-Mail-Postfach`, `Sofort-Start für Mails`, `Mails ab`, `Gmail-Stand` | `mails.py`, `mail_logik.py`, `postfach.py` |
 | E-Mails: Abstellen, NAS-Berichte | `Abstellen ab` | `mail_logik.py`, `nas.py` |
 | E-Mails: ähnliche, Auswahl, mehrere markieren | `Ähnliche Mails`, `Alle in dieser Auswahl`, `Mehrere Mails` | `mails.py`, `postfach.py`, Karte |
 | E-Mails für Dexcom | `Integrationen mit eigener Mail-Auswertung` | `const.py`, `mails.py`, `mail_logik.py` |
@@ -498,7 +498,18 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Speichern blendet `aufgaben_uebergeben` sie an der Mail aus (`m["uebergeben"]`). Die Regeln für Claude stehen in
   `mail_logik.MAIL_ANLEITUNG` und kommen mit `offene_dokumente` (Feld `mail_anleitung`) – Änderungen dort brauchen
   kein neues Einfügen der Anweisung (die Arbeitsanweisung ist fast an der 20.000-Zeichen-Grenze: Mail-Regeln deshalb
-  immer in `MAIL_ANLEITUNG`).
+  immer in `MAIL_ANLEITUNG`). Gebaut ab 1.20.0 (9.12.2026) auf Wunsch des Nutzers: alle eingehenden Mails auflisten,
+  von Claude auswerten und beurteilen lassen, Ablage (Gmail-Label) vorschlagen, einer peBs-Integration zuordnen.
+- Sofort-Start für Mails (`Mailkorb.sofort_ids`, Option `mail_claude`: sofort | 1 | 3 (Standard) | lauf): nachts
+  (`MAIL_RUHE`, 22:00–06:30) kein eigener Lauf, und ab 1.21.2 auch nicht, wenn der nächste geplante Lauf
+  (`kern._naechster_lauf`) innerhalb `MAIL_VOR_PLAN_S` (45 Minuten) kommt – der nimmt die Mails mit (Anlass: Sofort-Start
+  um 06:30 und geplanter Lauf um 06:33 hätten dieselben Mails doppelt geholt). „Neu auswerten“ (`m["wunsch"]`) startet
+  immer gleich. Test: `test_sofort_start_fuer_mails` in `tests/test_mails.py`.
+- Websocket-Befehle ab 1.21.1: Kein Feld darf `id` heißen – das ist in Home Assistant die Nummer jeder
+  Websocket-Nachricht; mit einem eigenen `id` scheiterte jeder Aufruf („expected str at 'id'“, die Mail-Liste der Karte
+  blieb leer). Kennungen heißen deshalb `mail` (`pebs_assistent/mails`, `mail_text`, `aehnliche`), `eintrag` usw.
+  `test_websocket_befehle_ohne_feld_id` (`tests/test_mails.py`) prüft die Felder aller Befehle (`tests/ha_attrappe.py`
+  merkt sie sich in `ws_schema`). Neue Websocket-Befehle ebenso.
 - Mails ab 1.24.0: `m["erledigt"]` (Zeitpunkt) nimmt eine Mail aus „Alle“ und aus der Warteschlange für Claude
   (`Mailkorb.wartet`; nur `wunsch` holt sie zurück); mit erledigt abgehakte Aufgaben tragen `mit_mail`, damit
   `wieder_oeffnen` genau sie zurückholt (von Hand geänderte verlieren die Marke). `loeschen`/`spam` verschieben über
