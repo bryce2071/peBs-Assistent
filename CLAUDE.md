@@ -295,7 +295,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   1.62: 3) – gesucht wird ab der ersten Buchung. Übersicht/Sensor: `vermutlich`, `ab` (`kontoauszuege_ab`,
   `vermutlich_erledigt`), `abgleich.vermutlich`. Karte: Stand `vermutlich` (`RECHNUNG_STAND`, Gruppe „Bezahlt“ im Filter),
   Gruppe `vermutlich` ganz unten im Reiter Zahlungen (zugeklappt, grau über `Z_GRAU`, Knöpfe „Als bezahlt markieren“
-  (bis 1.95.0 „Ist bezahlt“)/„Keine Zahlung nötig“), `_kontoauszugZeitraum` („Kontoauszüge vom … bis …“). `_bezahlt_markieren`/`_markierung_loesen`
+  (bis 1.96.0 „Ist bezahlt“)/„Keine Zahlung nötig“), `_kontoauszugZeitraum` („Kontoauszüge vom … bis …“). `_bezahlt_markieren`/`_markierung_loesen`
   sagen bei solchen Rechnungen nicht, dass die Buchung gesucht wird. peBs Kostenaufstellung zeigt den Stand roh
   („Zahlung: vermutlich“). Von selbst abgeschlossen (`auto_zu`, ab 1.94.0) zählt in `_vor_kontoauszug_status` nicht
   als „von dir abgeschlossen“ – die Rechnung bleibt „vermutlich“ (ab 1.96.0).
@@ -1005,12 +1005,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   der Zeitpunkt dieses Ladens. Nach dem Aktualisieren muss dort die neue Zeit stehen.
 - `pebsStand` steht direkt hinter `PebsAktualisieren` und ist in allen peBs-Karten gleich.
 
-## Beschriftung „Als bezahlt markieren“ (Wunsch des Nutzers, ab 1.51.2 und 1.95.1)
+## Beschriftung „Als bezahlt markieren“ (Wunsch des Nutzers, ab 1.51.2 und 1.96.1)
 
 - Jeder Knopf, der eine Zahlung als bezahlt markiert, heißt überall „Als bezahlt markieren“ – im Reiter Zahlungen, in
   `pebs-zahlungen-karte` (Finanzen › Zu überweisen) und in der Zahlungsbox von Dokument und Mail (alle über
   `_zahlungKnoepfe`): offen/überfällig/teilweise (`z-bezahlt`, ab 1.51.2, vorher „Bezahlt“), „Vermutlich erledigt“
-  (`z-bezahlt`, ab 1.95.1, vorher „Ist bezahlt“) und „Buchung fehlt“ (`z-bestaetigen`, ab 1.95.1, vorher „Ist bezahlt“).
+  (`z-bezahlt`, ab 1.96.1, vorher „Ist bezahlt“) und „Buchung fehlt“ (`z-bestaetigen`, ab 1.96.1, vorher „Ist bezahlt“).
   Rückmeldung am Knopf „✓ Als bezahlt markiert“ (beide Aktionen), Meldung nach `bestaetigen` „Als bezahlt markiert – der
   Hinweis „Buchung fehlt“ ist weg.“ (`kern._markierung_bestaetigen`). Neue Knöpfe dieser Art genauso nennen und die
   Hilfetexte („Wichtig zu wissen“, „So funktioniert's“) und README mitziehen.
@@ -1018,3 +1018,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   erledigt“, „Keine Zahlung nötig“, „Wieder offen“; der Tag „Bezahlt“ in Paperless, der Filter „Bezahlt“ und die Gruppen
   „Bezahlt – Buchung wird gesucht“ und „Bezahlt & archiviert“. Die anderen peBs-Integrationen haben (Stand 27.12.2026)
   keinen solchen Knopf – „Bezahlt“ steht dort nur als Spalte, Überschrift oder Summe.
+- Seit 27.12.2026 Grundregel für alle peBs-Integrationen, da wo es Sinn macht (Wunsch des Nutzers): Bekommt eine andere
+  Integration einen Knopf, der etwas als bezahlt markiert, heißt er ebenso „Als bezahlt markieren“ – dieser Abschnitt ist
+  das Vorbild. In den Code-Kommentaren von 1.96.1 (`kern.py`, Karte) steht versehentlich „bis 1.95.0“ statt „bis 1.96.0“ – beim
+  nächsten Update dort mit korrigieren (nur Kommentare, kein eigenes Release dafür).

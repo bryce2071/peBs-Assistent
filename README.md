@@ -452,7 +452,7 @@ German user interface.*
     Zoom, „Öffnen“), bei einer Mail ihren gespeicherten Text mit „In Gmail öffnen“. So lässt sich eine gefundene
     Zahlung prüfen, bevor man sie bestätigt, ohne den Eintrag aufzuklappen. Im Dokument bzw. in der Mail hat der
     Kasten „Mögliche Zahlung gefunden – ist es diese?“ dafür „Dokument hier anzeigen“ über den Vorschlägen.
-  - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“; ab 1.95.1
+  - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“; ab 1.96.1
     heißt jeder Knopf, der als bezahlt markiert, so – auch bei „Vermutlich erledigt“ und „Buchung fehlt“) hakt die
     Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts offen, wird das Dokument abgeschlossen und die Mail, aus
     der es kam, als erledigt markiert; in Paperless „Bezahlt“ statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.
@@ -469,7 +469,7 @@ German user interface.*
     (Dokumenttyp) zählen ab 1.71.0 wie Kassenbons als „laut Beleg bezahlt“.
   - **Trotzdem geprüft**: Der Abgleich sucht die Überweisung weiter. Gefunden → bezahlt, die Rechnung hängt an der
     Buchung. Reichen die Kontoauszüge eine Woche über den Tag von „Als bezahlt markieren“ hinaus und die Buchung fehlt, steht sie
-    unter **Buchung fehlt** (bis 60 Tage danach) – „Als bezahlt markieren“ (`bestaetigen`; bis 1.95.0 „Ist bezahlt“)
+    unter **Buchung fehlt** (bis 60 Tage danach) – „Als bezahlt markieren“ (`bestaetigen`; bis 1.96.0 „Ist bezahlt“)
     oder „Wieder offen“ (`offen`).
     Abgehakte Zahlungsaufgaben unter „Zu tun“ zählen genauso.
   - **Automatisch**: Findet der Abgleich eine Zahlung sicher, ist sie ohne Zutun bezahlt und archiviert; „Zuordnung
