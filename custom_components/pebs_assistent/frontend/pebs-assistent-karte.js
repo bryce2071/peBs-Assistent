@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.98.1";
+const VERSION = "1.98.2";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -1203,6 +1203,10 @@ class PebsLeeren {
     const an = (art, f) => wurzel.addEventListener(art, f, true);
     an("pointerdown", (e) => this.runter(e));
     an("mousedown", (e) => {
+      // Ohne frisches pointerdown hier prüfen: Am Handy schluckt der Griff zum Vergrößern niedriger Textfelder (unten rechts,
+      // für Finger größer) die Berührung, nur mousedown und click kommen an (seit 28.12.2026).
+      const t = this.treffer;
+      if (!t || t.el !== e.target || Date.now() - t.zeit > 2500) this.runter(e);
       if (this.treffer && this.treffer.el === e.target) e.preventDefault(); // Fokus und Einfügemarke bleiben, wo sie sind
     });
     an("click", (e) => this.klick(e));
