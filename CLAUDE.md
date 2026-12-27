@@ -83,6 +83,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Office-Dateien ab 1.93.0: „Error while converting document to PDF“ → bis `OFFICE_VERSUCHE` Mal nach `OFFICE_PAUSE_S` neu.
   Ursache war Gotenberg: „LibreOffice socket not available: context deadline exceeded“ (Startzeit-Grenze 20 s, NAS zu
   langsam); steht nur im Log des Containers, nicht in der Meldung von Paperless.
+  Seit 27.12.2026 im Portainer-Stack „paperlessngx“ beim Dienst `gotenberg`: `--libreoffice-start-timeout=120s` und
+  `--api-timeout=180s` (zurück: beide Zeilen unter `command` löschen, Stack aktualisieren).
 - `_lokale_datei` ab 1.93.0: fehlt die Zwischenkopie, kommt die Datei aus Drive (vorher „bitte neu hochladen“).
 - Doch importieren ab 1.93.0: Dienst `ordner_importieren` (`posteingang.doch_importieren`) nimmt Namen aus `bekannt` –
   die Datei gilt wieder als neu und kommt nach der Ruhezeit dran.
