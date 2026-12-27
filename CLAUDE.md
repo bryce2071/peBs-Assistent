@@ -155,8 +155,11 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `herkunft`, `herkunft_text`. „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden`
   (Fahrtenbuch: `assistent.py`); Aufbau der Antworten siehe README. Nutzer sind das Fahrtenbuch („+ Tanken“, Hinweise
   im Tab Tanken, „Beleg hochladen“), Krankenkassenleistungen („Hochladen“) und ab Versicherungen 1.24.0 dessen
-  Befund „Bezahlt, aber kein Vertrag“ („Dokument hochladen“, Ziel `versicherungen`) – ändert sich `oeffnen`, dort
-  mitziehen.
+  Befund „Bezahlt, aber kein Vertrag“ („Dokument hochladen“, Ziel `versicherungen`) sowie peBs FRITZ!Box-Infos ab
+  1.1.0 (Knopf „… Rückrufe offen“: `oeffnen` mit `ansicht: "entscheiden"`, `ziel: "pebs_fritzbox"`, `gruppe:
+  "rueckrufe"`; Knopf „Rückrufe im peBs Assistent eintragen“ liest `pebs_assistent/ort` und baut daraus den Link
+  `<pfad>?pebs=entscheiden&pebs_ziel=pebs_fritzbox&pebs_gruppe=rueckrufe` für ihre Handy-Meldungen) – ändern sich
+  `oeffnen`, `ort` oder diese Parameter, dort mitziehen.
 - Fragen aus anderen peBs-Karten (Knopf „Claude fragen“ im Baustein „Weitergeben“, der in allen peBs-Karten gleich
   ist): Dienst `frage` (herkunft, schluessel, titel, kontext, text, wann, stunden, pfad) legt je Eintrag eine Frage in
   `daten["fragen"]` an (weitere Fragen zum selben Eintrag kommen dazu). `offene_auftraege` gibt sie wie ein Dokument aus
@@ -799,7 +802,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   („0,99 x 3“) sind eine Position mit der Zeilensumme; keine Position erfinden, damit die Summe stimmt – dann die
   Differenz stehen lassen (peBs Einkäufe bietet „neu lesen“ mit Bildern an).
 - Datei überall ab 1.52.0 (Karte): `_entDokPfad` – `dokument` › gleiche `paperless_id` › `datei` › Paperless (Admin);
-  `_entDokKnopf` (Beschriftung aus `datei_text`, wenn die Datei von der Integration kommt); Zeilen der Details mit
+  `_entDokKnopf` (Beschriftung aus `datei_text`, Symbol aus `datei_icon` – beides seit 1.30.0, wenn die Datei von der Integration kommt; Nutzer: peBs FRITZ!Box-Infos „Nachricht anhören“); Zeilen der Details mit
   eigener Datei (`_entDetailsHtml`, Schlüssel `<Eintrag>§<Zeile>` in `_entDokAuf`, Anker `entd:`/`entdok:`); `_entDoks`
   ist je Platz geschlüsselt (`data-ent-dok-key`), nicht je Adresse – dieselbe Datei darf zweimal offen sein; Audio
   (`c.ton`, `<audio>`); „Ansehen“ im Dokument = `ent-dok` mit Schlüssel `dok:<id>` (`_detailHtml`, Platz unter den
