@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.88.0";
+const VERSION = "1.89.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -2785,6 +2785,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._verworfenAuf = new Set();
     this._entDetails = new Map(); // Details je Eintrag von Hand auf- (true) oder zugeklappt (false)
     this._entAnsicht = this._entAnsichtLesen(); // je Bereich: {auf, details} – im Browser gemerkt
+    this._dubAnsicht = new Map(); // Dubletten-Frage: beide Dokumente von Hand ein- oder ausgeblendet (ab 1.89.0)
     this._entDokAuf = new Set(); // Einträge mit „Dokument anzeigen“ (mit offenem Formular immer)
     this._entDoks = new Map(); // Adresse des Dokuments → {el, pdf, zoom, seiten, bis, …} (bleibt beim Neuzeichnen)
     this._belegSuche = new Map(); // ab 1.53: „Beleg suchen“ je Eintrag bzw. Zeile → {laedt} | {treffer, gesucht, hinweis, mehr} | {fehler}
@@ -3493,7 +3494,7 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         ${mitDok ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
       </div>${this._spaeterForm?.key === schluessel ? this._spaeterFormHtml(a, d, schluessel) : ""}`;
-    if (!auf) return zeile;
+    if (!auf) return mitDok && a.system === "dublette" && !a.erledigt && !zurueck ? zeile + this._dubletteInZeile(d) : zeile; // ab 1.89.0
     // Aufgabe mit aufgeklapptem Dokument: beides in einem kräftigen Rahmen. Nach dem Zuklappen hält die Zeile allein.
     return `<div class="auf-block" data-anker="block:${esc(schluessel)}" data-anker-ersatz="${esc(anker)}">${zeile}
       <div class="einbettung">${d.mail ? this._mailHtml(d, schluessel) : this._dokHtml(d, schluessel)}</div></div>`;
@@ -3750,20 +3751,32 @@ class PebsAssistentKarte extends HTMLElement {
     return this._hilfe(`dubletten-${ort}`, "Dubletten – so geht's", [
       `<b>Wann?</b> Jedes neue Dokument wird vor der Auswertung mit allem verglichen, was in Paperless liegt – egal ob hochgeladen, im Import-Ordner, per Mail oder direkt in Paperless angekommen.`,
       `<b>Sicher doppelt</b> – dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl: Das neue Exemplar wird gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive). Das ältere bleibt mit Auswertung und Aufgaben, wie es ist. Du bekommst nur diese Meldung, keine Aufgabe.`,
-      `<b>Unsicher</b> – fast derselbe Text mit denselben Zahlen, z. B. zweimal gescannt: Dann steht am Dokument die Frage „Ist das doppelt?“ mit Ja und Nein, und nur dann gibt es dafür eine Aufgabe.`,
+      `<b>Unsicher</b> – fast derselbe Text mit denselben Zahlen, z. B. zweimal gescannt: Dann steht unter „Zu tun“ und am Dokument die Frage „Ist das doppelt?“. Darunter siehst du beide Dokumente nebeneinander (am Handy untereinander) und antwortest gleich dort mit Ja oder Nein. „Ja“ löscht nur das neue.`,
       `<b>Kein Doppel</b> ist ein ähnliches Schreiben mit anderem Datum, Betrag oder anderer Nummer (Monatsrechnungen) oder an eine andere Person im Haushalt.`,
       `<b>Zurückholen</b>: Zählt nur der Text, kann z. B. eine digital unterschriebene Fassung als doppelt gelten. „Doch keine – zurückholen“ holt sie aus dem Papierkorb von Paperless, solange er sie noch hat, und lässt sie auswerten.`,
     ]);
   }
 
-  /* Unsicher: die Frage am Dokument. */
-  _dubletteFrageHtml(d) {
+  /* Unsicher: die Frage – am Dokument und (ab 1.89.0) gleich unter ihrer Zeile in „Zu tun“ –, darunter beide Dokumente
+     zum Vergleichen (nebeneinander, schmal untereinander), dann Ja und Nein. Vorschau wie „Ansehen“ (_entDoksEinsetzen). */
+  _dubletteFrageHtml(d, zeigen = true) {
     const f = d.dublette_frage;
     if (!f) return "";
+    const alt = this._entDokPfad({ paperless_id: f.id });
     const url = (this._d?.einstellungen?.paperless_url || "").replace(/\/$/, "");
-    return `<div class="hinweis-box sollte" data-anker="dubfrage:${esc(d.id)}"><ha-icon icon="mdi:content-duplicate"></ha-icon><div><b>Ist das doppelt?</b>
+    const auf = this._dubAnsicht.has(d.id) ? this._dubAnsicht.get(d.id) : zeigen;
+    const seite = (key, kopf, name, pfad) => `<div class="dub-seite"><div><b>${kopf}</b></div><div class="klein">${name}</div>
+        ${pfad ? `<div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(key)}"></div>` : url ? `<a class="knopf klein flach" href="${esc(url)}/documents/${esc(String(f.id))}/details" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>In Paperless ansehen</a>` : ""}</div>`;
+    return `<div class="hinweis-box sollte" data-anker="dubfrage:${esc(d.id)}"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-frage"><b>Ist das doppelt?</b>
       <div>Sieht aus wie „${esc(f.titel)}“ (Paperless #${esc(String(f.id))})${f.gleich ? ` – ${f.gleich} % gleicher Text` : f.art === "claude" ? " – meint Claude" : ""}.</div>
-      <div class="knoepfe"><button class="knopf klein" data-aktion="dub-ja" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Ja, dieses löschen</button><button class="knopf klein flach" data-aktion="dub-nein" data-dok="${esc(d.id)}">Nein, behalten</button>${url ? `<a class="knopf klein flach" href="${esc(url)}/documents/${esc(String(f.id))}/details" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Vorhandenes ansehen</a>` : ""}</div>${this._dubletteHilfe("frage")}</div></div>`;
+      <button class="link" data-aktion="dub-auf" data-dok="${esc(d.id)}" data-wert="${auf ? "0" : "1"}" aria-expanded="${auf ? "true" : "false"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:file-compare"}"></ha-icon>${auf ? "Dokumente ausblenden" : "Beide Dokumente zeigen"}</button>
+      ${auf ? `<div class="dub-paar">${seite(`dubn:${d.id}`, "Neu – „Ja“ löscht dieses", `${esc(d.name)} · ${esc(zeit(d.hochgeladen))}`, `/api/${DOMAIN}/datei/${encodeURIComponent(d.id)}`)}${seite(`duba:${d.id}:${f.id}`, "Schon vorhanden – bleibt", `${esc(f.titel)} · Paperless #${esc(String(f.id))}`, alt)}</div>` : ""}
+      <div class="knoepfe"><button class="knopf klein" data-aktion="dub-ja" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Ja, das neue löschen</button><button class="knopf klein flach" data-aktion="dub-nein" data-dok="${esc(d.id)}">Nein, beide behalten</button></div>${this._dubletteHilfe("frage")}</div></div>`;
+  }
+
+  /* In „Zu tun“ sind die Dokumente der obersten Frage gleich offen, bei weiteren mit einem Tipp – sonst lüde die Liste alle. */
+  _dubletteInZeile(d) {
+    return this._dubletteFrageHtml(d, this._offeneAufgaben().find((x) => x.a.system === "dublette")?.d.id === d.id);
   }
 
   /* Einstellungen: die letzten Dubletten, zugeklappt. */
@@ -9059,9 +9072,10 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "dub-ok") { await this._dienst("dublette", { aktion: "gesehen", id: el.dataset.wert || "" }); await this._laden(); return; }
+    if (a === "dub-auf") { this._dubAnsicht.set(dok, el.dataset.wert === "1"); this._render(); return; }
     if (a === "dub-zurueck" || a === "dub-ja" || a === "dub-nein") {
       const r = await this._dienst("dublette", { aktion: a.slice(4), id: a === "dub-zurueck" ? el.dataset.wert : dok });
-      if (r?.ok) { if (a === "dub-ja") { this._offen = null; this._gezeigteAufraeumen(); } this._meldung(r.text); }
+      if (r?.ok) { if (a === "dub-ja") { this._offen = null; if (String(this._aufAufgabe || "").startsWith(`${dok}:`)) this._aufAufgabe = null; this._gezeigteAufraeumen(); } this._meldung(r.text); }
       else if (r) this._meldung(r.fehler, true);
       this._ladenBald();
       return;
@@ -10153,7 +10167,8 @@ class PebsAssistentKarte extends HTMLElement {
       .herkunft-zeile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
       .chip.akzent { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .hinweis-box.akzent { border-left-color: var(--akzent); } .hinweis-box.akzent > ha-icon { color: var(--akzent); }
-      .dub-liste { min-width: 0; flex: 1; } .dub-zeile { overflow-wrap: anywhere; } .dub-zeile + .dub-zeile { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
+      .dub-liste, .dub-frage { min-width: 0; flex: 1; } .dub-paar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; margin: 6px 0; } .dub-seite { min-width: 0; } .dub-seite .ent-dok-seiten { max-height: 60vh; }
+      @media (max-width: 760px) { .dub-seite .ent-dok-seiten { max-height: 42vh; } } .dub-zeile { overflow-wrap: anywhere; } .dub-zeile + .dub-zeile { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
       .hinweis-box .knoepfe { margin-top: 6px; } .akzent-text { color: var(--akzent); font-weight: 600; } .orange-text { color: var(--orange); }
       .z-vorschlag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; margin-top: 6px; background: var(--wash); }
       /* Reiter Zahlungen */

@@ -41,7 +41,7 @@ German user interface.*
   verglichen. Dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl = Dublette: Das neue Exemplar wird
   gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive), das ältere bleibt; die Karte meldet es, ohne
   Aufgabe, mit „Zurückholen“. Nur bei fast gleichem Text mit denselben Zahlen fragt sie „Ist das doppelt?“ (eine
-  Aufgabe). Andere Datumsangaben, Beträge oder Nummern: kein Doppel. Altbestand wird nie angefasst.
+  Aufgabe) und zeigt dazu beide Dokumente nebeneinander (ab 1.89.0). Andere Datumsangaben, Beträge oder Nummern: kein Doppel. Altbestand wird nie angefasst.
 - **Direkt in Drive ablegen**: Dateien, die du (z. B. am PC oder mit der Drive-App) direkt in den Import-Ordner legst,
   werden automatisch importiert – **5 Minuten nach der letzten Änderung** im Ordner, damit du weitere Dateien
   nachlegen kannst. Ein **Unterordner wird ein Dokument**: Fotos und PDFs darin werden nach Namen sortiert zu einem

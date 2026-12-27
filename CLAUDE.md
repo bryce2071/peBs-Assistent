@@ -86,7 +86,9 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Claude: Feld `dublette_von` der Auswertung (Regel in `AUFGABEN_ANLEITUNG`) – gelöscht wird nur, was `vergleichen`
   bestätigt, sonst Frage. Dienst `dublette` (gesehen, zurueck, ja, nein; NUR_ADMIN, nicht in `aufgabe.md`). Import-Ordner
   (`_datei`) und Paperless-Eingang löschen gleiche Dateien ebenso. Karte: `_dublettenHtml` (Zu tun, Dokumente; zählt nie
-  mit), `_dubletteFrageHtml`, `_dublettenEinstellungHtml`, Aktionen `dub-ok|zurueck|ja|nein`. Tests:
+  mit), `_dubletteFrageHtml`, `_dublettenEinstellungHtml`, Aktionen `dub-ok|zurueck|ja|nein|auf`. Ab 1.89.0 zeigt die Frage
+  beide Dokumente (`.dub-paar`, Schlüssel `dubn:`/`duba:`, Wahl in `_dubAnsicht`), auch direkt unter der Zeile in „Zu tun“
+  (`_dubletteInZeile`; Wunsch des Nutzers: entscheiden, ohne hin und her zu springen). Tests:
   `tests/test_dubletten.py`.
 - Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
   `PAPERLESS_EINGANG_S` fragt er Paperless nach Dokumenten ohne den Import-Tag (`Paperless.neue_dokumente`, Filter
