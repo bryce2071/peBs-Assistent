@@ -8,6 +8,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 
 | Thema | Suchwort | Dateien |
 | --- | --- | --- |
+| Import-Ordner beobachten (5 Minuten Ruhezeit, Unterordner = ein Dokument, eigene Kopien) | `Posteingang ab 1.3.0` | `posteingang.py`, `logik.py`, `quellen.py` |
 | Import-Ordner (Umzug beim Wechsel, Ordner mit „_“), doppelte Dateien | `Import-Ordner:`, `Doppelte im Import-Ordner` | `posteingang.py`, `logik.py` |
 | Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
@@ -15,13 +16,14 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
 | Texterkennung bei Scans | `Textebene ab` | `textebene.py`, `kern.py` |
 | PDFs mit Passwort | `PDFs mit Passwort` | `pdf_schutz.py`, `entsperren.py` |
-| Weitergabe an andere Integrationen, Tankbelege | `Weitergabe:`, `Fahrtenbuch nachsehen`, `Bestätigte Tankbelege` | `const.py`, `posteingang.py`, `logik.py` (`fahrtenbuch_aktion`) |
+| Weitergabe an andere Integrationen (Finanzguru-Export, Feld `ziel`), Tankbelege | `Weitergabe:`, `Weitergabe ab 1.3.0`, `Fahrtenbuch nachsehen`, `Bestätigte Tankbelege` | `const.py`, `posteingang.py`, `logik.py` (`fahrtenbuch_aktion`, `ziele_pruefen`, `finanzguru_erkennen`) |
 | Ablage in Drive (Ordnerauswahl, Dateiname, Rückgängig, Alle einsortieren), Abschließen, „nichts zu tun“ | `Zwei Ablagen`, `Pfade nachziehen`, `Ablage & Abschluss`, `Ab 1.18.0` | `kern.py`, `logik.py`, Karte |
 | Alte Dokumente automatisch abschließen | `Alte selbst abschließen` | `kern.py`, `logik.py`, Karte |
 | Überall löschen | `Überall löschen` | `kern.py` |
 | „Zu tun“, Aufgaben, „Später“ | `Reiter „Zu tun“`, `Aufgaben-Zustände`, `„Später“ ab`, `„Zu tun“ ab` | `logik.py`, `kern.py`, `todo.py`, Karte |
 | „Zu entscheiden“ | `„Zu entscheiden“ ab`, ``Feld `tabelle` ``, `Datei überall` | Karte |
 | Fragen an Claude, Antworten, Abhaken | `Fragen aus anderen`, `Antworten und Abhaken` | `kern.py`, `logik.py`, Karte |
+| Ungelesene Antworten von Claude (grüner Marker, Kopfzeile, Filter „Neue Antworten“) | `Neue Antworten ab 1.5.0` | Karte |
 | Fragen an Claude als orange Zahl (Menü, Tab, Reiter, Eintrag; Baustein „Weitergeben“) | `Claude-Fragen zählen ab`, `Ab 1.97.0 (dieselbe Regel` | `logik.py`, `kern.py`, `sensor.py`, Karte |
 | Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
@@ -64,6 +66,9 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
 - In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-Assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Arbeiten gleichzeitig andere Sitzungen über dieselbe MCP-Verbindung mit Home Assistant, starten sie nach ihren Updates ebenfalls neu – vor Prüfungen im Supervisor-Log nachsehen („Restarting homeassistant“; im Log des ha_mcp-Add-ons zeigt `check_config` kurz davor, über welche Verbindung der Neustart kam).
 - Pushen andere Sitzungen gleichzeitig (am 09.12.2026 dreimal hintereinander): vor dem Push `git fetch`, auf `origin/main` neu aufsetzen und die eigene Nummer über das neueste Release hinaus erhöhen – eine Nummer, die nicht höher als das letzte Release ist, lehnt die Action ab. Antwortet die MCP-Verbindung zu Home Assistant mit „Bad Gateway“, startet Home Assistant meist gerade neu: ein bis zwei Minuten warten, mit `ha_get_hacs_info` nachsehen, was schon installiert ist, erst dann wiederholen.
+- Startet die Action „Release“ nach dem Push nicht (am 07.12.2026 bei 1.5.0: Push angekommen, nach 7 Minuten noch kein
+  Lauf), über ihren Auslöser `workflow_dispatch` starten: `gh workflow run release.yml -R bryce2071/peBs-Assistent --ref
+  main` (die Prüfung ebenso mit `validate.yml`). Die Action legt Tag und Release dann wie sonst an – nichts von Hand taggen.
 - Die Action „Prüfen“ läuft auch hassfest: In `translations/*.json` keine spitzen Klammern (z. B. `<Eintrag>`) – Platzhalter in Großbuchstaben schreiben (`EINTRAGS-ID`), sonst schlägt die Prüfung fehl (so in 1.22.1 behoben).
 
 ## Datenschutz
@@ -77,6 +82,26 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `rezept_logik.py` (E-Rezepte: prüfen, Ablauf, zusammenführen, Teilen lesen, Zugangscode entfernen, `REZEPT_ANLEITUNG`), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`, Echtheit des Absenders und Abmelde-Wege lesen und bewerten), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen` und `verschieben`, beides nur auf Knopfdruck in der Karte).
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten und nach einem Wechsel umziehen, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Import-Ordner: Ordner mit „_“ vorne bleiben liegen (`logik.ignorieren(name, ordner=True)`) – peBs Ordnerstruktur legt Unsortierbares nach `00 Eingang/_Unsortiert/<Ordner>`, weil „00 Eingang“ der Import-Ordner ist; ändert sich eins davon, im anderen Repo mitziehen. Wechselt der Import-Ordner, zieht `posteingang._umzug_pruefen` den Inhalt um (Stand in `daten["import"]`: `bisher`, `umzug` mit allen Wegen alt → neu; ab 1.22.0, so am 10.12.2026 „HA Dokumentenimport“ → „00 Eingang“). peBs Kontoauszüge liest `import_ordner` und `ordner_beobachten` aus den Optionen dieses Eintrags und zeigt den Ordner als Ablage für neue Finanzguru-Exporte (ab Kontoauszüge 1.12.0, `hilfen.assistent_eingang`) – die beiden Optionen nicht umbenennen, sonst dort mitziehen.
+- Posteingang ab 1.3.0 (Import-Ordner beobachten; Klasse `Posteingang` am Kern als `post`; Wunsch des Nutzers vom
+  07.12.2026: Dateien auch direkt in den Import-Ordner in Drive legen, Import 5 Minuten nach der letzten Änderung, damit er
+  nachlegen kann – die Wartezeit nur für so abgelegte Dateien, Uploads in der Karte gehen sofort; ein Unterordner = ein
+  Dokument). `pruefen` läuft alle `BEOBACHTEN_S` (PROPFIND Tiefe 1, `quellen.WebDav.eintraege` mit Größe, Änderung und
+  ETag). Je Kandidat eine `marke` (Datei: Größe:Änderung:ETag; Unterordner: seine Dateien zusammen); importiert wird erst,
+  wenn sie sich `RUHE_S` lang nicht geändert hat. Erstes Ansehen, anderer Ordner oder Wiedereinschalten (Option
+  `ordner_beobachten`, Dienst `einstellungen` Feld `beobachten`): Grundstand – was schon da ist, kommt nach
+  `daten["beobachten"]["bekannt"]` und bleibt liegen (ein 24-Stunden-Fenster war verworfen: aus der Liste Entferntes wäre
+  neu importiert worden). `logik.ignorieren` überspringt Verstecktes, Halbfertiges („.part“, „.crdownload“ …) und Ordner
+  mit „_“. Unterordner (`_unterordner`): alles zuerst laden, Fotos und PDFs nach Namen (`logik.natuerlich`) mit
+  `pdf_bauen.zusammenfuegen` zu einem PDF, andere Dateien als eigene Dokumente; die Teile wandern nach
+  `_Originale/<Unterordner>` (`ORIGINALE`). Grenzen: `MAX_DRIVE_BYTES`, leere Dateien bis `LEER_WARTEN_S` abwarten,
+  `MAX_DRIVE_VERSUCHE_IMPORT`; gleicher Inhalt (SHA-256, `_schon_da`) wird nicht noch einmal angelegt. Legt der Assistent
+  selbst eine Datei in den Ordner (eigene Kopie, neue Fassung, Ablage zurück), ruft er vorher `post.eigene_datei(name)`:
+  sie gilt `EIGENE_HALTEN_S` als bekannt. Karte: wartende Dateien `_wartendHtml`, Schalter `_beobachtenHtml`.
+  Stolperstein (1.4.1): `time.monotonic()` zählt ab dem Hochfahren des Rechners und ist kurz nach einem Neustart klein –
+  nie gegen einen Vorgabewert 0.0 vergleichen. `self._eigene.get(name, 0.0) >= frist` hielt in den ersten 15 Minuten nach
+  einem Neustart jede neue Datei für eine eigene und überging sie (aufgefallen, weil die Tests in CI fehlschlugen).
+  Richtig ist `_eigen_frisch` (nur Namen mit Zeitstempel); die Fixture `_frisch_gestartet` in
+  `tests/test_posteingang.py` setzt `monotonic` auf 60 s und hält das fest.
 - Zu groß für Paperless ab 1.93.0 (`zu_gross.py` – ohne HA, blockierend; Kern: `_anders_senden`, `_verkleinert_ersetzen`): Paperless
   rechnet Seiten mit 400 dpi in Bilder um, Pillow bricht bei mehr als 178.956.970 Pixeln ab („DecompressionBombError“).
   Anlass: Scan-PDF mit 3264 × 2448 Punkt (1 Pixel = 1 Punkt) → 246,6 Mio. Pixel bei nur 8 Megapixeln im Foto. Reagiert
@@ -133,6 +158,19 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   mit `art` tageslimit|doppelt|fehler). Mehr als `PAPERLESS_EINGANG_MAX_TAG` je 24 Stunden nicht von selbst; die Karte
   holt sie mit `paperless_uebernehmen`. Option `paperless_eingang` (Karte, Dienst `einstellungen`).
 - Weitergabe: Die Ziele (Integration, Dienst, Kartentyp) stehen in `const.ZIELE`. Ändert eine dieser Integrationen ihren Dienst oder ihre Antwort (z. B. `fahrtenbuch.tankbelege_suchen` → `ergebnis[].aktion`, `pebs_kontoauszuege.importieren` → `importe`, `neu`), hier mitziehen.
+- Weitergabe ab 1.3.0 (Grundlage; Wunsch des Nutzers vom 07.12.2026: alle Dateiimporte nur noch über den Assistenten,
+  er erkennt selbst, worum es geht und wohin es gehört). Finanzguru-Export: `logik.finanzguru_erkennen` am Namen oder an
+  den Spalten der xlsx-Datei (`_FINANZGURU_SPALTEN`); `post.kontoauszuege` legt ihn ohne Claude in den Ordner von peBs
+  Kontoauszüge (Pfad aus deren Daten; Datei aus Drive verschieben, sonst hochladen) und ruft `importieren` mit
+  `neu_lesen: False` – Text „Danke! Finanzguru-Export erkannt – …“, Status `weitergegeben`, nach Fehlern neu im Takt.
+  Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser (`ZIELE_AUSWERTUNG`): Claude entscheidet mit dem Feld `ziel`
+  der Auswertung (höchstens zwei, `logik.ziele_pruefen` mit Kurzformen; fehlt das Feld, rät `logik.ziele_raten` aus Art
+  und Titel; Regel in `anweisung/arbeitsanweisung.md`, Punkt m). `nach_auswertung` stößt dann `aktualisieren` an – die
+  Integrationen lesen das Dokument selbst aus Paperless –, gebündelt über `WEITERGABE_PAUSE_S`, nach Fehlern alle
+  `WEITERGABE_WIEDERHOLEN_S` bis `MAX_WEITERGABE_VERSUCHE`. Tankbelege: nach der Paperless-Ablage `fahrtenbuch_anbieten`
+  → `tankbelege_suchen` mit `tage: 3`; Paperless-Titel „Tankbeleg …“ heißen „Tankquittung …“ (`logik.paperless_titel`).
+  Die Karte zeigt je Ziel einen Chip und „<Dashboard › Ansicht> öffnen“ (`orte_laden`, gilt `ORTE_S`). Seitdem dazu:
+  unsichere Ziele erst fragen (`Verteilung ab`), `Fahrtenbuch nachsehen` (ab 1.57.1).
 - Fahrtenbuch nachsehen ab 1.57.1 (`posteingang._fahrtenbuch_nachsehen`, `_fahrtenbuch_einzeln`,
   `fahrtenbuch_abgleichen`): Ein „ok“ des Fahrtenbuchs, das weder Auswertung (`ziele`) noch Upload (`ziel_hinweis`)
   bestätigen, wird nach der Auswertung neu erfragt (`nach_auswertung` plant das Fahrtenbuch); antwortet es „nein“
@@ -176,6 +214,16 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   einmal je Minute, sofort nach dem Anlegen) und ersetzt nur den Hinweis unter den Knöpfen (`angelegtSpan` – ein offenes
   Frage-Feld bleibt); erledigt → „· erledigt“, gelöscht → kein Hinweis. Gleich in allen peBs-Karten mit dem Baustein –
   beim Übernehmen in neue Karten mitnehmen. Beschreibung samt Abgleich für ältere Karten: CLAUDE.md in peBs-ha_familytasks.
+- Neue Antworten ab 1.5.0 (Karte; Wunsch des Nutzers vom 07.12.2026: an jedem Eintrag mit ungelesener Antwort von Claude
+  ein Marker): `_neueAntworten(d, mitOffen)` = beantwortete Rückfragen ohne `gelesen`; mit `mitOffen` auch die, die beim
+  Aufklappen neu waren – `_neuGezeigt` (Map Rückfrage → Dokument) hält sie, bis ihr Dokument wieder zu ist
+  (`_gezeigteAufraeumen` nach jedem Auf- und Zuklappen); als gelesen meldet sie `_antwortenGelesen` (Dienst `auftrag`,
+  aktion `gelesen`). Grüner Marker „neue Antwort von Claude“ an jeder Aufgabe in „Zu tun“ (Aktion `antwort` →
+  `_antwortZeigen` klappt das Dokument unter der Aufgabe auf) und am Dokument; aufgeklappt stehen neue Antworten ganz oben
+  (`.neue-antworten`; `_rueckfrageHtml(d, oben)` lässt sie unten weg). „N neue Antworten von Claude“ in der Kopfzeile
+  (Aktion `antworten`) zeigt den Reiter Dokumente mit Filter „Neue Antworten“, bei genau einem Dokument gleich
+  aufgeklappt. Der Hinweis in „Zu tun“ für Antworten zu Dokumenten ohne offene Aufgabe ging in 1.23.0 im Bereich
+  „Rückfragen an Claude“ auf; seitdem dazu: Sprung an den oberen Rand (1.58.1), Marker auch an Mails.
 - Antworten und Abhaken ab 1.68.0: `frage` nimmt `antwort_auf` (Kennung einer Rückfrage derselben Frage →
   `a["antwort_auf"]`; `offene_auftraege` gibt dann `antwort_auf` {frage, antwort, beantwortet} mit) und `erledigen`
   (`logik.erledigen_sauber`: domain mit „pebs_“ vorne, ziel, was; `frage_holen` setzt es bei jeder Frage neu – fehlt
