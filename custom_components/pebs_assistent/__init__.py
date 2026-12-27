@@ -136,6 +136,7 @@ from .const import (
     WS_MAIL_TEXT,
     WS_ANWEISUNG,
     WS_ANZEIGE,
+    WS_GIROCODE,
     WS_MAILS,
     WS_MAILS_GMAIL,
     WS_ORT,
@@ -205,6 +206,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_aehnliche)
     websocket_api.async_register_command(hass, ws_anweisung)
     websocket_api.async_register_command(hass, ws_anzeige)
+    websocket_api.async_register_command(hass, ws_girocode)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -377,6 +379,22 @@ async def ws_mail_text(hass: HomeAssistant, connection: websocket_api.ActiveConn
         return
     connection.send_result(msg["id"], {"id": m["id"], "text": await kern.mail.text(m["id"]),
                                        "anhaenge": m.get("anhaenge") or []})
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_GIROCODE, vol.Required("eintrag"): str,
+                                  vol.Optional("iban"): str})
+@websocket_api.async_response
+async def ws_girocode(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ab 1.98.0: GiroCode für eine offene Überweisung (Reiter Zahlungen) – IBAN aus dem Text der Rechnung oder
+    eingetippt, geprüft mit peBs Kontoauszüge, dazu der QR-Code. Gespeichert wird nichts."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    if not _darf(kern, connection.user):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
+        return
+    connection.send_result(msg["id"], await kern.girocode(msg["eintrag"], msg.get("iban") or ""))
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_ANWEISUNG})

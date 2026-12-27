@@ -29,6 +29,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Ohne Buchung ab`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
 | Rechnungen älter als die Kontoauszüge („vermutlich erledigt“, Zahlungsaufgaben selbst abschließen) | `älter als die Kontoauszüge`, `_vermutlich_abhaken` | `logik.py`, `kern.py`, Karte |
 | Knöpfe „Als bezahlt markieren“ (Beschriftung, Wunsch des Nutzers) | `Beschriftung „Als bezahlt markieren“` | Karte, `kern.py` |
+| GiroCode (QR-Code zum Überweisen), IBAN lesen und prüfen | `GiroCode ab` | `girocode.py`, `kern.py`, `__init__.py`, Karte |
 | Doppelte Rechnungen | `Doppelte Rechnungen` | `logik.py`, `kern.py`, Karte |
 | Beleg suchen | ``Dienst `beleg_suchen` `` | `kern.py`, `logik.py`, Karte |
 | Beträge vorher → nachher | `Vorher → nachher` | `logik.py` |
@@ -447,6 +448,35 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   (Zustand `_zDoppeltWahl`), `_doppelVon`, `_zGruppeVon`, `_doppeltInfoHtml`, Aktionen `z-doppelt-wahl|nein`,
   `z-doppelt`, `z-nicht-doppelt`, `z-doppelt-zeigen`. Testdaten mit mehreren Rechnungen brauchen eigene Nummern (sonst
   sind sie Doppel). Tests: `test_doppelte_rechnungen*`, `test_doppelt_im_stand` (logik), `test_doppel*` (kern).
+- GiroCode ab 1.98.0 (Wunsch des Nutzers vom 27.12.2026: „Ja“ auf die Frage, die IBAN zu erfassen, damit jede Zahlung
+  einen GiroCode zum Scannen in der Sparda-App bekommt): `girocode.py` (ohne HA) – `im_text` (IBAN im Text: Länge je
+  Land `LAENGE` (SEPA), Prüfziffer Mod 97; einzelne Leerzeichen erlaubt; bei DE/AT Lesefehler O→0, I/l→1 nur, wenn die
+  Prüfziffer dann stimmt; `eigen` nach „Ihre IBAN“, „Ihr Konto“, „Zahlungspflichtiger“ u. Ä. im Satz davor
+  (`_EIGEN`, `VOR_ZEICHEN`); `rang` 2 = „Bankverbindung“, „zahlbar“, „überweisen“, „Empfänger“ davor, 1 = „IBAN“;
+  `name` aus „Kontoinhaber:“/„Empfänger:“ in der Nähe; `bic` nur außerhalb des EWR), `kennung` (= `finanzguru.kennung`
+  in peBs Kontoauszüge, Test pinnt den Wert – ändert es sich dort, hier mitziehen), `epc_text` (EPC069-12: BCD, 002,
+  UTF-8, SCT, BIC nur außerhalb `EWR`, Name ≤ 70, IBAN, „EUR12.30“ oder leer, Zweck-Code leer, RF-Referenz
+  (`rf_gueltig`) oder Freitext ≤ 140, leere Felder am Ende weg, ≤ 331 Byte; ValueError mit Satz für die Karte) und
+  `qr` (eigener Encoder: Fehlerkorrektur M, Byte-Modus, Version 1–13, Maske nach Strafpunkten; Zeilen aus „0“/„1“ ohne
+  Rand). An 525 Texten (1–331 Byte, mit Umlauten) mit OpenCV (`QRCodeDetectorAruco`) gegengelesen; der einfache
+  `QRCodeDetector` scheitert an einzelnen gültigen Masken. `tests/test_girocode.py` liest den Code selbst zurück
+  (Formatbits, Zickzack, Reed-Solomon, Byte-Modus). Kern: `girocode(eid, iban)` (nur für `logik.zu_ueberweisen`; Text
+  über `_giro_text` – Mail-Text bzw. `content` aus Paperless –, höchstens `KANDIDATEN_MAX` IBANs, je `_giro_pruefen`,
+  eigene Konten fallen weg, bekannte zuerst; `iban` = gewählte oder eingetippte, falsch → `ok: false, eingabe: true`;
+  Name: Kontoinhaber › erster Empfänger der Rechnung › Absender; Betrag `logik.offener_betrag`; Zweck „<zweck_name>
+  <zweck>“ außer „Verwendungszweck“ und RF; QR im Executor). `_giro_pruefen` fragt `pebs_kontoauszuege.buchungen` mit
+  `kennung` (ab Kontoauszüge 1.49.0 – nie die IBAN), dann mit `empfaenger` (`logik.empfaenger_suchwoerter`: die ersten
+  zwei besonderen Wörter des Namens) und `richtung: aus` → art eigen | bekannt | anders (eigene Überweisungen an diesen
+  Empfänger gingen an eine andere IBAN – Warnung) | neu | ungeprueft (älteres Kontoauszüge lehnt das Feld ab). Gespeichert
+  wird keine IBAN, auch nicht eine eingetippte (Test prüft `kern.daten` und die Aufrufe). Websocket
+  `pebs_assistent/girocode` (`eintrag`, `iban`; `_darf` wie die anderen). Karte: Knopf „GiroCode“ in `_zahlungKnoepfe`
+  (offen/überfällig/teilweise, nicht bei Gutschriften), Kasten `_giroHtml` direkt darunter (Zustand `_giro` je Eintrag,
+  `_giroHolen`, Aktionen `z-giro` – mit `data-wert` eine andere IBAN bzw. „neu“ = erneut –, `z-giro-eintippen`,
+  `z-giro-hand`, `z-giro-bild`; Kopieren über `z-kopieren`; Eingabe in `_form["giro:<id>"]`), `giroSvg` (immer schwarz
+  auf Weiß, 4 Module Rand), `giroPng` (Download wie die CSV der Steuer – in der App von Home Assistant kommt er nicht
+  immer an), `GIRO_PRUEFUNG` (Kasten gut/–/muss/sollte), `zuUeberweisen`. Hilfe zugeklappt im Kasten („GiroCode – so
+  geht's“: Scannen am PC/Tablet, Woher die IBAN kommt, Prüfung, Empfängerüberprüfung der Bank seit 9.10.2025) und unter
+  „So funktioniert's“ im Reiter Zahlungen.
 - Karte: Reiter `zahlungen` (`_zahlungenHtml`, Gruppen `ZAHLUNGS_GRUPPEN`, aufgeklappte Zeile `<Eintrag>:zahlung`
   mit `_dokHtml`/`_mailHtml` als Einbettung, Knöpfe `_zahlungKnoepfe` auch in der Zahlungsbox von Dokument und Mail).
   Kartentyp `custom:pebs-zahlungen-karte` (Klasse `PebsZahlungenKarte`, Option `nur_tab`): nur dieser Reiter, z. B.

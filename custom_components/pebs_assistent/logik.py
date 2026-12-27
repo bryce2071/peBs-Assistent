@@ -2632,6 +2632,15 @@ def _namen_woerter(namen: list[str]) -> tuple[set[str], set[str]]:
     return besonders, lang
 
 
+def empfaenger_suchwoerter(name: Any, anzahl: int = 2) -> str:
+    """Ab 1.98.0 (GiroCode): die ersten besonderen Wörter eines Empfängernamens („Stadtwerke Musterstadt GmbH“ →
+    „stadtwerke musterstadt“) für den Filter empfaenger von peBs Kontoauszüge – dort müssen alle Wörter im Namen der
+    Buchung stehen, deshalb ohne Rechtsform und allgemeine Wörter."""
+    besonders, _lang = _namen_woerter([str(name or "")])
+    reihe = [w for w in re.split(r"[^0-9a-z]+", _norm_text(name)) if w in besonders]
+    return " ".join(list(dict.fromkeys(reihe))[:anzahl])
+
+
 def _aehnlich(a: str, b: str, grenze: float) -> bool:
     return a == b or (len(a) >= 5 and len(b) >= 5 and SequenceMatcher(None, a, b).ratio() >= grenze)
 

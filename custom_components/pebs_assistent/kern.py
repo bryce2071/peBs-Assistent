@@ -282,6 +282,7 @@ from .logik import (
 from . import mail_logik as ML
 from . import rezept_logik as RL
 from . import steuer_logik as SL
+from . import girocode as GC
 from .dubletten import Dubletten
 from .entsperren import Entsperren
 from .mails import Mailkorb
@@ -4847,6 +4848,121 @@ class Dokumentenimport:
         """Ab 1.64.0: erster Tag, ab dem Zahlungen gesucht werden – die erste Buchung in peBs Kontoauszüge (vom letzten
         Abgleich). Rechnungen davor ohne gefundene Zahlung gelten als vermutlich erledigt (logik.vor_kontoauszuegen)."""
         return str(self.daten.get("abgleich", {}).get("ab") or "")
+
+    # ------------------------------------------------------------------ GiroCode (ab 1.98.0)
+
+    async def girocode(self, eid: Any, iban: Any = "") -> dict[str, Any]:
+        """GiroCode für eine offene Überweisung (Reiter Zahlungen, Knopf „GiroCode“; Websocket pebs_assistent/girocode).
+
+        Die IBAN kommt bei jedem Abruf neu aus dem Text der Rechnung (Paperless) bzw. der Mail (girocode.im_text) –
+        gespeichert wird keine; mit ``iban`` die gewählte oder eingetippte. Jede IBAN prüft peBs Kontoauszüge über ihre
+        Kennung (_giro_pruefen): eigenes Konto (fällt aus der Wahl), bekannt, neu oder – Warnung – das Geld ging an
+        diesen Empfänger bisher an eine andere IBAN. Antwort: name, iban, iban_anzeige, betrag, zweck, rf, quelle,
+        pruefung {art, text}, kandidaten [{iban, anzeige, art}], qr (Zeilen aus 0/1), hinweis bzw. fehler."""
+        e = self._eintrag(eid)
+        if e is None:
+            return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht mehr."}
+        st = self.zahlung_status(e, dt_util.now().date(), str(self.daten.get("abgleich", {}).get("bis") or ""))
+        if not logik.zu_ueberweisen(st):
+            return {"ok": False, "fehler": "Diese Zahlung ist nicht (mehr) zu überweisen."}
+        gewaehlt = GC.kompakt(iban)
+        if gewaehlt and not GC.gueltig(gewaehlt):
+            return {"ok": False, "eingabe": True,
+                    "fehler": "Diese IBAN stimmt nicht – Länge oder Prüfziffer passen nicht. Bitte noch einmal von der "
+                              "Rechnung abschreiben."}
+        namen = [x for x in (logik.rechnung_oder_aufgabe(e) or {}).get("empfaenger") or [] if x]
+        hinweis = ""
+        try:
+            text = await self._giro_text(e)
+        except QuellenFehler as err:
+            text, hinweis = "", f"Den Text der Rechnung konnte der Assistent nicht laden ({err})."
+        funde = sorted((f for f in GC.im_text(text) if not f["eigen"]), key=lambda f: (-f["rang"], f["stelle"]))
+        kandidaten: list[dict[str, Any]] = []
+        for f in funde[:GC.KANDIDATEN_MAX]:
+            pruefung = await self._giro_pruefen(f["iban"], namen)
+            if pruefung["art"] != "eigen":  # eines der eigenen Konten – kein Empfänger
+                kandidaten.append({**f, "pruefung": pruefung})
+        kandidaten.sort(key=lambda k: k["pruefung"]["art"] != "bekannt")  # schon bezahlte IBAN zuerst
+        wahl = next((k for k in kandidaten if k["iban"] == gewaehlt), None) if gewaehlt else \
+            (kandidaten[0] if kandidaten else None)
+        if gewaehlt and wahl is None:  # eingetippt
+            wahl = {"iban": gewaehlt, "name": "", "bic": "", "hand": True,
+                    "pruefung": await self._giro_pruefen(gewaehlt, namen)}
+        zweck = str(st.get("zweck") or "")
+        if zweck and st.get("zweck_name") not in (None, "", "Verwendungszweck") and not GC.rf_gueltig(zweck):
+            zweck = f"{st['zweck_name']} {zweck}"
+        betrag = logik.offener_betrag(st) or None
+        antwort: dict[str, Any] = {
+            "ok": True, "hinweis": hinweis, "betrag": betrag, "zweck": GC.zeile(zweck, 140),
+            "kandidaten": [{"iban": k["iban"], "anzeige": GC.anzeige(k["iban"]), "art": k["pruefung"]["art"]}
+                           for k in kandidaten],
+        }
+        if wahl is None:
+            antwort.update(iban="", qr=[], name=GC.zeile(namen[0] if namen else "", 70), hinweis=hinweis or (
+                "In der Rechnung steht keine IBAN, die der Assistent sicher lesen kann – bitte von der Rechnung "
+                "abschreiben." if text.strip() else "Zu dieser Zahlung gibt es keinen Text, in dem eine IBAN stehen "
+                "könnte – bitte von der Rechnung abschreiben."))
+            return antwort
+        name = GC.zeile(wahl.get("name") or (namen[0] if namen else "") or (e.get("auswertung") or {}).get("absender")
+                        or "", 70)
+        antwort.update(iban=wahl["iban"], iban_anzeige=GC.anzeige(wahl["iban"]), name=name, bic=wahl.get("bic") or "",
+                       quelle="hand" if wahl.get("hand") else "text", pruefung=wahl["pruefung"],
+                       rf=GC.rf_gueltig(zweck), qr=[])
+        try:
+            inhalt = GC.epc_text(name, wahl["iban"], betrag, zweck, wahl.get("bic"))
+        except ValueError as err:
+            antwort["fehler"] = str(err)
+            return antwort
+        antwort["qr"] = await self.hass.async_add_executor_job(GC.qr, inhalt)
+        return antwort
+
+    async def _giro_text(self, e: dict[str, Any]) -> str:
+        """Text, in dem die IBAN steht: die Mail selbst bzw. das Dokument in Paperless (mit Texterkennung)."""
+        if e.get("mail"):
+            return await self.mail.text(e["id"])
+        pl = self._paperless()
+        if pl is None or not e.get("paperless_id"):
+            return ""
+        return str((await pl.dokument(e["paperless_id"])).get("content") or "")
+
+    async def _giro_pruefen(self, iban: str, namen: list[str]) -> dict[str, Any]:
+        """IBAN mit peBs Kontoauszüge prüfen – nur über die Kennung (girocode.kennung), nie mit der IBAN selbst.
+        art: eigen | bekannt | anders (Warnung) | neu | ungeprueft, text für die Karte."""
+        if not self._kontoauszuege_da():
+            return {"art": "ungeprueft",
+                    "text": "Nicht mit den Kontoauszügen geprüft – peBs Kontoauszüge ist nicht eingerichtet."}
+        k = GC.kennung(iban)
+        try:
+            alle = (await self._buchungen({"kennung": k, "pro_seite": 1})).get("kennung")
+        except Exception:  # noqa: BLE001 – ältere peBs Kontoauszüge kennen das Feld nicht (Schema lehnt es ab)
+            alle = None
+        if not isinstance(alle, dict):
+            return {"art": "ungeprueft", "text": "Nicht mit den Kontoauszügen geprüft – dafür braucht es peBs "
+                                                 "Kontoauszüge ab Version 1.49.0."}
+        if alle.get("eigenes_konto"):
+            return {"art": "eigen", "text": "Achtung: Das ist eines deiner eigenen Konten."}
+        if alle.get("gleich"):
+            n = int(alle["gleich"])
+            z = alle.get("gleich_zuletzt") or {}
+            return {"art": "bekannt", "text": f"Bekannt: Mit dieser IBAN gibt es "
+                    f"{'eine Buchung' if n == 1 else f'{n} Buchungen'} in den Kontoauszügen – zuletzt am "
+                    f"{logik.datum_de(z.get('datum') or '')} ({logik.euro_text(abs(float(z.get('betrag') or 0)))})."}
+        woerter = logik.empfaenger_suchwoerter(namen[0]) if namen else ""
+        if woerter:
+            try:
+                fremd = (await self._buchungen({"kennung": k, "empfaenger": woerter, "richtung": "aus",
+                                                "pro_seite": 1})).get("kennung") or {}
+            except Exception:  # noqa: BLE001
+                fremd = {}
+            if fremd.get("ueberwiesen_anders"):
+                z = fremd.get("anders_zuletzt") or {}
+                return {"art": "anders", "text": f"Achtung: Deine Überweisungen an {namen[0]} gingen bisher an eine "
+                        f"andere IBAN – zuletzt am {logik.datum_de(z.get('datum') or '')} "
+                        f"({logik.euro_text(abs(float(z.get('betrag') or 0)))}). Prüf die Rechnung, bevor du bezahlst, "
+                        "und frag im Zweifel beim Empfänger nach – über eine Telefonnummer, die du schon kennst, nicht "
+                        "über eine aus dieser Rechnung."}
+        return {"art": "neu", "text": "Neu: Mit dieser IBAN gibt es noch keine Buchung in den Kontoauszügen – vor dem "
+                                      "Freigeben Empfänger und IBAN mit der Rechnung vergleichen."}
 
     @staticmethod
     def _doppelt(e: dict[str, Any]) -> bool:

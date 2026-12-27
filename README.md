@@ -447,6 +447,18 @@ German user interface.*
   archiviert (90 Tage), Doppelt – aussortiert (ab 1.63.0, 90 Tage) und ab 1.64.0 „Vermutlich erledigt – älter als die
   Kontoauszüge“ (zugeklappt, mit „Als bezahlt markieren“ und „Keine Zahlung nötig“). Oben steht, welchen Zeitraum die
   Kontoauszüge abdecken („vom … bis …“).
+  - **GiroCode** (ab 1.98.0): An jeder Zahlung unter „Zu überweisen“ (auch im Kasten „Zahlung“ von Dokument und Mail)
+    öffnet „GiroCode“ direkt darunter einen QR-Code nach EPC069-12 (Version 002, UTF-8) mit Empfänger, IBAN, offenem
+    Betrag und Verwendungszweck (eine Gläubigerreferenz „RF…“ ins Feld dafür) – zum Scannen mit der Banking-App
+    (Überweisung per QR-Code bzw. Foto), dazu jede Angabe zum Kopieren und „Als Bild speichern“ (PNG). Die IBAN liest
+    der Assistent bei jedem Öffnen frisch aus dem Text der Rechnung in Paperless bzw. der Mail und prüft Länge und
+    Prüfziffer (bei DE/AT werden Lesefehler wie O statt 0 behoben, wenn die Prüfziffer dann stimmt); gespeichert wird
+    keine. Die eigene Bankverbindung („Ihre IBAN“, „Ihr Konto“, „Zahlungspflichtiger“ …) und die eigenen Konten aus
+    peBs Kontoauszüge kommen nicht in den Code; stehen mehrere IBANs auf der Rechnung, lässt sich wählen, findet er keine,
+    wird sie abgetippt. Geprüft wird mit peBs Kontoauszüge (ab 1.49.0) nur über eine Prüfsumme der IBAN: **Bekannt**
+    (schon Buchungen mit dieser IBAN), **Neu** oder **Achtung**, wenn eigene Überweisungen an diesen Empfänger bisher an
+    eine andere IBAN gingen – das typische Zeichen einer gefälschten Rechnung. Websocket `pebs_assistent/girocode`
+    (`eintrag`, optional `iban`).
   - **Dokument gleich darunter** (ab 1.62.0): Der Chip, der sagt, woher eine Zahlung kommt („Rechnung vom …“,
     „E-Mail“), ist ein Knopf – er zeigt die Datei direkt unter der Zahlung (dieselbe Vorschau wie „Ansehen“: Seiten,
     Zoom, „Öffnen“), bei einer Mail ihren gespeicherten Text mit „In Gmail öffnen“. So lässt sich eine gefundene

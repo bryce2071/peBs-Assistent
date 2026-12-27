@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.97.1";
+const VERSION = "1.98.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -152,6 +152,45 @@ const SUCHE_STAENDE = ["ueberfaellig", "offen", "teilweise", "markiert", "fehlt"
 const Z_GRAU = ["archiv", "doppelt", "vermutlich"]; // Gruppen im Reiter Zahlungen mit grauem Balken (Erledigtes)
 // ab 1.71: „Bar bezahlt“ – abhaken und archivieren wie „Als bezahlt markieren“, aber ohne Suche nach einer Buchung
 const BAR_KNOPF = (id) => `<button class="knopf klein flach" data-aktion="z-bar" data-dok="${id}" title="Bar bezahlt: abhaken und archivieren – ohne Suche nach einer Buchung und ohne „Buchung fehlt“"><ha-icon icon="mdi:cash"></ha-icon>Bar bezahlt</button>`;
+// ab 1.98.0: steht unter „Zu überweisen“ (wie logik.zu_ueberweisen) – nur dort gibt es den GiroCode
+const zuUeberweisen = (r) => ["ueberfaellig", "offen", "teilweise"].includes(r?.stand) && r?.richtung !== "ein";
+// ab 1.98.0: GiroCode – Prüfung der IBAN mit peBs Kontoauszüge → Klasse des Kastens und Symbol
+const GIRO_PRUEFUNG = {
+  bekannt: ["gut", "mdi:shield-check-outline"],
+  neu: ["", "mdi:shield-outline"],
+  anders: ["muss", "mdi:shield-alert-outline"],
+  eigen: ["sollte", "mdi:account-alert-outline"],
+  ungeprueft: ["", "mdi:shield-off-outline"],
+};
+// QR-Code (Zeilen aus „1“ = dunkel und „0“, ohne Rand) als SVG: immer schwarz auf Weiß mit vier Modulen Rand – im
+// dunklen Design liest eine Banking-App ihn sonst nicht.
+const giroSvg = (zeilen) => {
+  const n = zeilen.length;
+  const g = n + 8;
+  let d = "";
+  zeilen.forEach((z, y) => {
+    for (let x = 0; x < n;) {
+      if (z[x] !== "1") { x++; continue; }
+      let l = 1;
+      while (x + l < n && z[x + l] === "1") l++;
+      d += `M${x + 4} ${y + 4}h${l}v1h-${l}z`;
+      x += l;
+    }
+  });
+  return `<svg class="giro-qr" viewBox="0 0 ${g} ${g}" shape-rendering="crispEdges" role="img" aria-label="GiroCode"><rect width="${g}" height="${g}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+};
+// Derselbe QR-Code als PNG (zum Speichern): 10 Pixel je Modul.
+const giroPng = (zeilen, skala = 10) => new Promise((fertig) => {
+  const n = zeilen.length;
+  const c = document.createElement("canvas");
+  c.width = c.height = (n + 8) * skala;
+  const k = c.getContext("2d");
+  k.fillStyle = "#fff";
+  k.fillRect(0, 0, c.width, c.height);
+  k.fillStyle = "#000";
+  zeilen.forEach((z, y) => { for (let x = 0; x < n; x++) if (z[x] === "1") k.fillRect((x + 4) * skala, (y + 4) * skala, skala, skala); });
+  c.toBlob(fertig, "image/png");
+});
 const ARCHIV_TAGE = 90; // so lange stehen Bezahlte unter „Bezahlt & archiviert“
 const IN_ARBEIT = ["neu", "drive", "paperless", "wartet"];
 // ab 1.65.0: warum ein Dokument mit „nichts zu tun“ bei „Alle abschließen“ in der Liste bleibt – nichts_grund von der
@@ -2891,6 +2930,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._mailAuf = null; // aufgeklappte Mail
     this._mailText = new Map(); // ganzer Text je Mail (nach „Ganzen Text anzeigen“)
     this._zMailText = new Map(); // ab 1.62: Text je Mail für die Anzeige an der Zahlung → {laedt} | {text} | {fehler}
+    this._giro = new Map(); // ab 1.98: offener GiroCode je Eintrag → {laedt, daten, fehler, eingabe_fehler, eintippen}
     this._mailWahl = {}; // Zuordnen/Ablegen je Mail: {ziel, anhaenge: Set, mail_pdf, label, archivieren}
     this._mailEntfernen = null;
     this._mailFrage = null; // Rückfrage vor Erledigt (mit offenen Aufgaben), Löschen, Spam: {id, art} – id "*" = alle in der Liste
@@ -4562,6 +4602,9 @@ class PebsAssistentKarte extends HTMLElement {
       k.push(`<button class="knopf klein flach" data-aktion="z-keine" data-dok="${id}"><ha-icon icon="mdi:cancel"></ha-icon>Keine Zahlung nötig</button>`);
     } else if (s && r.stand !== "fehlt") k.push(`<button class="knopf klein" data-aktion="z-erledigt" data-dok="${id}" title="Die Zahlung steht nicht in den Kontoauszügen, ist aber erledigt (bar, von einem anderen Konto, verrechnet …): abhaken und archivieren – ohne „Buchung fehlt“ und ohne weitere Vorschläge"><ha-icon icon="mdi:check-decagram-outline"></ha-icon>Keine Zahlung gefunden – trotzdem erledigt</button>`);
     if (["ueberfaellig", "offen", "teilweise"].includes(r.stand) && r.richtung !== "ein") {
+      // ab 1.98: GiroCode zum Scannen mit der Banking-App – IBAN frisch aus der Rechnung, geprüft mit den Kontoauszügen
+      const giroAuf = this._giro.has(e.id);
+      k.push(`<button class="knopf klein flach" data-aktion="z-giro" data-dok="${id}" aria-expanded="${giroAuf ? "true" : "false"}" title="GiroCode zum Scannen mit der Banking-App – Empfänger, IBAN, Betrag und Verwendungszweck sind dann ausgefüllt"><ha-icon icon="${giroAuf ? "mdi:chevron-up" : "mdi:qrcode"}"></ha-icon>GiroCode</button>`);
       // nach einer Suche ohne Treffer ist „trotzdem erledigt“ der Hauptknopf (ab 1.67)
       k.push(`<button class="knopf klein${s ? " flach" : ""}" data-aktion="z-bezahlt" data-dok="${id}"><ha-icon icon="mdi:check"></ha-icon>Als bezahlt markieren</button>`);
       k.push(BAR_KNOPF(id));
@@ -4588,7 +4631,74 @@ class PebsAssistentKarte extends HTMLElement {
     // (bis 1.66 hieß der Knopf bei „Buchung fehlt“ „Suchen“ – seit „Nochmals suchen“ wie sonst „Kontoauszüge“)
     if (ka?.ort && suche && (["bezahlt", "fehlt", "teilweise"].includes(r.stand) || r.ohne_buchung)) k.push(`<button class="knopf klein flach" data-aktion="kontoauszug" data-pfad="${esc(ka.ort.pfad)}" data-suche="${esc(suche)}"><ha-icon icon="mdi:bank-outline"></ha-icon>Kontoauszüge</button>`);
     const gesucht = s ? `<div class="klein z-gesucht"><ha-icon icon="mdi:magnify-remove-outline"></ha-icon>Nochmals gesucht ${esc(zeit(s.zeit))}${s.bis ? ` (Kontoauszüge bis ${esc(datum(s.bis))})` : ""}: ${Number(s.treffer) > 0 ? `${s.treffer === 1 ? "eine mögliche Zahlung" : `${esc(String(s.treffer))} mögliche Zahlungen`} – keine war es` : "keine passende Zahlung gefunden"}.</div>` : "";
-    return gesucht + (k.length ? `<div class="knoepfe">${k.join("")}</div>` : "") + (this._zDoppeltWahl === e.id && r.stand !== "doppelt" ? this._doppeltWahlHtml(e) : "");
+    return gesucht + (k.length ? `<div class="knoepfe">${k.join("")}</div>` : "") + (this._zDoppeltWahl === e.id && r.stand !== "doppelt" ? this._doppeltWahlHtml(e) : "")
+      + (this._giro.has(e.id) && zuUeberweisen(r) ? this._giroHtml(e) : "");
+  }
+
+  /* ab 1.98.0: GiroCode einer offenen Überweisung – direkt unter den Knöpfen der Zahlung. Die IBAN liest der
+     Assistent bei jedem Öffnen frisch aus der Rechnung bzw. Mail (gespeichert wird keine) und prüft sie mit peBs
+     Kontoauszüge (nur über eine Prüfsumme). Dazu die Angaben zum Kopieren, weitere IBANs der Rechnung zur Wahl,
+     „Andere IBAN eintippen“ und „Als Bild speichern“. */
+  _giroHtml(e) {
+    const z = this._giro.get(e.id) || {};
+    const id = esc(e.id);
+    const kopf = `<div class="giro-kopf"><ha-icon icon="mdi:qrcode"></ha-icon><b>GiroCode</b><span class="klein">zum Scannen mit deiner Banking-App</span></div>`;
+    const hilfe = this._hilfe(`giro:${e.id}`, "GiroCode – so geht's", [
+      `Der Code enthält <b>Empfänger, IBAN, Betrag und Verwendungszweck</b> dieser Zahlung (Standard „GiroCode“ bzw. EPC-QR-Code). In deiner Banking-App die Überweisung per QR-Code bzw. Foto öffnen und den Code scannen – das Formular ist ausgefüllt, du prüfst und gibst frei. Ändern kannst du dort noch alles.`,
+      `<b>Auf demselben Handy</b> lässt sich der Code nicht abfotografieren: die Karte am PC oder Tablet öffnen und mit dem Handy scannen. Kann deine Banking-App Bilder öffnen, geht auch „Als Bild speichern“; sonst die Angaben mit einem Tipp einzeln kopieren.`,
+      `<b>Woher die IBAN kommt:</b> Der Assistent liest sie bei jedem Öffnen frisch aus der Rechnung (bei Mails aus dem Mailtext) und prüft Länge und Prüfziffer – gespeichert wird sie nicht. Deine eigene Bankverbindung („Ihre IBAN“, „Ihr Konto“ …) und deine Konten aus peBs Kontoauszüge kommen nicht in den Code. Stehen mehrere IBANs drauf, wählst du unten; findet er keine (etwa bei einem unscharfen Scan), tippst du sie von der Rechnung ab.`,
+      `<b>Geprüft mit peBs Kontoauszüge</b> – nur über eine Prüfsumme, die IBAN selbst geht dort nicht hin: <b>Bekannt</b> heißt, mit dieser IBAN gab es schon Buchungen. <b>Neu</b> heißt, noch keine – bei einer neuen Firma normal. <b class="rot">Achtung</b> heißt: An diesen Empfänger gingen deine Überweisungen bisher an eine andere IBAN. So sehen gefälschte Rechnungen aus – dann nicht bezahlen, sondern beim Empfänger nachfragen, über eine Telefonnummer, die du schon kennst.`,
+      `<b>Empfängerüberprüfung:</b> Deine Bank prüft seit Oktober 2025 vor jeder Überweisung, ob Name und IBAN zusammenpassen. Meldet die App, dass der Name nicht passt, nicht einfach bestätigen.`,
+      `<b>Danach:</b> „Als bezahlt markieren“ – oder einfach warten: Mit dem Verwendungszweck aus dem Code findet der Abgleich die Überweisung nach dem nächsten Import in peBs Kontoauszüge selbst.`,
+    ]);
+    if (z.laedt && !z.daten) return `<div class="giro" data-anker="giro:${id}">${kopf}<div class="klein ent-dok-laedt"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird erstellt – der Assistent liest die IBAN aus der Rechnung …</div></div>`;
+    if (z.fehler && !z.daten) return `<div class="giro" data-anker="giro:${id}">${kopf}<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(z.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-aktion="z-giro" data-dok="${id}" data-wert="neu"><ha-icon icon="mdi:restart"></ha-icon>Erneut versuchen</button></div></div></div>${hilfe}</div>`;
+    const d = z.daten || {};
+    const betrag = Number(d.betrag) > 0 ? Number(d.betrag) : 0;
+    const felder = [
+      ["Empfänger", d.name],
+      ["IBAN", d.iban_anzeige, d.iban],
+      d.bic && ["BIC", d.bic],
+      ["Betrag", betrag ? euro(betrag) : "", betrag ? betrag.toFixed(2).replace(".", ",") : ""],
+      [d.rf ? "Referenz" : "Verwendungszweck", d.zweck],
+    ].filter((x) => x && x[1]).map(([n, w, kopie]) => `<div class="giro-feld"><span class="klein">${esc(n)}</span><button class="link giro-wert" data-aktion="z-kopieren" data-wert="${esc(kopie || w)}" title="${esc(n)} kopieren"><span>${esc(w)}</span><ha-icon icon="mdi:content-copy"></ha-icon></button></div>`).join("");
+    const p = d.pruefung;
+    const [klasse, icon] = GIRO_PRUEFUNG[p?.art] || ["", "mdi:information-outline"];
+    const pruefung = p ? `<div class="hinweis-box giro-pruefung ${klasse}"><ha-icon icon="${icon}"></ha-icon><div>${esc(p.text)}</div></div>` : "";
+    const andere = (d.kandidaten || []).filter((k) => k.iban !== d.iban);
+    const wahl = andere.length ? `<div class="klein giro-andere">${d.quelle === "hand" ? "Auf der Rechnung" : "Weitere IBAN auf der Rechnung"}: ${andere.map((k) => `<button class="chip" data-aktion="z-giro" data-dok="${id}" data-wert="${esc(k.iban)}" title="GiroCode mit dieser IBAN"><ha-icon icon="${(GIRO_PRUEFUNG[k.art] || [])[1] || "mdi:bank-outline"}"></ha-icon>${esc(k.anzeige)}</button>`).join(" ")}</div>` : "";
+    const w = this._form[`giro:${e.id}`] || {};
+    const eingabe = !d.iban || z.eintippen ? `<div class="giro-eingabe"><input data-key="giro:${id}" data-feld="iban" placeholder="IBAN von der Rechnung abschreiben" value="${esc(w.iban || "")}" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="knopf klein" data-aktion="z-giro-hand" data-dok="${id}"><ha-icon icon="mdi:qrcode-plus"></ha-icon>GiroCode erstellen</button></div>${z.eingabe_fehler ? `<div class="klein rot">${esc(z.eingabe_fehler)}</div>` : ""}` : "";
+    const knoepfe = [
+      d.qr?.length && `<button class="knopf klein flach" data-aktion="z-giro-bild" data-dok="${id}"><ha-icon icon="mdi:image-move"></ha-icon>Als Bild speichern</button>`,
+      d.iban && !z.eintippen && `<button class="knopf klein flach" data-aktion="z-giro-eintippen" data-dok="${id}"><ha-icon icon="mdi:form-textbox"></ha-icon>Andere IBAN eintippen</button>`,
+      `<button class="knopf klein flach" data-aktion="z-giro" data-dok="${id}"><ha-icon icon="mdi:chevron-up"></ha-icon>GiroCode schließen</button>`,
+    ].filter(Boolean).join("");
+    const hinweis = d.hinweis ? `<div class="klein giro-hinweis">${esc(d.hinweis)}</div>` : "";
+    const fehler = d.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.fehler)}</div></div>` : "";
+    const laedt = z.laedt ? `<div class="klein ent-dok-laedt"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird neu erstellt …</div>` : "";
+    return `<div class="giro" data-anker="giro:${id}">${kopf}${laedt}
+      <div class="giro-inhalt">${d.qr?.length ? `<div class="giro-bild">${giroSvg(d.qr)}</div>` : ""}<div class="giro-felder">${felder}${pruefung}</div></div>
+      ${fehler}${hinweis}${wahl}${eingabe}<div class="knoepfe">${knoepfe}</div>${hilfe}</div>`;
+  }
+
+  /* GiroCode holen (Websocket pebs_assistent/girocode) – mit iban die gewählte bzw. eingetippte. */
+  async _giroHolen(id, iban = "") {
+    const z = this._giro.get(id) || {};
+    this._giro.set(id, { ...z, laedt: true, fehler: "", eingabe_fehler: "" });
+    this._render();
+    try {
+      const r = await this._hass.callWS({ type: `${DOMAIN}/girocode`, eintrag: id, ...(iban ? { iban } : {}) });
+      if (r?.ok === false && r.eingabe) this._giro.set(id, { ...z, laedt: false, eingabe_fehler: r.fehler || "IBAN stimmt nicht.", eintippen: true });
+      else if (r?.ok === false) this._giro.set(id, { laedt: false, fehler: r.fehler || "GiroCode nicht möglich." });
+      else {
+        this._giro.set(id, { laedt: false, daten: r });
+        if (iban) delete this._form[`giro:${id}`];
+      }
+    } catch (err) {
+      this._giro.set(id, { ...z, laedt: false, fehler: z.daten ? "" : (err?.message || String(err)), eingabe_fehler: z.daten ? (err?.message || String(err)) : "" });
+    }
+    this._render();
   }
 
   // ------------------------------------------------------------------ Doppelte Rechnungen (ab 1.63.0)
@@ -7320,6 +7430,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Von der Buchung zur Rechnung:</b> In peBs Kontoauszüge steht an jeder zugeordneten Buchung die Rechnung mit Link hierher – seit 1.90 auch, wenn sie nur in einer E-Mail steckt. Umgekehrt führt „Kontoauszüge“ von der Rechnung zur Buchung.`,
       `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,
       `Je Zahlung: Empfänger und Betrag, die Fälligkeit, die Rechnungs-, Kunden- oder Vertragsnummer für den Verwendungszweck (#) und woher sie kommt (Dokument oder E-Mail). <b>Kopieren</b> legt Betrag, Empfänger oder Verwendungszweck in die Zwischenablage – zum Einfügen in der Banking-App. Die IBAN steht in der Rechnung selbst: den blauen Chip mit dem Dokument antippen, sie steht dann gleich darunter.`,
+      `<b>GiroCode (neu in 1.98):</b> An jeder Zahlung unter „Zu überweisen“ steht <b>GiroCode</b>: ein QR-Code mit Empfänger, IBAN, Betrag und Verwendungszweck zum Scannen mit deiner Banking-App – auf dem Handy die Karte am PC oder Tablet zeigen, „Als Bild speichern“ oder die Angaben einzeln kopieren. Die IBAN liest der Assistent jedes Mal frisch aus der Rechnung (gespeichert wird sie nicht) und prüft sie mit peBs Kontoauszüge: <b>Bekannt</b>, <b>Neu</b> oder <b class="rot">Achtung</b>, wenn deine Überweisungen an diesen Empfänger bisher an eine andere IBAN gingen. Mehr dazu im GiroCode unter „GiroCode – so geht's“.`,
       `<b>Dokument gleich darunter (neu in 1.62):</b> Der blaue Chip, der sagt, woher eine Zahlung kommt (etwa „Rechnung vom …“ oder „E-Mail“), ist ein Knopf: Antippen zeigt die Datei direkt unter der Zahlung – mit Seiten, Zoom und „Öffnen“ für ein eigenes Fenster –, bei einer E-Mail ihren Text samt „In Gmail öffnen“; nochmal antippen blendet sie aus. So siehst du bei „Zahlung gefunden? Bitte bestätigen“ die Rechnung, bevor du „Ja, das ist die Zahlung“ oder „Nein“ tippst – ohne den Eintrag aufzuklappen. Im aufgeklappten Dokument steht dafür „Dokument hier anzeigen“ im Kasten „Mögliche Zahlung gefunden – ist es diese?“.`,
       `<b>Als bezahlt markieren</b> hakt die Zahlungsaufgabe ab und <b>archiviert alles dazu</b>: Ist am Dokument sonst nichts mehr offen, wird es abgeschlossen, und die Mail, aus der es kam, wird als erledigt markiert; in Paperless trägt es „${esc(e.bezahlt_tag || "Bezahlt")}“ statt „${esc(e.erledigen_tag || "Zu erledigen")}“. Unter „Zu tun“ steht nichts mehr dazu. Andere offene Aufgaben desselben Dokuments (etwa „Zählerstand melden“) bleiben stehen.`,
       `<b>Trotzdem in den Kontoauszügen geprüft:</b> Auch nach „Als bezahlt markieren“ sucht der Assistent die Überweisung in peBs Kontoauszüge – nach jedem Import, nach jeder Auswertung und spätestens alle 6 Stunden („Jetzt abgleichen“ sofort). Bis sie da ist, steht sie unter „Bezahlt – Buchung wird gesucht“; gefunden wandert sie zu „Bezahlt &amp; archiviert“, mit Datum und Buchung, und die Rechnung hängt in den Kontoauszügen an der Buchung.`,
@@ -9016,6 +9127,61 @@ class PebsAssistentKarte extends HTMLElement {
       this._render();
       return;
     }
+    if (a === "z-giro") {
+      // ab 1.98: GiroCode auf- und zuklappen; mit data-wert eine andere IBAN der Rechnung („neu“: erneut versuchen)
+      const id = el.dataset.dok;
+      const wert = el.dataset.wert || "";
+      if (!wert && this._giro.has(id)) {
+        this._giro.delete(id);
+        delete this._form[`giro:${id}`];
+        this._render();
+        return;
+      }
+      this._zielSetzen(`[data-anker="${CSS.escape(`giro:${id}`)}"]`);
+      await this._giroHolen(id, wert === "neu" ? "" : wert);
+      return;
+    }
+    if (a === "z-giro-eintippen") {
+      const id = el.dataset.dok;
+      this._giro.set(id, { ...(this._giro.get(id) || {}), eintippen: true, eingabe_fehler: "" });
+      this._render();
+      this.shadowRoot.querySelector(`input[data-key="${CSS.escape(`giro:${id}`)}"]`)?.focus();
+      return;
+    }
+    if (a === "z-giro-hand") {
+      const id = el.dataset.dok;
+      const feld = el.closest(".giro")?.querySelector("input[data-feld=iban]");
+      const iban = String(feld?.value ?? this._form[`giro:${id}`]?.iban ?? "").replace(/\s+/g, "").toUpperCase();
+      if (!iban) {
+        this._giro.set(id, { ...(this._giro.get(id) || {}), eintippen: true, eingabe_fehler: "Bitte die IBAN von der Rechnung abschreiben." });
+        this._render();
+        return;
+      }
+      await this._giroHolen(id, iban);
+      return;
+    }
+    if (a === "z-giro-bild") {
+      const id = el.dataset.dok;
+      const d = this._giro.get(id)?.daten;
+      if (!d?.qr?.length) return;
+      try {
+        const blob = await giroPng(d.qr);
+        const url = URL.createObjectURL(blob);
+        const name = `GiroCode ${String(d.name || "Zahlung").replace(/[^0-9A-Za-zÄÖÜäöüß .-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40)}${Number(d.betrag) > 0 ? ` ${Number(d.betrag).toFixed(2).replace(".", ",")} EUR` : ""}.png`;
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.style.display = "none";
+        (this.shadowRoot || document.body).appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        this._meldung(`„${name}“ wird gespeichert. Kommt nichts an – etwa in der App von Home Assistant –, den Code am PC oder Tablet zeigen und mit dem Handy scannen oder die Angaben einzeln kopieren.`);
+      } catch (_err) {
+        this._meldung("Als Bild speichern ging hier nicht – den Code am PC oder Tablet zeigen oder die Angaben einzeln kopieren.", true);
+      }
+      return;
+    }
     if (a === "z-kopieren") {
       const wert = el.dataset.wert || "";
       const ok = wert && await PebsWeitergeben.kopieren(wert);
@@ -10432,6 +10598,23 @@ class PebsAssistentKarte extends HTMLElement {
       .z-dw-zeile > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
       .z-dw-zeile ha-icon { --mdc-icon-size: 18px; color: var(--akzent); flex: none; margin-top: 1px; }
       .z-kopieren { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+      /* ab 1.98: GiroCode an der Zahlung */
+      .giro { margin: 8px 0 2px; padding: 10px 12px; border: 1px solid var(--divider-color); border-radius: 10px; background: color-mix(in srgb, var(--akzent) 4%, transparent); }
+      .giro-kopf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+      .giro-kopf ha-icon { --mdc-icon-size: 20px; color: var(--akzent); }
+      .giro-inhalt { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+      .giro-bild { flex: 0 0 auto; width: min(240px, 100%); }
+      .giro-qr { display: block; width: 100%; height: auto; border-radius: 6px; background: #fff; }
+      .giro-felder { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+      .giro-feld { display: flex; flex-direction: column; }
+      .giro-wert { display: inline-flex; align-items: center; gap: 6px; text-align: left; font-weight: 600; word-break: break-word; }
+      .giro-wert ha-icon { --mdc-icon-size: 15px; flex: 0 0 auto; opacity: .7; }
+      .giro-pruefung { margin: 2px 0 0; }
+      .giro-andere { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 8px; }
+      .giro-hinweis { margin-top: 8px; }
+      .giro-eingabe { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .giro-eingabe input { flex: 1 1 220px; min-width: 0; font: inherit; letter-spacing: .04em; padding: 6px 8px; border: 1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); }
+      .giro .knoepfe { margin-top: 8px; }
       .z-text .knoepfe { margin: 6px 0 0; }
       /* ab 1.62: Dokument bzw. Mail gleich an der Zahlung (Chip in der Zeile, Knopf im Kasten „Mögliche Zahlung gefunden“) */
       .chip.dok-chip { background: transparent; font-size: 11px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); font-weight: 600; }

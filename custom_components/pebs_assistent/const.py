@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.97.1"
+VERSION = "1.98.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -28,6 +28,7 @@ WS_AEHNLICHE = f"{DOMAIN}/aehnliche"  # ähnliche Mails (gleicher Absender, glei
 WS_MAILS_GMAIL = f"{DOMAIN}/mails_gmail"  # ab 1.75.0: Suchwörter im ganzen Gmail-Konto (Sammelaktionen der Suche)
 WS_ANWEISUNG = f"{DOMAIN}/anweisung"  # Einstellungen: kurzer Text für die Claude-Aufgaben, Arbeitsanweisung
 WS_ANZEIGE = f"{DOMAIN}/anzeige"  # je Benutzer: Standardansicht von „Zu tun“, bis wann die Liste angesehen ist
+WS_GIROCODE = f"{DOMAIN}/girocode"  # ab 1.98.0: GiroCode für eine offene Überweisung (nur Antwort, speichert nichts)
 ZU_TUN_ANSICHTEN = ("frist", "eingang")  # „Zu tun“: nach Frist (Standard) oder neueste zuerst
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
