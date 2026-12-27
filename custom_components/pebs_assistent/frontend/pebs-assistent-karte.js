@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.96.1";
+const VERSION = "1.97.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -1750,6 +1750,13 @@ PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [ro
 // dort zu sehen ist, ohne Knöpfe und Eingabefelder) – für Abschnitte, deren Text sich schwer zusammensetzen lässt.
 // Klicks und Eingaben fängt der Baustein selbst an this.shadowRoot ab, in der Erfassungsphase – so klappt ein
 // umgebender Klick-Bereich nichts auf oder zu. PebsWeitergeben.text(...teile) setzt Zeilen ohne leere Teile zusammen.
+// Fragen an Claude als orange Zahl (ab 27.12.2026, Assistent ab 1.97.0): Eine Frage zählt vom Senden, bis ihre Antwort
+// gesehen ist. claudeOffen(karte, { id, quelle } …) = Zahl je Eintrag (auch mehrere oder Listen; ein Text = fertiger
+// Schlüssel), claudeReiter(karte, quelle, reiter) = Zahl je Reiter (ohne reiter: alle der Integration), claudeZahl(karte,
+// n) = das orange Zeichen dafür (leer bei 0), claudeNeu(karte, hass) in set hass = haben sich die Zahlen geändert (dann
+// neu zeichnen). Den Reiter schickt der Baustein beim Fragen mit – die Karte nennt ihn mit pebsReiter() (Wert wie am
+// Reiter). Quelle: sensor.pebs_assistent_in_arbeit (claude_schluessel, claude_reiter). peBs Menü-Zahlen macht die Zahl
+// grau, wenn „Fragen an Claude“ dort für die Karte nicht mitzählt.
 class PebsWeitergeben {
   static knoepfe(karte, e, opt = {}) {
     if (!karte || !e || !(e.titel || e.text)) return "";
@@ -2336,6 +2343,7 @@ class PebsWeitergeben {
           kontext: PebsWeitergeben.kuerzen([e.titel, e.text].filter(Boolean).join("\n\n"), 4000), text, wann,
           ...(stunden ? { stunden: Number(stunden) } : {}), pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300),
           ...(f.auf ? { antwort_auf: f.auf } : {}), ...(e.erledigen ? { erledigen: e.erledigen } : {}),
+          ...(PebsWeitergeben.reiterVon(karte) ? { reiter: PebsWeitergeben.reiterVon(karte) } : {}),
         },
       });
       const a = (r && r.response) || {};
@@ -2349,6 +2357,61 @@ class PebsWeitergeben {
     } finally {
       el.disabled = false;
     }
+  }
+
+  // ---- Fragen an Claude zählen (orange Zahl am Eintrag, am Bereich und am Reiter)
+
+  static reiterVon(karte) {
+    try {
+      const r = karte && typeof karte.pebsReiter === "function" ? karte.pebsReiter() : "";
+      const t = String(r || "").trim();
+      return /^[^\s<>"'`\\/?#&]{1,40}$/.test(t) ? t : "";
+    } catch (x) {
+      return "";
+    }
+  }
+
+  static claudeWerte(karte) {
+    const h = karte && karte._hass;
+    const st = h && h.states && h.states[PebsWeitergeben.CLAUDE_SENSOR];
+    return (st && st.attributes) || {};
+  }
+
+  static claudeOffen(karte, ...eintraege) {
+    const s = PebsWeitergeben.claudeWerte(karte).claude_schluessel;
+    if (!s || typeof s !== "object") return 0;
+    return eintraege.flat(4).filter(Boolean).reduce((n, e) => {
+      const k = typeof e === "string" ? e : PebsWeitergeben.schluessel(e);
+      return n + (Number(s[k]) || 0);
+    }, 0);
+  }
+
+  static claudeReiter(karte, quelle, reiter) {
+    const r = PebsWeitergeben.claudeWerte(karte).claude_reiter;
+    const q = r && typeof r === "object" ? r[quelle] : null;
+    if (!q || typeof q !== "object") return 0;
+    if (reiter === undefined || reiter === null) return Object.values(q).reduce((n, x) => n + (Number(x) || 0), 0);
+    return Number(q[String(reiter)]) || 0;
+  }
+
+  static claudeZahl(karte, n, opt = {}) {
+    const z = Number(n) || 0;
+    if (z <= 0) return "";
+    if (karte) PebsWeitergeben.binden(karte);
+    const titel = opt.titel || `${z === 1 ? "1 Frage" : `${z} Fragen`} an Claude – offen oder die Antwort noch nicht gesehen`;
+    return `<span class="pebs-claude-zahl" title="${PebsWeitergeben.esc(titel)}"><ha-icon icon="mdi:chat-question-outline"></ha-icon>${z > 99 ? "99+" : z}</span>`;
+  }
+
+  static claudeNeu(karte, hass) {
+    const st = hass && hass.states && hass.states[PebsWeitergeben.CLAUDE_SENSOR];
+    if (!karte || karte.__pebsClaudeObj === st) return false;
+    karte.__pebsClaudeObj = st;
+    const a = (st && st.attributes) || {};
+    const stand = JSON.stringify([a.claude_schluessel || null, a.claude_reiter || null]);
+    const erst = karte.__pebsClaudeStand === undefined;
+    if (karte.__pebsClaudeStand === stand) return false;
+    karte.__pebsClaudeStand = stand;
+    return !erst;
   }
 
   static zeitText(iso) {
@@ -2486,7 +2549,12 @@ PebsWeitergeben.liste = null;
 PebsWeitergeben.fragenCache = new Map(); // Herkunft → { zeit, liste, darf, sofort, naechster, laedt, karten, uhr }
 PebsWeitergeben.hinweise = new Map(); // Schlüssel → Hinweis nach dem Senden
 PebsWeitergeben.neuGezeigt = new Set(); // Antworten, die beim Zeigen neu waren (bleiben bis zum Neuladen markiert)
-PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
+PebsWeitergeben.CLAUDE_SENSOR = "sensor.pebs_assistent_in_arbeit"; // Zahlen der Fragen an Claude (Assistent ab 1.97.0)
+PebsWeitergeben.STIL = `.pebs-claude-zahl { display:inline-flex; align-items:center; justify-content:center; gap:2px; box-sizing:border-box;
+    min-width:20px; height:20px; padding:0 6px 0 4px; margin-inline-start:6px; border-radius:10px; font-size:12px; font-weight:600; line-height:1;
+    letter-spacing:0; vertical-align:middle; flex:none; white-space:nowrap; background:var(--accent-color, #ff9800); color:var(--text-accent-color, #fff); }
+  .pebs-claude-zahl ha-icon { --mdc-icon-size:13px; width:13px; height:13px; display:inline-flex; flex:none; margin:0; color:inherit; }
+  .pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
   .pebs-wg .pebs-wg-knopf.pebs-wg-knopf { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:5px; min-height:30px;
     padding:4px 12px; margin:0; border-radius:16px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.85rem; line-height:1.2;
     white-space:nowrap; color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
@@ -7279,7 +7347,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
-      `<b>Woraus die Zahl besteht (neu in 1.84):</b> Oben steht die Rechnung „… zu tun = Zu entscheiden + Fragen an Claude + Aufgaben …“ – antippen springt zum Bereich. Jeder Bereich und jede Gruppe darin („Überfällig“, „Nächste 7 Tage“ …) hat ihre eigene orange Zahl, zusammen ergeben sie die am Reiter und links im Menü. <b>Neu in 1.95:</b> Alles, was du in ein Claude-Feld eingibst – Rückfragen zu Dokumenten und Mails, Fragen und Wünsche über „Claude fragen“ in den anderen peBs-Karten –, zählt orange mit, vom Absenden, bis du die Antwort gesehen hast; also auch, solange Claude noch daran arbeitet (bis 1.94 stand das grau daneben und zählte nicht).`,
+      `<b>Woraus die Zahl besteht (neu in 1.84):</b> Oben steht die Rechnung „… zu tun = Zu entscheiden + Fragen an Claude + Aufgaben …“ – antippen springt zum Bereich. Jeder Bereich und jede Gruppe darin („Überfällig“, „Nächste 7 Tage“ …) hat ihre eigene orange Zahl, zusammen ergeben sie die am Reiter und links im Menü. <b>Neu in 1.95:</b> Alles, was du in ein Claude-Feld eingibst – Rückfragen zu Dokumenten und Mails, Fragen und Wünsche über „Claude fragen“ in den anderen peBs-Karten –, zählt orange mit, vom Absenden, bis du die Antwort gesehen hast; also auch, solange Claude noch daran arbeitet (bis 1.94 stand das grau daneben und zählte nicht). <b>Neu in 1.97:</b> Die anderen peBs-Karten zeigen dieselbe Zahl (orange mit Sprechblase) am Eintrag, an dem du gefragt hast, an seinem Bereich und am Reiter der Karte – dafür merkt sich der Assistent, an welchem Reiter gefragt wurde. Fragen, die vor 1.97 gestellt wurden, stehen nur am Eintrag und links im Menü.`,
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `<b>Balken (neu in 1.58):</b> Die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben – stehen auf einem kräftigen Balken mit Streifen links, ihre Gruppen (z. B. „Fehlende Gehaltsabrechnungen“ oder „Nächste 7 Tage“) auf einem helleren. „Überfällig“ ist rot hinterlegt, „Erledigt …“ und „Beantwortete Rückfragen …“ grau. Ein Balken mit Pfeil rechts klappt beim Antippen auf oder zu. „Aufgaben“ oben in der Zeile „Hier:“ springt zur gleichnamigen Überschrift – seit 1.58.1 steht sie dann direkt unter der Kopfleiste, ebenso bei „zu entscheiden“, „Rückfragen an Claude“, „(N neu)“ und „neue Antwort von Claude“. Hinweise, die zu keinem Bereich gehören (mögliche Zahlung gefunden, Buchung fehlt, Dokumente werden noch ausgewertet), stehen über „Zu entscheiden“.`,
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,

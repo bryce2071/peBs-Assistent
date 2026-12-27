@@ -3492,8 +3492,11 @@ class Dokumentenimport:
         if len(pfad) > 300 or not re.fullmatch(r"/[^\\\s<>\"'`]*", pfad):
             pfad = ""
         # ab 1.68.0: Eintrag, den Claude abhaken darf (z. B. ein offener Hinweis) – sonst None
+        # ab 1.97.0: Reiter der Karte, an dem gefragt wurde (Baustein „Weitergeben“, pebsReiter der Karte) – für die orange
+        # Zahl am Reiter dort
         return {"herkunft": herkunft, "schluessel": schluessel, "titel": titel, "kontext": kontext, "pfad": pfad,
-                "erledigen": logik.erledigen_sauber(daten.get("erledigen"))}, ""
+                "erledigen": logik.erledigen_sauber(daten.get("erledigen")),
+                "reiter": logik.reiter_sauber(daten.get("reiter"))}, ""
 
     def frage_holen(self, werte: dict[str, Any]) -> dict[str, Any]:
         """Eintrag (herkunft + schluessel) holen oder anlegen und auf den aktuellen Stand bringen."""
@@ -3508,6 +3511,8 @@ class Dokumentenimport:
         # abhaken darf (ein schon erledigter Hinweis kommt ohne „erledigen“)
         f.update(titel=werte["titel"] or f.get("titel") or werte["herkunft"], kontext=werte["kontext"],
                  pfad=werte["pfad"] or f.get("pfad") or "", geaendert=_iso(jetzt), erledigen=werte.get("erledigen"))
+        if werte.get("reiter"):
+            f["reiter"] = werte["reiter"]
         return f
 
     @staticmethod
@@ -6205,10 +6210,12 @@ class Dokumentenimport:
         Mails, Fragen aus anderen peBs-Karten), solange Claude dran ist oder die Antwort bzw. „nicht beantwortet“
         ungelesen ist (wie „Rückfragen an Claude“ in der Karte). Für peBs Menü-Zahlen je Frage aus einer anderen Karte:
         claude_orte (Dashboard/Tab, an dem gefragt wurde) und claude_schluessel (Schlüssel des Eintrags dort) – ohne
-        „nicht beantwortet“, denn das liest nur diese Karte als gelesen (die anderen lesen nur Antworten)."""
+        „nicht beantwortet“, denn das liest nur diese Karte als gelesen (die anderen lesen nur Antworten). Ab 1.97.0
+        claude_reiter: je Integration (herkunft) und Reiter ihrer Karte – für die Zahl am Reiter in der Karte selbst."""
         grenze = _iso(dt_util.now() - timedelta(days=30))  # wie _rueckfragen in der Karte
         orte: dict[str, int] = {}
         schluessel: dict[str, int] = {}
+        reiter: dict[str, dict[str, int]] = {}
         for f in self._fragen():
             n = sum(1 for a in f.get("auftraege") or [] if logik.rueckfrage_zaehlt(a, fehler=False))
             if not n:
@@ -6217,8 +6224,12 @@ class Dokumentenimport:
                 orte[o] = orte.get(o, 0) + n
             if k := str(f.get("schluessel") or ""):
                 schluessel[k] = schluessel.get(k, 0) + n
+            # ab 1.97.0: je Integration und Reiter der Karte ("" = ohne Reiter bzw. vor 1.97.0 gefragt)
+            je = reiter.setdefault(str(f.get("herkunft") or ""), {})
+            r = str(f.get("reiter") or "")
+            je[r] = je.get(r, 0) + n
         return {"claude_offen": sum(1 for a in auftraege if logik.rueckfrage_zaehlt(a, grenze)),
-                "claude_orte": orte, "claude_schluessel": schluessel}
+                "claude_orte": orte, "claude_schluessel": schluessel, "claude_reiter": reiter}
 
     def _rezepte_zaehler(self) -> dict[str, Any]:
         """Offene Rezepte, davon bald (höchstens 7 Tage) und abgelaufene, und der nächste Ablauf."""

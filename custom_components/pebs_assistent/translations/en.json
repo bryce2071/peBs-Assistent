@@ -968,6 +968,10 @@
         "antwort_an": {
           "name": "Answer to",
           "description": "Optional: integration that receives Claude's answer directly – object with domain (pebs_…) and ziel. The assistant calls the service claude_antwort of that domain."
+        },
+        "reiter": {
+          "name": "Tab",
+          "description": "Optional: tab of the card where the question was asked – the orange count stays there until the answer has been seen."
         }
       }
     },

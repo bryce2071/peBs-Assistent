@@ -1424,6 +1424,13 @@ def rueckfrage_zaehlt(a: dict[str, Any], grenze: str = "", fehler: bool = True) 
     return bool(fehler and st == "fehler" and not a.get("gelesen") and str(a.get("erstellt") or "") >= grenze)
 
 
+def reiter_sauber(wert) -> str:
+    """Ab 1.97.0: Reiter der Karte, an dem gefragt wurde (Wert von pebsReiter der Karte) – kurz, ohne Leerzeichen und
+    Zeichen, die in Links oder HTML stören; sonst ""."""
+    r = str(wert or "").strip()
+    return r if re.fullmatch(r"[^\s<>\"'`\\/?#&]{1,40}", r) else ""
+
+
 def ort_schluessel(pfad: Any) -> str:
     """Ab 1.95.0: Ort einer Frage aus einer anderen peBs-Karte als „Dashboard/Tab“ – aus ``pfad`` (Adresse beim
     Fragen) ohne „?…“ und „#…“; nur ein Dashboard ohne Tab: „dashboard/“, ohne Adresse "". Für peBs Menü-Zahlen."""

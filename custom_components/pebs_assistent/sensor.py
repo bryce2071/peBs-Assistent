@@ -82,7 +82,7 @@ class InArbeitSensor(_Basis):
     _attr_icon = "mdi:file-document-refresh-outline"
     _attr_native_unit_of_measurement = "Dokumente"
     # ab 1.95.0: wo Fragen an Claude offen sind – nur für peBs Menü-Zahlen, nicht in den Verlauf
-    _unrecorded_attributes = frozenset({"claude_orte", "claude_schluessel"})
+    _unrecorded_attributes = frozenset({"claude_orte", "claude_schluessel", "claude_reiter"})
 
     def __init__(self, kern: Any, entry_id: str) -> None:
         super().__init__(kern, entry_id, "in_arbeit")
@@ -115,6 +115,7 @@ class InArbeitSensor(_Basis):
             # ab 1.95.0: Fragen an Claude, bis die Antwort gesehen ist – gesamt und je Ort/Eintrag (peBs Menü-Zahlen)
             "claude_offen": z["claude_offen"], "claude_orte": z["claude_orte"],
             "claude_schluessel": z["claude_schluessel"],
+            "claude_reiter": z["claude_reiter"],
             "naechster_lauf": self._kern.naechster_lauf_iso() or None,
         }
 

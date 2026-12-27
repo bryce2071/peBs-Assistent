@@ -1893,7 +1893,7 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
     neu = dict(herkunft="peBs Kontoauszüge", schluessel="w1abc", titel="Buchung: Musterladen −27,43 €",
                kontext="07.12.2026 · Musterladen · −27,43 €\nMUSTERLADEN FILIALE 12", text="Was ist das?",
-               wann="lauf", pfad="/finanzen/kontoauszuege")
+               wann="lauf", pfad="/finanzen/kontoauszuege", reiter="pruefungen")
     for falsch, fehler in ((dict(neu, text=""), "Frage"), (dict(neu, schluessel="!"), "Schlüssel"),
                            (dict(neu, titel="", kontext=""), "Text"), (dict(neu, wann="mittag"), "vorbei")):
         antwort = await dienst(hass, "frage", **falsch)
@@ -1908,6 +1908,8 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     # ab 1.95.0: zählt orange schon, solange Claude dran ist – gesamt, am Ort und am Eintrag (peBs Menü-Zahlen)
     z = kern.zaehler()
     assert (z["claude_offen"], z["claude_orte"], z["claude_schluessel"]) == (1, {"finanzen/kontoauszuege": 1}, {"w1abc": 1})
+    # ab 1.97.0: auch je Reiter der Karte, an dem gefragt wurde
+    assert f["reiter"] == "pruefungen" and z["claude_reiter"] == {"peBs Kontoauszüge": {"pruefungen": 1}}
 
     # die Claude-Aufgabe sieht den Eintrag wie ein Dokument (ohne Paperless)
     offen = await dienst(hass, "offene_auftraege")
@@ -1921,9 +1923,11 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     assert kern.zaehler()["claude_offen"] == 1 and kern.zaehler()["claude_orte"] == {"finanzen/kontoauszuege": 1}
 
     # Folgefrage zum selben Eintrag: dieselbe Frage, frühere Antwort geht mit
-    zwei = await dienst(hass, "frage", **dict(neu, text="Und wann genau?", wann="sofort", pfad="kaputt<"))
+    zwei = await dienst(hass, "frage", **dict(neu, text="Und wann genau?", wann="sofort", pfad="kaputt<", reiter="a b"))
     assert zwei["ok"] and zwei["frage"] == antwort["frage"] and len(f["auftraege"]) == 2
     assert f["pfad"] == "/finanzen/kontoauszuege"  # ungültige Seite ändert den Link zurück nicht
+    assert f["reiter"] == "pruefungen"  # ungültiger Reiter ebenso
+    assert kern.zaehler()["claude_reiter"] == {"peBs Kontoauszüge": {"pruefungen": 2}}
     offen = await dienst(hass, "offene_auftraege")
     assert offen["auftraege"][0]["frueher"][0]["antwort"] == "Ein Einkauf im Musterladen."
 

@@ -22,7 +22,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | „Zu tun“, Aufgaben, „Später“ | `Reiter „Zu tun“`, `Aufgaben-Zustände`, `„Später“ ab`, `„Zu tun“ ab` | `logik.py`, `kern.py`, `todo.py`, Karte |
 | „Zu entscheiden“ | `„Zu entscheiden“ ab`, ``Feld `tabelle` ``, `Datei überall` | Karte |
 | Fragen an Claude, Antworten, Abhaken | `Fragen aus anderen`, `Antworten und Abhaken` | `kern.py`, `logik.py`, Karte |
-| Fragen an Claude als orange Zahl (Menü, Tab, Eintrag) | `Claude-Fragen zählen ab` | `logik.py`, `kern.py`, `sensor.py`, Karte |
+| Fragen an Claude als orange Zahl (Menü, Tab, Reiter, Eintrag; Baustein „Weitergeben“) | `Claude-Fragen zählen ab`, `Ab 1.97.0 (dieselbe Regel` | `logik.py`, `kern.py`, `sensor.py`, Karte |
 | Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
@@ -988,6 +988,14 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Unterpunkt „Fragen an Claude“ aus `claude_orte` (Orte ohne Karte in KARTEN eigens) und setzt orange Zahlen an den Knopf
   „Claude fragen“ der Einträge aus `claude_schluessel` – ändern sich Attribute oder Regel, dort mitziehen. Tests:
   `test_rueckfrage_zaehlt_und_ort` (logik), `test_frage_aus_anderer_karte` (kern).
+  Ab 1.97.0 (dieselbe Regel innen in jeder peBs-Karte): `frage` nimmt `reiter` (`logik.reiter_sauber`, gemerkt als
+  `f["reiter"]`, ein leerer Wert ändert ihn nicht), `zaehler()` liefert dazu `claude_reiter` = Integration (herkunft) →
+  Reiter → Anzahl ("" = ohne Reiter oder vor 1.97.0 gefragt), Sensor-Attribut ohne Verlauf. Der Baustein „Weitergeben“
+  (gleich in allen peBs-Karten) schickt den Reiter mit (`reiterVon` = `pebsReiter()` der Karte) und hat die Helfer
+  `claudeOffen` (je Eintrag über `claude_schluessel`), `claudeReiter`, `claudeZahl` (`.pebs-claude-zahl`, orange mit
+  Sprechblase; Stil im Baustein) und `claudeNeu` (für `set hass`: neu zeichnen, wenn sich die Zahlen ändern). Jede Karte
+  zeigt damit die Zahl am Eintrag, am Bereich und am Reiter; peBs Menü-Zahlen färbt `.pebs-claude-zahl` grau, wenn
+  „Fragen an Claude“ der Karte nicht mitzählt. Tests: `test_reiter_sauber` (logik), `test_frage_aus_anderer_karte`.
 
 ## Weitere zeigen: Ansicht bleibt stehen (ab 1.84.1)
 

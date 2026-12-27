@@ -1516,6 +1516,14 @@ def test_ohne_buchung():
         assert "ohne_buchung" not in st({"faellig": "2026-12-10"}, {"zahlung_hand": {"datum": "2026-12-20", **hand}})
 
 
+def test_reiter_sauber():
+    """Ab 1.97.0: Reiter der Karte, an dem gefragt wurde – kurz und ohne störende Zeichen."""
+    assert logik.reiter_sauber("pruefungen") == "pruefungen" and logik.reiter_sauber(" jahre ") == "jahre"
+    assert logik.reiter_sauber("Prüfungen") == "Prüfungen" and logik.reiter_sauber("a:b_c-1") == "a:b_c-1"
+    for falsch in ("", None, "a b", "x<y", "a/b", "q?x", "x" * 41, 7.5):
+        assert logik.reiter_sauber(falsch) == ("7.5" if falsch == 7.5 else ""), falsch
+
+
 def test_rueckfrage_zaehlt_und_ort():
     """Ab 1.95.0: Fragen an Claude zählen orange vom Absenden, bis die Antwort gesehen ist; der Ort einer Frage aus einer
     anderen Karte ist „Dashboard/Tab“ ihrer Adresse."""

@@ -968,6 +968,10 @@
         "antwort_an": {
           "name": "Antwort an",
           "description": "Optional: Integration, die Claudes Antwort gleich bekommt – Objekt mit domain (pebs_…) und ziel. Der Assistent ruft dafür den Dienst claude_antwort dieser domain auf."
+        },
+        "reiter": {
+          "name": "Reiter",
+          "description": "Optional: Reiter der Karte, an dem gefragt wurde – dort steht die orange Zahl, bis die Antwort gesehen ist."
         }
       }
     },
