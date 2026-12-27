@@ -103,7 +103,10 @@ class InArbeitSensor(_Basis):
         return {
             "uebertragen": z["in_arbeit"], "bei_paperless": z["bei_paperless"], "wartet_auf_auswertung": z["wartet"],
             "mit_fehler": z["fehler"],
-            "dokumente": z["dokumente"], "letzte_auswertung": lauf.get("zeit"), "letzte_auswertung_text":
+            "dokumente": z["dokumente"],
+            # ab 1.86.0: wie die Zahlen an den Reitern „Dokumente“ und „E-Mails“ – für peBs Menü-Zahlen
+            "dokumente_offen": z["dokumente"] - z["abgeschlossen"], "mails_neu": z["mails_neu"],
+            "letzte_auswertung": lauf.get("zeit"), "letzte_auswertung_text":
             lauf.get("text"), "sofort_start": sofort["aktiv"], "sofort_fehler": sofort["fehler"],
             "naechste_frist": frist, "einsortieren": self._kern.einsortieren, "version": VERSION,
             "rueckfragen": z["rueckfragen"], "antworten_neu": z["antworten_neu"],

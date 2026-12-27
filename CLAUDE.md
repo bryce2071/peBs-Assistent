@@ -881,6 +881,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Ebene ergibt die Summe die Zahl darüber. Keine Zahl neben der Kartenüberschrift. Orange (`.g-zahl`) zählt im Menü mit,
   `.g-zahl.grau` ist nur eine Anzahl. Die Zahl links, am Tab und die Farben setzt „peBs Menü-Zahlen“
   (`www/peBs-menue-zahlen/peBs-menue-zahlen.js` in Home Assistant, Liste PUNKTE) – ändert sich hier, was zählt, dort mitziehen.
+- Ab 1.86.0 (Menü-Zahlen 2.0.0): Jeder Reiter ist ein eigener Unterpunkt mit Schalter „zählt mit“ (Liste KARTEN statt
+  PUNKTE; Balken `pebs-zahlen-schalter` über jeder Karte und gesammelt in `custom:pebs-menue-zahlen`; gespeichert je
+  Benutzer in `frontend/set_user_data`, Schlüssel `pebs_menue_zahlen`). Hier zählen Zu tun, Zahlungen, E-Mails, Dokumente
+  und Rezepte. Quellen: `sensor.pebs_assistent_in_arbeit` mit `dokumente_offen` und `mails_neu` (müssen den Zahlen an den
+  Reitern gleichen), `…_zu_ueberweisen`, `…_rezepte`. Die Reiter findet das Skript über `.tab[data-wert="…"]` mit `.zahl`
+  und `.an` – ändert sich das, dort mitziehen. Die Datei hat kein Repo.
 - Hier: `_zuTunTeile`/`_zuTunUebersicht` (Aufteilung der Zahl an „Zu tun“; was Claude noch bearbeitet, zählt nicht und ist
   grau), `_rfNeu`, Zahl an jedem h3/h4 darunter. In `pebs-zahlungen-karte` ist nur „Zu überweisen“ orange.
 

@@ -42,6 +42,8 @@ async def test_einsortieren_aus_bleibt_im_import(hass, paperless, webdav):
     assert paperless.gesendet[0]["tags"] == [paperless.namen_daten["tags"]["HA-Import"]]
     assert ("tags", "HA-Import", False) in paperless.angelegt
     assert hass.states.get("sensor.pebs_assistent_in_arbeit").state == "1"
+    werte = hass.states.get("sensor.pebs_assistent_in_arbeit").attributes
+    assert werte["dokumente_offen"] == 1 and werte["mails_neu"] == 0  # für peBs Menü-Zahlen
 
     offen = await dienst(hass, "offene_dokumente")
     assert offen["anzahl_offen"] == 1 and offen["einsortieren"] == "aus"
