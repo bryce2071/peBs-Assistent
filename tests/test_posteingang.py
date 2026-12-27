@@ -856,3 +856,47 @@ async def test_umzug_laesst_die_ablage_in_ruhe(hass, paperless, webdav):
     assert u["status"] == "uebersprungen" and "Ablage selbst" in u["hinweis"]
     assert "/home/Drive/Haus/Rechnung.pdf" in webdav.dateien and not webdav.verschoben
 
+
+
+@pytest.mark.asyncio
+async def test_weiterleiten_unsicher_fragt_erst(hass, paperless, webdav):
+    """Ab 1.85.0: Sicheres geht automatisch weiter, Unsicheres erst nach „Ja“ – Nein und Neu auswerten bleiben dabei."""
+    aufrufe = []
+
+    async def lesen(call):
+        aufrufe.append(1)
+        return {}
+
+    hass.services.async_register("pebs_versicherungen", "aktualisieren", lesen)
+    hass.services.async_register("pebs_strom_wasser", "aktualisieren", lesen)
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Unklar.pdf", von="Peter")
+    await fertig(kern)
+    d = kern.daten["dokumente"][erg["id"]]
+    aus = {**AUSWERTUNG, "ziel": [], "ziel_unsicher": ["versicherungen", "krankenkasse"], "sicherheit": "mittel"}
+    antwort = await dienst(hass, "auswertung_speichern", id=d["id"], auswertung=aus)
+    assert antwort["weitergabe"] == [] and not d["weitergaben"]
+    fragen = [a for a in d["aufgaben"] if a.get("system") == "weiterleiten"]
+    assert [a["ziel"] for a in fragen] == ["versicherungen"]  # die Krankenkasse ist nicht eingerichtet
+    assert fragen[0]["text"] == "Weiterleiten an peBs Versicherungen & Verträge?" and not fragen[0]["erledigt"]
+    await hass.spaeter_ausloesen()
+    assert aufrufe == []
+    # Nein: nichts geht raus, auch nicht nach „Neu auswerten“ mit sicherem Ziel
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=fragen[0]["id"], status="abgelehnt")
+    assert d["ziele_antwort"] == {"versicherungen": "nein"}
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung={**AUSWERTUNG, "ziel": ["versicherungen"]})
+    assert not d["weitergaben"] and not any(a.get("system") == "weiterleiten" and not a["erledigt"] for a in d["aufgaben"])
+    # von Hand geht es trotzdem
+    assert (await dienst(hass, "weiterleiten", id=d["id"], ziel="versicherungen"))["ok"]
+    assert d["weitergaben"][0]["status"] == "geplant"
+    await hass.spaeter_ausloesen()
+    assert aufrufe == [1] and d["weitergaben"][0]["status"] == "ok"
+    assert not (await dienst(hass, "weiterleiten", id=d["id"], ziel="krankenkasse"))["ok"]
+    # unsichere Auswertung („niedrig“): auch das genannte Ziel wird erst gefragt; Ja gibt es weiter
+    await dienst(hass, "auswertung_speichern", id=d["id"], auswertung={
+        **AUSWERTUNG, "ziel": ["strom_wasser"], "sicherheit": "niedrig"})
+    frage = next(a for a in d["aufgaben"] if a.get("system") == "weiterleiten" and not a["erledigt"])
+    assert frage["ziel"] == "strom_wasser"
+    await dienst(hass, "aufgabe", id=d["id"], aufgabe=frage["id"], status="erledigt")
+    await hass.spaeter_ausloesen()
+    assert next(w for w in d["weitergaben"] if w["ziel"] == "strom_wasser")["status"] == "ok"

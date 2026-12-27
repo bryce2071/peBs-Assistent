@@ -1479,3 +1479,14 @@ def test_orte_zeigen_keinen_empfaenger():
     assert ids(finden(r("Talerbank Baden-Württemberg"), [laden, entgelt])) == ["fg:2"]
     # hat der Name sonst kein besonderes Wort, zählt der Ort weiter
     assert ids(finden(r("Stadt Baden-Baden"), [b(3, "2026-11-25", -5.5, "Stadt Baden-Baden", "Gebuehr")])) == ["fg:3"]
+
+
+def test_ziele_aufteilen_sicher_automatisch_unsicher_fragen():
+    f = logik.ziele_aufteilen
+    assert f(["versicherungen"], [], "hoch", None) == (["versicherungen"], [])
+    assert f(["versicherungen"], ["krankenkasse"], "mittel", {}) == (["versicherungen"], ["krankenkasse"])
+    assert f(["versicherungen", "fahrtenbuch"], [], "niedrig", {}, ("fahrtenbuch",)) == (["fahrtenbuch"], ["versicherungen"])
+    # die Antwort geht vor, auch nach „Neu auswerten“
+    assert f(["versicherungen"], [], "niedrig", {"versicherungen": "ja"}) == (["versicherungen"], [])
+    assert f(["versicherungen"], [], "hoch", {"versicherungen": "nein"}) == ([], [])
+    assert f([], [], "hoch", {"strom_wasser": "ja"}) == (["strom_wasser"], [])

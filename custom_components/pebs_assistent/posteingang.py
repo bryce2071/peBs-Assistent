@@ -704,6 +704,64 @@ class Posteingang:
         if len(dok["aufgaben"]) != vorher:
             self.k._tags_abgleichen_planen(dok["id"])
 
+    # ------------------------------------------------------------ „Weiterleiten an …?“ (ab 1.85.0)
+
+    def _weiterleiten_fragen(self, dok: dict[str, Any], ziele: list[str]) -> None:
+        """Je unsicherem Ziel eine Aufgabe „Weiterleiten an …?“ (system „weiterleiten“) – sie zählt und steht unter „Zu
+        tun“ wie jede andere. Offene zu Zielen, die nicht mehr in Frage kommen, fallen weg."""
+        aufgaben = dok.get("aufgaben") or []
+        neu = [a for a in aufgaben if a.get("system") != "weiterleiten" or a.get("erledigt") or a.get("ziel") in ziele]
+        da = {a.get("ziel") for a in neu if a.get("system") == "weiterleiten"}
+        for z in ziele:
+            if z not in da:
+                neu.append({"id": logik.neue_id("a"), "text": f"Weiterleiten an {ZIELE[z]['name']}?", "bis": None,
+                            "stufe": "sollte", "erledigt": None, "geloescht": False, "system": "weiterleiten", "ziel": z,
+                            "erstellt": _iso()})
+        if neu != aufgaben:
+            dok["aufgaben"] = neu
+            self.k._tags_abgleichen_planen(dok["id"])
+
+    def weiterleiten_beantwortet(self, dok: dict[str, Any], aufgabe: dict[str, Any]) -> None:
+        """Die Aufgabe „Weiterleiten an …?“ wurde abgeschlossen: erledigt = ja (jetzt übergeben), ohne Tun = nein; wieder
+        geöffnet = noch offen (schon Übergebenes bleibt, wo es ist)."""
+        z = aufgabe.get("ziel")
+        if z not in ZIELE_AUSWERTUNG:
+            return
+        antworten = dok.setdefault("ziele_antwort", {})
+        if not aufgabe.get("erledigt"):
+            antworten.pop(z, None)
+        elif logik.aufgabe_gemacht(aufgabe):
+            if antworten.get(z) != "ja":
+                self._weiterleiten_jetzt(dok, z)
+        else:
+            antworten[z] = "nein"
+
+    def _weiterleiten_jetzt(self, dok: dict[str, Any], ziel: str) -> None:
+        dok.setdefault("ziele_antwort", {})[ziel] = "ja"
+        dok["ziele"] = list(dict.fromkeys([*(dok.get("ziele") or []), ziel]))
+        self._setzen(dok, ziel, "geplant", f"Von dir gewählt – wird an {ZIELE[ziel]['name']} übergeben …")
+        self._planen(ziel, dok["id"])
+
+    def weiterleiten(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst ``weiterleiten`` (id, ziel): ein Dokument von Hand an eine Integration geben."""
+        dok, ziel = self.k._dok(daten.get("id")), str(daten.get("ziel") or "")
+        if dok is None or dok.get("frage"):
+            return {"ok": False, "fehler": "Unbekanntes Dokument (Kennung d…)."}
+        if ziel not in ZIELE_AUSWERTUNG or not self.da(ziel):
+            return {"ok": False, "fehler": "Unbekanntes oder nicht eingerichtetes Ziel."}
+        if not dok.get("paperless_id"):
+            return {"ok": False, "fehler": "Das Dokument ist noch nicht in Paperless – bitte kurz warten."}
+        frage = next((a for a in dok.get("aufgaben") or [] if a.get("system") == "weiterleiten" and a.get("ziel") == ziel
+                      and not a.get("erledigt") and not a.get("geloescht")), None)
+        if frage is not None:
+            r = self.k.aufgabe_aendern({"id": dok["id"], "aufgabe": frage["id"], "status": "erledigt"})
+            if not r.get("ok"):
+                return r
+        else:
+            self._weiterleiten_jetzt(dok, ziel)
+            self.k._speichern(dok)
+        return {"ok": True, "text": f"Wird an {ZIELE[ziel]['name']} übergeben …"}
+
     @callback
     def _planen(self, ziel: str, dok_id: str, pause: float = WEITERGABE_PAUSE_S) -> None:
         """Kurz sammeln, dann die Integration einmal für alle gesammelten Dokumente anstoßen."""
@@ -867,9 +925,13 @@ class Posteingang:
         ziele = a.get("ziel")
         if ziele is None:  # ältere Anweisung der Aufgabe ohne „ziel“: aus Art und Titel raten
             ziele = logik.ziele_raten(a.get("art"), a.get("titel"), (a.get("paperless") or {}).get("dokumenttyp"))
-        ziele = [z for z in ziele if z in ZIELE_AUSWERTUNG]
-        dok["ziele"] = ziele
         hinweis = dok.get("ziel_hinweis")  # aus dieser Karte hochgeladen – schon übergeben, bleibt
+        # ab 1.85.0: Unsicheres geht nicht mehr von selbst weiter – „Weiterleiten an …?“ fragt den Nutzer
+        ziele, fragen = logik.ziele_aufteilen(
+            [z for z in ziele if z in ZIELE_AUSWERTUNG], [z for z in a.get("ziel_unsicher") or [] if z in ZIELE_AUSWERTUNG],
+            str(a.get("sicherheit") or ""), dok.get("ziele_antwort"), (ZIEL_FAHRTENBUCH, *((hinweis,) if hinweis else ())))
+        dok["ziele"] = ziele
+        self._weiterleiten_fragen(dok, [z for z in fragen if self.da(z)])
         behalten = []
         for w in dok.get("weitergaben") or []:
             z = w.get("ziel")

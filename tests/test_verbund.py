@@ -254,3 +254,54 @@ def test_gleiche_treffer_als_eine_zeile():
     assert VL.anzahl([{"treffer": b}]) == 13
     # unter drei gleichen bleibt jede Zeile
     assert len(VL.buendeln(t[:3])) == 3
+
+
+def test_verteilung_regeln():
+    domains = {"kasse": "pebs_kasse", "haus": "pebs_haus", "tanken": "tanken"}
+    treffer = {"pebs_gehalt": {"name": "peBs Gehalt", "orte": [{"titel": "Bescheinigungen · 2025"}]},
+               "pebs_haus": {"name": "peBs Haus", "orte": [{"titel": "Strom"}]}, "pebs_kasse": {"orte": []}}
+    w = [{"ziel": "haus", "status": "ok", "text": "An peBs Haus übergeben – dort neu eingelesen."},
+         {"ziel": "kasse", "status": "ok", "text": "An peBs Kasse übergeben – dort neu eingelesen.", "name": "peBs Kasse"},
+         {"ziel": "tanken", "status": "ok", "text": "Tankung vorgeschlagen.", "name": "Tanken"}]
+    aus = {z["domain"]: z for z in VL.verteilung(treffer, w, domains, {"pebs_kasse", "pebs_haus", "tanken"})}
+    assert aus["pebs_gehalt"]["status"] == "ok" and aus["pebs_haus"]["text"] == ""
+    assert aus["pebs_kasse"]["status"] == "hinweis" and aus["pebs_kasse"]["text"] == VL.NICHT_GEFUNDEN
+    assert aus["tanken"]["status"] == "ok" and aus["tanken"]["text"] == "Tankung vorgeschlagen."
+    # hat die Integration nicht geantwortet, wird nichts behauptet
+    assert VL.verteilung({}, w[1:2], domains, set())[0]["status"] == "ok"
+    # Fehler bleiben neben den Orten sichtbar
+    w[0].update(status="fehler", text="antwortet nicht")
+    haus = next(z for z in VL.verteilung(treffer, w, domains, set()) if z["domain"] == "pebs_haus")
+    assert haus["status"] == "fehler" and haus["orte"]
+
+
+@pytest.mark.asyncio
+async def test_verteilung_zeigt_nur_genau_dieses_dokument(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    kern.daten["dokumente"]["d1"] = {
+        "id": "d1", "name": "a.pdf", "paperless_id": 77, "drive_pfad": "/Ablage/Arbeit/a.pdf", "status": "ausgewertet",
+        "auswertung": {"titel": "Muster", "eckdaten": [{"name": "Rechnungsnummer", "wert": "R-4711-22"}]},
+        "ablage": {"erledigt": True}, "weitergaben": [], "aufgaben": [],
+        "packung_stand": {"ok": True, "text": "Vorgemerkt."}}
+    liste = Integration(hass, "pebs_liste", "peBs Liste", [], treffer=[
+        {"bezug": "paperless:77", "art": "posten", "id": "p1", "titel": "Posten A"},
+        {"bezug": "dokument:d1", "art": "posten", "id": "p1", "titel": "Posten A"},
+        {"bezug": "rechnungsnr:R-4711-22", "art": "posten", "id": "p2", "titel": "Nur verwandt"}])
+
+    async def dokumente(call):
+        assert set(call.data["bezuege"]) == {"dokument:d1", "paperless:77"}
+        return {"ok": True, "name": "peBs Gehalt", "treffer": [
+            {"bezug": "paperless:77", "art": "lstb", "id": "77", "titel": "Bescheinigungen · 2025"}]}
+
+    async def kaputt(call):
+        raise RuntimeError("Muster")
+
+    hass.services.async_register("pebs_gehalt", "verbund_dokumente", dokumente)
+    hass.services.async_register("pebs_kaputt", "verbund_dokumente", kaputt)
+    r = await dienst(hass, "verteilung", id="d1")
+    ziele = {z["name"]: z for z in r["ziele"]}
+    assert [o["titel"] for o in ziele["peBs Liste"]["orte"]] == ["Posten A"]  # einmal, ohne Verwandtes
+    assert ziele["peBs Gehalt"]["orte"][0]["titel"] == "Bescheinigungen · 2025"
+    assert ziele["peBs Medikamente"]["status"] == "ok"
+    assert r["drive"] == "/Ablage/Arbeit" and r["paperless"] == 77 and r["stumm"] == ["pebs_kaputt"]
+    assert liste.such_aufrufe and not (await dienst(hass, "verteilung", id="gibtsnicht"))["ok"]

@@ -393,8 +393,28 @@ AUFGABEN_ANLEITUNG = (
     "getan) – und nenne den Grund in der notiz. "
     "Übernimmt er alle Vorschläge, steht das Dokument bei „nichts zu tun“. Nennt er in der Frage ein Alter, das in "
     "personen fehlt, rechne damit und sag in der Antwort, dass er das Geburtsdatum in der Karte unter Einstellungen › "
-    "Haushalt hinterlegen kann."
+    "Haushalt hinterlegen kann. Weiterleiten: In ziel nur, was sicher zu einer Integration gehört – das geht automatisch "
+    "dorthin. Kommt eine in Frage, bist du aber nicht sicher, nimm sie stattdessen in ziel_unsicher (gleiche Schlüssel); "
+    "er wird dann gefragt, ob es weitergeleitet werden soll. Dafür keine eigene Aufgabe anlegen."
 )
+
+
+def ziele_aufteilen(ziele: list[str], unsicher: list[str], sicherheit: str, antworten: dict[str, str] | None,
+                    immer: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    """Ab 1.85.0: Ziele einer Auswertung → (automatisch weiterleiten, erst fragen). Gefragt wird bei ziel_unsicher und –
+    ist die ganze Auswertung unsicher („niedrig“) – bei jedem Ziel. Die Antwort des Nutzers („ja“/„nein“) geht vor;
+    ``immer``: Ziele, die ohnehin selbst nachfragen (Fahrtenbuch schlägt die Tankung nur vor)."""
+    antworten = antworten or {}
+    auto: list[str] = []
+    fragen: list[str] = []
+    for z in dict.fromkeys([*ziele, *unsicher, *(k for k, v in antworten.items() if v == "ja")]):
+        if antworten.get(z) == "nein":
+            continue
+        if antworten.get(z) == "ja" or z in immer or (z not in unsicher and sicherheit != "niedrig"):
+            auto.append(z)
+        else:
+            fragen.append(z)
+    return auto, fragen
 
 
 def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1012,6 +1032,11 @@ def auswertung_pruefen(
     if "ziel" in roh:
         ziel, ziel_hinweise = ziele_pruefen(roh.get("ziel"), ziele_erlaubt)
         hinweise += ziel_hinweise
+    # ab 1.85.0: Ziele, bei denen Claude unsicher ist – sie gehen erst nach einem Ja des Nutzers weiter
+    ziel_unsicher, zu_hinweise = ziele_pruefen(roh.get("ziel_unsicher"), ziele_erlaubt)
+    hinweise += zu_hinweise
+    if ziel_unsicher:
+        ziel = [z for z in ziel or [] if z not in ziel_unsicher]
 
     # Vergleich vorher → nachher (Beitragsanpassung, Preiserhöhung, neuer Abschlag …)
     vergleich, v_hinweise = vergleich_pruefen(roh.get("vergleich"), heute)
@@ -1024,6 +1049,7 @@ def auswertung_pruefen(
     sicherheit = str(roh.get("sicherheit") or "").strip().lower()
     aus = {
         "ziel": ziel,
+        "ziel_unsicher": ziel_unsicher,
         "art": txt(roh.get("art"), 60),
         "titel": titel,
         "absender": txt(roh.get("absender"), 100),

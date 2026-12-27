@@ -129,6 +129,8 @@ from .const import (
     DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS,
     DIENST_ZUSAMMENHANG,
+    DIENST_VERTEILUNG,
+    DIENST_WEITERLEITEN,
     DIENST_EINKAUF_BELEGE,
     DIENST_EINKAUF_NACHHOLEN,
     DIENST_LABOR_BELEGE,
@@ -1339,6 +1341,10 @@ class Dokumentenimport:
             return await self.verbund.status(daten)
         if name == DIENST_ZUSAMMENHANG:
             return await self.verbund.zusammenhang(daten)
+        if name == DIENST_VERTEILUNG:
+            return await self.verbund.verteilung(daten)
+        if name == DIENST_WEITERLEITEN:
+            return self.post.weiterleiten(daten)
         if name == DIENST_AUSWERTUNG:
             if isinstance(daten.get("auswertungen"), list):  # mehrere auf einmal (vor allem Mails)
                 ergebnisse = [await self._auswertung_speichern(x if isinstance(x, dict) else {})
@@ -2432,6 +2438,8 @@ class Dokumentenimport:
             aufgabe["bis_geaendert"] = True
         if ("status" in daten or "erledigt" in daten) and not self._rezept_sync and not dok.get("mail"):
             self._rezepte_nach_aufgabe(dok, aufgabe)  # „Rezept einlösen“ abgehakt: Rezepte als eingelöst markieren
+        if ("status" in daten or "erledigt" in daten) and aufgabe.get("system") == "weiterleiten":
+            self.post.weiterleiten_beantwortet(dok, aufgabe)  # „Weiterleiten an …?“ mit Ja oder Nein (ab 1.85.0)
         if war_mit_zahlung and isinstance(dok.get("zahlung_hand"), dict) and not self._vollstaendig(dok):
             if not aufgabe.get("erledigt"):
                 # Die Aufgabe, die „Als bezahlt markieren“ abgehakt hat, ist wieder offen: dann ist es auch nicht bezahlt

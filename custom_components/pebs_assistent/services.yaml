@@ -1249,6 +1249,31 @@ verbund_status:
       selector:
         object:
 
+weiterleiten:
+  fields:
+    id:
+      required: true
+      example: "d1a2b3c4d5e"
+      selector:
+        text:
+    ziel:
+      required: true
+      selector:
+        select:
+          options:
+            - fahrtenbuch
+            - krankenkasse
+            - versicherungen
+            - strom_wasser
+
+verteilung:
+  fields:
+    id:
+      required: true
+      example: "d1a2b3c4d5e"
+      selector:
+        text:
+
 zusammenhang:
   fields:
     eintraege:

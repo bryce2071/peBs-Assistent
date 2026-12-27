@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.84.1";
+const VERSION = "1.85.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -161,6 +161,8 @@ const NICHTS_GRUND = [
 ];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
+const WEITERLEITEN_ZIELE = ["fahrtenbuch", "krankenkasse", "versicherungen", "strom_wasser"]; // wie const.ZIELE_AUSWERTUNG
+const VERTEILUNG_MERKEN_MS = 60000; // „Verarbeitet und weitergeleitet an“: Antwort der Integrationen so lange merken
 const WEITER_KLASSE = { ok: "gut", fehler: "fehler", hinweis: "sollte" };
 const WEITER_ICON = { ok: "mdi:share-circle", fehler: "mdi:alert-circle-outline", hinweis: "mdi:alert-outline", laeuft: "mdi:progress-clock", geplant: "mdi:timer-sand" };
 const ordnerName = (pfad) => String(pfad || "").split("/").filter(Boolean).pop() || "";
@@ -3476,6 +3478,7 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="a-text">
           <div>${esc(a.text)}</div>
           ${a.notiz ? `<div class="a-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon><span>${esc(a.notiz)}</span></div>` : ""}
+          ${mitDok && a.system === "weiterleiten" && !a.erledigt && !zurueck ? this._weiterleitenKnoepfe(a, d) : ""}
           <div class="chips">
             ${istNeu ? `<span class="chip neu-eingang" title="${NEU_TITEL}"><ha-icon icon="mdi:creation"></ha-icon>neu</span>` : ""}
             ${kam ? `<span class="chip eingang-chip" title="Eingegangen ${esc(zeit(a.erstellt))}"><ha-icon icon="mdi:inbox-arrow-down"></ha-icon>${esc(eingangText(kam))}</span>` : ""}
@@ -4579,8 +4582,8 @@ class PebsAssistentKarte extends HTMLElement {
     if (d.status === "fehler" || d.fehler) html +=`<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
     html += this._pdfSchutzHtml(d);
-    html += this._weiterHtml(d);
     if (!d.auswertung) {
+      html += this._verteilungHtml(d);
       const reihe = d.status === "paperless" && d.paperless_stand === "wartet" ? " – Paperless liest die Dateien nacheinander." : "";
       if (d.art_fest !== "finanzguru") html += `<div class="hinweis"><ha-icon icon="${statusIcon(d)}"></ha-icon>${esc(d.status_text)}${reihe}${d.status === "wartet" ? ` – ${esc(this._sofortSatz())}` : ""}</div>`;
     } else {
@@ -4588,7 +4591,7 @@ class PebsAssistentKarte extends HTMLElement {
       html += this._vergleichHtml(d);
       html += `<p class="zusammenfassung" data-anker="zus:${esc(d.id)}">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
       html += this._handlungHtml(a.handlung || {}, d);
-      const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht);
+      const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht && !(x.system === "weiterleiten" && !x.erledigt)); // offene Frage: im Kasten „Weiterleiten an?“
       if (aufgaben.length) html += aufgaben.map((x) => this._aufgabeHtml(x, d, false)).join("");
       // ab 1.52: bei Rechnungen Rechnungsdatum und Fälligkeit gleich bei den Eckdaten (für die Zuordnung der Zahlung)
       const eck = [...(a.eckdaten || [])];
@@ -4598,6 +4601,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (eck.length) html += `<table class="eck" data-anker="eck:${esc(d.id)}">${eck.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.wert)}</td></tr>`).join("")}</table>`;
       if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
+      html += this._verteilungHtml(d); // ab 1.85.0
       html += this._personHtml(d);
       html += this._steuerBoxHtml(d); // ab 1.66.0
       html += this._zahlungHtml(d);
@@ -5128,11 +5132,81 @@ class PebsAssistentKarte extends HTMLElement {
     return (d.weitergaben || []).filter((w) => w.text).map((w) => `<span class="chip ${WEITER_KLASSE[w.status] || ""}"><ha-icon icon="mdi:arrow-right-circle-outline"></ha-icon>${esc(w.kurz || w.name)}</span>`).join("");
   }
 
-  _weiterHtml(d) {
-    return (d.weitergaben || []).filter((w) => w.text).map((w) => {
-      const ort = this._ort(w.ziel);
-      return `<div class="hinweis-box ${WEITER_KLASSE[w.status] || ""}"><ha-icon icon="${WEITER_ICON[w.status] || "mdi:share-circle"}"></ha-icon><div><b>${esc(w.name)}</b><div>${esc(w.text)}</div>${ort && ["ok", "hinweis"].includes(w.status) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ort" data-pfad="${esc(ort.pfad)}"><ha-icon icon="mdi:arrow-right"></ha-icon>${esc(ort.titel)} öffnen</button></div>` : ""}</div></div>`;
-    }).join("");
+  /* „Verarbeitet und weitergeleitet an“ (ab 1.85.0): alle Stellen, an denen das Dokument angekommen ist, untereinander –
+     je Integration mit Bereich und Sprung, dazu eigene Reiter, Paperless und Drive. Die Integrationen fragt der Dienst
+     „verteilung“ beim Aufklappen (gemerkt VERTEILUNG_MERKEN_MS, neu nach jeder Änderung am Dokument). Bis die Antwort da
+     ist, steht der Stand der Weitergaben da. Ersetzt die einzelnen Kästen der Weitergaben (bis 1.84). */
+  _verteilungHtml(d) {
+    const v = this._verteilungHolen(d);
+    const r = v?.daten;
+    const stand = (st) => ({ ok: ["mdi:check-circle", "gut"], hinweis: ["mdi:alert-outline", "sollte"], fehler: ["mdi:alert-circle-outline", "fehler"] }[st] || ["mdi:progress-clock", ""]);
+    const zeile = (name, orte, { status = "ok", text = "" } = {}) => {
+      const [icon, klasse] = stand(status);
+      return `<li class="vt-ziel ${klasse}"><ha-icon icon="${icon}"></ha-icon><div class="vt-text"><b>${esc(name)}</b>${text ? `<div class="klein">${esc(text)}</div>` : ""}${orte.map((o) => `<div class="vt-ort"><span>${esc(o.titel)}${o.text ? ` <span class="klein">${esc(o.text)}</span>` : ""}</span>${o.knopf || ""}</div>`).join("")}</div></li>`;
+    };
+    const sprung = (pfad) => (pfad ? `<button class="link" data-aktion="ort" data-pfad="${esc(pfad)}">Öffnen</button>` : "");
+    let zeilen = "";
+    if (r) {
+      zeilen += (r.ziele || []).map((z) => zeile(z.name, (z.orte || []).map((o) => ({ ...o, knopf: sprung(o.pfad) })), z)).join("");
+      if ((r.eigen || []).length) zeilen += zeile("peBs Assistent", r.eigen.map((o) => ({ ...o, titel: `Reiter ${o.titel}`, knopf: this._nurTab() ? "" : `<button class="link" data-aktion="tab" data-wert="${esc(o.reiter)}">Öffnen</button>` })));
+    } else {
+      zeilen += (d.weitergaben || []).filter((w) => w.text).map((w) => zeile(w.name, [], { status: w.status, text: w.text })).join("");
+    }
+    const pl = d.paperless_id ? zeile("Paperless", [{ titel: `Dokument #${d.paperless_id}`, knopf: d.paperless_url ? `<a class="link" href="${esc(d.paperless_url)}" target="_blank" rel="noopener">Öffnen</a>` : "" }]) : "";
+    const ordner = d.drive_ok && String(d.drive_pfad || "").includes("/") ? String(d.drive_pfad).slice(0, String(d.drive_pfad).lastIndexOf("/")) || "/" : "";
+    const dr = ordner ? zeile("Synology Drive", [{ titel: ordner, text: d.im_import ? "(Import-Ordner – noch nicht einsortiert)" : "" }]) : "";
+    // „Weiterleiten an …?“: Claude war unsicher – das wartet auf Ja oder Nein (dieselbe Aufgabe steht unter „Zu tun“)
+    const offen = (d.aufgaben || []).filter((x) => x.system === "weiterleiten" && !x.erledigt && !x.geloescht);
+    const frage = offen.length ? `<div class="vt-frage" data-anker="vtfrage:${esc(d.id)}"><div class="person-kopf"><ha-icon icon="mdi:help-circle-outline"></ha-icon><b>Weiterleiten an?</b><span class="klein">noch nicht weitergeleitet – Claude ist unsicher</span></div>
+      ${offen.map((x) => `<div class="vt-ort"><span>${esc((this._d?.ziele || []).find((z) => z.ziel === x.ziel)?.name || x.text)}</span>${this._weiterleitenKnoepfe(x, d)}</div>`).join("")}</div>` : "";
+    // von Hand: Ziele, an die es weder ging noch gefragt wird
+    const schon = new Set([...(r?.ziele || []).map((z) => z.domain)]);
+    const wahl = d.auswertung && d.paperless_id && this._hass?.services?.[DOMAIN]?.weiterleiten
+      ? (this._d?.ziele || []).filter((z) => z.da && WEITERLEITEN_ZIELE.includes(z.ziel) && !schon.has(z.domain) && !offen.some((x) => x.ziel === z.ziel) && !(d.weitergaben || []).some((w) => w.ziel === z.ziel)) : [];
+    const hand = wahl.length ? `<div class="vt-hand"><span class="klein">Fehlt etwas? Weiterleiten an:</span> ${wahl.map((z) => `<button class="pchip" data-aktion="weiterleiten" data-dok="${esc(d.id)}" data-wert="${esc(z.ziel)}" title="${esc(z.was)}">${esc(z.kurz || z.name)}</button>`).join("")}</div>` : "";
+    if (!zeilen && !pl && !dr && !frage) return "";
+    const laedt = !r && v?.laedt ? `<div class="klein">Die Integrationen werden gefragt …</div>` : "";
+    const fehler = v?.fehler && !r ? `<div class="klein rot">Die Integrationen ließen sich nicht fragen: ${esc(v.fehler)}</div>` : "";
+    const stumm = r?.stumm?.length ? `<div class="klein orange">Keine Antwort von ${esc(r.stumm.join(", "))} – dort kann das Dokument trotzdem liegen.</div>` : "";
+    const keine = r && !(r.ziele || []).length && !(r.stumm || []).length && d.auswertung ? `<div class="klein">Keine andere Integration hat dieses Dokument übernommen – es ist nur abgelegt.</div>` : "";
+    return `<div class="person-box vt-box" data-anker="verteilung:${esc(d.id)}">
+      <div class="person-kopf"><ha-icon icon="mdi:share-variant-outline"></ha-icon><b>Verarbeitet und weitergeleitet an</b></div>
+      ${laedt}${fehler}${keine}<ul class="vt-liste">${zeilen}${pl}${dr}</ul>${stumm}${frage}${hand}
+      ${this._hilfe("verteilung", "Verarbeitet und weitergeleitet – so geht's", [
+        `Hier steht jede Stelle, an der <b>genau dieses Dokument</b> angekommen ist, mit dem Bereich dort – etwa „Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025“ oder der Vertrag in den Versicherungen. „Öffnen“ springt hin. Gefragt wird beim Aufklappen, die Liste ist also immer der jetzige Stand.`,
+        `<b>Grüner Haken</b>: liegt dort. <b>Uhr</b>: wird gerade übergeben. <b>Orange</b>: übergeben, aber dort gibt es keinen Eintrag zu diesem Dokument – dann lohnt ein Blick, ob es richtig erkannt wurde. <b>Rot</b>: hat nicht geklappt, „Erneut versuchen“ steht unten.`,
+        `<b>Weiterleiten an?</b> Ist Claude sicher, geht das Dokument automatisch weiter. Ist Claude unsicher (oder das Dokument schlecht lesbar), wird nichts weitergegeben, bis du mit <b>Ja</b> oder <b>Nein</b> antwortest – hier oder unter „Zu tun“, dort steht dieselbe Frage. Eine Tankung schlägt das Fahrtenbuch immer nur vor, sie steht unter „Zu entscheiden“.`,
+        `<b>Fehlt etwas?</b> Mit den Knöpfen gibst du das Dokument selbst an eine weitere Integration. Sie liest dann Paperless neu ein; erkennt sie das Dokument nicht, steht sie danach orange in der Liste.`,
+        `<b>Nein</b> heißt: Der Assistent gibt es nicht weiter. Krankenkasse, Versicherungen und Strom &amp; Wasser sehen Paperless aber auch selbst durch – übernimmt eine davon das Dokument trotzdem, siehst du es hier.`,
+        `Manche Integrationen holen sich neue Dokumente erst nach einigen Minuten (die Gehaltsabrechnungen z. B. etwa anderthalb Minuten nach der Auswertung). Fehlt etwas gleich nach dem Import, klappe das Dokument kurz darauf noch einmal auf.`,
+        `<b>Unterschied zu „Dazu in anderen Integrationen“</b> weiter unten: Dort steht auch Verwandtes, etwa eine Buchung mit derselben Rechnungsnummer, dazu Fragen und Aufgaben.`,
+      ])}</div>`;
+  }
+
+  /* Ja/Nein zu „Weiterleiten an …?“ – schließt die Aufgabe (erledigt = ja, abgelehnt = nein). */
+  _weiterleitenKnoepfe(a, d) {
+    const k = (wert, icon, text, flach) => `<button class="knopf klein ${flach ? "flach" : ""}" data-aktion="weiter-antwort" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${wert}"><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
+    return `<span class="vt-ja">${k("erledigt", "mdi:check", "Ja", false)}${k("abgelehnt", "mdi:close", "Nein", true)}</span>`;
+  }
+
+  /* Antwort des Dienstes „verteilung“ zu einem Dokument – gemerkt, sonst holen und danach neu zeichnen. */
+  _verteilungHolen(d) {
+    if (!this._hass?.services?.[DOMAIN]?.verteilung) return null;
+    this._verteilung = this._verteilung || new Map();
+    const sig = JSON.stringify([d.status, d.paperless_id, d.drive_pfad, d.auswertung?.stand, (d.weitergaben || []).map((w) => [w.ziel, w.status, w.zeit]), d.zahlung?.buchung, d.steuer?.relevant]);
+    const alt = this._verteilung.get(d.id);
+    if (alt && (alt.laedt || (alt.sig === sig && Date.now() - alt.zeit < VERTEILUNG_MERKEN_MS))) return alt;
+    const neu = { sig, zeit: Date.now(), laedt: true, daten: alt?.daten || null, fehler: "" };
+    this._verteilung.set(d.id, neu);
+    this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "verteilung", service_data: { id: d.id }, return_response: true }).then((w) => {
+      const r = w?.response;
+      if (r?.ok) neu.daten = r; else neu.fehler = r?.fehler || "keine Antwort";
+    }).catch((x) => { neu.fehler = x?.message || String(x); }).finally(() => {
+      neu.laedt = false;
+      neu.zeit = Date.now();
+      this._renderSchonend();
+    });
+    return neu;
   }
 
   _beobachtenHtml() {
@@ -6849,6 +6923,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Verarbeitet und weitergeleitet an (neu in 1.85):</b> Jedes aufgeklappte Dokument listet untereinander auf, wo es überall angekommen ist – jede peBs-Integration mit dem Bereich dort (z. B. Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025, der Vertrag in den Versicherungen, die Gruppe in der Kostenaufstellung), dazu Zahlungen, Steuer, Rezepte, Paperless und der Ordner in Drive. „Öffnen“ springt hin. So siehst du beim Kontrollieren der Importe gleich, ob alles richtig gelandet ist. Ist Claude unsicher, wohin ein Dokument gehört, wird nichts automatisch weitergeleitet: „Weiterleiten an …?“ steht dann im Dokument und unter „Zu tun“ und wartet auf dein Ja oder Nein.",
       this._hass?.services?.pebs_geraeteverwaltung && "<b>Als Gerät übernehmen (neu in 1.81):</b> Unter jedem ausgewerteten Dokument (z. B. Rechnung, Typenschild, Systembericht) legt der Knopf ein Gerät in peBs Geräteverwaltung an – mit Seriennummer, Modell, Kaufpreis usw. aus den Eckdaten und dem Dokument gleich dabei. Danach öffnet sich das Gerät dort zum Prüfen und Ergänzen. Gibt es das Gerät schon (gleiche Seriennummer), werden nur leere Felder gefüllt.",
       "<b>Nach einem Neustart (neu in 1.78):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
       `Was du hochlädst, landet in Synology Drive im Import-Ordner „${esc(ordnerName(e.import_ordner) || "HA Dokumentenimport")}“ und in Paperless-ngx (Texterkennung, Tag „HA-Import“). Mehrere Fotos werden auf Wunsch zu <b>einem</b> PDF, große Fotos vorher verkleinert.`,
@@ -7045,7 +7120,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Status zeigt, wo ein Dokument gerade ist: hochgeladen → in Drive → bei Paperless (Texterkennung) → wartet auf die Auswertung → ausgewertet, abgelegt oder weitergegeben.`,
       `<b>Textebene</b> (neu in 1.49, unter „Ablage &amp; Abschluss“ beim Ort in Drive): Hat ein PDF Seiten ohne Text, holt der Assistent den Text aus Paperless – sobald Paperless mit der Texterkennung fertig ist, ersetzt er die Datei in Drive durch dessen Fassung mit Textebene. „Text aus Paperless ergänzt“ heißt: Die Datei in Drive ist jetzt durchsuchbar. „Mit Textebene“: Sie hatte schon Text, etwa aus der Texterkennung der Scan-App. „Nicht ergänzt“ nennt den Grund – Paperless hat auf diesen Seiten auch nichts erkannt, die Seitenzahl wich ab, die Datei in Drive wurde inzwischen geändert (dann bleibt sie, wie sie ist) oder Paperless bzw. Drive waren dreimal nicht erreichbar; im letzten Fall versucht es „Erneut versuchen“ noch einmal. Das Original bleibt immer in Paperless; Name und Ort in Drive ändern sich nicht.`,
       `<b>PDF mit Passwort</b> (neu in 1.57): Passt keins der hinterlegten Passwörter (Einstellungen → „PDFs mit Passwort“), steht das Dokument mit „Passwort fehlt“ in der Liste und wartet – Drive und Paperless bekommen noch nichts. „Passwort hinterlegen“ führt zu den Einstellungen, danach geht es von selbst weiter; „Ohne Entsperren weiter“ verarbeitet es mit Passwort wie früher. Ein entsperrtes Dokument nennt bei den Hinweisen, mit welchem Passwort. Ältere PDFs mit Passwort, die schon in Paperless liegen – auch unter „Zu entscheiden“ –, zeigt die Vorschau mit <b>Entsperren und neu einlesen</b>: Die Fassung ohne Passwort kommt als neues Dokument, übernimmt Titel, Absender, Typ und Tags aus Paperless, und die alte kommt überall weg (in Paperless in den Papierkorb).`,
-      `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, Weitergaben und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, <b>Verarbeitet und weitergeleitet an</b> (neu in 1.85: alle Integrationen und Bereiche, in denen es angekommen ist) und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
       `<b>Für</b> (neu in 1.47): unter den Eckdaten, für wen das Dokument ist – von Claude erkannt, per Tipp auf einen Namen änderbar („niemand Bestimmtes“, „automatisch“). Danach richtet sich peBs Kostenaufstellung: Ausgaben wie Arzt, Zahnarzt, Kleidung oder Mittagessen zählen dort bei dieser Person; der Knopf daneben zeigt Gruppe und Kategorie.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
       `<b>Vorher → nachher</b> bei Beitrags- oder Preisanpassung, neuem Abschlag, neuer Miete oder Rente: ganz oben im Dokument alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – <b class="rot">rot</b> = teurer bzw. weniger Einnahme, <b class="gruen">grün</b> = günstiger bzw. mehr Einnahme, mit Prozent und aufs Jahr gerechnet. Dasselbe farbige Kästchen steht in der Liste und bei den Aufgaben, die Zeile auch beim Kopieren, Teilen, in der To-do-Liste und in der Notiz in Paperless.`,
@@ -8658,6 +8733,19 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
+    if (a === "weiter-antwort") { // „Weiterleiten an …?“ (ab 1.85.0)
+      const ja = el.dataset.wert === "erledigt";
+      const r = await this._dienst("aufgabe", { id: dok, aufgabe: el.dataset.aufgabe, status: el.dataset.wert });
+      if (r) this._meldung(r.ok ? (ja ? "Wird weitergeleitet …" : "Wird nicht weitergeleitet.") : r.fehler || "Nicht gespeichert.", !r.ok);
+      this._ladenBald();
+      return;
+    }
+    if (a === "weiterleiten") {
+      const r = await this._dienst("weiterleiten", { id: dok, ziel: el.dataset.wert });
+      if (r) this._meldung(r.ok ? r.text : r.fehler || "Nicht weitergeleitet.", !r.ok);
+      this._ladenBald();
+      return;
+    }
     if (a === "status-zurueck") { // „Rückgängig“ nach einem Wechsel in der Auswahl einer Aufgabe (ab 1.59.0)
       const z = this._statusZurueck;
       this._statusZurueck = null;
@@ -9790,6 +9878,12 @@ class PebsAssistentKarte extends HTMLElement {
       .chip.kosten-chip { cursor: pointer; background: transparent; font: inherit; font-size: 11px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); }
       .person-box { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 8px 0; }
       .person-kopf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; } .person-kopf ha-icon { --mdc-icon-size: 18px; color: var(--ink2); }
+      .vt-liste { list-style: none; margin: 6px 0 2px; padding: 0; }
+      .vt-ziel { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--rand); font-size: 13px; } .vt-ziel:first-child { border-top: 0; }
+      .vt-ziel > ha-icon { flex: none; --mdc-icon-size: 18px; color: var(--ink2); } .vt-ziel.gut > ha-icon { color: var(--gruen); } .vt-ziel.sollte > ha-icon { color: var(--orange); } .vt-ziel.fehler > ha-icon { color: var(--rot); }
+      .vt-frage { border-left: 4px solid var(--orange); background: color-mix(in srgb, var(--orange) 8%, transparent); border-radius: 8px; padding: 6px 10px; margin: 6px 0; font-size: 13px; } .vt-frage .vt-ort { align-items: center; margin-top: 4px; } .vt-ja { display: inline-flex; gap: 6px; flex: none; }
+      .vt-hand { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
+      .vt-text { flex: 1; min-width: 0; } .vt-ort { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; overflow-wrap: anywhere; } .vt-ort > span { min-width: 0; } .vt-ort .link { flex: none; }
       .person-box .pchips { margin: 6px 0 2px; } .person-kosten { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
       .chip.kosten-chip.offen { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
       .chip.ordner-chip { cursor: pointer; background: transparent; font: inherit; font-size: 12px; padding: 2px 9px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); white-space: normal; text-align: left; }

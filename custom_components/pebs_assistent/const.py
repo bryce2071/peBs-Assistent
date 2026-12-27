@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.84.1"
+VERSION = "1.85.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -326,6 +326,8 @@ DIENST_CLAUDE_STATUS = "claude_status"  # andere peBs-Integrationen: Sofort-Star
 # docs/verbund.md) – verbund_status von den Integrationen, zusammenhang für den Baustein „Verbund“ in allen Karten
 DIENST_VERBUND_STATUS = "verbund_status"
 DIENST_ZUSAMMENHANG = "zusammenhang"
+DIENST_WEITERLEITEN = "weiterleiten"  # ab 1.85.0: Dokument von Hand an eine Integration geben
+DIENST_VERTEILUNG = "verteilung"  # ab 1.85.0: wohin ein Dokument verarbeitet und weitergeleitet wurde (nur Antwort)
 VERBUND_EREIGNIS = "pebs_verbund_geaendert"  # Integrationen nach jeder Änderung ihrer Einträge (herkunft)
 VERBUND_HOLEN_S = 15 * 60  # Einträge aller Integrationen spätestens so oft neu holen
 VERBUND_ORTE_S = 15 * 60  # Orte der Karten in den Dashboards (für Links) so lange merken
@@ -388,7 +390,7 @@ NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIE
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
                DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_LABOR_BELEGE, DIENST_BELEG_SUCHEN,
-               DIENST_ZUSAMMENHANG)
+               DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG)
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 MAX_ABSCHLUSS = 5000  # Dokumente je „abschliessen“ – nur ein Zeitpunkt je Dokument (ab 1.65.0, vorher MAX_SAMMEL)
 

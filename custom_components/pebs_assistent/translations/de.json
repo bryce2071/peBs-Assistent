@@ -1538,6 +1538,30 @@
         }
       }
     },
+    "weiterleiten": {
+      "name": "Dokument weiterleiten",
+      "description": "Ein Dokument von Hand an eine andere peBs-Integration geben; beantwortet auch eine offene Frage „Weiterleiten an …?“ mit Ja.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung des Dokuments (d…)."
+        },
+        "ziel": {
+          "name": "Ziel",
+          "description": "fahrtenbuch, krankenkasse, versicherungen oder strom_wasser."
+        }
+      }
+    },
+    "verteilung": {
+      "name": "Verarbeitet und weitergeleitet an",
+      "description": "Wo ein Dokument überall angekommen ist: Integrationen mit Bereich, eigene Reiter, Paperless und Synology Drive (nur lesen, nur Antwort).",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung des Dokuments (d…)."
+        }
+      }
+    },
     "zusammenhang": {
       "name": "Verbund: Zusammenhang",
       "description": "Was die anderen peBs-Integrationen zu Einträgen wissen – für den Baustein „Dazu in anderen Integrationen“ in den Karten.",

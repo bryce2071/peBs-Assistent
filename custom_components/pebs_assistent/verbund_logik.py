@@ -198,3 +198,39 @@ def wg_schluessel(quelle: str, eintrag_id: str) -> str:
         aus = ziffern[r] + aus
         if not h:
             return f"w{aus}"
+
+
+# ------------------------------------------------------------------ Verarbeitet und weitergeleitet an (ab 1.85.0)
+
+NICHT_GEFUNDEN = "Übergeben und dort eingelesen – einen Eintrag zu genau diesem Dokument gibt es dort aber nicht."
+
+
+def verteilung(treffer: dict[str, dict[str, Any]], weitergaben: list[dict[str, Any]], domains: dict[str, str],
+               gefragt: set[str]) -> list[dict[str, Any]]:
+    """Ziele eines Dokuments, je Integration eine Gruppe: status ok | hinweis | fehler | laeuft, text (nur, wenn er
+    mehr sagt als die Orte) und orte [{titel, text, pfad}].
+
+    ``treffer``: Domain → {name, orte} (was die Integration zu genau diesem Dokument hat), ``weitergaben``: Stand der
+    Weitergaben am Dokument, ``domains``: Ziel der Weitergabe → Domain, ``gefragt``: Domains, die geantwortet haben –
+    nur bei ihnen heißt „keine Treffer“, dass dort nichts liegt."""
+    aus: dict[str, dict[str, Any]] = {}
+    for d, t in treffer.items():
+        if t.get("orte"):
+            aus[d] = {"domain": d, "name": t.get("name") or d, "status": "ok", "text": "", "orte": t["orte"]}
+    for w in weitergaben or []:
+        d = domains.get(str(w.get("ziel") or ""))
+        if not d or not w.get("text"):
+            continue
+        stand = w.get("status") or ""
+        art = stand if stand in ("ok", "hinweis", "fehler") else "laeuft"
+        g = aus.get(d)
+        if g is not None:
+            if art != "ok":  # z. B. gerade neu übergeben oder Fehler – die Orte bleiben stehen
+                g.update(status=art, text=str(w["text"]))
+            continue
+        text = str(w["text"])
+        # „übergeben“ heißt bei diesen Zielen nur „neu eingelesen“ – ohne Treffer sagen, dass nichts eingetragen ist
+        if art == "ok" and d in gefragt and "übergeben" in text:
+            art, text = "hinweis", NICHT_GEFUNDEN
+        aus[d] = {"domain": d, "name": w.get("name") or d, "status": art, "text": text, "orte": []}
+    return sorted(aus.values(), key=lambda g: str(g["name"]).lower())

@@ -39,6 +39,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Kosten, Einkäufe, Laborwerte | `peBs Kostenaufstellung ab`, `peBs Einkäufe ab`, `peBs Laborwerte ab` | `logik.py`, `kern.py`, `werte_lesen.py`, Karte |
 | Als Gerät übernehmen | `Als Gerät übernehmen` | Karte |
 | Verbund aller peBs-Integrationen | `peBs-Verbund` | `verbund.py`, `verbund_logik.py`, `docs/verbund.md` im Hauptordner |
+| „Verarbeitet und weitergeleitet an“ | `Verteilung ab` | `verbund.py`, `verbund_logik.py`, Karte |
 | Sprung aus anderen Karten | `Zentrale Stelle` | Karte, `posteingang.py` |
 | Aussehen und Bedienung der Karte | `Überschriften ab`, `Position halten`, `Suchfelder behalten`, `Kein Knopf im Knopf` | Karte |
 | Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
@@ -598,6 +599,20 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Ab 1.73.2: `VL.buendeln` – ab `BUENDELN_AB` Treffern einer Integration mit gleichem Titel eine Zeile (Anzahl, Zeitraum,
   Summe, Link des neuesten; `anzahl` zählt in `kurz`/`anzahl` mit). Anlass: unter einem Hinweis zur Beitragserhöhung
   stand jede Zahlung des Vertrags einzeln aus der Kostenaufstellung. Test: `test_gleiche_treffer_als_eine_zeile`.
+- Verteilung ab 1.85.0 („Verarbeitet und weitergeleitet an“; Wunsch des Nutzers: beim Kontrollieren der Importe sehen,
+  wohin ein Dokument überall ging – der Assistent als zentrale Anlaufstelle): Dienst `verteilung` (`Verbund.verteilung`,
+  nur Antwort, `id`) → `ziele` (je Integration name, status ok|hinweis|fehler|laeuft, text, orte [{titel, text, pfad}];
+  Regeln `verbund_logik.verteilung`), `eigen` (Reiter Zahlungen/Steuer/Rezepte), `paperless`, `drive`, `stumm`
+  (Integrationen ohne Antwort). Zählt nur Treffer an genau diesem Dokument (`dokument:`/`paperless:`; bei peBs
+  Kontoauszüge auch die zugeordnete `buchung:`), nie Verwandtes. Gefragt wird `<domain>.verbund_dokumente` (nur Bereich,
+  für Integrationen mit Gehalts- oder Gesundheitsdaten; Aufbau in `docs/verbund.md`), sonst `verbund_suchen`. Eine
+  Weitergabe „ok“ ohne Treffer wird `hinweis` (`NICHT_GEFUNDEN`). Karte: `_verteilungHtml`/`_verteilungHolen` (vor „Für“;
+  ersetzt `_weiterHtml`). „Weiterleiten an …?“ (Wunsch des Nutzers: sicher = automatisch, unsicher = fragen):
+  `logik.ziele_aufteilen` – `ziel_unsicher` der Auswertung (Regel am Ende von `AUFGABEN_ANLEITUNG`) und bei `sicherheit`
+  „niedrig“ alle Ziele, außer Fahrtenbuch (schlägt nur vor) und `ziel_hinweis`. Je Frage eine Aufgabe mit `system`
+  „weiterleiten“ und `ziel` (zählt damit unter „Zu tun“); erledigt = ja, ohne Tun = nein, Stand in `dok["ziele_antwort"]`
+  (gilt auch nach „Neu auswerten“). Dienst `weiterleiten` (id, ziel) gibt von Hand weiter. Nimmt eine neue Integration Dokumente an, dort `verbund_suchen` oder `verbund_dokumente`
+  anbieten – dann erscheint sie von selbst. Tests: `test_verteilung_*`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

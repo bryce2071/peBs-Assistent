@@ -1538,6 +1538,30 @@
         }
       }
     },
+    "weiterleiten": {
+      "name": "Forward document",
+      "description": "Hand a document to another peBs integration; also answers an open “forward to …?” question with yes.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "ID of the document (d…)."
+        },
+        "ziel": {
+          "name": "Target",
+          "description": "fahrtenbuch, krankenkasse, versicherungen or strom_wasser."
+        }
+      }
+    },
+    "verteilung": {
+      "name": "Processed and forwarded to",
+      "description": "Everywhere a document ended up: integrations with section, own tabs, Paperless and Synology Drive (read only, response only).",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "ID of the document (d…)."
+        }
+      }
+    },
     "zusammenhang": {
       "name": "Network: related",
       "description": "What the other peBs integrations know about entries – for the block “Dazu in anderen Integrationen” in the cards.",

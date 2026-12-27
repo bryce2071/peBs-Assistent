@@ -58,6 +58,13 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
    Zentrale erledigt wurden, die Marke „erledigt in <von_name> am <Datum>“ zeigen.
 7. In der Karte die neuen Funktionen in den zugeklappten Erklärungen beschreiben (Wunsch des Nutzers).
 
+8. **`<domain>.verbund_dokumente`** (nur Antwort, ab Assistent 1.85.0) – nur, wenn es kein `verbund_suchen` für
+   Dokumente gibt, weil die Daten in der Integration bleiben sollen (Gehalt, Gesundheit): `{bezuege: ["paperless:…",
+   "dokument:…"]}` → `{ok, name, karte, treffer: [{art, id, titel, text, bezug, link}]}`. `titel` ist nur der Bereich,
+   in dem das Dokument liegt („Lohnsteuerbescheinigungen · 2025“) – keine Beträge, Namen oder Inhalte. Der Assistent
+   zeigt ihn unter „Verarbeitet und weitergeleitet an“ (Dienst `verteilung`); `zusammenhang` fragt diesen Dienst nicht.
+   Jede Integration, die Dokumente übernimmt, bietet `verbund_suchen` (mit `paperless:`/`dokument:`) oder diesen an.
+
 ## Was die Zentrale tut
 
 - Holt Einträge (`verbund_eintraege`) nach dem Ereignis, 75 s nach dem Start und alle 15 Minuten.
@@ -96,6 +103,9 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 | peBs Kaufwünsche | 1.11.0 | – | meldet gekauft / wieder aktiv (Schlüssel aller Bereiche) | – |
 | peBs Portainer-Updates | 1.16.0 | – | meldet installierte Version („Vor dem Update prüfen“) | – |
 | übrige | folgen | | | |
+
+`verbund_dokumente` bieten: peBs Gehaltsabrechnungen ab 1.14.0, peBs Krankenkassenleistungen ab 1.15.0, peBs Strom &
+Wasser ab 1.23.0.
 
 ## Ursprung und eigene Dokumente (ab Assistent 1.72.0)
 

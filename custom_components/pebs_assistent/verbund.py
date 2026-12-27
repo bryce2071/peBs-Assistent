@@ -32,6 +32,8 @@ from . import verbund_logik as VL
 from .const import (
     DOMAIN,
     FAMILIENAUFGABEN_DOMAIN,
+    KONTOAUSZUEGE_DOMAIN,
+    MEDIKAMENTE_DOMAIN,
     NAME,
     ORT_ASSISTENT,
     VERBUND_EREIGNIS,
@@ -40,6 +42,7 @@ from .const import (
     VERBUND_ORTE_S,
     VERBUND_SUCHEN_S,
     VERBUND_ZEITLIMIT_S,
+    ZIELE,
 )
 from .nach_start import async_call_later, async_track_time_interval
 from .posteingang import _kartentypen
@@ -396,6 +399,83 @@ class Verbund:
                 for k in list(self._suche_cache)[:100]:
                     self._suche_cache.pop(k, None)
             aus[d] = gesammelt
+        return aus
+
+    # ------------------------------------------------------------------ Verarbeitet und weitergeleitet an (ab 1.85.0)
+
+    async def verteilung(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst ``verteilung``: wo ein Dokument überall angekommen ist. Je Integration zählt nur, was an genau diesem
+        Dokument hängt (Bezug ``dokument:``/``paperless:``, bei peBs Kontoauszüge auch die zugeordnete Buchung) – nicht
+        Verwandtes über Rechnungs- oder Vertragsnummern, das zeigt ``zusammenhang``. Gefragt wird
+        ``verbund_dokumente`` (nur Bereich, keine Inhalte), sonst ``verbund_suchen``."""
+        dok = self.k._dok(str(daten.get("id") or ""))
+        if dok is None or dok.get("frage"):
+            return {"ok": False, "fehler": "Unbekanntes Dokument (Kennung d…)."}
+        await self._orte_laden()
+        eigen = [f"dokument:{dok['id']}"]
+        if dok.get("paperless_id") not in (None, ""):
+            eigen.append(f"paperless:{dok['paperless_id']}")
+        buchungen = [f"buchung:{u}" for u in self.k._zahlung_ids(dok)]
+        dienste = {d: "verbund_suchen" for d in self._domains("verbund_suchen")}
+        dienste.update({d: "verbund_dokumente" for d in self._domains("verbund_dokumente")})
+
+        async def fragen(d: str, dienst: str) -> tuple[str, dict[str, Any] | None, list[str]]:
+            bez = VL.bezuege_sauber(eigen + (buchungen if d == KONTOAUSZUEGE_DOMAIN else []))
+            return d, await self._rufen(d, dienst, {"bezuege": bez}), bez
+
+        treffer: dict[str, dict[str, Any]] = {}
+        gefragt: set[str] = set()
+        stumm: list[str] = []
+        for d, r, bez in await asyncio.gather(*(fragen(d, x) for d, x in dienste.items())):
+            if not r or not r.get("ok"):
+                stumm.append(self._name(d))
+                continue
+            gefragt.add(d)
+            gesehen: set[tuple[str, str]] = set()
+            passend: list[dict[str, Any]] = []
+            for t in r.get("treffer") or []:
+                if not isinstance(t, dict) or t.get("bezug") not in bez:
+                    continue
+                k = (str(t.get("art") or ""), str(t.get("id") or t.get("titel") or ""))
+                if k in gesehen:
+                    continue
+                gesehen.add(k)
+                passend.append({**{x: t.get(x) for x in ("art", "titel", "text", "datum", "betrag")},
+                                "link": {"pfad": self._pfad(t.get("link"))}})
+            orte = [{"titel": str(t.get("titel") or "")[:200], "text": str(t.get("text") or "")[:300],
+                     "pfad": (t.get("link") or {}).get("pfad") or ""} for t in VL.buendeln(passend)[:12]]
+            treffer[d] = {"name": str(r.get("name") or self._name(d))[:60], "orte": orte}
+        ziele = VL.verteilung(treffer, dok.get("weitergaben") or [], {z: i["domain"] for z, i in ZIELE.items()}, gefragt)
+        packung = dok.get("packung_stand")
+        if isinstance(packung, dict) and not any(z["domain"] == MEDIKAMENTE_DOMAIN for z in ziele):
+            ziele.append({"domain": MEDIKAMENTE_DOMAIN, "name": "peBs Medikamente",
+                          "status": "ok" if packung.get("ok") else "fehler",
+                          "text": packung.get("text") or "Packungsfoto übergeben.", "orte": []})
+        ab = dok.get("ablage") or {}
+        pfad = str(dok.get("drive_pfad") or "")
+        return {"ok": True, "id": dok["id"], "ziele": ziele, "eigen": self._eigene_bereiche(dok),
+                "paperless": dok.get("paperless_id"), "drive": pfad.rsplit("/", 1)[0] if "/" in pfad else "",
+                "einsortiert": bool(ab.get("erledigt")), "stumm": sorted(stumm)}
+
+    def _eigene_bereiche(self, dok: dict[str, Any]) -> list[dict[str, str]]:
+        """Reiter des Assistenten, in denen das Dokument auch steht: Zahlungen, Steuer, Rezepte."""
+        heute = dt_util.now().date()
+        aus: list[dict[str, str]] = []
+        try:
+            r = self.k.zahlung_status(dok, heute, str(self.k.daten.get("abgleich", {}).get("bis") or ""))
+            if r and r.get("stand") not in (None, "", "keine", "beleg"):
+                aus.append({"reiter": "zahlungen", "titel": "Zahlungen", "text": ""})
+            s = self.k._steuer_eintrag(dok, heute)
+        except Exception:  # noqa: BLE001 – die übrigen Ziele trotzdem zeigen
+            _LOGGER.debug("peBs-Verbund: eigene Bereiche nicht bestimmt", exc_info=True)
+            s = None
+        if s and s.get("relevant"):
+            namen = list(dict.fromkeys(p["name"] for p in s.get("posten") or []))
+            aus.append({"reiter": "steuer", "titel": f"Steuer {s['jahr']}" if s.get("jahr") else "Steuer",
+                        "text": ", ".join(namen)})
+        n = sum(1 for x in self.k.daten.get("rezepte", {}).values() if x.get("dokument") == dok["id"])
+        if n:
+            aus.append({"reiter": "rezepte", "titel": "Rezepte", "text": f"{n} {'Rezept' if n == 1 else 'Rezepte'}"})
         return aus
 
     async def _aufgaben(self, schluessel: list[str]) -> dict[str, list[dict[str, Any]]]:
