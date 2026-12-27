@@ -1523,7 +1523,7 @@ def verarbeitung_meldung(antwort: Any) -> str:
             return str(antwort[schluessel])
     daten = antwort.get("result_data")
     if isinstance(daten, dict):
-        for schluessel in ("error", "message", "detail", "result"):
+        for schluessel in ("error", "error_message", "message", "detail", "result"):
             if daten.get(schluessel):
                 return str(daten[schluessel])
         return ", ".join(f"{k}: {v}" for k, v in daten.items())

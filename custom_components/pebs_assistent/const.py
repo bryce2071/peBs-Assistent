@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.92.0"
+VERSION = "1.93.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -116,6 +116,9 @@ EIGENE_HALTEN_S = 15 * 60  # eigene Kopien gelten so lange als bekannt, auch wen
 MAX_DRIVE_BYTES = 50 * 1024 * 1024  # größere Dateien im Import-Ordner werden übersprungen
 MAX_DRIVE_VERSUCHE_IMPORT = 3  # so oft wird eine Datei aus dem Ordner versucht, dann übersprungen
 ORIGINALE = "_Originale"  # Unterordner im Import-Ordner für die Fotos eines zusammengefügten Unterordners
+VERKLEINERN_VERSUCHE = 2  # Datei, die Paperless als Bild zu groß ist: so oft kleiner machen und neu senden
+OFFICE_VERSUCHE = 2  # Office-Datei, die Paperless nicht in ein PDF umwandeln konnte: so oft noch einmal senden
+OFFICE_PAUSE_S = 60  # davor so lange warten (LibreOffice in Gotenberg startet oft erst beim zweiten Mal)
 DUPLIKATE = "_Duplikate"  # Unterordner im Import-Ordner für Dateien, deren Inhalt schon importiert ist (ab 1.83.0)
 DUPLIKATE_V = 1  # Durchsicht des Import-Ordners nach schon importierten Dateien: höhere Zahl = einmal neu
 MAX_UMZUG = 500  # Wechsel des Import-Ordners: höchstens so viele Einträge ziehen mit um, sonst bleibt alles liegen
@@ -304,6 +307,7 @@ DIENST_ABSCHLIESSEN = "abschliessen"  # Karte: Dokument aus der Liste nehmen (bl
 DIENST_ORDNER = "ordner"  # Karte: vorhandene Ordner unter der Ablage (nur, wenn Einsortieren an ist)
 DIENST_WIEDERHOLEN = "wiederholen"
 DIENST_ENTFERNEN = "entfernen"
+DIENST_ORDNER_IMPORTIEREN = "ordner_importieren"  # liegengebliebene Datei im Import-Ordner doch importieren
 DIENST_EINSTELLUNGEN = "einstellungen"
 DIENST_PRUEFEN = "verbindung_pruefen"
 DIENST_SCHLUESSEL_VORBEREITEN = "schluessel_vorbereiten"

@@ -568,6 +568,38 @@ class Posteingang:
         _LOGGER.info("peBs Assistent: Import-Ordner durchgesehen – %s schon importierte Dateien nach „%s“, %s bleiben",
                      verschoben, DUPLIKATE, len(rest))
 
+    @callback
+    def doch_importieren(self, namen: Any) -> dict[str, Any]:
+        """Dateien, die im Import-Ordner liegen geblieben sind (galten beim ersten Ansehen als bekannt), doch importieren:
+        Sie gelten wieder als neu und kommen nach der üblichen Ruhezeit dran."""
+        liste = [namen] if isinstance(namen, str) else list(namen or [])
+        bekannt = self.st.setdefault("bekannt", {})
+        basis = self.k.import_ordner.rstrip("/")
+        genommen: list[str] = []
+        fehler: list[dict[str, str]] = []
+        for n in (txt(x, 300) for x in liste[:100]):
+            if n not in bekannt:
+                fehler.append({"name": n, "fehler": "liegt nicht (mehr) im Import-Ordner oder wartet schon"})
+            elif self._gehoert_dokument(f"{basis}/{n}"):
+                fehler.append({"name": n, "fehler": "gehört schon zu einem Dokument in der Liste"})
+            else:
+                bekannt.pop(n)
+                self._eigene.pop(n, None)
+                genommen.append(n)
+        if genommen:
+            self.k._speichern()
+        return {"ok": bool(genommen), "namen": genommen, "fehler": fehler, "ruhe_min": RUHE_S // 60}
+
+    def _duplikate_status(self) -> dict[str, Any] | None:
+        """Stand der Durchsicht für die Karte – ohne Dateien, die inzwischen weg, neu oder importiert sind."""
+        d = self.st.get("duplikate")
+        if not d:
+            return None
+        bekannt, basis = self.st.get("bekannt") or {}, self.k.import_ordner.rstrip("/")
+        rest = [r for r in d.get("rest") or []
+                if r["name"] in bekannt and not self._gehoert_dokument(f"{basis}/{r['name']}")]
+        return {**d, "rest": rest, "rest_anzahl": len(rest)}
+
     async def _datei(self, wd: WebDav, name: str, pfad: str, k: dict[str, Any]) -> dict[str, Any]:
         if logik.endung(name) not in ERLAUBTE_ENDUNGEN:
             return {"uebersprungen": f"Dateityp „{logik.endung(name) or 'ohne Endung'}“ wird nicht unterstützt"}
@@ -653,7 +685,7 @@ class Posteingang:
             "import_um": _iso(letzte + timedelta(seconds=RUHE_S)) if kand and letzte else "",
             "importiert": list(reversed(st.get("importiert") or []))[:5],
             "uebersprungen": list(reversed(st.get("uebersprungen") or []))[:5],
-            "duplikate": st.get("duplikate") or None,
+            "duplikate": self._duplikate_status(),
             "umzug": {k: v for k, v in (self.imp.get("umzug") or {}).items() if k != "wege"} or None,
             "umzug_wartet": self.umzug_wartet(),
         }

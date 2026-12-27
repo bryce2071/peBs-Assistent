@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.92.0";
+const VERSION = "1.93.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -4904,6 +4904,16 @@ class PebsAssistentKarte extends HTMLElement {
 
   /* Stand der Textebene unter dem Ort in Drive (ab 1.49.0): Hatte ein PDF Seiten ohne Text, ersetzt der Assistent die
      Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung. */
+  /* Ab 1.93.0: Datei war Paperless als Bild zu groß und wurde verkleinert. */
+  _verkleinertZeile(d) {
+    const v = d.verkleinert || {};
+    if (!v.pixel) return "";
+    const mp = Math.round(v.pixel / 1e6), max = Math.round((v.erlaubt || 178956970) / 1e6);
+    const wie = v.art === "bild" ? "das Bild wurde heruntergerechnet" : "nur das Seitenmaß ist jetzt kleiner, das Bild behält seine volle Schärfe";
+    const drive = v.status === "ersetzt" ? " Die große Datei in Drive ist ersetzt." : v.status === "geaendert" ? " In Drive wurde die Datei inzwischen geändert – dort bleibt sie, wie sie ist." : "";
+    return `<div class="klein">Für Paperless verkleinert: ${mp} Megapixel, erlaubt sind ${max} – ${wie}.${drive}</div>`;
+  }
+
   _textebeneZeile(d) {
     const t = d.textebene || {};
     const seiten = (n) => `${n} ${Number(n) === 1 ? "Seite" : "Seiten"}`;
@@ -4944,7 +4954,7 @@ class PebsAssistentKarte extends HTMLElement {
     // ab 1.53: „Von:“ (wo die Datei jetzt liegt) und unten „Nach:“ (Ordner) – kompakt in einer Zeile je Angabe
     if (d.drive_pfad || d.drive_aus === false) html += `<div class="ab-zeile"><span class="ab-label">${kannAblegen && !ab.erledigt ? "Von:" : "Liegt in:"}</span><div class="pfad">${esc(d.drive_pfad || "noch nicht in Drive")}</div></div>`;
     else if (d.altbestand) html += `<div class="ab-zeile"><span class="ab-label">Liegt in:</span><div class="pfad">nur in Paperless (Altbestand – keine Kopie in Drive)</div></div>`;
-    html += this._textebeneZeile(d);
+    html += this._verkleinertZeile(d) + this._textebeneZeile(d);
     if (IN_ARBEIT.includes(d.status)) return `${html}</div>`; // erst, wenn Drive, Paperless und Auswertung durch sind
     const w = this._form[`ablage:${d.id}`] || {};
     let knoepfe = "";
@@ -5432,7 +5442,7 @@ class PebsAssistentKarte extends HTMLElement {
     const dup = b.duplikate;
     if (dup) {
       html += `<div class="klein">Durchsicht vom ${esc(zeit(dup.zeit))}: ${dup.verschoben || 0} schon importierte ${dup.verschoben === 1 ? "Datei" : "Dateien"} nach „_Duplikate“ verschoben.</div>`;
-      if ((dup.rest || []).length) html += `<details class="ab-weg"><summary class="klein">Lagen bei der Durchsicht ohne Dokument im Import-Ordner (${dup.rest_anzahl})</summary><ul class="klein-liste">${dup.rest.map((x) => `<li>${esc(x.name)} – ${esc(x.grund)}</li>`).join("")}</ul></details>`;
+      if ((dup.rest || []).length) html += `<details class="ab-weg"><summary class="klein">Lagen bei der Durchsicht ohne Dokument im Import-Ordner (${dup.rest_anzahl})</summary><ul class="klein-liste">${dup.rest.map((x) => `<li>${esc(x.name)} – ${esc(x.grund)} <button class="knopf klein flach" data-aktion="doch-importieren" data-name="${esc(x.name)}"><ha-icon icon="mdi:import"></ha-icon>Doch importieren</button></li>`).join("")}</ul></details>`;
     }
     return html;
   }
@@ -7308,6 +7318,9 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
       `<b>Dubletten</b> (neu in 1.87): Dieselbe Datei oder derselbe erkannte Text wie bei einem Dokument in Paperless wird von selbst gelöscht und nur gemeldet – ohne Aufgabe. Gefragt wird nur, wenn es nicht sicher ist. Das gilt auch für Dateien im Import-Ordner, die gleich schon importiert sind (bis 1.86 kamen sie nach „_Duplikate“; was dort liegt, bleibt). Die letzten stehen unter „Dubletten“ in den Einstellungen, mit „Zurückholen“.`,
+      `<b>Datei zu groß für Paperless</b> (neu in 1.93): Paperless macht aus jeder Seite ein Bild und lehnt mehr als 179 Megapixel ab. Der Assistent verkleinert die Datei dann selbst, sendet sie neu und ersetzt danach die große Datei in Drive. Ist nur die Seite riesig (manche Scan-Apps legen sie mehrere Meter groß an), wird nur das Seitenmaß kleiner, das Bild bleibt scharf. Was gemacht wurde, steht am Dokument unter „Ablage &amp; Abschluss“.`,
+      `<b>Word und Excel</b> (neu in 1.93): Kann Paperless eine Office-Datei nicht in ein PDF umwandeln, versucht es der Assistent von selbst noch bis zu zweimal – oft startet LibreOffice auf der NAS nur zu langsam.`,
+      `<b>Liegen gebliebene Dateien</b> (neu in 1.93): Was beim Einschalten schon im Import-Ordner lag, holt „Doch importieren“ unter „Dateien direkt in Synology Drive ablegen“ nach.`,
       `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein (Titel, Absender, Typ, Datum, Tags, Notiz). Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
       `<b>Altbestand in Paperless einmal durchsehen</b> (neu in 1.56): „Durchsicht starten“ merkt sich alle Dokumente in Paperless ohne den Tag „${esc(e.import_tag || "HA-Import")}“, die nicht in der Liste stehen – die zuletzt hinzugefügten zuerst – und übernimmt sie in Schüben zu 15, frühestens alle 3,5 Stunden, sobald Claude den vorigen Schub ausgewertet hat. Ausgewertet wird wie bei neuen Dokumenten (Aufgaben, Weitergabe, Angaben in Paperless), nur ohne Kopie nach Drive. Das Tageslimit für „direkt in Paperless“ gilt dafür nicht. Der Balken zeigt, wie weit es ist; „Weitergegeben“ und „Gefunden“ zählen, was dabei herauskam. Was nicht ging (Dateityp, leer, schon in der Liste, nicht mehr in Paperless), steht unter „Übersprungen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
@@ -9052,6 +9065,12 @@ class PebsAssistentKarte extends HTMLElement {
     if (a === "ohne-entsperren" && dok) {
       const r = await this._dienst("wiederholen", { id: dok, ohne_entsperren: true });
       if (r?.ok) this._meldung("Wird mit Passwort weiterverarbeitet – Drive und Paperless bekommen es, wie es ist.");
+      this._ladenBald();
+      return;
+    }
+    if (a === "doch-importieren") {
+      const r = await this._dienst("ordner_importieren", { namen: [el.dataset.name] });
+      if (r?.ok) this._meldung(`Wird in etwa ${r.ruhe_min || 5} Minuten importiert.`);
       this._ladenBald();
       return;
     }

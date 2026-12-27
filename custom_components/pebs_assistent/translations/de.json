@@ -493,6 +493,16 @@
         }
       }
     },
+    "ordner_importieren": {
+      "name": "Doch importieren",
+      "description": "Dateien, die im Import-Ordner liegen geblieben sind, doch importieren (nach der üblichen Ruhezeit).",
+      "fields": {
+        "namen": {
+          "name": "Dateinamen",
+          "description": "Name oder Liste von Namen im Import-Ordner."
+        }
+      }
+    },
     "entfernen": {
       "name": "Entfernen",
       "description": "Aus der Liste nehmen – auf Wunsch auch in Paperless und Drive löschen.",

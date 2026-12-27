@@ -148,6 +148,12 @@ wiederholen:
     ohne_entsperren:
       selector:
         boolean:
+ordner_importieren:
+  fields:
+    namen:
+      required: true
+      selector:
+        object:
 entfernen:
   fields:
     id:

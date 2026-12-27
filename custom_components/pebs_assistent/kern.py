@@ -9,6 +9,8 @@ Ablauf je Dokument
    Ab 1.49.0: Hat ein PDF Seiten ohne Text (Scan ohne Texterkennung), ersetzt ``_schritt_text`` die Datei in Drive
    durch die archivierte Fassung aus Paperless mit dessen Texterkennung (Regeln in textebene.py, Stand in
    ``dok["textebene"]``; das Original bleibt in Paperless).
+   Ab 1.93.0: Ist eine Seite Paperless als Bild zu groß, verkleinert ``_anders_senden`` die Datei (zu_gross.py), sendet
+   sie neu und ersetzt danach die große in Drive (Stand in ``dok["verkleinert"]``).
    Ab 1.57.0 kommt davor ``schutz.schritt`` (entsperren.py): Ein PDF mit Passwort wird mit einem der hinterlegten
    Passwörter entsperrt – Drive und Paperless bekommen die Fassung ohne Passwort; passt keins, wartet das Dokument.
 4. Status „wartet“: die geplante Claude-Aufgabe holt Text und Rahmendaten über ``offene_dokumente`` und schreibt das
@@ -58,7 +60,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import dateien, logik, textebene
+from . import dateien, logik, textebene, zu_gross
 from .altbestand import Altbestand
 from .aufraeumen import Aufraeumen
 from .const import (
@@ -108,6 +110,10 @@ from .const import (
     DIENST_CLAUDE_STATUS,
     DIENST_EINSTELLUNGEN,
     DIENST_ENTFERNEN,
+    OFFICE_PAUSE_S,
+    OFFICE_VERSUCHE,
+    VERKLEINERN_VERSUCHE,
+    DIENST_ORDNER_IMPORTIEREN,
     EREIGNIS_PAPERLESS,
     DIENST_IMPORTIEREN,
     DIENST_KONTOAUSZUG_SUCHEN,
@@ -288,6 +294,7 @@ from .verbund import Verbund
 from .werte import Werte
 
 _LOGGER = logging.getLogger(__name__)
+VERKLEINERT_WARNUNG = "Synology Drive: Die verkleinerte Fassung ließ sich nicht ablegen – dort liegt noch die große."
 
 WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 MAX_SOFORT_JE_DOKUMENT = 3  # danach wartet ein Dokument auf den planmäßigen Lauf
@@ -847,6 +854,7 @@ class Dokumentenimport:
             await self._schritt_paperless(dok)
             if self._dok(dok_id) is None:  # ab 1.87.0: war eine Dublette und ist schon weg
                 return
+            await self._verkleinert_ersetzen(dok)  # war sie Paperless zu groß: die kleinere Fassung nach Drive
             await self.schutz.ersetzen(dok)  # hat es eine alte Fassung mit Passwort ersetzt: die alte weg
             await self._schritt_text(dok)
         except asyncio.CancelledError:
@@ -862,14 +870,101 @@ class Dokumentenimport:
                 self._speichern()
 
     async def _lokale_datei(self, dok: dict[str, Any]) -> bytes | None:
-        """Hochgeladene Datei – liegt sie nicht mehr im Eingang, das Original aus Paperless."""
+        """Hochgeladene Datei – liegt sie nicht mehr im Eingang, das Original aus Paperless oder (ab 1.93.0, solange es
+        dort noch nicht ist) die Datei aus Synology Drive."""
         if dok.get("lokal") and await self.hass.async_add_executor_job(dateien.vorhanden, dok["lokal"]):
             return await self.hass.async_add_executor_job(dateien.lesen, dok["lokal"])
         pl = self._paperless()
         if pl and dok.get("paperless_id") and not dok.get("duplikat"):
             inhalt, _typ, _name = await pl.laden(dok["paperless_id"], original=True)
             return inhalt
+        wd = self._webdav()
+        if wd and not dok.get("paperless_id") and dok.get("drive_pfad") and \
+                ((dok.get("schritte") or {}).get("drive") or {}).get("ok"):
+            return await wd.laden(str(dok["drive_pfad"]), MAX_DRIVE_BYTES) or None
         return None
+
+    async def _anders_senden(self, dok: dict[str, Any], s: dict[str, Any], ergebnis: str) -> bool:
+        """Paperless konnte die Datei nicht verarbeiten – lässt sich das hier beheben? True = noch einmal senden.
+        - Bild zu groß (zu_gross.py): Datei verkleinern, höchstens VERKLEINERN_VERSUCHE Mal.
+        - Office-Datei nicht in ein PDF umgewandelt: nach einer Pause noch einmal, höchstens OFFICE_VERSUCHE Mal."""
+        if zu_gross.umwandlung_fehlt(ergebnis):
+            versuche = int(s.get("office_versuche") or 0)
+            if versuche >= OFFICE_VERSUCHE:
+                return False
+            dok["schritte"]["paperless"] = {"office_versuche": versuche + 1, "fehler": ergebnis[:300]}
+            self._speichern()
+            await asyncio.sleep(OFFICE_PAUSE_S if self.warte_pause >= 1 else 0)
+            return not self._stopp
+        zahlen = zu_gross.meldung(ergebnis)
+        if zahlen is None:
+            return False
+        v = dok.get("verkleinert") or {}
+        if int(v.get("versuche") or 0) >= VERKLEINERN_VERSUCHE:
+            return False
+        try:
+            inhalt = await self._lokale_datei(dok)
+            if not inhalt:
+                return False
+            klein, was = await self.hass.async_add_executor_job(zu_gross.verkleinern, inhalt, *zahlen)
+        except (QuellenFehler, zu_gross.ZuGrossFehler) as err:
+            dok["verkleinert"] = {**v, "status": "fehler", "hinweis": str(err)[:300], "zeit": _iso()}
+            return False
+        if not dok.get("lokal"):
+            dok["lokal"] = self._eingang(dok["id"], dok["name"])
+        await self.hass.async_add_executor_job(dateien.schreiben, dok["lokal"], klein)
+        dok["verkleinert"] = {
+            "status": "offen", "versuche": int(v.get("versuche") or 0) + 1, "zeit": _iso(),
+            "art": "bild" if "bild" in (was, v.get("art")) else was,
+            "pixel": v.get("pixel") or zahlen[0], "erlaubt": zahlen[1],
+            "groesse_vorher": v.get("groesse_vorher") or len(inhalt), "groesse": len(klein),
+            "sha256_vorher": v.get("sha256_vorher") or hashlib.sha256(inhalt).hexdigest(),
+            "sha256": hashlib.sha256(klein).hexdigest()}
+        dok["groesse"] = len(klein)
+        dok["schritte"]["paperless"] = {}
+        self._speichern()
+        _LOGGER.info("peBs Assistent: %s war Paperless zu groß (%s Megapixel) – verkleinert, neuer Versuch", dok["id"],
+                     zu_gross.megapixel(zahlen[0]))
+        return True
+
+    async def _verkleinert_ersetzen(self, dok: dict[str, Any]) -> None:
+        """Sobald Paperless die kleinere Fassung hat: die zu große Datei in Drive durch sie ersetzen – nur, wenn dort noch
+        genau die alte liegt."""
+        v = dok.get("verkleinert") or {}
+        s = dok.get("schritte") or {}
+        if v.get("status") != "offen" or not (s.get("paperless") or {}).get("ok"):
+            return
+        if dok.get("duplikat") or not (s.get("drive") or {}).get("ok") or not dok.get("drive_pfad"):
+            return
+        wd = self._webdav()
+        if wd is None:
+            return
+        try:
+            klein = await self._lokale_datei(dok)
+            if not klein or hashlib.sha256(klein).hexdigest() != v.get("sha256"):
+                raise QuellenFehler("Die verkleinerte Fassung ist nicht mehr da.")
+            async with self._sem:  # nicht gleichzeitig einsortieren
+                pfad = str(dok["drive_pfad"])
+                da = hashlib.sha256(await wd.laden(pfad, MAX_DRIVE_BYTES)).hexdigest()
+                if da == v["sha256"]:
+                    v["status"] = "ersetzt"
+                elif da != v.get("sha256_vorher"):
+                    v.update(status="geaendert")  # hat inzwischen jemand geändert – bleibt, wie sie ist
+                else:
+                    ordner, name = pfad.rsplit("/", 1)
+                    if ordner.rstrip("/") == self.import_ordner.rstrip("/"):
+                        self.post.eigene_datei(name)  # die neue Fassung nicht als neue Datei importieren
+                    await wd.hochladen(pfad, klein, dok.get("mime") or mime_von(name))
+                    v["status"] = "ersetzt"
+        except QuellenFehler as err:
+            v["hinweis"] = str(err)[:200]
+            dok["warnung"] = VERKLEINERT_WARNUNG
+            self._speichern()
+            return
+        v.pop("hinweis", None)
+        if dok.get("warnung") == VERKLEINERT_WARNUNG:
+            dok["warnung"] = ""
+        self._speichern()
 
     async def _schritt_drive(self, dok: dict[str, Any]) -> None:
         s = dok["schritte"].setdefault("drive", {})
@@ -1010,9 +1105,14 @@ class Dokumentenimport:
                     s.update(ok=True, duplikat=True, fertig=_iso(), fehler="")
                     await self._paperless_fertig(dok, pl)
                     return
+                if await self._anders_senden(dok, s, ergebnis):  # verkleinert bzw. zweiter Anlauf für Office
+                    await self._schritt_paperless(dok)
+                    return
+                s = dok["schritte"]["paperless"]
                 s.update(aufgegeben=True, fehler=ergebnis[:500])
+                grund = zu_gross.erklaeren(ergebnis, (dok.get("verkleinert") or {}).get("hinweis") or "")
                 dok.update(status="fehler", fehler="Paperless konnte die Datei nicht verarbeiten: "
-                                                    + (txt(ergebnis, 300) or "ohne Begründung"))
+                                                    + (grund or txt(ergebnis, 300) or "ohne Begründung"))
                 return
             if zustand and zustand != s.get("stand"):  # wartet (Warteschlange) → liest (Texterkennung)
                 s["stand"] = zustand
@@ -1404,6 +1504,8 @@ class Dokumentenimport:
             return await self._ordner()
         if name == DIENST_PAPERLESS_UEBERNEHMEN:
             return await self.pl_eingang.von_hand(daten)
+        if name == DIENST_ORDNER_IMPORTIEREN:
+            return self.post.doch_importieren(daten.get("namen"))
         if name == DIENST_WIEDERHOLEN:
             if daten.get("ids") not in (None, "", []):
                 return await self._viele(daten, self._wiederholen)

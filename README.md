@@ -49,6 +49,9 @@ German user interface.*
   Einschalten schon im Ordner liegt, bleibt liegen; eigene Kopien des Assistenten werden nie noch einmal importiert.
   Ordner mit `_` vorne (`_Originale`, `_Unsortiert` von peBs Ordnerstruktur …) bleiben immer liegen. Hochladen in der
   Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
+- **Datei zu groß für Paperless** (ab 1.93.0): Lehnt Paperless eine Seite als Bild ab (mehr als 179 Megapixel), verkleinert
+  der Assistent die Datei, sendet sie neu und ersetzt danach die große in Drive. Ist nur das Seitenmaß übergroß, bleibt
+  das Bild unverändert scharf. Scheitert die Umwandlung einer Office-Datei, versucht er es bis zu zweimal erneut.
 - **Doppelte Dateien im Import-Ordner**: Eine Datei, deren Inhalt genau gleich schon in Paperless liegt, wird gelöscht und
   gemeldet (ab 1.87.0; bis 1.86 wanderte sie nach `_Duplikate`, was dort liegt, bleibt). Lässt sich das Dokument in
   Paperless nicht finden, wandert sie weiter nach `_Duplikate`. Die Datei eines Dokuments aus der Liste bleibt.
@@ -803,6 +806,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | `pebs_assistent.ablegen` | Datei in einen Ordner unter dem Ablage-Ordner (oder, mit „/“ vorne, in einem weiteren Bereich aus peBs Ordnerstruktur) verschieben – mit `dateiname` umbenennen, mit `abschliessen` (und `aufgaben_erledigen`) gleich abschließen, schon einsortiert in einen anderen Ordner, mit `zurueck` zurück in den Import-Ordner, mit `ids` mehrere in ihre vorgeschlagenen Ordner |
 | `pebs_assistent.abschliessen` | Dokument(e) aus der Liste nehmen (bleiben unter „Abgeschlossen“), auf Wunsch offene Aufgaben abhaken; `wieder_oeffnen` holt sie zurück; ab 1.65.0 mit `nichts_zu_tun` nur Dokumente, die „nichts zu tun“ tragen und keinen Blick mehr brauchen (die mit `ids` genannten, ohne `ids` alle – Antwort mit `ids` für Rückgängig, `uebersprungen` und `gruende`) |
 | `pebs_assistent.ordner` | vorhandene Ordner unter dem Ablage-Ordner und in weiteren Bereichen (`weitere`) für die Auswahl in der Karte (nur, wenn Einsortieren an ist) |
+| `pebs_assistent.ordner_importieren` | Dateien (`namen`), die im Import-Ordner liegen geblieben sind, doch importieren |
 | `pebs_assistent.wiederholen` | fehlgeschlagene Schritte wiederholen; ab 1.57.0 mit `ohne_entsperren: true` ein PDF mit Passwort, zu dem kein Passwort passt, so verarbeiten, wie es ist |
 | `pebs_assistent.pdf_passwort` | ab 1.57.0: Passwort für PDFs mit Passwort hinterlegen – `aktion: neu` mit `id` und `wert` (Passwort als UTF-8 XOR Einmalschlüssel aus `schluessel_vorbereiten`, Base64, wie der Token) und `bezeichnung` – oder entfernen (`aktion: entfernen`, `kennung`). Antwort `passwoerter` (Kennung, Bezeichnung, seit, wie oft gepasst, zuletzt – nie das Passwort) und `versucht` (gesperrte Dokumente, die gleich noch einmal versucht werden); nur Administratoren |
 | `pebs_assistent.entsperren` | ab 1.57.0: ein Dokument mit Passwort (`id` und/oder `paperless_id`) mit einem hinterlegten Passwort entsperren und neu einlesen; sobald Paperless die neue Fassung hat, übernimmt sie Titel, Absender, Typ, Tags und eigene Felder der alten (was noch leer ist), und die alte kommt überall weg wie mit `ueberall_loeschen`. Antwort `id` (das neue Dokument) und `text`; nur Administratoren, nie für die Claude-Aufgabe |

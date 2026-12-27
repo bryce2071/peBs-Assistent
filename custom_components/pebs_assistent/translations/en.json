@@ -493,6 +493,16 @@
         }
       }
     },
+    "ordner_importieren": {
+      "name": "Import after all",
+      "description": "Import files that were left in the import folder (after the usual quiet period).",
+      "fields": {
+        "namen": {
+          "name": "File names",
+          "description": "Name or list of names in the import folder."
+        }
+      }
+    },
     "entfernen": {
       "name": "Remove",
       "description": "Remove from the list – optionally delete it in Paperless and Drive.",

@@ -12,6 +12,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
 | Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
+| Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
 | Texterkennung bei Scans | `Textebene ab` | `textebene.py`, `kern.py` |
 | PDFs mit Passwort | `PDFs mit Passwort` | `pdf_schutz.py`, `entsperren.py` |
 | Weitergabe an andere Integrationen, Tankbelege | `Weitergabe:`, `Fahrtenbuch nachsehen` | `const.py`, `posteingang.py` |
@@ -68,6 +69,18 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `logik.py` (Auswertung prüfen, Namen und Pfade, Aufgaben, Notiz, Duplikate, Sofort-Start-Hilfen), `rezept_logik.py` (E-Rezepte: prüfen, Ablauf, zusammenführen, Teilen lesen, Zugangscode entfernen, `REZEPT_ANLEITUNG`), `pdf_bauen.py` (Fotos/PDFs zu einem PDF, Mailtext als PDF), `mail_logik.py` (Mails lesen, vorsortieren, Kennungen, Gmail-Labels, Auswertung einer Mail prüfen, `MAIL_ANLEITUNG`, Echtheit des Absenders und Abmelde-Wege lesen und bewerten), `postfach.py` (IMAP, blockierend – nur lesen außer `label_setzen` und `verschieben`, beides nur auf Knopfdruck in der Karte).
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten und nach einem Wechsel umziehen, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Import-Ordner: Ordner mit „_“ vorne bleiben liegen (`logik.ignorieren(name, ordner=True)`) – peBs Ordnerstruktur legt Unsortierbares nach `00 Eingang/_Unsortiert/<Ordner>`, weil „00 Eingang“ der Import-Ordner ist; ändert sich eins davon, im anderen Repo mitziehen. Wechselt der Import-Ordner, zieht `posteingang._umzug_pruefen` den Inhalt um (Stand in `daten["import"]`: `bisher`, `umzug` mit allen Wegen alt → neu).
+- Zu groß für Paperless ab 1.93.0 (`zu_gross.py` – ohne HA, blockierend; Kern: `_anders_senden`, `_verkleinert_ersetzen`): Paperless
+  rechnet Seiten mit 400 dpi in Bilder um, Pillow bricht bei mehr als 178.956.970 Pixeln ab („DecompressionBombError“).
+  Anlass: Scan-PDF mit 3264 × 2448 Punkt (1 Pixel = 1 Punkt) → 246,6 Mio. Pixel bei nur 8 Megapixeln im Foto. Reagiert
+  wird auf die Meldung (`meldung`): Seitenmaß per `scale_by` verkleinern (verlustfrei), übergroße Bilder herunterrechnen,
+  neu senden (`VERKLEINERN_VERSUCHE`), danach die Datei in Drive ersetzen (SHA-256-Vergleich wie bei der Textebene).
+  Stand `dok["verkleinert"]` (status offen|ersetzt|geaendert|fehler, art seite|bild, pixel, erlaubt, sha256…).
+- Office-Dateien ab 1.93.0: „Error while converting document to PDF“ → bis `OFFICE_VERSUCHE` Mal nach `OFFICE_PAUSE_S` neu.
+  Ursache war Gotenberg: „LibreOffice socket not available: context deadline exceeded“ (Startzeit-Grenze 20 s, NAS zu
+  langsam); steht nur im Log des Containers, nicht in der Meldung von Paperless.
+- `_lokale_datei` ab 1.93.0: fehlt die Zwischenkopie, kommt die Datei aus Drive (vorher „bitte neu hochladen“).
+- Doch importieren ab 1.93.0: Dienst `ordner_importieren` (`posteingang.doch_importieren`) nimmt Namen aus `bekannt` –
+  die Datei gilt wieder als neu und kommt nach der Ruhezeit dran.
 - Doppelte im Import-Ordner ab 1.83.0 (`posteingang._duplikat_weg`, `_duplikate_durchsehen`): gleicher Inhalt wie ein
   Dokument → `_Duplikate` (ab 1.87.0 bei neuen Dateien gelöscht, siehe „Dubletten ab“), nie die Datei, auf die ein `drive_pfad` zeigt, und nur, wenn das Dokument in
   Paperless oder Drive liegt. Einmalige Durchsicht je `DUPLIKATE_V`, Stand in `daten["beobachten"]["duplikate"]`
