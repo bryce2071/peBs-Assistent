@@ -868,3 +868,9 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   (`www/peBs-menue-zahlen/peBs-menue-zahlen.js` in Home Assistant, Liste PUNKTE) – ändert sich hier, was zählt, dort mitziehen.
 - Hier: `_zuTunTeile`/`_zuTunUebersicht` (Aufteilung der Zahl an „Zu tun“; was Claude noch bearbeitet, zählt nicht und ist
   grau), `_rfNeu`, Zahl an jedem h3/h4 darunter. In `pebs-zahlungen-karte` ist nur „Zu überweisen“ orange.
+
+## Weitere zeigen: Ansicht bleibt stehen (ab 1.84.1)
+
+- Knöpfe, die Zeilen nachladen, halten das Letzte über dem Knopf fest, nicht den Knopf: vor `_render` `this._klick` darauf
+  setzen (siehe `mail-mehr`). `_pdfZeichnen` hält die Höhe, bis die Seiten wieder da sind. In den anderen peBs-Karten
+  macht das `PebsPosition` mit dem Attribut `data-pebs-weiter`.

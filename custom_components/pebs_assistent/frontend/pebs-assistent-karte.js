@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.84.0";
+const VERSION = "1.84.1";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -8065,7 +8065,14 @@ class PebsAssistentKarte extends HTMLElement {
       return;
     }
     if (a === "mail-suche-leer") { this._mailSuche = ""; this._mSammelNeu(); await this._mailsLaden(); this._render(); return; }
-    if (a === "mail-mehr") { this._mailAnzahl += 50; await this._mailsLaden(); this._render(); return; }
+    if (a === "mail-mehr") {
+      this._mailAnzahl += 50;
+      await this._mailsLaden();
+      // Halt gibt die letzte Mail über dem Knopf, nicht der Knopf – die weiteren wachsen nach unten
+      this._klick = [...this.shadowRoot.querySelectorAll('.mail[data-anker^="mail:"]')].pop() || null;
+      this._render();
+      return;
+    }
     if (a === "mails-abrufen") {
       // Animierter Knopf: ⟳ dreht sich, bis das Postfach angesehen ist, danach ✓ bzw. Grund
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
@@ -9273,13 +9280,17 @@ class PebsAssistentKarte extends HTMLElement {
     c.lauf = lauf;
     c.breite = this._entDokBreite(platz);
     const bis = Math.min(c.bis, c.seiten);
+    // Höhe halten, bis die Seiten wieder da sind – sonst rutscht die Ansicht beim Nachladen weg
+    const hoehe = c.el.offsetHeight;
+    if (hoehe) c.el.style.minHeight = `${hoehe}px`;
+    const fertig = () => { if (c.lauf === lauf && c.el) c.el.style.minHeight = ""; };
     c.el.innerHTML = `${this._entDokLeiste(c)}<div class="ent-dok-seiten"></div>${c.seiten > bis ? `<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere Seiten (${c.seiten - bis})</button></div>` : ""}`;
     const seiten = c.el.querySelector(".ent-dok-seiten");
     // Breite innen (ohne Rand und Abstand des Rahmens) – angehängt genau gemessen, sonst geschätzt
     const innen = Math.max(200, (seiten.clientWidth || c.breite - 14) - 2);
     const dichte = Math.min(window.devicePixelRatio || 1, 3);
     for (let nr = 1; nr <= bis; nr++) {
-      if (c.lauf !== lauf || !c.pdf) return;
+      if (c.lauf !== lauf || !c.pdf) { fertig(); return; }
       try {
         const seite = await c.pdf.getPage(nr);
         const v1 = seite.getViewport({ scale: 1 });
@@ -9295,10 +9306,11 @@ class PebsAssistentKarte extends HTMLElement {
         c.aufgaben.push(aufgabe);
         await aufgabe.promise;
       } catch (err) {
-        if (err?.name === "RenderingCancelledException") return;
+        if (err?.name === "RenderingCancelledException") { fertig(); return; }
         seiten.insertAdjacentHTML("beforeend", `<div class="klein rot">Seite ${nr} lässt sich nicht zeichnen: ${esc(err?.message || err)}</div>`);
       }
     }
+    fertig();
   }
 
   _entDokZoomSetzen(c) {
