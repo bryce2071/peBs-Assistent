@@ -1514,3 +1514,19 @@ def test_ohne_buchung():
     assert "ohne_buchung" not in st({"art": "beleg", "datum": "2021-12-01"})
     for hand in ({"art": "bar"}, {"art": "keine"}, {"art": "ueberwiesen", "bestaetigt": "2026-12-20", "grund": "nicht_gefunden"}):
         assert "ohne_buchung" not in st({"faellig": "2026-12-10"}, {"zahlung_hand": {"datum": "2026-12-20", **hand}})
+
+
+def test_rueckfrage_zaehlt_und_ort():
+    """Ab 1.95.0: Fragen an Claude zählen orange vom Absenden, bis die Antwort gesehen ist; der Ort einer Frage aus einer
+    anderen Karte ist „Dashboard/Tab“ ihrer Adresse."""
+    z = logik.rueckfrage_zaehlt
+    assert all(z({"status": st}) for st in ("geplant", "faellig", "laeuft"))
+    assert z({"status": "beantwortet"}) and not z({"status": "beantwortet", "gelesen": "2026-12-27T10:00:00+01:00"})
+    assert not z({"status": "abgebrochen"}) and not z({"status": "laeuft", "lesen": True})
+    assert not z({"status": "beantwortet", "hand": True})
+    fehler = {"status": "fehler", "erstellt": "2026-12-20T10:00:00+01:00"}
+    assert z(fehler, "2026-12-01") and not z(fehler, "2026-12-21") and not z(fehler, "2026-12-01", fehler=False)
+    assert not z({**fehler, "gelesen": "2026-12-27"}, "2026-12-01")
+    o = logik.ort_schluessel
+    assert o("/dashboard-finanzen/kontoauszuege?pebs_suche=x#oben") == "dashboard-finanzen/kontoauszuege"
+    assert o("/pebs-news") == "pebs-news/" and o("lovelace/1/mehr") == "lovelace/1" and o("") == "" and o(None) == ""

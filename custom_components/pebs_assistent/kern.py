@@ -6125,12 +6125,34 @@ class Dokumentenimport:
             "antworten_neu": sum(1 for a in auftraege
                                  if a.get("status") == "beantwortet" and not a.get("gelesen")),
             "fragen": len(self.daten["fragen"]),
+            # ab 1.95.0: alles, was in ein Claude-Feld eingegeben wurde, zählt orange, bis die Antwort gesehen ist
+            **self._claude_zaehler(auftraege),
             "abgeschlossen": sum(1 for d in doks if d.get("abgeschlossen")),
             "zahlung_vorschlaege": sum(1 for d in doks if d.get("zahlung_vorschlaege") and not d.get("zahlung")
                                        and not d.get("abgeschlossen")),
             **self._rezepte_zaehler(),
             **self.mail.zaehler(),
         }
+
+    def _claude_zaehler(self, auftraege: list[dict[str, Any]]) -> dict[str, Any]:
+        """Ab 1.95.0 – Fragen und Wünsche an Claude als orange Zahl. claude_offen: alle (Rückfragen zu Dokumenten und
+        Mails, Fragen aus anderen peBs-Karten), solange Claude dran ist oder die Antwort bzw. „nicht beantwortet“
+        ungelesen ist (wie „Rückfragen an Claude“ in der Karte). Für peBs Menü-Zahlen je Frage aus einer anderen Karte:
+        claude_orte (Dashboard/Tab, an dem gefragt wurde) und claude_schluessel (Schlüssel des Eintrags dort) – ohne
+        „nicht beantwortet“, denn das liest nur diese Karte als gelesen (die anderen lesen nur Antworten)."""
+        grenze = _iso(dt_util.now() - timedelta(days=30))  # wie _rueckfragen in der Karte
+        orte: dict[str, int] = {}
+        schluessel: dict[str, int] = {}
+        for f in self._fragen():
+            n = sum(1 for a in f.get("auftraege") or [] if logik.rueckfrage_zaehlt(a, fehler=False))
+            if not n:
+                continue
+            if o := logik.ort_schluessel(f.get("pfad")):
+                orte[o] = orte.get(o, 0) + n
+            if k := str(f.get("schluessel") or ""):
+                schluessel[k] = schluessel.get(k, 0) + n
+        return {"claude_offen": sum(1 for a in auftraege if logik.rueckfrage_zaehlt(a, grenze)),
+                "claude_orte": orte, "claude_schluessel": schluessel}
 
     def _rezepte_zaehler(self) -> dict[str, Any]:
         """Offene Rezepte, davon bald (höchstens 7 Tage) und abgelaufene, und der nächste Ablauf."""

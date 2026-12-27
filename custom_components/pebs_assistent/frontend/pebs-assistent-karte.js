@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.94.0";
+const VERSION = "1.95.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -3167,6 +3167,12 @@ class PebsAssistentKarte extends HTMLElement {
   /* Rückfragen, die in der Zahl am Reiter stecken: neue Antworten und nicht beantwortete (nicht, was noch läuft) */
   _rfNeu() { return this._rueckfragen().oben.filter((e) => ["beantwortet", "fehler"].includes(e.x.status)); }
 
+  /* Ab 1.95.0: woraus die Zahl der Fragen an Claude besteht – neue Antworten bzw. nicht beantwortet, in Arbeit */
+  _rfTitel() {
+    const neu = this._rfNeu().length, arbeit = this._rueckfragen().oben.length - neu;
+    return [neu && `${neu} ${neu === 1 ? "Antwort" : "Antworten"} zu lesen`, arbeit && `${arbeit} in Arbeit bei Claude`].filter(Boolean).join(", ");
+  }
+
   _rueckfragen() {
     const grenze = new Date(Date.now() - 30 * 86400000).toISOString();
     const rang = { beantwortet: 0, fehler: 1, laeuft: 2, faellig: 3, geplant: 4 };
@@ -3363,9 +3369,9 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d && !nur ? this._hilfeAllgemein() : ""}
         ${this._d && !nur && this._hochladenZeigen() ? this._hochladenHtml() : ""}
         ${this._d ? `${nur ? "" : `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
-          // „Zu tun“ zählt auch, was zu lesen ist: neue Antworten von Claude und nicht beantwortete Rückfragen
+          // „Zu tun“ zählt auch alle Fragen an Claude (ab 1.95.0 auch, solange Claude dran ist), bis die Antwort gesehen ist
           const zu = this._d.zahlungen || {};
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rfNeu().length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) + (zu.ohne_buchung || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) + (zu.ohne_buchung || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
           const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} als bezahlt markiert, Buchung fehlt` : "", zu.ohne_buchung ? `${zu.ohne_buchung} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"${titelZahl ? ` title="${esc(titelZahl)}"` : ""}><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>`}
@@ -3561,7 +3567,8 @@ class PebsAssistentKarte extends HTMLElement {
     // kräftigem Balken, Gruppen darin als h4 mit hellem Balken, zugeklappte Bereiche als Balken-Knopf (_bereichKnopf).
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
     // Ab 1.58.1 mit Zahl im Balken (wie „Hier:“) – so ist gleich klar, dass das die „21 Aufgaben“ sind
-    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude${this._rfNeu().length ? `<span class="zahl">${this._rfNeu().length}</span>` : ""}${rf.oben.length > this._rfNeu().length ? `<span class="g-zahl grau" title="Claude arbeitet noch daran – zählt nicht mit">${rf.oben.length - this._rfNeu().length} in Arbeit</span>` : ""}</h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
+    // ab 1.95.0: alles, was in ein Claude-Feld eingegeben wurde, zählt orange mit – auch, solange Claude noch dran ist
+    if (rf.oben.length) html += `<h3 data-anker="rueckfragen"><ha-icon icon="mdi:chat-question-outline"></ha-icon>Rückfragen an Claude<span class="zahl" title="${esc(this._rfTitel())}">${rf.oben.length}</span></h3>${rf.oben.map((e) => this._rfZeileHtml(e)).join("")}`;
     // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
     const rezepte = this._rezepteZuTun();
     if (rezepte.length) html += `<h3 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon>Rezepte einlösen<span class="zahl">${rezepte.length}</span></h3>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
@@ -3616,16 +3623,14 @@ class PebsAssistentKarte extends HTMLElement {
   /* Ab 1.53: woraus die Zahl am Reiter „Zu tun“ besteht – zum Springen oben im Reiter und als Hinweis am Reiter. */
   _zuTunTeile(offen) {
     const ne = this._entsOffen().length;
-    const rf = this._rfNeu().length;
-    const arbeit = this._rueckfragen().oben.length - rf;
+    const rf = this._rueckfragen().oben.length; // ab 1.95.0: alle Fragen an Claude, bis die Antwort gesehen ist
     const rz = this._rezepteZuTun().length;
     const neu = offen.filter((x) => this._istNeu(x.a, this._neuGrenze())).length;
     return [
       ne && { aktion: "ents-zeigen", n: ne, name: "Zu entscheiden", icon: "mdi:scale-balance", text: `${ne} zu entscheiden` },
-      rf && { aktion: "rueckfragen-zeigen", n: rf, name: "Antworten von Claude", icon: "mdi:chat-question-outline", text: `${rf} ${rf === 1 ? "Antwort" : "Antworten"} von Claude` },
+      rf && { aktion: "rueckfragen-zeigen", n: rf, name: "Fragen an Claude", icon: "mdi:chat-question-outline", text: `${rf} ${rf === 1 ? "Frage" : "Fragen"} an Claude (${this._rfTitel()})` },
       rz && { aktion: "rezepte-zeigen", n: rz, name: "Rezepte einlösen", icon: "mdi:pill", text: `${rz} ${rz === 1 ? "Rezept" : "Rezepte"} einlösen` },
       offen.length && { aktion: "aufgaben-zeigen", n: offen.length, name: "Aufgaben", icon: "mdi:format-list-checks", text: `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"}`, neu },
-      arbeit > 0 && { aktion: "rueckfragen-zeigen", n: arbeit, name: "Claude arbeitet daran", icon: "mdi:timer-sand", text: `${arbeit} in Arbeit bei Claude`, grau: true },
     ].filter(Boolean);
   }
 
@@ -7272,7 +7277,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._nurTab() && `Diese Ansicht ist der Reiter „Zahlungen“ des peBs Assistenten (Karte „peBs Zahlungen“). Hochladen, „Zu tun“, E-Mails und Dokumente über „Persönlichen Assistenten öffnen“ ganz unten.`,
     ]);
     if (tab === "zu_tun") return this._hilfe("zu_tun", "So funktioniert's", [
-      `<b>Woraus die Zahl besteht (neu in 1.84):</b> Oben steht die Rechnung „… zu tun = Zu entscheiden + Antworten von Claude + Aufgaben …“ – antippen springt zum Bereich. Jeder Bereich und jede Gruppe darin („Überfällig“, „Nächste 7 Tage“ …) hat ihre eigene orange Zahl, zusammen ergeben sie die am Reiter und links im Menü. Was Claude noch bearbeitet, steht grau daneben und zählt nicht mit.`,
+      `<b>Woraus die Zahl besteht (neu in 1.84):</b> Oben steht die Rechnung „… zu tun = Zu entscheiden + Fragen an Claude + Aufgaben …“ – antippen springt zum Bereich. Jeder Bereich und jede Gruppe darin („Überfällig“, „Nächste 7 Tage“ …) hat ihre eigene orange Zahl, zusammen ergeben sie die am Reiter und links im Menü. <b>Neu in 1.95:</b> Alles, was du in ein Claude-Feld eingibst – Rückfragen zu Dokumenten und Mails, Fragen und Wünsche über „Claude fragen“ in den anderen peBs-Karten –, zählt orange mit, vom Absenden, bis du die Antwort gesehen hast; also auch, solange Claude noch daran arbeitet (bis 1.94 stand das grau daneben und zählte nicht).`,
       `Hier steht an einer Stelle, was zu tun ist: die Aufgaben aus allen Dokumenten und E-Mails (✉ vor dem Namen) – nach Fälligkeit geordnet (überfällig, nächste 7 Tage, später, ohne Frist) oder mit dem Neuesten zuerst –, und darüber deine Rückfragen an Claude. <b>muss</b> (rot) heißt Pflicht – etwa eine Zahlung oder Einspruchsfrist –, <b>sollte</b> (orange) eine Empfehlung.`,
       `<b>Balken (neu in 1.58):</b> Die vier Bereiche – Zu entscheiden, Rückfragen an Claude, Rezepte einlösen und Aufgaben – stehen auf einem kräftigen Balken mit Streifen links, ihre Gruppen (z. B. „Fehlende Gehaltsabrechnungen“ oder „Nächste 7 Tage“) auf einem helleren. „Überfällig“ ist rot hinterlegt, „Erledigt …“ und „Beantwortete Rückfragen …“ grau. Ein Balken mit Pfeil rechts klappt beim Antippen auf oder zu. „Aufgaben“ oben in der Zeile „Hier:“ springt zur gleichnamigen Überschrift – seit 1.58.1 steht sie dann direkt unter der Kopfleiste, ebenso bei „zu entscheiden“, „Rückfragen an Claude“, „(N neu)“ und „neue Antwort von Claude“. Hinweise, die zu keinem Bereich gehören (mögliche Zahlung gefunden, Buchung fehlt, Dokumente werden noch ausgewertet), stehen über „Zu entscheiden“.`,
       `<b>Nach Frist oder Neueste zuerst</b> (neu in 1.43): Die beiden Knöpfe über den Aufgaben schalten um. „Neueste zuerst“ stellt oben hin, was zuletzt dazukam – unter Heute, Gestern, Letzte 7 Tage und Älter, an jeder Aufgabe mit Uhrzeit bzw. Tag des Eingangs. Welche Ansicht beim Öffnen kommt, ist deine <b>Standardansicht</b>: „Als Standard“ neben den Knöpfen merkt die gerade gezeigte (der Knopf blinkt „Wird gespeichert …“, dann „✓ Gespeichert“), ebenso Einstellungen › Liste „Zu tun“. Sie gilt für deinen Home-Assistant-Benutzer auf allen Geräten. Die Frist steht in beiden Ansichten an jeder Aufgabe; Überfälliges bleibt rot.`,
@@ -7291,7 +7296,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._anbieter().length && `<b>Gelesene Werte gleich im Eintrag (neu in 1.55):</b> Bringt ein Eintrag Werte zum Vergleichen mit – etwa „Von Claude gelesen“ bei peBs Gehaltsabrechnungen: alles, was Claude aus dem Scan gelesen hat –, stehen sie als kleine Tabelle direkt unter dem Hinweis, rechts daneben, was bisher galt. <b>Fett</b> heißt: neu oder anders – das speichert „Übernehmen“; <span class="orange-text">orange mit ⚠</span>: Claude war unsicher, bitte genau prüfen; grau: bleibt, wie es ist. „Dokument anzeigen“ zeigt das Dokument darunter zum Vergleichen. Stimmt etwas nicht, öffnet „Ändern“ die Felder; solange sie offen sind, speichert ihr „Speichern“ – „Übernehmen“ ist dann ausgeblendet, damit Getipptes nicht verloren geht.`,
       this._anbieter().length && `<b>Details (neu in 1.46):</b> Bringt eine Integration Einzelheiten mit – bei der Kostenaufstellung jede einzelne Zahlung mit Datum, Betrag, Verwendungszweck, Konto und Kategorie –, stehen sie unter dem Eintrag. „Details immer zeigen“ je Bereich (an = aufgeklappt), einzeln über den Pfeil. Knöpfe an einer Zeile entscheiden nur diese Zahlung, die Knöpfe unter dem Eintrag („Alle → …“, „Alle zählen nicht mit“) alle; die Meldung danach nennt die Zahlung und wie viele offen bleiben. Was du ausgeschlossen hast, steht am Ende des Bereichs unter „Verworfen“ (zuletzt Verworfenes oben) – mit „Wiederherstellen“. „In den Kontoauszügen ansehen“ springt zur Buchung.`,
       `Kam ein Dokument aus einer anderen Karte, führt „Zurück zu …“ dorthin.`,
-      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen. Hat Claude dabei einen Termin im Kalender verschoben oder geprüft (seit 1.60) oder den Eintrag einer anderen Karte abgehakt (seit 1.68), steht das unter der Antwort – mit „Rückgängig“.`,
+      `<b>Rückfragen an Claude</b> (oben): Jede Rückfrage steht hier als eigener Eintrag – zu einem Dokument, einer Mail (✉) oder aus einer anderen peBs-Karte (Knopf „Claude fragen“, z. B. zu einer Buchung). Solange Claude noch dran ist, steht dabei, wann (geplant für …, beim nächsten Lauf); eine neue Antwort ist <b class="gruen">grün</b> markiert, ihr Anfang steht gleich darunter. Jede Frage zählt orange mit (seit 1.95 auch, solange Claude noch daran arbeitet), bis du die Antwort gesehen hast – Fragen aus anderen Karten zählen zusätzlich dort im Menü, wo du gefragt hast. Aufklappen zeigt den ganzen Eintrag mit Frage und Antwort – derselbe wie unter „Dokumente“ bzw. „E-Mails“, also immer gleich aktuell; dort kannst du auch gleich weiterfragen. Bei Fragen aus anderen Karten springt „Zum Eintrag in …“ zurück, „Entfernen“ löscht die Frage hier und dort. Jede Antwort lässt sich kopieren, teilen oder als Aufgabe anlegen. Hat Claude dabei einen Termin im Kalender verschoben oder geprüft (seit 1.60) oder den Eintrag einer anderen Karte abgehakt (seit 1.68), steht das unter der Antwort – mit „Rückgängig“.`,
       `Grün markiert „neue Antwort von Claude“ an einer Aufgabe: eine ungelesene Antwort auf deine Rückfrage zu diesem Dokument – antippen zeigt sie.`,
       `<b>Rezepte einlösen</b>: Ein erkanntes Rezept steht hier als Aufgabe „Rezept einlösen“ mit dem Tag, bis zu dem es gilt. Abhaken markiert seine Rezepte im Reiter „Rezepte“ als eingelöst – „nichts zu tun“, „nein – mache ich nicht“ oder „ignoriert“ nicht. Geteilte und von Hand eingetragene Rezepte (ohne Dokument) stehen unter „Rezepte einlösen“ – der Kreis davor heißt eingelöst.`,
       e.kontoauszuege && `<b>Zahlungen</b>: Jede Rechnung wird mit peBs Kontoauszüge abgeglichen – nach jedem Import, nach jeder Auswertung und nach dem Start. Findet der Assistent die Zahlung sicher, hakt er die Zahlungsaufgabe selbst ab (Notiz „Automatisch: bezahlt am …“). Sicher heißt: Betrag auf den Cent mit Rechnungsnummer, Empfänger oder Vertragsnummer; die Rechnungsnummer im Verwendungszweck auch bei anderem Betrag (Mahngebühr, Skonto, Teilzahlungen); bei Kartenzahlung vor Ort Betrag mit Cent, gleicher Tag und ähnlicher Name. Ist er sich nicht sicher, steht oben „Für eine Rechnung wurde eine mögliche Zahlung gefunden“ – im Dokument mit „Ja, das ist die Zahlung“ oder „Nein“ entscheiden; „Dokument hier anzeigen“ zeigt die Rechnung gleich dabei. Alles, was zu überweisen ist, steht gesammelt im Reiter „Zahlungen“; dort archiviert „Als bezahlt markieren“ auch gleich Dokument und Mail.`,

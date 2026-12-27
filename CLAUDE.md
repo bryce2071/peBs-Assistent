@@ -22,6 +22,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | „Zu tun“, Aufgaben, „Später“ | `Reiter „Zu tun“`, `Aufgaben-Zustände`, `„Später“ ab`, `„Zu tun“ ab` | `logik.py`, `kern.py`, `todo.py`, Karte |
 | „Zu entscheiden“ | `„Zu entscheiden“ ab`, ``Feld `tabelle` ``, `Datei überall` | Karte |
 | Fragen an Claude, Antworten, Abhaken | `Fragen aus anderen`, `Antworten und Abhaken` | `kern.py`, `logik.py`, Karte |
+| Fragen an Claude als orange Zahl (Menü, Tab, Eintrag) | `Claude-Fragen zählen ab` | `logik.py`, `kern.py`, `sensor.py`, Karte |
 | Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
@@ -955,8 +956,22 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   und Rezepte. Quellen: `sensor.pebs_assistent_in_arbeit` mit `dokumente_offen` und `mails_neu` (müssen den Zahlen an den
   Reitern gleichen), `…_zu_ueberweisen`, `…_rezepte`. Die Reiter findet das Skript über `.tab[data-wert="…"]` mit `.zahl`
   und `.an` – ändert sich das, dort mitziehen. Die Datei hat kein Repo.
-- Hier: `_zuTunTeile`/`_zuTunUebersicht` (Aufteilung der Zahl an „Zu tun“; was Claude noch bearbeitet, zählt nicht und ist
-  grau), `_rfNeu`, Zahl an jedem h3/h4 darunter. In `pebs-zahlungen-karte` ist nur „Zu überweisen“ orange.
+- Hier: `_zuTunTeile`/`_zuTunUebersicht` (Aufteilung der Zahl an „Zu tun“), `_rfNeu`/`_rfTitel`, Zahl an jedem h3/h4
+  darunter. In `pebs-zahlungen-karte` ist nur „Zu überweisen“ orange.
+- Claude-Fragen zählen ab 1.95.0 (Wunsch des Nutzers, 27.12.2026: alles, was er in Home Assistant in ein Claude-Feld
+  eingibt, bekommt eine orange Zahl und zählt in jedem Bereich mit, wo das geht): `logik.rueckfrage_zaehlt(a, grenze,
+  fehler)` – vom Absenden, bis die Antwort gesehen ist (RUECKFRAGE_OFFEN, ungelesen beantwortet, mit `fehler` auch
+  ungelesen „nicht beantwortet“ der letzten 30 Tage wie `_rfAktuell`; nie `lesen`/`hand`). `kern._claude_zaehler` →
+  `zaehler()` `claude_offen` (alle Rückfragen und Fragen), `claude_orte` (Fragen aus anderen Karten je
+  `logik.ort_schluessel(pfad)` = „Dashboard/Tab“) und `claude_schluessel` (je Schlüssel des Eintrags aus „Weitergeben“)
+  – diese beiden ohne „nicht beantwortet“, weil der Baustein „Weitergeben“ in den anderen Karten nur Antworten als gelesen
+  meldet. Sensor `sensor.pebs_assistent_in_arbeit` (Attribute, die beiden Dicts nicht im Verlauf). Karte: „Rückfragen an
+  Claude“ mit einer orangen Zahl für alle (`rf.oben`, Titel aus `_rfTitel`), „Zu tun“ = … + `rf.oben.length`, in
+  `_zuTunTeile` „Fragen an Claude“ statt „Antworten von Claude“ und ohne den grauen Teil „in Arbeit“. „peBs Menü-Zahlen“
+  (ab 2.3.0) zählt `claude_offen` unter „Zu tun“ (statt `antworten_neu`), je Karte außerhalb dieses Dashboards den
+  Unterpunkt „Fragen an Claude“ aus `claude_orte` (Orte ohne Karte in KARTEN eigens) und setzt orange Zahlen an den Knopf
+  „Claude fragen“ der Einträge aus `claude_schluessel` – ändern sich Attribute oder Regel, dort mitziehen. Tests:
+  `test_rueckfrage_zaehlt_und_ort` (logik), `test_frage_aus_anderer_karte` (kern).
 
 ## Weitere zeigen: Ansicht bleibt stehen (ab 1.84.1)
 

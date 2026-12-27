@@ -1841,6 +1841,9 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     assert f["pfad"] == "/finanzen/kontoauszuege" and f["auftraege"][0]["status"] == "faellig"
     assert (await dienst(hass, "offene_dokumente"))["auftraege_offen"] == 1
     assert kern.zaehler()["rueckfragen"] == 1
+    # ab 1.95.0: zählt orange schon, solange Claude dran ist – gesamt, am Ort und am Eintrag (peBs Menü-Zahlen)
+    z = kern.zaehler()
+    assert (z["claude_offen"], z["claude_orte"], z["claude_schluessel"]) == (1, {"finanzen/kontoauszuege": 1}, {"w1abc": 1})
 
     # die Claude-Aufgabe sieht den Eintrag wie ein Dokument (ohne Paperless)
     offen = await dienst(hass, "offene_auftraege")
@@ -1851,6 +1854,7 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Ein Einkauf im Musterladen.")
     assert gut["ok"], gut
     assert kern.zaehler()["antworten_neu"] == 1
+    assert kern.zaehler()["claude_offen"] == 1 and kern.zaehler()["claude_orte"] == {"finanzen/kontoauszuege": 1}
 
     # Folgefrage zum selben Eintrag: dieselbe Frage, frühere Antwort geht mit
     zwei = await dienst(hass, "frage", **dict(neu, text="Und wann genau?", wann="sofort", pfad="kaputt<"))
@@ -1868,9 +1872,12 @@ async def test_frage_aus_anderer_karte(hass, paperless, webdav):
     # gelesen, entfernen – ohne Rückfragen verschwindet der Eintrag
     assert (await dienst(hass, "auftrag", auftrag=kennung, aktion="gelesen"))["ok"]
     assert kern.zaehler()["antworten_neu"] == 0
+    z = kern.zaehler()  # die Folgefrage ist noch offen – die gelesene Antwort zählt nicht mehr
+    assert (z["claude_offen"], z["claude_orte"], z["claude_schluessel"]) == (1, {"finanzen/kontoauszuege": 1}, {"w1abc": 1})
     for a in list(f["auftraege"]):
         assert (await dienst(hass, "auftrag", auftrag=a["id"], aktion="entfernen"))["ok"]
     assert kern.daten["fragen"] == {}
+    assert (kern.zaehler()["claude_offen"], kern.zaehler()["claude_orte"]) == (0, {})
 
 
 @pytest.mark.asyncio

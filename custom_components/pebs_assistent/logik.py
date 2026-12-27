@@ -1406,6 +1406,31 @@ def handlung_gesamt(dok: dict[str, Any]) -> str:
 # Ab 1.65.0 – „Alle mit „nichts zu tun“ abschließen“ (Karte über der Liste, Dienst abschliessen mit nichts_zu_tun)
 STATUS_IN_ARBEIT = ("neu", "drive", "paperless", "wartet")  # wie IN_ARBEIT in der Karte
 RUECKFRAGE_OFFEN = ("geplant", "faellig", "laeuft")  # Claude ist noch dran (wie RF_OFFEN in der Karte)
+
+
+def rueckfrage_zaehlt(a: dict[str, Any], grenze: str = "", fehler: bool = True) -> bool:
+    """Ab 1.95.0: Zählt eine Rückfrage bzw. Frage an Claude als orange Zahl? Alles, was der Nutzer in ein Claude-Feld
+    eingibt, zählt vom Absenden, bis er die Antwort gesehen hat: Claude ist noch dran (RUECKFRAGE_OFFEN) oder die
+    Antwort ist ungelesen – mit ``fehler`` auch „nicht beantwortet“, ungelesen und nicht vor ``grenze`` gestellt (wie
+    _rfAktuell in der Karte). „Werte lesen“ (lesen) und von Hand eingetragene Aufräum-Aufträge (hand) zählen nicht –
+    die hat niemand in ein Claude-Feld geschrieben."""
+    if a.get("lesen") or a.get("hand"):
+        return False
+    st = a.get("status")
+    if st in RUECKFRAGE_OFFEN:
+        return True
+    if st == "beantwortet":
+        return not a.get("gelesen")
+    return bool(fehler and st == "fehler" and not a.get("gelesen") and str(a.get("erstellt") or "") >= grenze)
+
+
+def ort_schluessel(pfad: Any) -> str:
+    """Ab 1.95.0: Ort einer Frage aus einer anderen peBs-Karte als „Dashboard/Tab“ – aus ``pfad`` (Adresse beim
+    Fragen) ohne „?…“ und „#…“; nur ein Dashboard ohne Tab: „dashboard/“, ohne Adresse "". Für peBs Menü-Zahlen."""
+    teile = [t for t in str(pfad or "").split("?", 1)[0].split("#", 1)[0].split("/") if t]
+    if not teile:
+        return ""
+    return f"{teile[0]}/{teile[1] if len(teile) > 1 else ''}"
 ZAHLUNG_NOCH_OFFEN = ("vorschlag", "fehlt", "ueberfaellig", "teilweise", "offen")  # Zahlung braucht noch dich
 NICHTS_ZU_TUN_GRUENDE = ("arbeit", "problem", "rueckfrage", "zahlung", "einsortieren")
 
