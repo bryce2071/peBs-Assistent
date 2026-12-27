@@ -169,6 +169,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   braucht dafür nichts Eigenes. Abbrechen, Entfernen, gelesen über `auftrag`. Der Websocket `pebs_assistent/fragen`
   (herkunft) liefert sie der Karte, aus der gefragt wurde. Ändern sich Dienst, Felder oder Antwort: den Baustein
   „Weitergeben“ in allen peBs-Karten mitziehen.
+- „Als Aufgabe angelegt“ auf jedem Gerät (Baustein „Weitergeben“, seit 8.12.2026, hier ab 1.13.0): Beim Anlegen gibt
+  der Baustein `verweis` (= `PebsWeitergeben.schluessel`) und Frist bzw. Termin (`frist`, `geplant`) an peBs
+  Familienaufgaben (ab 1.13.0); `verweiseLaden` holt `familienaufgaben.verweise` für alle Karten der Seite (höchstens
+  einmal je Minute, sofort nach dem Anlegen) und ersetzt nur den Hinweis unter den Knöpfen (`angelegtSpan` – ein offenes
+  Frage-Feld bleibt); erledigt → „· erledigt“, gelöscht → kein Hinweis. Gleich in allen peBs-Karten mit dem Baustein –
+  beim Übernehmen in neue Karten mitnehmen. Beschreibung samt Abgleich für ältere Karten: CLAUDE.md in peBs-ha_familytasks.
 - Antworten und Abhaken ab 1.68.0: `frage` nimmt `antwort_auf` (Kennung einer Rückfrage derselben Frage →
   `a["antwort_auf"]`; `offene_auftraege` gibt dann `antwort_auf` {frage, antwort, beantwortet} mit) und `erledigen`
   (`logik.erledigen_sauber`: domain mit „pebs_“ vorne, ziel, was; `frage_holen` setzt es bei jeder Frage neu – fehlt
