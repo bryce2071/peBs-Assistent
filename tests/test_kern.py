@@ -1112,7 +1112,7 @@ async def test_rechnungen_vor_den_kontoauszuegen(hass, paperless, webdav):
     karte = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == a["id"])
     assert karte["rechnung"]["stand"] == "vermutlich" and kern.ergebnis()["abgleich"]["ab"] == "2022-05-24"
 
-    # „Ist bezahlt“: erledigt und archiviert – ohne Suche nach einer Buchung; zurücknehmen: wieder vermutlich erledigt
+    # „Als bezahlt markieren“: erledigt und archiviert – ohne Suche nach einer Buchung; zurücknehmen: wieder vermutlich erledigt
     antwort = await dienst(hass, "zahlung", aktion="bezahlt", id=a["id"])
     assert antwort["ok"] and antwort["text"] == "Als bezahlt markiert und archiviert." and a["abgeschlossen"]
     assert a["aufgaben"][0]["notiz"].startswith("Automatisch: vermutlich erledigt")  # schon abgeschlossen, bleibt so
@@ -1351,7 +1351,7 @@ async def test_bezahlt_rueckgaengig_fehlende_buchung_und_keine_zahlung(hass, pap
         "Als bezahlt markiert am 02.12.2026 – bis 10.12.2026 keine Buchung in den Kontoauszügen"
     assert kern.zahlungen_uebersicht()["buchung_fehlt"] == 1
     assert hass.states.get("sensor.pebs_assistent_zu_ueberweisen").attributes["buchung_fehlt"] == 1
-    # „Ist bezahlt“ (bar, anderes Konto …): kein Hinweis mehr
+    # „Als bezahlt markieren“ bei „Buchung fehlt“ (bestaetigen; PayPal, anderes Konto …): kein Hinweis mehr
     assert (await dienst(hass, "zahlung", aktion="bestaetigen", id=d["id"]))["ok"]
     st = next(x for x in kern.ergebnis()["dokumente"] if x["id"] == d["id"])["rechnung"]
     assert st["stand"] == "erledigt" and st["text"].startswith("Von dir als bezahlt bestätigt am 12.12.2026")

@@ -445,14 +445,15 @@ German user interface.*
   (Rechnungs-, Kunden- oder Vertragsnummer) und „Kopieren“ für die Banking-App. Gruppen: Buchung fehlt, Zahlung
   gefunden? (bestätigen), Zu überweisen, Bezahlt – Buchung wird gesucht, Lastschriften & Gutschriften, Bezahlt &
   archiviert (90 Tage), Doppelt – aussortiert (ab 1.63.0, 90 Tage) und ab 1.64.0 „Vermutlich erledigt – älter als die
-  Kontoauszüge“ (zugeklappt, mit „Ist bezahlt“ und „Keine Zahlung nötig“). Oben steht, welchen Zeitraum die
+  Kontoauszüge“ (zugeklappt, mit „Als bezahlt markieren“ und „Keine Zahlung nötig“). Oben steht, welchen Zeitraum die
   Kontoauszüge abdecken („vom … bis …“).
   - **Dokument gleich darunter** (ab 1.62.0): Der Chip, der sagt, woher eine Zahlung kommt („Rechnung vom …“,
     „E-Mail“), ist ein Knopf – er zeigt die Datei direkt unter der Zahlung (dieselbe Vorschau wie „Ansehen“: Seiten,
     Zoom, „Öffnen“), bei einer Mail ihren gespeicherten Text mit „In Gmail öffnen“. So lässt sich eine gefundene
     Zahlung prüfen, bevor man sie bestätigt, ohne den Eintrag aufzuklappen. Im Dokument bzw. in der Mail hat der
     Kasten „Mögliche Zahlung gefunden – ist es diese?“ dafür „Dokument hier anzeigen“ über den Vorschlägen.
-  - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“) hakt die
+  - **Als bezahlt markieren** (Dienst `zahlung`, `aktion: bezahlt`; bis 1.51.1 hieß der Knopf „Bezahlt“; ab 1.95.1
+    heißt jeder Knopf, der als bezahlt markiert, so – auch bei „Vermutlich erledigt“ und „Buchung fehlt“) hakt die
     Zahlungsaufgaben ab und **archiviert**: Ist sonst nichts offen, wird das Dokument abgeschlossen und die Mail, aus
     der es kam, als erledigt markiert; in Paperless „Bezahlt“ statt „Zu erledigen“. **Keine Zahlung nötig** (`art: keine`) ebenso, ohne dass eine Buchung erwartet wird.
   - **Bar bezahlt** (ab 1.71.0): Eine Barzahlung steht in keinem Kontoauszug, also sucht der Assistent dafür keine
@@ -468,7 +469,8 @@ German user interface.*
     (Dokumenttyp) zählen ab 1.71.0 wie Kassenbons als „laut Beleg bezahlt“.
   - **Trotzdem geprüft**: Der Abgleich sucht die Überweisung weiter. Gefunden → bezahlt, die Rechnung hängt an der
     Buchung. Reichen die Kontoauszüge eine Woche über den Tag von „Als bezahlt markieren“ hinaus und die Buchung fehlt, steht sie
-    unter **Buchung fehlt** (bis 60 Tage danach) – „Ist bezahlt“ (`bestaetigen`) oder „Wieder offen“ (`offen`).
+    unter **Buchung fehlt** (bis 60 Tage danach) – „Als bezahlt markieren“ (`bestaetigen`; bis 1.95.0 „Ist bezahlt“)
+    oder „Wieder offen“ (`offen`).
     Abgehakte Zahlungsaufgaben unter „Zu tun“ zählen genauso.
   - **Automatisch**: Findet der Abgleich eine Zahlung sicher, ist sie ohne Zutun bezahlt und archiviert; „Zuordnung
     lösen“ holt alles zurück. Schon Bezahltes wurde beim Update auf 1.42.0 einmal so archiviert.
@@ -488,7 +490,7 @@ German user interface.*
     steht an der Zahlung, wann gesucht wurde, und dieser Knopf (bei Treffern „Keine davon – trotzdem erledigt“). Wie „Als
     bezahlt markieren“ und gleich bestätigt: Zahlungsaufgaben abgehakt („Keine Zahlung gefunden – von dir am … als erledigt
     bestätigt“), archiviert, `zahlung_hand` mit `bestaetigt` und `grund: nicht_gefunden` – kein „Buchung fehlt“ und, wie
-    nach „Ist bezahlt“, keine unsicheren Vorschläge mehr (sicher Gefundenes zählt weiter). „Wieder offen“ nimmt es zurück.
+    nach „Als bezahlt markieren“ bei „Buchung fehlt“, keine unsicheren Vorschläge mehr (sicher Gefundenes zählt weiter). „Wieder offen“ nimmt es zurück.
     Bei „Buchung fehlt“ heißt der Knopf zu den Kontoauszügen jetzt „Kontoauszüge“ (bis 1.66 „Suchen“).
   - **Mails**: Mails mit Zahlungsaufgabe (Rechnung im Mailtext oder in einem noch nicht übernommenen Anhang) stehen
     mit in der Liste und werden genauso abgeglichen – ohne Beleg an der Buchung (der gehört dem Dokument); Spam und

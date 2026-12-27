@@ -4887,7 +4887,8 @@ class Dokumentenimport:
     @classmethod
     def _ohne_vorschlaege(cls, dok: dict[str, Any]) -> bool:
         """Keine unsicheren Vorschläge mehr: „Keine Zahlung nötig“ – und ab 1.67.0 auch, was du als bezahlt bestätigt
-        hast („Ist bezahlt“ bei fehlender Buchung, „Keine Zahlung gefunden – trotzdem erledigt“): Die Sache ist beendet.
+        hast („Als bezahlt markieren“ bei fehlender Buchung – bis 1.95.0 „Ist bezahlt“ –, „Keine Zahlung gefunden –
+        trotzdem erledigt“): Die Sache ist beendet.
         Ab 1.71.0 ebenso bar bezahlt (_bar). Sicher Gefundenes zählt weiter (steht dann still unter „Bezahlt &
         archiviert“)."""
         h = dok.get("zahlung_hand")
@@ -5618,7 +5619,8 @@ class Dokumentenimport:
         return {"ok": True, "text": "Wieder offen – steht unter „Zu überweisen“.", "aufgaben": geoeffnet}
 
     def _markierung_bestaetigen(self, e: dict[str, Any]) -> dict[str, Any]:
-        """„Ist bezahlt“ bei fehlender Buchung (bar, von einem anderen Konto …): kein Hinweis mehr; abgelegt bleibt es."""
+        """„Als bezahlt markieren“ bei fehlender Buchung (bis 1.95.0 „Ist bezahlt“; PayPal, von einem anderen Konto …):
+        kein Hinweis mehr; abgelegt bleibt es."""
         h = e.get("zahlung_hand") if isinstance(e.get("zahlung_hand"), dict) else None
         if h is None:
             mark = logik.markierung(e, logik.rechnung_oder_aufgabe(e) or {})
@@ -5631,7 +5633,7 @@ class Dokumentenimport:
         self._speichern(e)
         if not e.get("mail"):
             self._tags_abgleichen_planen(e["id"])
-        return {"ok": True, "text": "Als bezahlt bestätigt – der Hinweis ist weg."}
+        return {"ok": True, "text": "Als bezahlt markiert – der Hinweis „Buchung fehlt“ ist weg."}
 
     def _zahlung_archivieren(self, e: dict[str, Any], grund: str) -> None:
         """Bezahlt (gefunden, bestätigt oder von Hand): alles dazu als erledigt ablegen. Die Zahlungsaufgaben sind schon

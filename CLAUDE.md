@@ -28,6 +28,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
 | Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Ohne Buchung ab`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
 | Rechnungen älter als die Kontoauszüge („vermutlich erledigt“, Zahlungsaufgaben selbst abschließen) | `älter als die Kontoauszüge`, `_vermutlich_abhaken` | `logik.py`, `kern.py`, Karte |
+| Knöpfe „Als bezahlt markieren“ (Beschriftung, Wunsch des Nutzers) | `Beschriftung „Als bezahlt markieren“` | Karte, `kern.py` |
 | Doppelte Rechnungen | `Doppelte Rechnungen` | `logik.py`, `kern.py`, Karte |
 | Beleg suchen | ``Dienst `beleg_suchen` `` | `kern.py`, `logik.py`, Karte |
 | Beträge vorher → nachher | `Vorher → nachher` | `logik.py` |
@@ -293,8 +294,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `rechnung_status` (`zahlung_status`, Filter „Rechnungen“, Dokument für Claude). `ABGLEICH_MAX_TAGE` 10 Jahre (bis
   1.62: 3) – gesucht wird ab der ersten Buchung. Übersicht/Sensor: `vermutlich`, `ab` (`kontoauszuege_ab`,
   `vermutlich_erledigt`), `abgleich.vermutlich`. Karte: Stand `vermutlich` (`RECHNUNG_STAND`, Gruppe „Bezahlt“ im Filter),
-  Gruppe `vermutlich` ganz unten im Reiter Zahlungen (zugeklappt, grau über `Z_GRAU`, Knöpfe „Ist bezahlt“/„Keine
-  Zahlung nötig“), `_kontoauszugZeitraum` („Kontoauszüge vom … bis …“). `_bezahlt_markieren`/`_markierung_loesen`
+  Gruppe `vermutlich` ganz unten im Reiter Zahlungen (zugeklappt, grau über `Z_GRAU`, Knöpfe „Als bezahlt markieren“
+  (bis 1.95.0 „Ist bezahlt“)/„Keine Zahlung nötig“), `_kontoauszugZeitraum` („Kontoauszüge vom … bis …“). `_bezahlt_markieren`/`_markierung_loesen`
   sagen bei solchen Rechnungen nicht, dass die Buchung gesucht wird. peBs Kostenaufstellung zeigt den Stand roh
   („Zahlung: vermutlich“). Von selbst abgeschlossen (`auto_zu`, ab 1.94.0) zählt in `_vor_kontoauszug_status` nicht
   als „von dir abgeschlossen“ – die Rechnung bleibt „vermutlich“ (ab 1.96.0).
@@ -349,10 +350,11 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   nicht verworfen). Stand in `zahlung_suche` (zeit, bis, treffer, neu; Mails über `Mailkorb` in der Anzeige).
   `erledigt` (`_trotzdem_erledigt`): wie `bezahlt` und gleich bestätigt – `zahlung_hand.bestaetigt` und `grund`
   „nicht_gefunden“ (Text in `logik._markiert_status`, Feld `grund` aus `logik.markierung`). `_ohne_vorschlaege` (statt
-  `_keine_zahlung` im Abgleich): auch nach „Ist bezahlt“/„trotzdem erledigt“ keine unsicheren Vorschläge mehr. Karte:
+  `_keine_zahlung` im Abgleich): auch nach „Als bezahlt markieren“ bei „fehlt“ (`bestaetigen`)/„trotzdem erledigt“ keine
+  unsicheren Vorschläge mehr. Karte:
   `SUCHE_STAENDE`, in `_zahlungKnoepfe` „Nochmals suchen“ (`z-suchen`, nur mit Kontoauszügen und Betrag), nach einer
   Suche ohne Treffer die Zeile `.z-gesucht` und „Keine Zahlung gefunden – trotzdem erledigt“ (`z-erledigt`, nicht bei
-  „fehlt“ – dort „Ist bezahlt“; „Als bezahlt markieren“ dann flach); bei Treffern aus der Suche „Keine davon – trotzdem
+  „fehlt“ – dort „Als bezahlt markieren“ mit `z-bestaetigen`; sonst ist „Als bezahlt markieren“ (`z-bezahlt`) dann flach); bei Treffern aus der Suche „Keine davon – trotzdem
   erledigt“ in `_zahlungHtml` (Vorschlagskasten) und `_zVorschlaegeHtml`. Der Knopf zu den Kontoauszügen bei „fehlt“
   heißt „Kontoauszüge“ (bis 1.66 „Suchen“). Hilfe: „So funktioniert's“ (Zahlungen) und „Wichtig zu wissen“. Tests:
   `test_haeufige_nummern_buendel`, `test_zahlung_finden_mahnung_doppelt_und_rueckzahlung`, `test_zahlung_suchen`,
@@ -1002,3 +1004,17 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   „heute“ oder „vor 5 Min.“. `zeit` ist der letzte gelungene Abruf der Integration; lädt der Knopf nur die Ansicht neu,
   der Zeitpunkt dieses Ladens. Nach dem Aktualisieren muss dort die neue Zeit stehen.
 - `pebsStand` steht direkt hinter `PebsAktualisieren` und ist in allen peBs-Karten gleich.
+
+## Beschriftung „Als bezahlt markieren“ (Wunsch des Nutzers, ab 1.51.2 und 1.95.1)
+
+- Jeder Knopf, der eine Zahlung als bezahlt markiert, heißt überall „Als bezahlt markieren“ – im Reiter Zahlungen, in
+  `pebs-zahlungen-karte` (Finanzen › Zu überweisen) und in der Zahlungsbox von Dokument und Mail (alle über
+  `_zahlungKnoepfe`): offen/überfällig/teilweise (`z-bezahlt`, ab 1.51.2, vorher „Bezahlt“), „Vermutlich erledigt“
+  (`z-bezahlt`, ab 1.95.1, vorher „Ist bezahlt“) und „Buchung fehlt“ (`z-bestaetigen`, ab 1.95.1, vorher „Ist bezahlt“).
+  Rückmeldung am Knopf „✓ Als bezahlt markiert“ (beide Aktionen), Meldung nach `bestaetigen` „Als bezahlt markiert – der
+  Hinweis „Buchung fehlt“ ist weg.“ (`kern._markierung_bestaetigen`). Neue Knöpfe dieser Art genauso nennen und die
+  Hilfetexte („Wichtig zu wissen“, „So funktioniert's“) und README mitziehen.
+- Bleiben, weil sie etwas anderes sagen: „Bar bezahlt“, „Trotzdem erledigt“ bzw. „Keine Zahlung gefunden – trotzdem
+  erledigt“, „Keine Zahlung nötig“, „Wieder offen“; der Tag „Bezahlt“ in Paperless, der Filter „Bezahlt“ und die Gruppen
+  „Bezahlt – Buchung wird gesucht“ und „Bezahlt & archiviert“. Die anderen peBs-Integrationen haben (Stand 27.12.2026)
+  keinen solchen Knopf – „Bezahlt“ steht dort nur als Spalte, Überschrift oder Summe.
