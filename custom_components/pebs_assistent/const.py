@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.93.0"
+VERSION = "1.94.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -68,6 +68,7 @@ CONF_PAPERLESS_EINGANG = "paperless_eingang"
 # E-Rezepte, die in der Home-Assistant-App über „Teilen“ an Home Assistant gehen, in die Rezeptliste übernehmen
 CONF_REZEPTE_TEILEN = "rezepte_teilen"
 # ab 1.49.0: PDF ohne Textebene (Scan ohne Texterkennung) – die Datei in Drive durch die Fassung aus Paperless ersetzen
+CONF_ALTE_ABSCHLIESSEN = "alte_abschliessen"  # ab 1.94.0: alte Dokumente ohne Aufgabe selbst abschließen
 CONF_TEXTEBENE = "textebene"
 # ab 1.60.0: Termine im Kalender – Claude darf bei Rückfragen in die Google-Kalender sehen und Termine auf Wunsch
 # verschieben (an/aus); Kalender, die Claude nicht sehen soll (Liste von Entitäten)
@@ -100,6 +101,7 @@ STANDARD = {
     CONF_MAIL_AUFBEWAHREN: 45,
     CONF_PAPERLESS_EINGANG: True,
     CONF_REZEPTE_TEILEN: True,
+    CONF_ALTE_ABSCHLIESSEN: True,
     CONF_TEXTEBENE: True,
     CONF_TERMINE: True,
     CONF_TERMINE_AUS: [],
@@ -403,6 +405,8 @@ NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIE
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
                DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_LABOR_BELEGE, DIENST_BELEG_SUCHEN,
                DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG)
+ALT_TAGE = 90  # so alt (Datum des Dokuments) muss es sein, damit es ohne Aufgabe von selbst abgeschlossen wird
+ALT_WARTEN_S = 30 * 60  # so lange nach der Auswertung: Zahlungsabgleich und Weitergabe sind dann durch
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 MAX_ABSCHLUSS = 5000  # Dokumente je „abschliessen“ – nur ein Zeitpunkt je Dokument (ab 1.65.0, vorher MAX_SAMMEL)
 

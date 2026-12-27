@@ -190,6 +190,9 @@ einstellungen:
     rezepte_teilen:
       selector:
         boolean:
+    alte_abschliessen:
+      selector:
+        boolean:
     textebene:
       selector:
         boolean:

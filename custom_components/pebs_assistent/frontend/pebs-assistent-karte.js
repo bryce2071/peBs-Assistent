@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.93.0";
+const VERSION = "1.94.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -220,6 +220,7 @@ const MAIL_FILTER = [
   ["erledigt", "Erledigt"], ["ausgeblendet", "Ausgeblendet"],
 ];
 const DOK_JE_LAUF = 15; // so viele Dokumente wertet Claude je Lauf aus (Arbeitsanweisung)
+const AUTO_ZU_SPEICHER = "pebs-assistent-auto-zu"; // Meldung „automatisch abgeschlossen“ ausgeblendet bis (Zeitpunkt)
 const DOK_MARK_MAX = 150; // so viele Dokumente auf einmal ankreuzen – so viele zeigt die Liste (Dienste: MAX_SAMMEL)
 const MARK_MAX = 300; // so viele Mails auf einmal ankreuzen (wie MAIL_AEHNLICHE_MAX im Dienst mail)
 const MAIL_CLAUDE = [
@@ -3731,6 +3732,20 @@ class PebsAssistentKarte extends HTMLElement {
     return "";
   }
 
+  /* Ab 1.94.0: in den letzten 7 Tagen von selbst abgeschlossene alte Dokumente (nur Meldung, zählt nirgends mit). */
+  _autoZuListe() {
+    const ab = Date.now() - 7 * 86400000;
+    return this._dokumente().filter((d) => d.abgeschlossen && d.auto_zu === d.abgeschlossen && Date.parse(d.auto_zu) > ab);
+  }
+
+  _autoZuHtml() {
+    const n = this._filter === "alle" && !this._suche.trim() ? this._autoZuListe().length : 0;
+    let weg = "";
+    try { weg = localStorage.getItem(AUTO_ZU_SPEICHER) || ""; } catch (_err) { /* ohne Speicher bleibt die Meldung stehen */ }
+    if (!n || this._autoZuListe().every((d) => d.auto_zu <= weg)) return "";
+    return `<div class="hinweis-box gut" data-anker="auto-zu"><ha-icon icon="mdi:archive-check-outline"></ha-icon><div><div>${n === 1 ? "1 altes Dokument" : `${n} alte Dokumente`} ohne Aufgabe automatisch abgeschlossen.</div><div class="knoepfe"><button class="knopf klein flach" data-aktion="filter" data-wert="abgeschlossen">Ansehen</button><button class="knopf klein flach" data-aktion="auto-zu-zurueck"><ha-icon icon="mdi:undo-variant"></ha-icon>${n === 1 ? "Zurückholen" : "Alle zurückholen"}</button><button class="knopf klein flach" data-aktion="auto-zu-weg">Ausblenden</button></div></div></div>`;
+  }
+
   /* Die Dokumente der Auswahl in der Reihenfolge der Liste (Rechnungen nach Stand und Fälligkeit). */
   _gefiltertSortiert() {
     const liste = this._gefiltert();
@@ -3878,6 +3893,7 @@ class PebsAssistentKarte extends HTMLElement {
     const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : k === "abgeschlossen" ? `<ha-icon icon="mdi:archive-check-outline"></ha-icon>${n} (${zu})` : n}</button>`).join("");
     let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" data-feld-bleibt="suche" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}" autocomplete="off"><button class="x" data-aktion="suche-leer" ${this._suche ? "" : "hidden"}><ha-icon icon="mdi:close"></ha-icon></button></div><div class="pchips" data-anker="filter">${filter}</div>`;
     html += this._dublettenHtml();
+    html += this._autoZuHtml();
     if (this._filter === "rechnungen") html += this._rechnungenKopfHtml();
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
     const kaesten = this._sammelHtml() + this._nichtsHtml(liste);
@@ -4979,7 +4995,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (!d.abgeschlossen) knoepfe += `<button class="knopf klein" data-aktion="abschliessen" data-dok="${id}"><ha-icon icon="mdi:archive-check-outline"></ha-icon>Abschließen</button>`;
     }
     if (d.abgeschlossen) {
-      html += `<div class="klein">Abgeschlossen ${esc(zeit(d.abgeschlossen))} – steht nur noch unter „Abgeschlossen“ und in der Suche.</div>`;
+      html += `<div class="klein">${d.auto_zu && d.auto_zu === d.abgeschlossen ? "Automatisch abgeschlossen (alt, nichts zu tun)" : "Abgeschlossen"} ${esc(zeit(d.abgeschlossen))} – steht nur noch unter „Abgeschlossen“ und in der Suche.</div>`;
       knoepfe += `<button class="knopf klein flach" data-aktion="wieder-oeffnen" data-dok="${id}"><ha-icon icon="mdi:archive-arrow-up-outline"></ha-icon>Wieder in die Liste</button>`;
     }
     if (knoepfe) html += `<div class="knoepfe">${knoepfe}</div>`;
@@ -5748,6 +5764,10 @@ class PebsAssistentKarte extends HTMLElement {
       <label class="schalter"><input type="checkbox" name="umbenennen" ${e.umbenennen ? "checked" : ""}><span>Beim Einsortieren umbenennen (JJJJ-MM-TT Absender – Inhalt)</span></label>
       ${e.einsortieren !== "aus" && this._dokumente().some((d) => d.im_import && d.auswertung) ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="alle-ablage"><ha-icon icon="mdi:folder-search-outline"></ha-icon>Ordner für alle Dokumente im Import-Ordner bestimmen</button></div>` : ""}
       <div class="klein">Import-Ordner: ${esc(e.import_ordner)} · Ablage unter: ${esc(e.ablage_wurzel)}</div>
+
+      <h4 data-anker="e:alte"><ha-icon icon="mdi:archive-check-outline"></ha-icon> Alte Dokumente</h4>
+      <label class="schalter"><input type="checkbox" name="alte-abschliessen" ${e.alte_abschliessen ? "checked" : ""}><span>Alte Dokumente ohne Aufgabe automatisch abschließen</span></label>
+      <div class="klein">Alt heißt: Das Datum des Dokuments liegt mehr als ${e.alt_tage || 90} Tage zurück. Es bleibt unter „Abgeschlossen“ und in der Suche.</div>
 
       ${this._beobachtenHtml()}
 
@@ -7358,6 +7378,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._d?.einstellungen?.einsortieren !== "aus" && `<b>Alle einsortieren</b> (oben in der Liste, solange Dokumente mit Ordner-Vorschlag im Import-Ordner liegen): Liste prüfen, einzelne abwählen, dann in einem Rutsch einsortieren – auf Wunsch gleich abgeschlossen, wenn nichts mehr zu tun ist (offene Aufgaben werden dabei nie abgehakt). <b>Vorschläge holen</b> lässt Claude die Dokumente ohne Ordner-Vorschlag noch einmal ansehen.`,
       `<b>Ausnahmen und Altersgrenzen</b> (neu in 1.70): Nennt ein Schreiben eine Ausnahme, die für die Person gilt – etwa „Kinder unter 18 sind von Zuzahlungen befreit“ –, legt Claude dafür keine Aufgabe an; das Dokument steht bei „nichts zu tun“, der Grund unter „Was ist zu tun?“. Dafür braucht Claude das Alter: Einstellungen › „Haushalt – Geburtsdaten“. Ist unklar, ob eine Bedingung zutrifft, beginnt die Aufgabe mit „Nur falls …“. Ergibt eine <b>Rückfrage</b>, dass eine Aufgabe nicht nötig ist, schlägt Claude für sie „nichts zu tun“ vor (nicht „erledigt“ – das hieße, du hättest sie getan); nach „Übernehmen“ steht auch das Dokument bei „nichts zu tun“ und kommt bei „Alle abschließen“ mit.`,
       `<b>Mehrere markieren</b> (neu in 1.82): Vor jedem Dokument steht ein Kästchen. Sobald eins angekreuzt ist, erscheint unten eine Leiste für alle markierten: <b>Abschließen</b> (aus der Liste nehmen, mit „Rückgängig“; bei offenen Aufgaben mit der Frage, ob sie abgehakt werden), <b>Ablegen …</b> (alle in einen Ordner – auch schon einsortierte – oder „Wie Claude vorschlägt“, jedes in seinen Ordner), <b>Neu auswerten</b> und unter <b>Mehr …</b> die Person („Für“), Erneut versuchen (bei Problemen) und Entfernen (fragt nach, auf Wunsch auch in Paperless und Drive). „Alle markieren“ über der Liste kreuzt alle an, die gerade zu sehen sind – erst suchen oder filtern, dann alle markieren. Es gilt nur, was zu sehen ist: Ändert sich Suche oder Filter, fallen die Kreuze der ausgeblendeten Dokumente weg.`,
+      `<b>Alte Dokumente schließen sich selbst ab</b> (neu in 1.94): Liegt das Datum eines Dokuments mehr als ${this._d?.einstellungen?.alt_tage || 90} Tage zurück und ist nichts zu tun, kommt es etwa eine halbe Stunde nach der Auswertung von selbst unter „Abgeschlossen“. Oben in der Liste steht dann, wie viele es waren – mit <b>Ansehen</b> und <b>Alle zurückholen</b>. In der Liste bleibt, was noch einen Blick braucht (offene Zahlung, Problem, neue Antwort, noch nicht einsortiert), was kein Datum hat und was du zurückgeholt hast oder neu auswerten lässt. Rechnungen ohne Buchung zählen im Reiter Zahlungen weiter mit. Abschalten: Einstellungen › „Alte Dokumente“.`,
       `<b>Alle mit „nichts zu tun“ abschließen</b> (neu in 1.65): Tragen Dokumente „nichts zu tun“, steht oben in der Liste, wie viele es sind. <b>Alle abschließen …</b> zeigt sie zum Prüfen – einzelne abwählen, dann mit „N Dokumente abschließen“ in einem Rutsch aus der Liste nehmen. Sie stehen danach unter „Abgeschlossen“ und in der Suche, mit Auswertung und Antworten; in Paperless und Drive ändert sich nichts (was im Import-Ordner liegt, bleibt dort), eine erwartete Lastschrift wird weiter gesucht. Direkt danach holt <b>Rückgängig</b> in der Meldung oben alle zurück, später „Wieder in die Liste“ im Dokument. Mit Suche oder im Filter „Im Import-Ordner“ gilt es nur für die Dokumente dieser Auswahl. Nicht dabei ist, was noch einen Blick braucht – das steht beim Abwählen darunter: eine Zahlung, die noch offen oder zu bestätigen ist, eine neue Antwort oder laufende Rückfrage an Claude, etwas „zu entscheiden“, ein Problem, ein Dokument in Arbeit und, solange Einsortieren an ist, was noch im Import-Ordner liegt (dafür „Alle einsortieren“ mit „danach abschließen“).`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen (ein abgeschlossenes kommt dabei zurück in die Liste), „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ löscht den Eintrag samt Auswertung, Aufgaben und Antworten aus der Liste – zum bloßen Wegräumen besser „Abschließen“. In Paperless oder Drive wird nur gelöscht, wenn du das dabei ankreuzt.`,
@@ -7416,6 +7437,8 @@ class PebsAssistentKarte extends HTMLElement {
       this._meldung(feld.value ? `Geburtsdatum für ${feld.dataset.name} gespeichert.` : `Geburtsdatum für ${feld.dataset.name} entfernt.`);
       setTimeout(() => this._laden(), 800);
     }));
+    const alte = r.querySelector("input[name=alte-abschliessen]");
+    if (alte) alte.addEventListener("change", async () => { await this._dienst("einstellungen", { alte_abschliessen: alte.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const textebene = r.querySelector("input[name=textebene]");
     if (textebene) textebene.addEventListener("change", async () => { await this._dienst("einstellungen", { textebene: textebene.checked }, false); this._meldung("Gespeichert."); setTimeout(() => this._laden(), 1500); });
     const termine = r.querySelector("input[name=termine]");
@@ -9123,6 +9146,18 @@ class PebsAssistentKarte extends HTMLElement {
         this._ladenBald();
         return true;
       }, { laeuft: "Wird zurückgeholt …", ok: "✓ Wieder in der Liste", fehler: "✗ Nicht gespeichert" });
+      return;
+    }
+    if (a === "auto-zu-weg") { try { localStorage.setItem(AUTO_ZU_SPEICHER, this._autoZuListe().map((d) => d.auto_zu).sort().pop() || ""); } catch (_err) { this._meldung("Ausblenden geht in diesem Browser nicht.", true); } this._render(); return; }
+    if (a === "auto-zu-zurueck") {
+      const ids = this._autoZuListe().map((d) => d.id);
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("abschliessen", { ids, wieder_oeffnen: true });
+        if (!r?.ok) return r?.fehler || false;
+        this._meldung(`${this._dZahl(r.anzahl)} wieder in der Liste – ${r.anzahl === 1 ? "es bleibt" : "sie bleiben"} dort, bis du ${r.anzahl === 1 ? "es" : "sie"} selbst abschließt.`);
+        this._ladenBald();
+        return true;
+      }, { laeuft: "Wird zurückgeholt …", ok: "✓ Zurückgeholt", fehler: "✗ Nicht zurückgeholt" });
       return;
     }
     if (a === "sammel-auf") { this._dMarkLeeren(); this._sammel = true; this._sammelAus.clear(); this._render(); return; }

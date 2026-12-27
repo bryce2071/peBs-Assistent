@@ -412,3 +412,31 @@ async def test_mehrere_dokumente_auf_einmal(hass, paperless, webdav):
     assert antwort["ok"] and antwort["anzahl"] == 2 and set(kern.daten["dokumente"]) == {c["id"]}
     assert webdav.dateien.get(a["drive_pfad"]) is not None  # ohne Häkchen bleibt die Datei
     assert not (await dienst(hass, "entfernen", ids=["dunbekannt"]))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_alte_ohne_aufgabe_schliessen_sich_ab(hass, paperless, webdav):
+    """Ab 1.94.0: alt und „nichts zu tun“ → von selbst abgeschlossen, einmal; Zurückgeholtes bleibt offen."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    kern = await einrichten(hass, paperless, webdav)
+    alt = await ausgewertet(hass, kern, "a.pdf", OHNE_AUFGABEN, inhalt=PDF + b"a")
+    neu = await ausgewertet(hass, kern, "b.pdf", OHNE_AUFGABEN, inhalt=PDF + b"b")
+    aufgabe = await ausgewertet(hass, kern, "c.pdf", inhalt=PDF + b"c")
+    ohne = await ausgewertet(hass, kern, "d.pdf", OHNE_AUFGABEN, inhalt=PDF + b"d")
+    jetzt = dt_util.now()
+    tag = lambda n: (jetzt.date() - timedelta(days=n)).isoformat()  # noqa: E731
+    alt["auswertung"]["datum"] = aufgabe["auswertung"]["datum"] = tag(200)
+    neu["auswertung"]["datum"], ohne["auswertung"]["datum"] = tag(80), ""
+
+    assert kern._alte_abschliessen(jetzt) == 0  # gerade erst ausgewertet
+    spaeter = jetzt + timedelta(hours=1)
+    assert kern._alte_abschliessen(spaeter) == 1
+    assert alt["abgeschlossen"] and alt["auto_zu"] == alt["abgeschlossen"]
+    assert not any(d.get("abgeschlossen") for d in (neu, aufgabe, ohne))
+
+    assert (await dienst(hass, "abschliessen", ids=[alt["id"]], wieder_oeffnen=True))["ok"]
+    assert kern._alte_abschliessen(spaeter) == 0 and not alt["abgeschlossen"]
+    assert kern.ergebnis()["einstellungen"]["alte_abschliessen"] is True

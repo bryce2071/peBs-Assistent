@@ -549,6 +549,10 @@
           "name": "E-Rezepte aus dem Teilen-Menü übernehmen",
           "description": "In der Home-Assistant-App an Home Assistant geteilte E-Rezepte in die Rezeptliste übernehmen (ohne Zugangscode)."
         },
+        "alte_abschliessen": {
+          "name": "Alte Dokumente selbst abschließen",
+          "description": "Dokumente mit „nichts zu tun“, deren Datum mehr als 90 Tage zurückliegt, 30 Minuten nach der Auswertung von selbst abschließen."
+        },
         "textebene": {
           "name": "Textebene bei Scans nachtragen",
           "description": "Hat ein PDF Seiten ohne Text (Scan ohne Texterkennung), die Datei in Synology Drive durch die Fassung aus Paperless mit dessen Texterkennung ersetzen – das Original bleibt in Paperless."

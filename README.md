@@ -570,6 +570,9 @@ German user interface.*
 - **Mehrere Dokumente markieren** (ab 1.82.0): Kästchen vor jedem Dokument; für die markierten steht unten eine Leiste
   mit Abschließen, Ablegen (alle in einen Ordner oder je Dokument Claudes Vorschlag), Neu auswerten und unter „Mehr …“
   Person, Erneut versuchen und Entfernen. Dienste `ablegen`, `person`, `wiederholen` und `entfernen` nehmen dafür `ids`.
+- **Alte Dokumente schließen sich selbst ab** (ab 1.94.0): Mit „nichts zu tun“ und einem Datum, das mehr als 90 Tage
+  zurückliegt, kommt ein Dokument 30 Minuten nach der Auswertung von selbst unter „Abgeschlossen“; die Liste meldet es mit
+  „Ansehen“ und „Alle zurückholen“. Abschaltbar in den Einstellungen.
 - **Alle mit „nichts zu tun“ abschließen** (ab 1.65.0): Oben in der Liste (Filter „Alle“ und „Im Import-Ordner“, auch
   mit Suche) steht, wie viele Dokumente „nichts zu tun“ tragen; „Alle abschließen …“ zeigt sie zum Prüfen und Abwählen
   und schließt sie in einem Rutsch ab, „Rückgängig“ in der Meldung holt sie zurück. Aufgaben, Paperless und Drive

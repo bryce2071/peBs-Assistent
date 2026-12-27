@@ -549,6 +549,10 @@
           "name": "Take over e-prescriptions from the share menu",
           "description": "Add e-prescriptions shared to Home Assistant from the Home Assistant app to the prescription list (without access code)."
         },
+        "alte_abschliessen": {
+          "name": "Close old documents automatically",
+          "description": "Close documents with nothing to do that are dated more than 90 days ago, 30 minutes after the evaluation."
+        },
         "textebene": {
           "name": "Add the text layer to scans",
           "description": "If a PDF has pages without text (scan without OCR), replace the file in Synology Drive with the Paperless version that contains its OCR – the original stays in Paperless."

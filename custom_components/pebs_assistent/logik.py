@@ -1436,6 +1436,13 @@ def nichts_zu_tun_grund(dok: dict[str, Any], zahlung_stand: str = "", einsortier
     return ""
 
 
+def alt_ohne_aufgabe(dok: dict[str, Any], heute: date, tage: int) -> bool:
+    """Ab 1.94.0: Ist das Dokument laut Auswertung älter als ``tage`` Tage und noch nie von selbst abgeschlossen oder
+    zurückgeholt worden? Ob nichts mehr zu tun ist, prüft nichts_zu_tun_grund. Ohne Datum bleibt es in der Liste."""
+    alter = tage_bis((dok.get("auswertung") or {}).get("datum"), heute)
+    return alter is not None and alter < -tage and not dok.get("auto_zu") and not dok.get("auto_zu_nein")
+
+
 def naechste_frist(dok: dict[str, Any]) -> str | None:
     fristen = sorted(a["bis"] for a in offene_aufgaben(dok) if a.get("bis"))
     return fristen[0] if fristen else None
@@ -3172,6 +3179,10 @@ def rechnung_status(dok: dict[str, Any], r: dict[str, Any] | None, heute: date, 
     status = _stand_der_zahlung(dok, r, heute, bis, ab)
     if status and _ohne_buchung(status, dok, r, bis):
         status["ohne_buchung"] = True
+        if status["stand"] == "erwartet":  # ab 1.94.0: längst vorbei – nicht mehr „erwartet“
+            was = "Gutschrift" if r.get("richtung") == "ein" else "Lastschrift"
+            wann = f" vom {datum_de(r['faellig'])}" if r.get("faellig") else ""
+            status["text"] = f"{was}{wann} nicht in den Kontoauszügen gefunden (bis {datum_de(bis)})"
     return status
 
 

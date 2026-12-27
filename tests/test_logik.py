@@ -1503,6 +1503,7 @@ def test_ohne_buchung():
         return logik.rechnung_status({"auswertung": {}, **(dok or {})}, r, heute, bis, ab)
 
     assert st({"faellig": "2026-12-10"})["ohne_buchung"] and st({"faellig": "2026-12-10"})["stand"] == "erwartet"
+    assert "erwartet" not in st({"faellig": "2026-12-10"})["text"]  # ab 1.94.0
     assert "ohne_buchung" not in st({"faellig": "2026-12-20"})  # noch keine Woche
     assert "ohne_buchung" not in st({}) and st({"datum": "2026-11-01"})["ohne_buchung"]  # ohne Termin 30 Tage
     assert st({"art": "beleg"})["ohne_buchung"] and "ohne_buchung" not in st({"art": "beleg", "datum": "2026-12-20"})

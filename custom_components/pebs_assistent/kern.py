@@ -96,6 +96,9 @@ from .const import (
     CONF_REZEPTE_TEILEN,
     CONF_TERMINE,
     CONF_TERMINE_AUS,
+    ALT_TAGE,
+    ALT_WARTEN_S,
+    CONF_ALTE_ABSCHLIESSEN,
     CONF_TEXTEBENE,
     CONF_UMBENENNEN,
     CONF_WEBDAV,
@@ -1392,6 +1395,7 @@ class Dokumentenimport:
         letzter_abgleich = _zeit(self.daten["abgleich"].get("zeit"))
         if letzter_abgleich is None or (jetzt - letzter_abgleich).total_seconds() > ABGLEICH_ALLE_S:
             self._abgleich_planen()
+        self._alte_abschliessen(jetzt)  # ab 1.94.0
         self._spaeter_wieder(jetzt.date())
         # unvollständige Stapel verwerfen
         for kennung, st in list(self.daten["stapel"].items()):
@@ -2471,6 +2475,7 @@ class Dokumentenimport:
         if dok.get("status") == "abgelegt":
             dok["status"] = "ausgewertet"
         dok["abgeschlossen"] = ""
+        dok["auto_zu_nein"] = True
         geloescht = await self._leere_ordner_weg(dok, wd)
         self._ordner_cache_leeren()
         self._speichern()
@@ -2627,6 +2632,27 @@ class Dokumentenimport:
                 "spaeter": aufgabe.get("spaeter") if logik.aufgabe_spaeter(aufgabe, heute) else ""}
 
     @callback
+    def _alte_abschliessen(self, jetzt: datetime) -> int:
+        """Im Takt (ab 1.94.0): alte Dokumente mit „nichts zu tun“ von selbst abschließen – dieselbe Prüfung wie „Alle
+        abschließen“ (_nichts_grund), Datum älter als ALT_TAGE, frühestens ALT_WARTEN_S nach der Auswertung. Jedes nur
+        einmal (auto_zu); was du zurückholst oder neu auswerten lässt, bleibt offen (auto_zu_nein)."""
+        if not wahr(self.opt.get(CONF_ALTE_ABSCHLIESSEN, True)):
+            return 0
+        heute, bis, n = jetzt.date(), str(self.daten.get("abgleich", {}).get("bis") or ""), 0
+        for dok in self.daten["dokumente"].values():
+            if dok.get("abgeschlossen") or not logik.alt_ohne_aufgabe(dok, heute, ALT_TAGE):
+                continue
+            stand = _zeit((dok.get("auswertung") or {}).get("stand"))
+            if stand and (jetzt - stand).total_seconds() < ALT_WARTEN_S:
+                continue
+            if self._nichts_grund(dok, heute, bis) == "":
+                dok["abgeschlossen"] = dok["auto_zu"] = _iso()
+                n += 1
+        if n:
+            _LOGGER.info("peBs Assistent: %s alte Dokumente ohne Aufgabe abgeschlossen", n)
+            self._speichern()
+        return n
+
     def _spaeter_wieder(self, heute: date) -> None:
         """Im Takt (ab 1.61.0): Mit einem neuen Tag kommen zurückgestellte Aufgaben wieder – Karte, Sensor und
         To-do-Liste erfahren es, auch wenn sich sonst nichts ändert."""
@@ -2861,6 +2887,7 @@ class Dokumentenimport:
                 continue
             dok.update(warte_auf_neu=True, starts=0, status="wartet")
             if dok_id in einzeln:
+                dok["auto_zu_nein"] = True
                 dok["abgeschlossen"] = ""  # wer ein Dokument neu auswerten lässt, arbeitet wieder daran
             neu += 1
         if not neu:
@@ -2999,6 +3026,7 @@ class Dokumentenimport:
         if wahr(daten.get("wieder_oeffnen")):
             for dok in doks:
                 dok["abgeschlossen"] = ""
+                dok["auto_zu_nein"] = True  # von dir zurückgeholt – nicht wieder von selbst abschließen
             self._speichern()
             return {"ok": True, "anzahl": len(doks)}
         ergebnisse = [self._abschluss(dok, daten) for dok in doks]
@@ -3266,6 +3294,8 @@ class Dokumentenimport:
                 self._speichern()
         if "rezepte_teilen" in daten:
             neu[CONF_REZEPTE_TEILEN] = wahr(daten["rezepte_teilen"])
+        if "alte_abschliessen" in daten:
+            neu[CONF_ALTE_ABSCHLIESSEN] = wahr(daten["alte_abschliessen"])
         if "textebene" in daten:
             neu[CONF_TEXTEBENE] = wahr(daten["textebene"])
         if "termine" in daten:  # ab 1.60.0: Termine im Kalender für Rückfragen
@@ -6252,6 +6282,8 @@ class Dokumentenimport:
                 "hochladen_url": HOCHLADEN_URL,
                 "mail_aufbewahren_tage": list(MAIL_AUFBEWAHREN_TAGE),
                 "rezepte_teilen": bool(self.opt.get(CONF_REZEPTE_TEILEN)),
+                "alte_abschliessen": wahr(self.opt.get(CONF_ALTE_ABSCHLIESSEN, True)),
+                "alt_tage": ALT_TAGE,
                 "textebene": wahr(self.opt.get(CONF_TEXTEBENE, True)),
                 "haushalt": self._haushalt(),
                 # ab 1.70.0: Einstellungen › Haushalt – Geburtsdaten (Name → JJJJ-MM-TT) und das Alter daraus
