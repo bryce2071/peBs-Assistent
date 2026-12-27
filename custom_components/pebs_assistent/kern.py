@@ -204,6 +204,7 @@ from .const import (
     DIENST_BELEG_SUCHEN,
     DIENST_ENTSPERREN,
     DIENST_PDF_PASSWORT,
+    DIENST_DUBLETTE,
     DIENST_UEBERALL_LOESCHEN,
     DIENST_ALTBESTAND,
     PAPERLESS_TEXT_MAX,
@@ -268,6 +269,7 @@ from .logik import (
 from . import mail_logik as ML
 from . import rezept_logik as RL
 from . import steuer_logik as SL
+from .dubletten import Dubletten
 from .entsperren import Entsperren
 from .mails import Mailkorb
 from .nas import Nas, NasFehler
@@ -380,7 +382,8 @@ class Dokumentenimport:
                                       "beobachten": {}, "fragen": {}, "anweisung": {}, "import": {},
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
                                       "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {},
-                                      "steuer": {}, "verbund": {"log": [], "links": []}, "haushalt": {}}
+                                      "steuer": {}, "verbund": {"log": [], "links": []}, "haushalt": {},
+                                      "dubletten": {}}  # dubletten: {liste: Meldungen „war eine Dublette“} (1.87.0)
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -409,6 +412,7 @@ class Dokumentenimport:
         self.aufraeumen = Aufraeumen(self)  # Paperless aufräumen lassen (Knöpfe in peBs Paperless-Ordnung)
         self.lesen = WerteLesen(self)  # Werte aus Seitenbildern lesen lassen (z. B. peBs Gehaltsabrechnungen)
         self.altbestand = Altbestand(self)  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (in Schüben)
+        self.dubletten = Dubletten(self)  # ab 1.87.0: was schon da ist, kommt ohne Rückfrage wieder weg
         self.schutz = Entsperren(self)  # PDFs mit Passwort entsperren (ab 1.57.0)
         self.termine = Termine(self)  # ab 1.60.0: Termine im Kalender für Rückfragen (prüfen, auf Wunsch verschieben)
         self.werte = Werte(self)  # ab 1.78.0: Sensoren und To-do-Liste rechnen je Änderung nur einmal
@@ -837,6 +841,8 @@ class Dokumentenimport:
                 return
             await self._schritt_drive(dok)
             await self._schritt_paperless(dok)
+            if self._dok(dok_id) is None:  # ab 1.87.0: war eine Dublette und ist schon weg
+                return
             await self.schutz.ersetzen(dok)  # hat es eine alte Fassung mit Passwort ersetzt: die alte weg
             await self._schritt_text(dok)
         except asyncio.CancelledError:
@@ -1203,6 +1209,9 @@ class Dokumentenimport:
             dok["paperless_titel"] = txt(daten.get("title"), 128)
         except QuellenFehler as err:
             _LOGGER.debug("Paperless-Dokument %s nicht lesbar: %s", dok.get("paperless_id"), err)
+        else:
+            if await self.dubletten.pruefen(dok, pl, daten):  # ab 1.87.0: vor Auswertung und Weitergabe
+                return
         dok["fehler"] = ""
         dok["status"] = "wartet" if not dok.get("auswertung") or dok.get("warte_auf_neu") else (
             "abgelegt" if (dok.get("ablage") or {}).get("erledigt") else "ausgewertet")
@@ -1427,6 +1436,8 @@ class Dokumentenimport:
             return await self._beleg_suchen(daten)
         if name == DIENST_UEBERALL_LOESCHEN:
             return await self._ueberall_loeschen(daten)
+        if name == DIENST_DUBLETTE:
+            return await self.dubletten.dienst(daten)
         if name == DIENST_ALTBESTAND:
             return await self.altbestand.dienst(daten)
         if name == DIENST_PDF_PASSWORT:
@@ -1986,6 +1997,10 @@ class Dokumentenimport:
             return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
         if not ((dok.get("schritte") or {}).get("paperless") or {}).get("ok"):
             return {"ok": False, "fehler": "Das Dokument ist in Paperless noch nicht fertig verarbeitet."}
+        if isinstance(daten.get("auswertung"), dict) and daten["auswertung"].get("dublette_von") and \
+                await self.dubletten.von_claude(dok, daten["auswertung"]["dublette_von"]):  # ab 1.87.0
+            return {"ok": True, "id": dok["id"], "dublette": True,
+                    "hinweise": ["War eine Dublette – gelöscht und gemeldet, nichts weiter zu tun."]}
         heute = dt_util.now().date()
         datei = dok.get("drive_pfad") or dok["name"]
         weitere = ([b["wurzel"] for b in await self.ablage_bereiche()] if self.einsortieren != EINSORTIEREN_AUS
@@ -2048,6 +2063,7 @@ class Dokumentenimport:
         dok["aufgaben"] = logik.aufgaben_zusammenfuehren(
             dok.get("aufgaben") or [], aus.pop("aufgaben"), jetzt=_iso(),
             frueher=logik.aufgaben_eingang((aus_mail or {}).get("aufgaben") or []))
+        self.dubletten.aufgabe_dazu(dok)  # ab 1.87.0: eine offene Dubletten-Frage bleibt eine Aufgabe
         dok["auswertung"] = aus
         dok["warte_auf_neu"] = False
         dok["fehler"] = ""
@@ -2925,6 +2941,8 @@ class Dokumentenimport:
                 paperless.update(ok=True, fertig=_iso(), fehler="", aufgegeben=False)
                 dok.update(fehler="", warnung="")
                 await self._paperless_fertig(dok, pl)
+                if self._dok(dok["id"]) is None:
+                    return {"ok": True, "hinweis": "War eine Dublette – gelöscht."}
         if not paperless.get("ok"):
             if paperless.get("aufgegeben") or not paperless.get("kennung"):
                 s["paperless"] = {}
@@ -6071,6 +6089,7 @@ class Dokumentenimport:
             "mails": self.mail.fuer_zu_tun(),
             "beobachten": self.post.status(),
             "paperless_eingang": self.pl_eingang.status(),
+            "dubletten": self.dubletten.anzeige(pl_url),
             "altbestand": self.altbestand.status(),
             "termine": self.termine.status(),
             "ziele": self.post.ziele_status(),

@@ -377,6 +377,11 @@ def personen_fuer_claude(haushalt: list[str], geburtsdaten: Any, heute: date) ->
 
 
 AUFGABEN_ANLEITUNG = (
+    "Dubletten: Ob ein Dokument schon da ist, prüft der Assistent vor dir selbst. Nie eine Aufgabe, ein „Du solltest“, "
+    "ein „(2. Exemplar)“ im Titel oder einen Hinweis im Text wegen eines Doppels. Findest du beim Suchen in Paperless "
+    "dasselbe Schreiben (gleiches Datum, gleiche Nummern, gleicher Text), gib in der auswertung zusätzlich "
+    "dublette_von = dessen paperless_id an: Der Assistent vergleicht dann selbst, löscht das Doppel oder fragt ihn. Ein "
+    "ähnliches Schreiben mit anderem Datum oder anderen Beträgen ist kein Doppel. "
     "Aufgaben nur für das, was für ihn bzw. die betroffene Person (fuer) wirklich gilt. personen nennt Geburtsdatum "
     "und Alter der Personen im Haushalt (nur, wo er sie hinterlegt hat). Vor jeder Aufgabe prüfen: Nennt das Schreiben "
     "eine Ausnahme oder Bedingung – Altersgrenze („Kinder und Jugendliche unter 18 sind befreit“, „ab 65“), Befreiung, "

@@ -36,8 +36,12 @@ German user interface.*
 - **Hochladen** in der Karte: PDF, Fotos (auch direkt mit der Handykamera, mehrere Seiten → ein PDF, Reihenfolge
   änderbar), Text- und Office-Dateien. Große Fotos werden vorher verkleinert.
 - **Ablage**: Kopie in den Import-Ordner in Synology Drive (Standard `/home/Drive/HA Dokumentenimport`) und Import nach
-  Paperless mit dem Tag „HA-Import“. Ist die Datei schon in Paperless (Duplikat), wird das vorhandene Dokument
-  ausgewertet, dort aber nichts geändert.
+  Paperless mit dem Tag „HA-Import“.
+- **Dubletten** (ab 1.87.0): Jedes neue Dokument wird nach der Texterkennung, vor der Auswertung, mit allem in Paperless
+  verglichen. Dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl = Dublette: Das neue Exemplar wird
+  gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive), das ältere bleibt; die Karte meldet es, ohne
+  Aufgabe, mit „Zurückholen“. Nur bei fast gleichem Text mit denselben Zahlen fragt sie „Ist das doppelt?“ (eine
+  Aufgabe). Andere Datumsangaben, Beträge oder Nummern: kein Doppel. Altbestand wird nie angefasst.
 - **Direkt in Drive ablegen**: Dateien, die du (z. B. am PC oder mit der Drive-App) direkt in den Import-Ordner legst,
   werden automatisch importiert – **5 Minuten nach der letzten Änderung** im Ordner, damit du weitere Dateien
   nachlegen kannst. Ein **Unterordner wird ein Dokument**: Fotos und PDFs darin werden nach Namen sortiert zu einem
@@ -45,9 +49,9 @@ German user interface.*
   Einschalten schon im Ordner liegt, bleibt liegen; eigene Kopien des Assistenten werden nie noch einmal importiert.
   Ordner mit `_` vorne (`_Originale`, `_Unsortiert` von peBs Ordnerstruktur …) bleiben immer liegen. Hochladen in der
   Karte wartet nicht. Abschaltbar in der Karte unter Einstellungen.
-- **Doppelte Dateien** (ab 1.83.0): Eine Datei im Import-Ordner, deren Inhalt genau gleich schon importiert ist, wandert
-  nach `_Duplikate` im Import-Ordner – gelöscht wird nichts. Die Datei eines Dokuments aus der Liste bleibt, wo sie ist.
-  Nach dem Update wird der Import-Ordner einmal ganz durchgesehen; was übrig bleibt, nennt die Karte.
+- **Doppelte Dateien im Import-Ordner**: Eine Datei, deren Inhalt genau gleich schon in Paperless liegt, wird gelöscht und
+  gemeldet (ab 1.87.0; bis 1.86 wanderte sie nach `_Duplikate`, was dort liegt, bleibt). Lässt sich das Dokument in
+  Paperless nicht finden, wandert sie weiter nach `_Duplikate`. Die Datei eines Dokuments aus der Liste bleibt.
 - **Direkt in Paperless** (ab 1.35.0): Dokumente, die ohne den Assistenten in Paperless ankommen – Scan-App mit
   Upload nach Paperless, Mail-Regel von Paperless, Hochladen in Paperless selbst –, übernimmt er **alle 2 Minuten** in
   seine Liste. Erkannt werden sie daran, dass ihnen der Import-Tag („HA-Import“) fehlt, den alles bekommt, was der

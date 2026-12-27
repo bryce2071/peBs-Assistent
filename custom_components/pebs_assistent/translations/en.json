@@ -260,6 +260,14 @@
         "posteingang": "Work through inbox",
         "doppel": "Check possible duplicates"
       }
+    },
+    "dublette_aktion": {
+      "options": {
+        "gesehen": "Seen",
+        "zurueck": "Restore",
+        "ja": "Yes, delete duplicate",
+        "nein": "No, keep"
+      }
     }
   },
   "entity": {
@@ -1377,6 +1385,20 @@
         "paperless_id": {
           "name": "Paperless id",
           "description": "Only with zuruecksetzen: just this document (otherwise all)."
+        }
+      }
+    },
+    "dublette": {
+      "name": "Duplicate",
+      "description": "Card: confirm a duplicate notice, restore the deleted copy from Paperless or answer the question whether a document is a duplicate (admins only).",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "gesehen (seen; without id: all), zurueck (restore), ja (delete duplicate) or nein (keep)."
+        },
+        "id": {
+          "name": "Id",
+          "description": "Notice x… (gesehen, zurueck) or document d… (ja, nein)."
         }
       }
     },

@@ -1152,6 +1152,23 @@ altbestand:
           mode: box
           min: 1
           max: 999999999
+dublette:
+  fields:
+    aktion:
+      required: true
+      example: "gesehen"
+      selector:
+        select:
+          options:
+            - "gesehen"
+            - "zurueck"
+            - "ja"
+            - "nein"
+          translation_key: dublette_aktion
+    id:
+      example: "x1a2b3c4"
+      selector:
+        text:
 ueberall_loeschen:
   fields:
     paperless_id:

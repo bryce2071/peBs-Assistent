@@ -196,11 +196,17 @@ class FakePaperless:
                 continue
             if nur and nr not in nur:
                 continue
+            teil = filter.get("content__icontains")
+            if teil and str(teil).lower() not in str(d.get("content") or "").lower():
+                continue
             aus.append({"id": nr, "title": d.get("title"), "created": d.get("created") or "2026-09-30",
                         "added": d.get("added") or "2026-12-07T09:30:00+01:00",
                         "original_file_name": d.get("original_file_name") or f"{d.get('title')}.pdf",
                         "correspondent": d.get("correspondent"), "document_type": d.get("document_type"),
-                        "tags": d.get("tags") or [], "content": d.get("content") or "", "page_count": 1})
+                        "tags": d.get("tags") or [], "content": d.get("content") or "",
+                        "page_count": d.get("page_count") or 1})
+        if filter.get("ordering") == "-id":
+            aus.reverse()
         start = (seite - 1) * anzahl
         return len(aus), aus[start:start + anzahl]
 

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.86.0";
+const VERSION = "1.87.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -3530,7 +3530,7 @@ class PebsAssistentKarte extends HTMLElement {
     const rf = this._rueckfragen();
     // Ab 1.58.1: oben, was zu keinem Bereich gehört (Übersicht zum Hinspringen, Hinweise) – stand ein Hinweis zwischen
     // „Zu entscheiden“ und „Rückfragen an Claude“, sah er aus wie das Ende von „Kosten zuordnen“.
-    let html = this._zuTunUebersicht(offen);
+    let html = this._dublettenHtml() + this._zuTunUebersicht(offen);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     const zuBestaetigen = this._eintraege().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
@@ -3725,6 +3725,56 @@ class PebsAssistentKarte extends HTMLElement {
   /* Was davon zu sehen ist – nur das lässt sich ankreuzen. */
   _gefiltertSicht() { return this._gefiltertSortiert().slice(0, DOK_MARK_MAX); }
 
+  // ------------------------------------------------------------------ Dubletten (ab 1.87.0)
+  // Meldung „war eine Dublette“ in „Zu tun“ und „Dokumente“, bis sie mit „OK“ weggeklickt ist – keine Aufgabe, zählt
+  // nirgends mit. Unsichere Fälle stehen als Frage am Dokument (_dubletteFrageHtml).
+
+  _dubletteZeileHtml(m, mitOk) {
+    const wo = m.orte?.length ? `gelöscht in ${esc(m.orte.join(" und "))}` : "nur der neue Eintrag entfernt";
+    const wie = m.art === "text" ? "gleicher Text" : m.art === "hand" ? "von dir bestätigt" : "gleiche Datei";
+    return `<div class="dub-zeile" data-anker="dub:${esc(m.id)}"><div><b>„${esc(m.name)}“ war eine Dublette</b> – ${wo}.</div>
+      <div class="klein">Schon vorhanden als „${esc(m.titel)}“ (Paperless #${esc(String(m.original))}) · ${wie} · ${esc(zeit(m.zeit))}${m.zurueck ? " · zurückgeholt" : ""}</div>
+      ${m.hinweis ? `<div class="klein orange-text">${esc(m.hinweis)}</div>` : ""}
+      <div class="knoepfe">${mitOk ? `<button class="knopf klein" data-aktion="dub-ok" data-wert="${esc(m.id)}"><ha-icon icon="mdi:check"></ha-icon>OK</button>` : ""}
+        ${m.dok ? `<button class="knopf klein flach" data-aktion="zeige" data-dok="${esc(m.dok)}"><ha-icon icon="mdi:file-document-outline"></ha-icon>Vorhandenes zeigen</button>` : m.url ? `<a class="knopf klein flach" href="${esc(m.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Vorhandenes in Paperless</a>` : ""}
+        ${m.zurueckholbar ? `<button class="knopf klein flach" data-aktion="dub-zurueck" data-wert="${esc(m.id)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${m.geloescht ? "Doch keine – zurückholen" : "Trotzdem auswerten"}</button>` : ""}</div></div>`;
+  }
+
+  _dublettenHtml() {
+    const neu = (this._d?.dubletten || []).filter((m) => !m.gesehen);
+    if (!neu.length) return "";
+    const kopf = neu.length > 1 ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="dub-ok" data-wert=""><ha-icon icon="mdi:check-all"></ha-icon>Alle ${neu.length} OK</button></div>` : "";
+    return `<div class="hinweis-box gut" data-anker="dubletten"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-liste">${neu.slice(0, 5).map((m) => this._dubletteZeileHtml(m, true)).join("")}${neu.length > 5 ? `<div class="klein">… und ${neu.length - 5} weitere (Einstellungen › Dubletten)</div>` : ""}${kopf}${this._dubletteHilfe("meldung")}</div></div>`;
+  }
+
+  _dubletteHilfe(ort) {
+    return this._hilfe(`dubletten-${ort}`, "Dubletten – so geht's", [
+      `<b>Wann?</b> Jedes neue Dokument wird vor der Auswertung mit allem verglichen, was in Paperless liegt – egal ob hochgeladen, im Import-Ordner, per Mail oder direkt in Paperless angekommen.`,
+      `<b>Sicher doppelt</b> – dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl: Das neue Exemplar wird gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive). Das ältere bleibt mit Auswertung und Aufgaben, wie es ist. Du bekommst nur diese Meldung, keine Aufgabe.`,
+      `<b>Unsicher</b> – fast derselbe Text mit denselben Zahlen, z. B. zweimal gescannt: Dann steht am Dokument die Frage „Ist das doppelt?“ mit Ja und Nein, und nur dann gibt es dafür eine Aufgabe.`,
+      `<b>Kein Doppel</b> ist ein ähnliches Schreiben mit anderem Datum, Betrag oder anderer Nummer (Monatsrechnungen) oder an eine andere Person im Haushalt.`,
+      `<b>Zurückholen</b>: Zählt nur der Text, kann z. B. eine digital unterschriebene Fassung als doppelt gelten. „Doch keine – zurückholen“ holt sie aus dem Papierkorb von Paperless, solange er sie noch hat, und lässt sie auswerten.`,
+    ]);
+  }
+
+  /* Unsicher: die Frage am Dokument. */
+  _dubletteFrageHtml(d) {
+    const f = d.dublette_frage;
+    if (!f) return "";
+    const url = (this._d?.einstellungen?.paperless_url || "").replace(/\/$/, "");
+    return `<div class="hinweis-box sollte" data-anker="dubfrage:${esc(d.id)}"><ha-icon icon="mdi:content-duplicate"></ha-icon><div><b>Ist das doppelt?</b>
+      <div>Sieht aus wie „${esc(f.titel)}“ (Paperless #${esc(String(f.id))})${f.gleich ? ` – ${f.gleich} % gleicher Text` : f.art === "claude" ? " – meint Claude" : ""}.</div>
+      <div class="knoepfe"><button class="knopf klein" data-aktion="dub-ja" data-dok="${esc(d.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Ja, dieses löschen</button><button class="knopf klein flach" data-aktion="dub-nein" data-dok="${esc(d.id)}">Nein, behalten</button>${url ? `<a class="knopf klein flach" href="${esc(url)}/documents/${esc(String(f.id))}/details" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>Vorhandenes ansehen</a>` : ""}</div>${this._dubletteHilfe("frage")}</div></div>`;
+  }
+
+  /* Einstellungen: die letzten Dubletten, zugeklappt. */
+  _dublettenEinstellungHtml() {
+    const alle = this._d?.dubletten || [];
+    return `<h4 data-anker="e:dubletten"><ha-icon icon="mdi:content-duplicate"></ha-icon> Dubletten</h4>
+      <div class="klein">Was schon da ist, wird von selbst gelöscht und gemeldet; gefragt wird nur, wenn es nicht sicher ist.</div>
+      ${alle.length ? `<details class="ab-weg"><summary class="klein">Zuletzt gelöscht (${alle.length})</summary><div class="dub-liste">${alle.map((m) => this._dubletteZeileHtml(m, false)).join("")}</div></details>` : `<div class="klein">Bisher keine gefunden.</div>`}${this._dubletteHilfe("einstellungen")}`;
+  }
+
   _dokumenteHtml() {
     const liste = this._gefiltertSortiert();
     const antworten = this._dokumente().some((d) => this._neueAntworten(d).length);
@@ -3732,6 +3782,7 @@ class PebsAssistentKarte extends HTMLElement {
     const zeigen = (k) => (k === "import" ? this._d.einstellungen?.webdav : k === "antworten" ? antworten || this._filter === k : k === "abgeschlossen" ? zu || this._filter === k : k === "rechnungen" ? (this._d.rechnungen?.anzahl || 0) > 0 || this._filter === k : true);
     const filter = FILTER.filter(([k]) => zeigen(k)).map(([k, n]) => `<button class="pchip ${this._filter === k ? "an" : ""} ${k === "antworten" ? "gruen" : ""}" data-aktion="filter" data-wert="${k}">${k === "antworten" ? `<ha-icon icon="mdi:robot-outline"></ha-icon>${n}` : k === "abgeschlossen" ? `<ha-icon icon="mdi:archive-check-outline"></ha-icon>${n} (${zu})` : n}</button>`).join("");
     let html = `<div class="suchzeile" data-anker="suche"><ha-icon icon="mdi:magnify"></ha-icon><input name="suche" data-pebs-x="aus" data-feld-bleibt="suche" placeholder="Suchen (Titel, Absender, Inhalt)" value="${esc(this._suche)}" autocomplete="off"><button class="x" data-aktion="suche-leer" ${this._suche ? "" : "hidden"}><ha-icon icon="mdi:close"></ha-icon></button></div><div class="pchips" data-anker="filter">${filter}</div>`;
+    html += this._dublettenHtml();
     if (this._filter === "rechnungen") html += this._rechnungenKopfHtml();
     if (!this._dokumente().length) return html + `<div class="leer"><ha-icon icon="mdi:tray-arrow-up"></ha-icon><div>Noch keine Dokumente – oben hochladen.</div></div>`;
     const kaesten = this._sammelHtml() + this._nichtsHtml(liste);
@@ -4581,6 +4632,7 @@ class PebsAssistentKarte extends HTMLElement {
     else if (d.ziel_hinweis === "fahrtenbuch" && !(d.weitergaben || []).some((w) => w.ziel === "fahrtenbuch" && ["ok", "hinweis", "fehler"].includes(w.status))) html += `<div class="hinweis"><ha-icon icon="mdi:gas-station"></ha-icon>Sobald Paperless den Beleg gelesen hat, schlägt das Fahrtenbuch die Tankung vor – eintragen dann gleich hier (meist 1–2 Minuten).</div>`;
     if (d.status === "fehler" || d.fehler) html +=`<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>${esc(d.fehler || "Fehler")}</b></div></div>`;
     if (d.warnung) html += `<div class="hinweis-box warnung"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(d.warnung)}</div></div>`;
+    html += this._dubletteFrageHtml(d); // ab 1.87.0
     html += this._pdfSchutzHtml(d);
     if (!d.auswertung) {
       html += this._verteilungHtml(d);
@@ -5215,7 +5267,7 @@ class PebsAssistentKarte extends HTMLElement {
     const name = ordnerName(e.import_ordner);
     let html = `<h4 data-anker="e:beobachten"><ha-icon icon="mdi:folder-eye-outline"></ha-icon> Dateien direkt in Synology Drive ablegen</h4>
       <label class="schalter"><input type="checkbox" name="beobachten" ${b.an ? "checked" : ""} ${e.webdav ? "" : "disabled"}><span>Dateien, die ich direkt in „${esc(name)}“ lege, automatisch importieren</span></label>
-      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Dateien, deren Inhalt schon importiert ist, kommen nach „_Duplikate“ (nichts wird gelöscht). Ordner mit „_“ vorne (z. B. „_Unsortiert“ von peBs Ordnerstruktur) bleiben liegen. Hochladen hier in der Karte wartet nicht.</div>`;
+      <div class="klein">Import ${b.ruhe_min || 5} Minuten nach der letzten Änderung im Ordner – so bleibt Zeit, weitere Dateien nachzulegen. Ein Unterordner wird <b>ein</b> Dokument: Fotos und PDFs darin werden nach Namen sortiert zusammengefügt, die Originale kommen nach „_Originale“. Dateien, deren Inhalt schon in Paperless liegt, werden gelöscht und als Dublette gemeldet. Ordner mit „_“ vorne (z. B. „_Unsortiert“ von peBs Ordnerstruktur) bleiben liegen. Hochladen hier in der Karte wartet nicht.</div>`;
     if (!e.webdav) return html + `<div class="klein">Dafür muss die WebDAV-Integration (Synology Drive) eingerichtet sein.</div>`;
     html += this._umzugHtml(b);
     if (!b.an) return html;
@@ -5539,6 +5591,7 @@ class PebsAssistentKarte extends HTMLElement {
       ${this._beobachtenHtml()}
 
       ${this._paperlessEingangHtml()}
+      ${this._dublettenEinstellungHtml()}
 
       ${this._altbestandHtml()}
 
@@ -7099,7 +7152,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Liste „Zu tun“</b> (neu in 1.43): wie die Aufgaben beim Öffnen stehen – „Nach Frist“ (überfällig, nächste 7 Tage, später, ohne Frist) oder „Neueste zuerst“ (was zuletzt dazukam, oben, nach Tagen). Das gilt für deinen Home-Assistant-Benutzer auf allen Geräten; über der Liste lässt sich jederzeit umschalten, und „Als Standard“ dort merkt die gerade gezeigte.`,
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
-      `<b>Doppelte Dateien</b> (neu in 1.83): Legst du eine Datei in den Import-Ordner, deren Inhalt genau gleich schon importiert ist, kommt sie nach „_Duplikate“ im Import-Ordner – auch wenn sie anders heißt. Gelöscht wird nichts, du kannst den Ordner selbst leeren. Die Datei, die zu einem Dokument in der Liste gehört, bleibt an ihrem Platz. Nach dem Update sieht der Assistent den Ordner einmal ganz durch; was dabei übrig blieb, steht unter „Dateien direkt in Synology Drive ablegen“.`,
+      `<b>Dubletten</b> (neu in 1.87): Dieselbe Datei oder derselbe erkannte Text wie bei einem Dokument in Paperless wird von selbst gelöscht und nur gemeldet – ohne Aufgabe. Gefragt wird nur, wenn es nicht sicher ist. Das gilt auch für Dateien im Import-Ordner, die gleich schon importiert sind (bis 1.86 kamen sie nach „_Duplikate“; was dort liegt, bleibt). Die letzten stehen unter „Dubletten“ in den Einstellungen, mit „Zurückholen“.`,
       `<b>Direkt in Paperless</b>: Ist der Schalter an, sieht der Assistent alle 2 Minuten nach, was neu in Paperless ist und nicht den Tag „${esc(e.import_tag || "HA-Import")}“ trägt – also nicht von ihm kam (Scan-App, Mail-Regel von Paperless, Hochladen in Paperless). Er lädt das Original, legt eine Kopie in den Import-Ordner und lässt es auswerten; die Auswertung trägt er wie bei eigenen Uploads in Paperless ein (Titel, Absender, Typ, Datum, Tags, Notiz). Was schon in der Liste steht (gleiches Paperless-Dokument oder gleicher Inhalt), überspringt er. Beim ersten Start nimmt er die letzten 3 Tage mit, nach dem Wiedereinschalten nur, was danach kommt. Höchstens ${this._d?.paperless_eingang?.max_tag || 20} am Tag von selbst – mehr steht unter „Nicht übernommen“ mit „Doch übernehmen“.`,
       `<b>Altbestand in Paperless einmal durchsehen</b> (neu in 1.56): „Durchsicht starten“ merkt sich alle Dokumente in Paperless ohne den Tag „${esc(e.import_tag || "HA-Import")}“, die nicht in der Liste stehen – die zuletzt hinzugefügten zuerst – und übernimmt sie in Schüben zu 15, frühestens alle 3,5 Stunden, sobald Claude den vorigen Schub ausgewertet hat. Ausgewertet wird wie bei neuen Dokumenten (Aufgaben, Weitergabe, Angaben in Paperless), nur ohne Kopie nach Drive. Das Tageslimit für „direkt in Paperless“ gilt dafür nicht. Der Balken zeigt, wie weit es ist; „Weitergegeben“ und „Gefunden“ zählen, was dabei herauskam. Was nicht ging (Dateityp, leer, schon in der Liste, nicht mehr in Paperless), steht unter „Übersprungen“.`,
       `<b>Import-Ordner wechseln</b> (Einstellungen der Integration unter Geräte &amp; Dienste): Der Inhalt des bisherigen Ordners zieht in den neuen um. Nichts wird überschrieben – gleiche Namen bekommen „ (2)“, gleichnamige Ordner wie „_Originale“ werden zusammengeführt –, die Dokumente in der Liste behalten ihre Datei, und der alte Ordner wird gelöscht, wenn danach nichts mehr darin liegt. Was im neuen Ordner schon liegt, wird nicht importiert. Den Stand zeigt „Dateien direkt in Synology Drive ablegen“.`,
@@ -8952,6 +9005,14 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
+    if (a === "dub-ok") { await this._dienst("dublette", { aktion: "gesehen", id: el.dataset.wert || "" }); await this._laden(); return; }
+    if (a === "dub-zurueck" || a === "dub-ja" || a === "dub-nein") {
+      const r = await this._dienst("dublette", { aktion: a.slice(4), id: a === "dub-zurueck" ? el.dataset.wert : dok });
+      if (r?.ok) { if (a === "dub-ja") { this._offen = null; this._gezeigteAufraeumen(); } this._meldung(r.text); }
+      else if (r) this._meldung(r.fehler, true);
+      this._ladenBald();
+      return;
+    }
     if (a === "entfernen") {
       const pl = !!this.shadowRoot.querySelector("input[name=pl-loeschen]")?.checked;
       const dr = !!this.shadowRoot.querySelector("input[name=dr-loeschen]")?.checked;
@@ -10038,6 +10099,7 @@ class PebsAssistentKarte extends HTMLElement {
       .herkunft-zeile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
       .chip.akzent { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .hinweis-box.akzent { border-left-color: var(--akzent); } .hinweis-box.akzent > ha-icon { color: var(--akzent); }
+      .dub-liste { min-width: 0; flex: 1; } .dub-zeile { overflow-wrap: anywhere; } .dub-zeile + .dub-zeile { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
       .hinweis-box .knoepfe { margin-top: 6px; } .akzent-text { color: var(--akzent); font-weight: 600; } .orange-text { color: var(--orange); }
       .z-vorschlag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; margin-top: 6px; background: var(--wash); }
       /* Reiter Zahlungen */

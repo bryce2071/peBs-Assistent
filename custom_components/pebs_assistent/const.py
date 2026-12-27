@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.86.0"
+VERSION = "1.87.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -364,6 +364,7 @@ DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Pap
 # ab 1.54.0: ein Dokument überall löschen – Paperless (Papierkorb), Einträge im Assistenten samt der hier abgelegten
 # Datei in Synology Drive, offene Aufträge „Werte lesen“; für Knöpfe anderer peBs-Karten, nie für die Claude-Aufgabe
 DIENST_UEBERALL_LOESCHEN = "ueberall_loeschen"
+DIENST_DUBLETTE = "dublette"  # ab 1.87.0: Karte – Dublette: Meldung gesehen, zurückholen, Frage mit ja/nein beantworten
 DIENST_ALTBESTAND = "altbestand"  # ab 1.56.0: Altbestand in Paperless einmal durchsehen (Karte, Einstellungen)
 # ab 1.57.0: PDFs mit Passwort – Passwort hinterlegen/entfernen (Karte, mit dem Einmalschlüssel wie der Token) und
 # ein bestehendes Dokument entsperren und neu einlesen (Knopf an der Vorschau); beide nie für die Claude-Aufgabe
@@ -384,7 +385,7 @@ NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIE
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
              DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_LABOR_NACHHOLEN,
              DIENST_BELEG_SUCHEN,
-             DIENST_UEBERALL_LOESCHEN, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
+             DIENST_UEBERALL_LOESCHEN, DIENST_DUBLETTE, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
              DIENST_STEUER_NACHTRAGEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,

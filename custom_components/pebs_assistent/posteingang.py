@@ -501,21 +501,34 @@ class Posteingang:
         return any(unicodedata.normalize("NFC", str(d.get("drive_pfad") or "")) == ziel
                    for d in self.k.daten["dokumente"].values())
 
-    async def _duplikat_weg(self, wd: WebDav, name: str, pfad: str, gleiche: list[dict[str, Any]]) -> bool:
+    async def _duplikat_weg(self, wd: WebDav, name: str, pfad: str, gleiche: list[dict[str, Any]], *,
+                            loeschen: bool = False) -> bool:
         """Schon importierte Datei nach „_Duplikate“ verschieben (nie löschen). Nur, wenn ein Dokument mit diesem Inhalt
-        in Paperless oder an anderer Stelle in Drive liegt und die Datei selbst zu keinem Dokument gehört."""
+        in Paperless oder an anderer Stelle in Drive liegt und die Datei selbst zu keinem Dokument gehört. Mit
+        ``loeschen`` (ab 1.87.0, Aufrufer hat sie in Paperless nachgesehen) wird sie gelöscht."""
         if not any(d.get("paperless_id") or d.get("drive_pfad") for d in gleiche):
             return False
         ziel_ordner = f"{self.k.import_ordner.rstrip('/')}/{DUPLIKATE}"
         async with self.k._sem:
             if self._gehoert_dokument(pfad) or self._eigen_frisch(name):
                 return False
+            if loeschen:
+                await wd.loeschen(pfad)
+                return True
             await wd.ordner_anlegen(ziel_ordner)
             frei = logik.frei_name(name, await wd.namen(ziel_ordner))
             if self._gehoert_dokument(pfad):  # inzwischen zugeordnet, z. B. „Zurück in den Import-Ordner“
                 return False
             await wd.verschieben(pfad, f"{ziel_ordner}/{frei}")
         return True
+
+    async def _in_paperless(self, gleiche: list[dict[str, Any]]) -> int | None:
+        """Kennung des Dokuments mit diesem Inhalt, das jetzt wirklich in Paperless liegt (ab 1.87.0)."""
+        pl = self.k._paperless()
+        for d in gleiche:
+            if pl is not None and d.get("paperless_id") and await pl.gibt_es(int(d["paperless_id"])):
+                return int(d["paperless_id"])
+        return None
 
     async def _duplikate_durchsehen(self, wd: WebDav, ordner: str, liste: list[dict[str, Any]]) -> None:
         """Einmal nach dem Update (und in einem neuen Import-Ordner): Dateien, die im Import-Ordner liegen und zu keinem
@@ -566,6 +579,10 @@ class Posteingang:
         if gleiche := self._gleiche(inhalt):
             grund = "schon importiert (gleicher Inhalt)"
             try:
+                original = await self._in_paperless(gleiche)
+                if original and await self._duplikat_weg(wd, name, pfad, gleiche, loeschen=True):
+                    self.k.dubletten.melden(name=name, von=DRIVE_VON, original=original, orte=["Synology Drive"])
+                    return {"uebersprungen": f"Dublette (gleicher Inhalt wie Paperless #{original}) – gelöscht"}
                 if await self._duplikat_weg(wd, name, pfad, gleiche):
                     grund += f" – liegt jetzt in „{DUPLIKATE}“"
             except QuellenFehler as err:

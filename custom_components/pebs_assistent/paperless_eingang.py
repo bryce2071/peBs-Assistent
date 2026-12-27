@@ -216,6 +216,17 @@ class PaperlessEingang:
                 return self._ueberspringen(x, f"größer als {MAX_DRIVE_BYTES // (1024 * 1024)} MB", art="gross",
                                            merken=merken)
             if (gleich := self._gleicher_inhalt(inhalt)) is not None:
+                vorhanden = int(gleich.get("paperless_id") or 0)
+                if not altbestand and not von_hand and 0 < vorhanden < nr:  # ab 1.87.0: das neuere Exemplar weg
+                    try:
+                        if await pl.gibt_es(vorhanden):
+                            await pl.loeschen(nr)
+                            self.k.dubletten.melden(name=name, von=PAPERLESS_VON, original=vorhanden, geloescht=nr,
+                                                    orte=["Paperless (Papierkorb)"])
+                            return self._ueberspringen(x, f"Dublette von Paperless #{vorhanden} – gelöscht (Papierkorb)",
+                                                       art="doppelt", merken=merken)
+                    except QuellenFehler as err:
+                        return {"ok": False, "fehler": str(err)[:200]}
                 return self._ueberspringen(x, f"steht schon in der Liste („{txt(gleich.get('name'), 80)}“)",
                                            art="doppelt", merken=merken)
             dok = await self.k._anlegen(  # noqa: SLF001

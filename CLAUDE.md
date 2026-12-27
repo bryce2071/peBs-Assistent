@@ -9,6 +9,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Thema | Suchwort | Dateien |
 | --- | --- | --- |
 | Import-Ordner, doppelte Dateien | `Import-Ordner:`, `Doppelte im Import-Ordner` | `posteingang.py`, `logik.py` |
+| Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
 | Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
 | Texterkennung bei Scans | `Textebene ab` | `textebene.py`, `kern.py` |
@@ -67,9 +68,25 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Home-Assistant-Teil: `kern.py` (Ablauf je Dokument, Dienste, Sofort-Start, Anzeige), `posteingang.py` (Import-Ordner beobachten und nach einem Wechsel umziehen, Weitergabe an peBs Kontoauszüge, Fahrtenbuch, Krankenkasse, Versicherungen, Strom & Wasser), `quellen.py` (Paperless-ngx und WebDAV), `dateien.py` (Eingang, sofort.json), `__init__.py` (Dienste, Websocket, Hochladen, Ansehen, Vorschau), `config_flow.py`, `sensor.py`, `todo.py`, Karte in `frontend/`.
 - Import-Ordner: Ordner mit „_“ vorne bleiben liegen (`logik.ignorieren(name, ordner=True)`) – peBs Ordnerstruktur legt Unsortierbares nach `00 Eingang/_Unsortiert/<Ordner>`, weil „00 Eingang“ der Import-Ordner ist; ändert sich eins davon, im anderen Repo mitziehen. Wechselt der Import-Ordner, zieht `posteingang._umzug_pruefen` den Inhalt um (Stand in `daten["import"]`: `bisher`, `umzug` mit allen Wegen alt → neu).
 - Doppelte im Import-Ordner ab 1.83.0 (`posteingang._duplikat_weg`, `_duplikate_durchsehen`): gleicher Inhalt wie ein
-  Dokument → `_Duplikate` (nie löschen), nie die Datei, auf die ein `drive_pfad` zeigt, und nur, wenn das Dokument in
+  Dokument → `_Duplikate` (ab 1.87.0 bei neuen Dateien gelöscht, siehe „Dubletten ab“), nie die Datei, auf die ein `drive_pfad` zeigt, und nur, wenn das Dokument in
   Paperless oder Drive liegt. Einmalige Durchsicht je `DUPLIKATE_V`, Stand in `daten["beobachten"]["duplikate"]`
   (stand, zeit, verschoben, rest, rest_anzahl). Diagnose ohne Dateinamen.
+- Dubletten ab 1.87.0 (Anlass: derselbe Scan kam noch einmal, der Text war gleich, und Claude legte trotzdem eine Aufgabe
+  „Nur falls noch nicht geschehen“ an; Wunsch des Nutzers: sicher Doppeltes selbst löschen und nur melden, eine Aufgabe
+  nur bei Unsicherheit). Regeln ohne HA in `dubletten_logik.py` (`vergleichen` → sicher | unsicher | "", `suchstellen`),
+  Ablauf in `dubletten.py` (Klasse `Dubletten` am Kern als `dubletten`): `pruefen` am Anfang von `_paperless_fertig` (vor
+  Status „wartet“ und jeder Weitergabe), Kandidaten über `Paperless.liste` mit `content__icontains`. Behalten wird immer
+  die kleinere Paperless-Kennung, und nur nach `gibt_es`. Gleiche Datei (`duplikat`) nur, wenn sie vor dem Hochladen
+  schon da war (`added`) oder an einem anderen Eintrag hängt – sonst ist es der eigene Upload nach einer
+  Zeitüberschreitung. Nie: Altbestand, schon Ausgewertetes, `keine_dublette`, neue Fassung eines PDFs mit Passwort,
+  Uploads mit `ziel_hinweis`, deren Original nicht in der Liste steht. `_weg` löscht (Paperless-Papierkorb, Drive, Eintrag),
+  gibt Ziel und Mail-Aufgaben an das Original weiter und meldet in `daten["dubletten"]["liste"]`. Unsicher:
+  `dok["dublette_frage"]` und eine Aufgabe mit `system: dublette` (`aufgabe_dazu`, auch nach `aufgaben_zusammenfuehren`).
+  Claude: Feld `dublette_von` der Auswertung (Regel in `AUFGABEN_ANLEITUNG`) – gelöscht wird nur, was `vergleichen`
+  bestätigt, sonst Frage. Dienst `dublette` (gesehen, zurueck, ja, nein; NUR_ADMIN, nicht in `aufgabe.md`). Import-Ordner
+  (`_datei`) und Paperless-Eingang löschen gleiche Dateien ebenso. Karte: `_dublettenHtml` (Zu tun, Dokumente; zählt nie
+  mit), `_dubletteFrageHtml`, `_dublettenEinstellungHtml`, Aktionen `dub-ok|zurueck|ja|nein`. Tests:
+  `tests/test_dubletten.py`.
 - Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
   `PAPERLESS_EINGANG_S` fragt er Paperless nach Dokumenten ohne den Import-Tag (`Paperless.neue_dokumente`, Filter
   `added__gt` und `tags__id__none`, Rückfall auf `added__date__gte`), seit `beginn` (erster Start: minus

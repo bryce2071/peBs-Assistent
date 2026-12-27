@@ -219,7 +219,8 @@ async def test_beobachten_ausschalten_und_gleicher_inhalt(hass, paperless, webda
     await kern.post.pruefen()
     await fertig(kern)
     assert len(kern.daten["dokumente"]) == 1
-    assert "schon importiert" in kern.ergebnis()["beobachten"]["uebersprungen"][0]["grund"]
+    assert "Dublette" in kern.ergebnis()["beobachten"]["uebersprungen"][0]["grund"]
+    assert f"{IMPORT}/Kopie von Neu.pdf" not in webdav.dateien and f"{IMPORT}/Neu2.pdf" in webdav.dateien
 
 
 @pytest.mark.asyncio
@@ -245,8 +246,8 @@ async def test_duplikate_beiseite(hass, paperless, webdav):
     await warten(6)
     await kern.post.pruefen()
     await fertig(kern)
-    assert f"{IMPORT}/Nochmal.pdf" not in webdav.dateien and f"{IMPORT}/_Duplikate/Nochmal.pdf" in webdav.dateien
-    assert "_Duplikate" in kern.ergebnis()["beobachten"]["uebersprungen"][0]["grund"]
+    assert f"{IMPORT}/Nochmal.pdf" not in webdav.dateien and f"{IMPORT}/_Duplikate/Nochmal.pdf" not in webdav.dateien
+    assert [m["orte"] for m in kern.ergebnis()["dubletten"]] == [["Synology Drive"]]  # ab 1.87.0: gelöscht, gemeldet
     assert f"{IMPORT}/Rechnung.pdf" in webdav.dateien and len(kern.daten["dokumente"]) == 1
 
     # Dokument weder in Paperless noch in Drive: die Datei bleibt liegen

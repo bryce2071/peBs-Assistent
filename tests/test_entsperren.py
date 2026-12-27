@@ -258,7 +258,7 @@ async def test_import_ordner_datei_wird_in_drive_ersetzt(hass, paperless, webdav
         await kern.post.pruefen()
         await fertig(kern)
     assert len(kern.daten["dokumente"]) == 1
-    assert "schon importiert" in kern.ergebnis()["beobachten"]["uebersprungen"][-1]["grund"]
+    assert "Dublette" in kern.ergebnis()["beobachten"]["uebersprungen"][-1]["grund"]
 
 
 @pytest.mark.asyncio

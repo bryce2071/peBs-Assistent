@@ -260,6 +260,14 @@
         "posteingang": "Posteingang abarbeiten",
         "doppel": "Mögliche Doppel prüfen"
       }
+    },
+    "dublette_aktion": {
+      "options": {
+        "gesehen": "Gesehen",
+        "zurueck": "Zurückholen",
+        "ja": "Ja, doppelt – löschen",
+        "nein": "Nein, behalten"
+      }
     }
   },
   "entity": {
@@ -1377,6 +1385,20 @@
         "paperless_id": {
           "name": "Paperless-Kennung",
           "description": "Nur bei zuruecksetzen: nur dieses Dokument (sonst alle)."
+        }
+      }
+    },
+    "dublette": {
+      "name": "Dublette",
+      "description": "Karte: eine Dubletten-Meldung bestätigen, das gelöschte Exemplar aus Paperless zurückholen oder die Frage „Ist das doppelt?“ beantworten (nur Administratoren).",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "gesehen (ohne id: alle), zurueck, ja (Dublette löschen) oder nein (behalten)."
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Meldung x… (gesehen, zurueck) oder Dokument d… (ja, nein)."
         }
       }
     },
