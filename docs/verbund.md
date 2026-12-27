@@ -93,28 +93,38 @@ Schwach (nur Anzeige, nie gemeinsames Erledigen): `haendler:<name klein>`, `kont
 - Claude hakt Einträge ab (ab Assistent 1.68.0, eigener Weg: Karte schickt `erledigen` mit der Frage, Claude setzt
   `erledigt`, der Assistent ruft `<domain>.eintrag_erledigt`). Die Integration meldet das Abhaken wie eine eigene
   Antwort an `pebs_assistent.verbund_status` – so ist dieselbe Sache auch woanders erledigt.
+  Wer mitmacht (Wunsch des Nutzers vom 20./27.12.2026: Einträge soll Claude abhaken, nicht er), mit Ziel: peBs
+  Kontoauszüge ab 1.33.0 (`hinweis:<id>`), peBs Krankenkassenleistungen ab 1.14.0 (`hinweis:<id>`), peBs Strom &
+  Wasser ab 1.27.0 (`hinweis:<id>`), peBs Google Play ab 1.7.0 (`hinweis:<id>`; dort wie in Strom & Wasser jeder nicht
+  abgeschlossene Hinweis, auch „zu prüfen“ oder „später“ – „Rückgängig“ stellt ihn wie davor), peBs FRITZ!Box-Infos ab
+  1.7.0 (`rueckruf:<id>`, an der Anrufzeile mit offenem Rückruf) und peBs Garantieablaufliste ab 2.2.0
+  (`garantie:<id>`, nur „Garantie läuft bald ab“ → „Alles in Ordnung“). Ohne diesen Weg, weil sie eigene Rückfragen
+  haben: peBs Versicherungen & Verträge ab 1.31.0 und peBs Hausanalyse Live ab 1.23.0 – dort speichert Claude
+  `auftrag_speichern` mit `"erledigt": "gewollt" | "geaendert"`, die Regeln kommen als `erledigt_anleitung` mit deren
+  `offene_auftraege`. Überall gilt: zurücknehmen („Rückgängig“) nur, solange der Eintrag noch so steht, wie Claude ihn
+  abgehakt hat; abhaken heißt nie bezahlen, kündigen, archivieren oder sonst ändern.
 
 ## Stand der Integrationen
 
 | Integration | ab Version | Einträge | Status | Suchen |
 |-------------|-----------|----------|--------|--------|
 | peBs Assistent (Zentrale) | 1.69.0 (Zeile unter Dokumenten/Mails ab 1.72.0, unter „Zu entscheiden“ ab 1.73.0) | – | – | eigene Dokumente/Mails |
-| peBs Kontoauszüge | 1.32.0 (vertragsnr ab 1.35.0, Google-Bestellnummer ab 1.36.0) | Hinweise | ja | Buchungen, Verträge |
+| peBs Kontoauszüge | 1.32.0 (vertragsnr ab 1.35.0, Google-Bestellnummer ab 1.36.0) | Hinweise | ja; `eintrag_erledigt` ab 1.33.0 | Buchungen, Verträge |
 | peBs Familienaufgaben | 1.18.0 | Aufgaben mit Verweis | ja (Verweis) | Aufgaben |
 | peBs Bestellliste | 1.14.0 | – | – | Bestellungen |
-| peBs Versicherungen & Verträge | 1.25.0 | Befunde (Thema = Regel, „preis“ → „preiserhoehung“) | ja | Verträge (vertragsnr, paperless) |
-| peBs Garantieablaufliste | 1.2.0 | – | – | Garantien (bestellnr, paperless, dokument) |
+| peBs Versicherungen & Verträge | 1.25.0 | Befunde (Thema = Regel, „preis“ → „preiserhoehung“) | ja; Befunde abhaken über eigene Rückfragen ab 1.31.0 | Verträge (vertragsnr, paperless) |
+| peBs Garantieablaufliste | 1.2.0 | – | `eintrag_erledigt` ab 2.2.0 („Garantie läuft bald ab“) | Garantien (bestellnr, paperless, dokument) |
 | peBs Geräteverwaltung | 1.0.0 | – | – | Geräte (dokument, paperless, bestellnr) |
 | peBs Einkäufe | 1.6.0 | – | – | Kassenzettel (dokument, paperless, buchung) |
 | peBs Laborwerte | 1.0.0 | – | – | Befunde (dokument, paperless) – nur Datum, Labor und Zahl der Werte (Gesundheitsdaten bleiben dort) |
-| peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja | Abos und Käufe (bestellnr ohne „..N“) |
-| peBs Strom & Wasser | 1.20.0 | Hinweise (Thema „sw_<Bereich>“) | ja | – |
+| peBs Google Play | 1.4.0 | Hinweise („preis“ → „preiserhoehung“, „unklar“ → „ausgeblieben“) | ja; `eintrag_erledigt` ab 1.7.0 | Abos und Käufe (bestellnr ohne „..N“) |
+| peBs Strom & Wasser | 1.20.0 | Hinweise (Thema „sw_<Bereich>“) | ja; `eintrag_erledigt` ab 1.27.0 | – |
 | peBs Fahrtenbuch | 1.15.0 („Zu entscheiden“ mit `bezuege`) | – | – | Tankungen (paperless, buchung) |
 | peBs Kostenaufstellung | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Posten) | – | – | Posten (buchung, dokument, paperless, vertrag) |
 | peBs Gehaltsabrechnungen | 1.11.0 („Zu entscheiden“ mit `bezuege`, Zeile unter Monaten) | – | – | – (Gehaltsdaten bleiben dort) |
 | peBs Krankenkassenleistungen | 1.13.0 (Zeile unter Hinweisen und Dokumenten), 1.14.0 (Hinweise abhaken) | – | meldet Antworten auf Hinweise (Kennung nur als Prüfsumme, neutraler Titel, Schlüssel aus „Weitergeben“, keine Bezüge); `eintrag_erledigt` | – (Gesundheitsdaten bleiben dort) |
-| peBs FRITZ!Box-Infos | 1.5.0 („Zu entscheiden“ mit `schluessel`) | – | meldet erledigt/ignoriert/offen je Anruf | – |
-| peBs Hausanalyse Live | 1.19.0 (Zeile unter Befunden) | – | meldet Antworten auf Befunde (Schlüssel aus „Weitergeben“) | – |
+| peBs FRITZ!Box-Infos | 1.5.0 („Zu entscheiden“ mit `schluessel`) | – | meldet erledigt/ignoriert/offen je Anruf; `eintrag_erledigt` für Rückrufe ab 1.7.0 | – |
+| peBs Hausanalyse Live | 1.19.0 (Zeile unter Befunden) | – | meldet Antworten auf Befunde (Schlüssel aus „Weitergeben“); Befunde abhaken über eigene Rückfragen ab 1.23.0 | – |
 | peBs Kaufwünsche | 1.11.0 | – | meldet gekauft / wieder aktiv (Schlüssel aller Bereiche) | – |
 | peBs Portainer-Updates | 1.16.0 | – | meldet installierte Version („Vor dem Update prüfen“) | – |
 | übrige | folgen | | | |

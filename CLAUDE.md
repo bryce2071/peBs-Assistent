@@ -173,8 +173,9 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `a["erledigt"]` (ok, text, ziele, zeit, von) und bei ok `gelesen` – unter „Zu tun“ bleibt nichts. Ohne `erledigen`
   → Hinweis „nicht übernommen“. `auftrag` mit `aktion: erledigt_zurueck` (`_erledigt_zurueck`) ruft den Dienst mit
   `rueckgaengig` und `ziele` und setzt `erledigt.zurueck`/`zurueck_text`. Karte: `_erledigtHtml` (Stil `.termin`),
-  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.33.0 (offene Hinweise) und peBs Krankenkassenleistungen ab 1.14.0 (offene
-  Hinweise); ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
+  Aktion `erledigt-zurueck`, Hilfe unter „So funktioniert's“. Nutzer: peBs Kontoauszüge ab 1.33.0 (offene Hinweise), peBs Krankenkassenleistungen ab 1.14.0 (offene
+  Hinweise), seit 27.12.2026 auch peBs Strom & Wasser 1.27.0 und Google Play 1.7.0 (Hinweise), FRITZ!Box-Infos
+  1.7.0 (Rückrufe) und Garantieablaufliste 2.2.0 („Garantie läuft bald ab“) – Liste in `docs/verbund.md`; ändern sich Dienst, Felder oder Antwort, dort (`koordinator.async_eintrag_erledigt`) mitziehen. Der Baustein
   „Weitergeben“ (Knopf „Antworten“ unter der letzten Antwort, `erledigen`, `erledigtHtml`, `erledigtZurueck`) ist seit
   20.12.2026 in allen peBs-Karten mit diesem Baustein gleich; `erledigen` geben peBs Kontoauszüge und ab 1.14.0 peBs
   Krankenkassenleistungen mit (ohne ändert sich nichts). Versicherungen (ab 1.26.0) und Hausanalyse (ab 1.18.0) haben eigene Rückfragen – dort steht
