@@ -62,6 +62,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
 - In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-Assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Arbeiten gleichzeitig andere Sitzungen über dieselbe MCP-Verbindung mit Home Assistant, starten sie nach ihren Updates ebenfalls neu – vor Prüfungen im Supervisor-Log nachsehen („Restarting homeassistant“; im Log des ha_mcp-Add-ons zeigt `check_config` kurz davor, über welche Verbindung der Neustart kam).
+- Pushen andere Sitzungen gleichzeitig (am 09.12.2026 dreimal hintereinander): vor dem Push `git fetch`, auf `origin/main` neu aufsetzen und die eigene Nummer über das neueste Release hinaus erhöhen – eine Nummer, die nicht höher als das letzte Release ist, lehnt die Action ab. Antwortet die MCP-Verbindung zu Home Assistant mit „Bad Gateway“, startet Home Assistant meist gerade neu: ein bis zwei Minuten warten, mit `ha_get_hacs_info` nachsehen, was schon installiert ist, erst dann wiederholen.
 - Die Action „Prüfen“ läuft auch hassfest: In `translations/*.json` keine spitzen Klammern (z. B. `<Eintrag>`) – Platzhalter in Großbuchstaben schreiben (`EINTRAGS-ID`), sonst schlägt die Prüfung fehl (so in 1.22.1 behoben).
 
 ## Datenschutz
@@ -287,6 +288,19 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   „Zuordnung lösen“ `pebs_assistent.zahlung` (`loesen`) auf. „In den Kontoauszügen ansehen“ springt mit
   `?pebs_suche=` in die Karte von peBs Kontoauszüge. Ändern sich diese Dienste, Felder oder Parameter, in peBs
   Kontoauszüge mitziehen. Echte Kontoauszüge und Rechnungen nie als Testfälle ins Repo – nur erfundene.
+  Grundlage ab 1.19.0 (Wunsch des Nutzers vom 09.12.2026: jede Rechnung ohne seine Rückfrage prüfen, als bezahlt
+  markieren und in peBs Kontoauszüge der Buchung zuordnen; bis 1.18 nur offene Zahlungsaufgaben mit Betrag auf den Cent):
+  Abgleich nach jedem Import in peBs Kontoauszüge (`KONTOAUSZUEGE_EREIGNIS`), nach jeder Auswertung und `ABGLEICH_START_S`
+  nach dem Start – für jede Rechnung, auch Lastschrift, Beitragsrechnung oder schon abgehakte Zahlungsaufgabe. Mit der
+  eigenen Rechnungsnummer im Verwendungszweck zählt auch ein anderer Betrag (Mahngebühr, Skonto, Teilzahlungen;
+  `TOLERANZ_SKONTO`, `TOLERANZ_MEHR_EURO`/`_ANTEIL`, Text `differenz_text`); Unsicheres wird Vorschlag
+  (`zahlung_vorschlaege`, höchstens `MAX_VORSCHLAEGE`). Karte: Filter „Rechnungen“ (`RECHNUNG_STAND`, `RECHNUNG_GRUPPEN`),
+  Tag „Bezahlt“ in Paperless (Option `bezahlt_tag`, leer = aus).
+  Ab 1.19.1: `_tags_abgleichen` läuft unter `_tag_sperre` nacheinander – zwei gleichzeitig bezahlte Rechnungen legten
+  sonst beide den Tag „Bezahlt“ an, Paperless lehnte den zweiten mit Fehler 500 ab, und eine Rechnung blieb ohne Tag;
+  `_name_id` nimmt nach einem abgelehnten Anlegen den inzwischen vorhandenen Namen. Gesetzt steht in `tag` am Stand aus
+  `_bezahlt_stand`; `_abgleich_nach_start` plant Tags für Bezahlte ohne passendes `tag` nach. Test:
+  `test_tag_bezahlt_trotz_fehler_und_nach_dem_start`.
   Ab 1.62.1: Datum (auch mit Uhrzeit) und Geldbetrag sind nie eine Nummer (`_keine_nummer` für Werte, `_REFERENZ_NICHT_NAME`
   für Namen wie „Rechnungsdatum“/„Rechnungsbetrag“) – in `rechnung_aus_dokument` (Eckdaten, Aufgaben, `zahlung.referenz`)
   und `verwendungszweck`. Anlass: Kartenzahlungen tragen das Datum im Buchungstext.
