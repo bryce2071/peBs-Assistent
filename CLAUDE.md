@@ -71,6 +71,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   main` (die Prüfung ebenso mit `validate.yml`). Die Action legt Tag und Release dann wie sonst an – nichts von Hand taggen.
 - Die Action „Prüfen“ läuft auch hassfest: In `translations/*.json` keine spitzen Klammern (z. B. `<Eintrag>`) – Platzhalter in Großbuchstaben schreiben (`EINTRAGS-ID`), sonst schlägt die Prüfung fehl (so in 1.22.1 behoben).
 
+## Erklärungen in der Karte
+
+- Jede neue oder geänderte Funktion auch in den zugeklappten Erklärungen der Karte beschreiben – „Wichtig zu wissen“ (`_hilfeAllgemein`), „So funktioniert's“ des betroffenen Reiters (`_hilfeTab`) und, wo eine Funktion einen eigenen Kasten hat, dort (z. B. `_hilfe("pdf-passwort", …)`, `_hilfe("steuer-box", …)`, `_hilfe("verteilung", …)`) –, damit man sie später nachlesen kann.
+- Auf jeder beteiligten Seite: Nutzt eine Funktion eine andere peBs-Integration oder springt sie hierher (Hochladen, „Zu entscheiden“, Weitergeben), auch dort in deren Karte erklären.
+- Baustein `_hilfe(key, titel, punkte, nachsatz)`: `<details class="pebs-hilfe" data-hilfe="…">`, leere Punkte fallen weg; Aufgeklapptes bleibt beim Neuzeichnen offen (`_hilfeOffen`). Eingebaut am 7.12.2026 (1.6.0).
+
 ## Datenschutz
 
 - Das Repo ist öffentlich: keine echten Namen, Adressen, Beträge, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits. Beispiele in den Tests sind frei erfunden („Stadtwerke Musterstadt“).
