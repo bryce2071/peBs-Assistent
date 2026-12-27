@@ -701,10 +701,14 @@ die Rechnung zu einer Buchung.
 **Entscheidungen** liefert eine Integration über `<domain>.assistent_offen` (Antwort `{ok, name, gruppen: [{key,
 titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `titel`, `unter`, `betrag`, `hinweis`,
 `paperless_id`, `bild`/`datei` (zu `datei` auf Wunsch `datei_text` und `datei_icon` für den Knopf, sonst „Beleg
-ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `felder` (`key`, `name`, `typ` zahl|datum|ja_nein|text, `pflicht`, `wert`,
-`einheit`, `schritt`, `min`, `max`, `hinweis`) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
+ansehen“ – z. B. „Nachricht anhören“ bei peBs FRITZ!Box-Infos) sowie `felder` (`key`, `name`, `typ` zahl|datum|ja_nein|text|auswahl, `pflicht`, `wert`,
+`einheit`, `schritt`, `min`, `max`, `hinweis`; bei `auswahl` `optionen` [{wert, name}]) und `aktionen` (`key`, `name`, `icon`, `formular`, `haupt`, `frage`,
 `art: "hochladen"`)) und nimmt sie mit `<domain>.assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`,
 `trotzdem`) entgegen – Antwort `{ok, text}` oder `{ok: false, fehler, frage}` (Rückfrage, dann mit `trotzdem`).
+Ab 1.53.1 dürfen `hinweis` (je Eintrag) und `text` (je Gruppe) Zeilenumbrüche („\n“) enthalten: Der Hinweis zeigt sie
+als neue Zeilen, `text` jede Zeile als eigenen Punkt unter „Woher kommen die Einträge?“. Texte sagen, was jeder Knopf
+tut; ein Knopf mit `formular` öffnet erst die Felder und zeigt das im Namen („Kategorie wählen …“), eine `auswahl` ohne
+Vorgabe beginnt mit einer leeren Option („– bitte wählen –“) – Vorbild: „Artikel ohne Namen“ in peBs Einkäufe (ab 1.4.0).
 Eine Aktion mit `frage` fragt vorher im Eintrag nach (der Knopf zum Bestätigen ist rot) – z. B. „Dokument überall löschen“ in peBs Gehaltsabrechnungen, das dafür `pebs_assistent.ueberall_loeschen` aufruft (ab 1.54.0). Ein PDF mit
 Passwort kann die Karte nicht zeigen – sie sagt das dann ausdrücklich, statt nur „No password given“; ab 1.57.0
 bietet sie Administratoren dort „Entsperren und neu einlesen“ an (Dienst `pebs_assistent.entsperren`) bzw. „Passwort
