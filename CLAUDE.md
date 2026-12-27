@@ -15,7 +15,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
 | Texterkennung bei Scans | `Textebene ab` | `textebene.py`, `kern.py` |
 | PDFs mit Passwort | `PDFs mit Passwort` | `pdf_schutz.py`, `entsperren.py` |
-| Weitergabe an andere Integrationen, Tankbelege | `Weitergabe:`, `Fahrtenbuch nachsehen` | `const.py`, `posteingang.py` |
+| Weitergabe an andere Integrationen, Tankbelege | `Weitergabe:`, `Fahrtenbuch nachsehen`, `Bestätigte Tankbelege` | `const.py`, `posteingang.py`, `logik.py` (`fahrtenbuch_aktion`) |
 | Ablage in Drive, Abschließen, „nichts zu tun“ | `Zwei Ablagen`, `Pfade nachziehen`, `Ablage & Abschluss` | `kern.py`, `logik.py`, Karte |
 | Alte Dokumente automatisch abschließen | `Alte selbst abschließen` | `kern.py`, `logik.py`, Karte |
 | Überall löschen | `Überall löschen` | `kern.py` |
