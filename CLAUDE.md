@@ -877,12 +877,16 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `_drive_planen` (CHAT_DRIVE_PAUSE_S) → `drive_schreiben`: Ordner anlegen, PUT, alte Datei bei neuem Titel/Ordner
   löschen; Stand je Chat in `drive` (pfad, zeit, stand = geaendert, fehler, versuche); `_nachholen` alle
   CHAT_NACHHOLEN_S. `kern._ordnerliste` nimmt den Ordner aus (nie Ablageort für Dokumente). Websocket `chats` (suche),
-  `chat` (chat, markdown), `chats_abonnieren` (Signal SIGNAL_CHATS mit der Kennung) – alle nur Administratoren
-  (`_chat_kern`). Karte: eigene Klasse `PebsChatArchivKarte` (`custom:pebs-chat-archiv-karte`, Methoden mit `_ca`,
+  `chat` (chat, markdown), `chats_abonnieren` (Signal SIGNAL_CHATS mit der Kennung) – lesen dürfen ab 1.100.1 alle
+  angemeldeten Benutzer (`_chat_kern`; Wunsch des Nutzers am 28.12.2026: in seinem Home Assistant ist nur die Familie,
+  alle dürfen alles sehen; unabhängig von „Nur Administratoren“, das für die Dokumente gilt), ändern nur über den Dienst
+  (NUR_ADMIN) – die Karte blendet „Chat löschen“, „Erneut versuchen“ und die Ordner-Einstellung für andere aus
+  (`_caAdmin`). Karte: eigene Klasse `PebsChatArchivKarte` (`custom:pebs-chat-archiv-karte`, Methoden mit `_ca`,
   baut das Gerüst einmal und zeichnet nur `#ca-inhalt` neu – so behält das Suchfeld beim Tippen den Fokus), Mini-Markdown
   `caMd`, Markierung der Treffer im DOM (`_caTrefferMarkieren`, `caNorm` wie `chat_logik.norm`), Einstellungen „Ordner in
   Synology Drive“, Hilfe „So funktioniert's“; Hinweis auch in „Wichtig zu wissen“ der Karte des Assistenten. Wo die Karte
-  liegt: Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“ (`dashboard-sonstiges/chat-archiv`). Ordner beim Nutzer (in HA
+  liegt: Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“ (`dashboard-sonstiges/chat-archiv`, seit 28.12.2026 ohne
+  `visible`, also für alle Benutzer). Ordner beim Nutzer (in HA
   eingestellt): „Gemeinsame Dateien/98 Archiv/…“ (sein Wunsch am 28.12.2026, statt „Meine Dateien“). Claude archiviert
   nach jeder Antwort (Regel im Gedächtnis des Nutzers, nicht in diesem Repo): Nachricht und Antwort im Wortlaut als
   letzter Aufruf vor der Antwort, dieselbe Antwort danach ausgeben. Tests: `tests/test_chat_archiv.py`.

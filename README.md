@@ -650,12 +650,13 @@ German user interface.*
   Antwort im vollen Wortlaut hierher (Dienst `chat_archiv`, nur Administratoren) – so lässt sich jedes Chatfenster
   gleich schließen und alles später nachlesen. Die Karte `custom:pebs-chat-archiv-karte` (eigener Kartentyp, z. B. als
   Tab „Claude Chat-Archiv“) zeigt die Chats nach Monaten, sucht in allen (Titel und Text, ohne Groß-/Kleinschreibung,
-  Sprung zur Fundstelle mit ↑ ↓), kopiert einen ganzen Chat in die Zwischenablage und löscht ihn auf Wunsch. Je Chat
+  Sprung zur Fundstelle mit ↑ ↓), kopiert einen ganzen Chat in die Zwischenablage und löscht ihn auf Wunsch (nur Administratoren). Je Chat
   legt der Assistent eine Markdown-Datei in Synology Drive ab: `<Ordner>/<Jahr>/<MM Monat>/<JJJJ-MM-TT HH-MM
   Titel>.md`, aktualisiert nach jeder Nachricht; der Ordner ist in der Karte einstellbar (ohne Einstellung
   `<Ablage-Wurzel>/Claude Chat-Archiv`), schlägt das Schreiben fehl, versucht er es alle 15 Minuten wieder. Doppelt wird
   nichts gespeichert: Schickt Claude Einträge noch einmal (Zeitüberschreitung, Überlappung), kommt nur Neues dazu.
-  Gesichert wird der Gesprächstext, keine Zwischenschritte.
+  Gesichert wird der Gesprächstext, keine Zwischenschritte. Lesen, durchsuchen und kopieren dürfen ab 1.100.1 alle
+  Benutzer von Home Assistant; löschen und den Ordner ändern nur Administratoren (bei allen anderen fehlen die Knöpfe).
 - Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen),
   `sensor.pebs_assistent_in_arbeit` und `sensor.pebs_assistent_rezepte` (offene Rezepte; Attribute `bald`,
   `abgelaufen`, `naechster_ablauf` und die Liste – Medikamente nicht im Verlauf).
@@ -937,9 +938,10 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   im Verlauf des Sensors `sensor.pebs_assistent_rezepte`; die Diagnose enthält nur Zahlen.
 - Claude Chat-Archiv (ab 1.100.0): Der Wortlaut der Chats liegt je Chat in `<config>/pebs_assistent/chats/` (die
   Liste ohne Texte in `.storage/pebs_assistent.chats`) und als Markdown-Datei im eingestellten Ordner in Synology Drive
-  – sehen kann ihn dort jeder, der den Ordner öffnen darf. In Home Assistant liest die Karte nur für Administratoren;
-  Dienst und Websocket-Befehle sind ebenso nur für Administratoren. Gelöscht wird nur auf deinen Knopfdruck (hier und
-  die Datei in Drive). Home Assistant hebt Dienstaufrufe einige Tage in seiner Datenbank auf (große nicht).
+  – sehen kann ihn dort jeder, der den Ordner öffnen darf. In Home Assistant können ab 1.100.1 alle Benutzer die
+  Chats lesen und durchsuchen (Websocket-Befehle, unabhängig von „Nur Administratoren“, das für die Dokumente gilt);
+  speichern, löschen und den Ordner ändern (Dienst `chat_archiv`) nur Administratoren. Gelöscht wird nur auf
+  Knopfdruck eines Administrators (hier und die Datei in Drive). Home Assistant hebt Dienstaufrufe einige Tage in seiner Datenbank auf (große nicht).
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
 - Passwörter für PDFs (ab 1.57.0) liegen genauso in `<config>/pebs_assistent/pdf_passwoerter.json` (Rechte 600) –

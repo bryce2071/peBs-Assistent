@@ -155,7 +155,7 @@ async def test_chat_sichern_drive_titel_loeschen(hass, paperless, webdav):
     assert not (await dienst(hass, "chat_archiv", aktion="ordner", ordner="relativ"))["ok"]
     assert not (await dienst(hass, "chat_archiv", aktion="ordner", ordner="/home/Drive/HA Dokumentenimport/x"))["ok"]
 
-    # Karte: Liste, Suche, ein Chat, Markdown – nur für Administratoren
+    # Karte: Liste, Suche, ein Chat, Markdown – lesen dürfen ab 1.100.1 alle Benutzer, ändern nur Administratoren
     from test_kern import Verbindung  # noqa: PLC0415
 
     admin, kind = Verbindung("u-admin"), Verbindung("u-kind", admin=False)
@@ -168,10 +168,26 @@ async def test_chat_sichern_drive_titel_loeschen(hass, paperless, webdav):
     await paket.ws_chat(hass, admin, {"id": 3, "type": "pebs_assistent/chat", "chat": "2026-12-28-tarif",
                                       "markdown": True})
     assert admin.ergebnisse[-1]["markdown"].startswith("# Stromtarif")
-    await paket.ws_chats(hass, kind, {"id": 4, "type": "pebs_assistent/chats"})
-    assert kind.fehler and not kind.ergebnisse
-    with pytest.raises(ha_attrappe.Unauthorized):
-        await dienst(hass, "chat_archiv", user_id="kind", chat="x", eintraege=[e("nutzer", "Hallo")])
+    # Alle Benutzer lesen mit (Wunsch des Nutzers: im Home Assistant ist nur die Familie) – auch bei „Nur
+    # Administratoren“, das für die Dokumente gilt
+    assert kern.opt.get("nur_admins")
+    await paket.ws_chats(hass, kind, {"id": 4, "type": "pebs_assistent/chats", "suche": "dynamisch"})
+    assert not kind.fehler and list(kind.ergebnisse[-1]["treffer"]) == ["2026-12-28-tarif"]
+    await paket.ws_chat(hass, kind, {"id": 5, "type": "pebs_assistent/chat", "chat": "2026-12-28-tarif"})
+    assert not kind.fehler and len(kind.ergebnisse[-1]["eintraege"]) == 4
+    kind.subscriptions, meldungen = {}, []
+    kind.send_message = meldungen.append
+    paket.ws_chats_abonnieren(hass, kind, {"id": 6, "type": "pebs_assistent/chats_abonnieren"})
+    assert 6 in kind.subscriptions and not kind.fehler
+    assert (await dienst(hass, "chat_archiv", chat="2026-12-28-tarif", eintraege=[e("nutzer", "Noch eine Frage")]))["ok"]
+    assert {"id": 6, "event": {"chat": "2026-12-28-tarif"}} in meldungen
+    # … aber ändern nur Administratoren
+    for daten in ({"chat": "x", "eintraege": [e("nutzer", "Hallo")]}, {"aktion": "titel", "chat": "2026-12-28-tarif",
+                  "titel": "Neu"}, {"aktion": "loeschen", "chat": "2026-12-28-tarif"}, {"aktion": "ordner", "ordner": "/x"},
+                  {"aktion": "drive"}):
+        with pytest.raises(ha_attrappe.Unauthorized):
+            await dienst(hass, "chat_archiv", user_id="kind", **daten)
+    assert kern.chats.daten["chats"]["2026-12-28-tarif"]["titel"] == "Stromtarif"
 
     # Löschen: Datei hier und in Drive weg
     erg = await dienst(hass, "chat_archiv", aktion="loeschen", chat="2026-12-28-tarif")

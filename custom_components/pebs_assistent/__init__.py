@@ -408,13 +408,13 @@ async def ws_girocode(hass: HomeAssistant, connection: websocket_api.ActiveConne
 
 def _chat_kern(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
                ) -> Dokumentenimport | None:
-    """Claude Chat-Archiv: nur für Administratoren (die Chats enthalten alles, was besprochen wurde)."""
+    """Claude Chat-Archiv: lesen dürfen ab 1.100.1 alle angemeldeten Benutzer (Wunsch des Nutzers: in seinem Home
+    Assistant ist nur die Familie, und die darf alles sehen) – unabhängig von „Nur Administratoren“, das für die
+    Dokumente gilt. Ändern (speichern, Titel, löschen, Ordner, Drive) geht nur über den Dienst ``chat_archiv`` und
+    bleibt Administratoren vorbehalten (``NUR_ADMIN``)."""
     kern = _geladen(hass)
     if kern is None:
         connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
-        return None
-    if not getattr(connection.user, "is_admin", False):
-        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Das Chat-Archiv ist nur für Administratoren.")
         return None
     return kern
 

@@ -17,7 +17,8 @@ Nachricht.
   Dokumente (``kern._ordnerliste``).
 - Die Karte ``custom:pebs-chat-archiv-karte`` (Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“) liest über die
   Websocket-Befehle ``chats`` (Liste, Volltextsuche), ``chat`` (ein Chat, auf Wunsch als Markdown) und
-  ``chats_abonnieren`` (Meldung nach jeder Änderung) – alles nur für Administratoren.
+  ``chats_abonnieren`` (Meldung nach jeder Änderung). Lesen dürfen ab 1.100.1 alle angemeldeten Benutzer (Wunsch des
+  Nutzers), ändern – speichern, Titel, löschen, Ordner, Drive – nur Administratoren über den Dienst.
 """
 
 from __future__ import annotations

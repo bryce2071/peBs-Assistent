@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.100.0";
+const VERSION = "1.100.1";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -7422,7 +7422,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
-      "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen.",
+      "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen. Ab 1.100.1 lesen alle Benutzer mit; löschen und den Ordner ändern nur Administratoren.",
       "<b>Verarbeitet und weitergeleitet an (neu in 1.85):</b> Jedes aufgeklappte Dokument listet untereinander auf, wo es überall angekommen ist – jede peBs-Integration mit dem Bereich dort (z. B. Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025, der Vertrag in den Versicherungen, die Gruppe in der Kostenaufstellung), dazu Zahlungen, Steuer, Rezepte, Paperless und der Ordner in Drive. „Öffnen“ springt hin. So siehst du beim Kontrollieren der Importe gleich, ob alles richtig gelandet ist. Ist Claude unsicher, wohin ein Dokument gehört, wird nichts automatisch weitergeleitet: „Weiterleiten an …?“ steht dann im Dokument und unter „Zu tun“ und wartet auf dein Ja oder Nein.",
       this._hass?.services?.pebs_geraeteverwaltung && "<b>Als Gerät übernehmen (neu in 1.81):</b> Unter jedem ausgewerteten Dokument (z. B. Rechnung, Typenschild, Systembericht) legt der Knopf ein Gerät in peBs Geräteverwaltung an – mit Seriennummer, Modell, Kaufpreis usw. aus den Eckdaten und dem Dokument gleich dabei. Danach öffnet sich das Gerät dort zum Prüfen und Ergänzen. Gibt es das Gerät schon (gleiche Seriennummer), werden nur leere Felder gefüllt.",
       this._anbieter().length && `<b>Dubletten aus allen Integrationen (neu in 1.91):</b> Auch die anderen peBs-Integrationen prüfen ihre Einträge auf Doppeltes. Was sicher doppelt ist, sortieren sie selbst aus – oben unter „Zu tun“ steht dann nur eine Meldung mit „OK“ und „Doch keine – zurückholen“, keine Aufgabe. Ist es nicht sicher, steht unter „Zu entscheiden“ die Frage „Ist das doppelt?“, und direkt darunter siehst du beide Dokumente nebeneinander (am Handy untereinander).`,
@@ -10980,8 +10980,12 @@ class PebsChatArchivKarte extends HTMLElement {
     Promise.resolve(abo).then((ab) => { if (typeof ab === "function") ab(); }).catch(() => null);
   }
 
+  // Ab 1.100.1 lesen alle Benutzer mit; löschen, „Erneut versuchen“ und den Ordner ändern nur Administratoren
+  // (der Dienst chat_archiv lehnt es für andere ab – die Knöpfe fehlen dann).
+  _caAdmin() { return this._hass?.user?.is_admin === true; }
+
   _caAbonnieren() {
-    if (!this._hass?.connection?.subscribeMessage || !this._hass.user?.is_admin) return;
+    if (!this._hass?.connection?.subscribeMessage) return;
     this._caAbo = this._hass.connection.subscribeMessage((ev) => this._caGeaendert(ev?.chat || ""),
       { type: `${DOMAIN}/chats_abonnieren` }).catch(() => null);
   }
@@ -10998,11 +11002,6 @@ class PebsChatArchivKarte extends HTMLElement {
 
   async _caLaden(zeichnen = true) {
     if (!this._hass) return;
-    if (!this._hass.user?.is_admin) {
-      this._caFehler = "Das Chat-Archiv ist nur für Administratoren.";
-      this._caZeichnen();
-      return;
-    }
     try {
       const d = await this._hass.callWS({ type: `${DOMAIN}/chats`, ...(this._caSuche.trim() ? { suche: this._caSuche } : {}) });
       this._caDaten = d;
@@ -11183,6 +11182,16 @@ class PebsChatArchivKarte extends HTMLElement {
   _caEinstellungenHtml() {
     const d = this._caDaten;
     const fehler = (d.chats || []).filter((c) => c.drive?.fehler);
+    if (!this._caAdmin()) {
+      return `<details class="ca-einst">
+      <summary><ha-icon icon="mdi:folder-cog-outline"></ha-icon><span>Ordner in Synology Drive</span><ha-icon class="ca-pfeil" icon="mdi:chevron-down"></ha-icon></summary>
+      <div class="ca-einst-inhalt">
+        <div>Jetzt: <b>${esc(d.ordner_anzeige || "–")}</b>${d.standard ? " (Standard)" : ""}</div>
+        <div class="ca-klein">Darin je Jahr und Monat ein Ordner und je Chat eine Datei „Datum Uhrzeit Titel.md“. Den Ordner ändern und Chats löschen kann nur ein Administrator.</div>
+        ${fehler.length ? `<div class="ca-klein fehler">${fehler.length} ${fehler.length === 1 ? "Chat ist" : "Chats sind"} noch nicht in Drive: ${esc(fehler[0].drive.fehler)}</div>` : ""}
+      </div>
+    </details>`;
+    }
     return `<details class="ca-einst">
       <summary><ha-icon icon="mdi:folder-cog-outline"></ha-icon><span>Ordner in Synology Drive</span><ha-icon class="ca-pfeil" icon="mdi:chevron-down"></ha-icon></summary>
       <div class="ca-einst-inhalt">
@@ -11203,11 +11212,11 @@ class PebsChatArchivKarte extends HTMLElement {
       "<b>Was drinsteht:</b> der Gesprächstext, also deine Nachrichten und Claudes Antworten. Zwischenschritte (Suchen, Werkzeuge, Rechnungen im Hintergrund) stehen nicht drin – was dabei herauskam, steht in der Antwort. Hinweise (grau) sagen z. B., wenn der Anfang eines Chats nur als Zusammenfassung erhalten ist.",
       `<b>Synology Drive:</b> Je Chat eine Textdatei (Markdown) in „${esc(d?.ordner_anzeige || "")}“, darin je Jahr und Monat ein Ordner. Die Datei wird nach jeder Nachricht aktualisiert; ändert sich der Titel, kommt sie unter dem neuen Namen und die alte weg. ✓ Drive = gesichert, ⏳ = kommt gleich, ⚠ = hat nicht geklappt (der Assistent versucht es alle 15 Minuten wieder). Die Datei lässt sich mit jedem Texteditor öffnen. Den Ordner stellst du unter „Ordner in Synology Drive“ ein.`,
       "<b>Suchen:</b> Das Suchfeld sucht in allen Chats (Titel und Text, Groß-/Kleinschreibung egal). Ein Tipp auf eine Fundstelle öffnet den Chat genau dort; im Chat springen ↑ ↓ von Treffer zu Treffer.",
-      "<b>Kopieren und löschen:</b> „Ganzen Chat kopieren“ legt den Text so in die Zwischenablage, wie er in Drive steht – zum Einfügen in einen neuen Chat mit Claude. „Chat löschen“ löscht ihn hier und die Datei in Drive.",
+      "<b>Kopieren und löschen:</b> „Ganzen Chat kopieren“ legt den Text so in die Zwischenablage, wie er in Drive steht – zum Einfügen in einen neuen Chat mit Claude. „Chat löschen“ (nur Administratoren) löscht ihn hier und die Datei in Drive.",
       "<b>Ohne Verbindung:</b> Erreicht Claude Home Assistant gerade nicht, fehlt die Nachricht hier. Claude schickt beim nächsten Mal die fehlenden mit; doppelt wird nichts gespeichert.",
-      "<b>Wer es sieht:</b> Nur Administratoren in Home Assistant. In Drive alle, die den Ordner öffnen dürfen.",
+      "<b>Wer es sieht (ab 1.100.1):</b> Alle Benutzer dieses Home Assistant können die Chats lesen, durchsuchen und kopieren. Löschen, den Ordner ändern und „Erneut versuchen“ kann nur ein Administrator – bei allen anderen fehlen diese Knöpfe. In Drive sieht die Chats jeder, der den Ordner öffnen darf.",
     ];
-    return `<details class="pebs-hilfe" data-hilfe="chat-archiv"><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon>So funktioniert's<ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><ul>${punkte.map((p) => `<li>${p}</li>`).join("")}</ul><div class="ca-klein">Neu in peBs Assistent 1.100 (28.12.2026).</div></details>`;
+    return `<details class="pebs-hilfe" data-hilfe="chat-archiv"><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon>So funktioniert's<ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><ul>${punkte.map((p) => `<li>${p}</li>`).join("")}</ul><div class="ca-klein">Neu in peBs Assistent 1.100 (28.12.2026), ab 1.100.1 für alle Benutzer lesbar.</div></details>`;
   }
 
   // ---------------------------------------------------------------- Lesen
@@ -11216,12 +11225,13 @@ class PebsChatArchivKarte extends HTMLElement {
     const c = this._caChat;
     const d = c.drive || {};
     const spanne = caDatum(c.beginn) + (c.ende && caDatum(c.ende) !== caDatum(c.beginn) ? ` bis ${caDatum(c.ende)}` : "");
+    const admin = this._caAdmin();
     const drive = d.fehler
-      ? `<span class="fehler">⚠ Noch nicht in Synology Drive: ${esc(d.fehler)}</span> <button class="ca-knopf klein" data-aktion="drive-einer">Erneut versuchen</button>`
+      ? `<span class="fehler">⚠ Noch nicht in Synology Drive: ${esc(d.fehler)}</span>${admin ? ' <button class="ca-knopf klein" data-aktion="drive-einer">Erneut versuchen</button>' : " – der Assistent versucht es alle 15 Minuten wieder."}`
       : d.pfad
         ? `${d.stand === c.geaendert ? "✓" : "⏳"} In Synology Drive: ${esc(d.anzeige || d.pfad)}${d.zeit ? ` · ${esc(caDatum(d.zeit))}` : ""}`
         : "⏳ Wird gleich in Synology Drive gesichert.";
-    const frage = this._caFrage ? `<div class="ca-frage">
+    const frage = this._caFrage && admin ? `<div class="ca-frage">
         <div><b>Chat wirklich löschen?</b> Er verschwindet hier und die Datei in Synology Drive wird gelöscht. Das lässt sich nicht rückgängig machen.</div>
         <div class="ca-knoepfe"><button class="ca-knopf rot" data-aktion="loeschen">Ja, löschen</button><button class="ca-knopf flach" data-aktion="loeschen-nein">Abbrechen</button></div>
       </div>` : "";
@@ -11232,7 +11242,7 @@ class PebsChatArchivKarte extends HTMLElement {
       <div class="ca-l-titel">${esc(c.titel || c.kennung)}</div>
       <div class="ca-l-meta">${esc(spanne)} · ${c.anzahl} ${c.anzahl === 1 ? "Eintrag" : "Einträge"}</div>
       <div class="ca-l-drive">${drive}</div>
-      <div class="ca-knoepfe"><button class="ca-knopf" data-aktion="kopieren"><ha-icon icon="mdi:content-copy"></ha-icon>Ganzen Chat kopieren</button><button class="ca-knopf flach" data-aktion="loeschen-frage"><ha-icon icon="mdi:delete-outline"></ha-icon>Chat löschen …</button></div>
+      <div class="ca-knoepfe"><button class="ca-knopf" data-aktion="kopieren"><ha-icon icon="mdi:content-copy"></ha-icon>Ganzen Chat kopieren</button>${admin ? '<button class="ca-knopf flach" data-aktion="loeschen-frage"><ha-icon icon="mdi:delete-outline"></ha-icon>Chat löschen …</button>' : ""}</div>
       ${frage}${nav}
       <div class="ca-verlauf">${(c.eintraege || []).map((e, i) => this._caNachrichtHtml(e, i)).join("")}</div>
       <button class="ca-knopf flach" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon>Alle Chats</button>
