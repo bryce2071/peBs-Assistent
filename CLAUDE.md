@@ -89,7 +89,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Wer was sieht beim Nutzer (seit 28.12.2026, in Home Assistant eingestellt, nicht im Code): Im Home Assistant sind nur er
   und seine Familie, und alle dürfen alles sehen – Option „Nur Administratoren“ (`nur_admins`) ist aus, das Dashboard
   „Persönlicher Assistent“ (mit den Tabs FRITZ!Box und Paperless-Ordnung) ist nicht mehr nur für Administratoren. Damit
-  können alle die Karte nutzen; Administratoren bleiben die Dienste in `NUR_ADMIN` (u. a. Überall löschen, PDF-Passwörter,
+  können alle die Karte nutzen und dort auch ändern (abhaken, einsortieren, Mails, Einstellungen – vom Nutzer auf Nachfrage
+  ausdrücklich so bestätigt); Administratoren bleiben die Dienste in `NUR_ADMIN` (u. a. Überall löschen, PDF-Passwörter,
   Paperless ändern, Korrigieren, Chat-Archiv ändern – Chats löschen sollen Frau und Kinder ausdrücklich nicht) und die
   Paperless-Vorschau für Dokumente, die nicht im Assistenten liegen (`PaperlessAnsicht`, Karte `_entDokPfad`).
 - Ordner in Synology Drive nur ansehen, wenn „Einsortieren“ eingeschaltet ist (sonst wartet der Nutzer auf seine neue Ordnerstruktur) – ausgenommen der Import-Ordner selbst mit seinen direkten Unterordnern, den der Posteingang jede Minute ansieht, und der Ordner von peBs Kontoauszüge, in den ein Finanzguru-Export gelegt wird. `verbindung_pruefen` listet keine Ordner auf.
