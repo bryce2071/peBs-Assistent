@@ -601,7 +601,7 @@ def einkauf_beleg(dok: dict[str, Any]) -> dict[str, Any] | None:
 
 PACKUNG_ARTEN = ("medikament", "insulin", "teststreifen", "cgm", "infusionsset", "reservoir", "kanuele", "lanzette",
                  "pflaster", "zubehoer")
-PACKUNG_FELDER = {"name": 80, "einheit": 20, "pzn": 12, "gtin": 14, "ref": 30, "charge": 20, "seriennummer": 20,
+PACKUNG_FELDER = {"name": 80, "einheit": 20, "pzn": 12, "gtin": 14, "ref": 30, "charge": 20, "seriennummer": 20, "code": 12,
                   "wirkstoff": 80, "staerke": 40, "zweck": 200, "fuer": 60, "hinweis": 300}
 
 PACKUNG_ANLEITUNG = (
@@ -628,7 +628,11 @@ PACKUNG_ANLEITUNG = (
     "nachgeschlagen ist. fuer nur, wenn die Person auf dem Foto steht. sicherheit hoch, mittel oder niedrig. Unklares "
     "weglassen, nichts erfinden; ist nicht einmal der Name zu klären, packung ganz weglassen. Mehrere Fotos derselben "
     "Packung einzeln auswerten – die Integration fasst sie zusammen. handlung „nein“ mit dem Text „Packung erkannt – unter "
-    "„Zu entscheiden“ zum Bestand buchen oder als Artikel anlegen.“; keine Aufgabe, keine rezepte."
+    "„Zu entscheiden“ zum Bestand buchen oder als Artikel anlegen.“; keine Aufgabe, keine rezepte. Ausnahme Etikett eines "
+    "Dexcom-Sensors oder -Transmitters: art „cgm“, name „Dexcom G6 Sensor“ (bzw. G7, ONE+, „Dexcom G6 Transmitter“), nur "
+    "ablesen und nichts nachschlagen, Inhalt weglassen (kein hinweis dazu); zusätzlich code (vierstelliger Sensor-Code) und "
+    "hergestellt JJJJ-MM-TT (Fabrik-Symbol, im Code-Text (11)). Es ist kein Zugang zum Bestand: handlung „nein“ mit dem Text "
+    "„Dexcom-Etikett erkannt – peBs Medikamente trägt es beim gesetzten Sensor ein.“"
 )
 
 
@@ -651,10 +655,11 @@ def packung_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any]
             continue
         if 0 < wert <= hoechstens:
             aus[k] = int(wert) if wert.is_integer() else wert
-    try:  # liegt meist in der Zukunft – nicht datum_sauber (das ist für Ausstellungsdaten)
-        aus["verfall"] = date.fromisoformat(txt(roh.get("verfall"), 10)).isoformat()
-    except ValueError:
-        pass
+    for k in ("verfall", "hergestellt"):  # Verfall meist in der Zukunft – nicht datum_sauber (für Ausstellungsdaten)
+        try:
+            aus[k] = date.fromisoformat(txt(roh.get(k), 10)).isoformat()
+        except ValueError:
+            continue
     sicherheit = txt(roh.get("sicherheit"), 10).lower()
     aus["sicherheit"] = sicherheit if sicherheit in SICHERHEIT else "mittel"
     return aus, []

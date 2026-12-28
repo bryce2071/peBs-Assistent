@@ -40,6 +40,8 @@ def test_packung_pruefen():
     for roh, soll in (("4 012345 678901", "4012345678901"), ("X001ABC234", None), (4012345678901, "4012345678901")):
         assert logik.packung_pruefen({"name": "X", "gtin": roh})[0].get("gtin") == soll  # EAN (ab 1.77.0)
     assert logik.packung_pruefen({"name": "X", "ean": "4012345678901"})[0]["gtin"] == "4012345678901"
+    p, _h = logik.packung_pruefen({"name": "Dexcom G6 Sensor", "art": "cgm", "code": 1234, "hergestellt": "2026-02-01"})
+    assert p["code"] == "1234" and p["hergestellt"] == "2026-02-01" and "Dexcom" in logik.PACKUNG_ANLEITUNG
     assert "Nahrungsergänzung" in logik.PACKUNG_ANLEITUNG and "nie die Nummer" in logik.PACKUNG_ANLEITUNG
     assert "packung_artikel" in logik.PACKUNG_ANLEITUNG and "nichts erfinden" in logik.PACKUNG_ANLEITUNG
 
