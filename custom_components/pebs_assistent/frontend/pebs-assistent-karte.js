@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.98.3";
+const VERSION = "1.99.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -4477,7 +4477,7 @@ class PebsAssistentKarte extends HTMLElement {
       const grau = Z_GRAU.includes(key);
       const orange = this._nurTab() ? key === "ueberweisen" : Z_ZAEHLT.includes(key);
       const anzahl = `<span class="g-zahl${orange ? "" : " grau"}">${liste.length}</span>`;
-      if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: orange || key === "ohne" ? `${name} ${anzahl}` : `${name} (${liste.length})`, grau });
+      if (zu) html += this._bereichKnopf({ aktion: "z-gruppe", wert: key, anker: `zg:${key}`, auf, icon, text: orange || key === "ohne" || key === "erwartet" ? `${name} ${anzahl}` : `${name} (${liste.length})`, grau });
       else html += `<h4 class="z-gruppe ${key}" data-anker="zg:${key}"><ha-icon icon="${icon}"></ha-icon>${name}${anzahl}</h4>`;
       if (auf && key === "ohne") html += `<div class="klein z-erklaerung">Zu diesen Rechnungen müsste die Buchung längst in den Kontoauszügen stehen, gefunden ist sie nicht. Der Assistent sucht nach jedem Import weiter. Ist eine trotzdem erledigt, nimmt „Bar bezahlt“, „Trotzdem erledigt“ oder „Keine Zahlung nötig“ sie hier weg.</div>`;
       if (auf && key === "vermutlich") html += `<div class="klein z-erklaerung">Diese Rechnungen sind älter als die erste Buchung in peBs Kontoauszüge${ab.ab ? ` (${esc(datum(ab.ab))})` : ""} – die Zahlung kann dort nicht stehen. Deshalb gelten sie als vermutlich erledigt und stehen nicht unter „Zu überweisen“; offene Zahlungsaufgaben dazu schließt der Assistent selbst als „hat sich erledigt“ ab.</div>`;
@@ -4602,7 +4602,7 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   /* Knöpfe je Stand: offen → Als bezahlt markieren, Keine Zahlung nötig; Buchung fehlt → Als bezahlt markieren (bestaetigen),
-     Wieder offen – jeder Knopf, der als bezahlt markiert, heißt so (Wunsch des Nutzers; bis 1.95.0 „Ist bezahlt“); markiert bzw.
+     Wieder offen – jeder Knopf, der als bezahlt markiert, heißt so (Wunsch des Nutzers; bis 1.96.0 „Ist bezahlt“); markiert bzw.
      ohne Buchung erledigt → Wieder offen; gefunden → In den Kontoauszügen ansehen. Ab 1.67 an jeder noch nicht gefundenen
      Zahlung „Nochmals suchen“ und – hat die Suche nichts gefunden – „Keine Zahlung gefunden – trotzdem erledigt“. Ab 1.71
      „Bar bezahlt“ bei offen, „Buchung wird gesucht“ und „Buchung fehlt“; bei bar von Hand „Wieder offen“, laut Beleg
@@ -7391,6 +7391,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Die Hochladen-Knöpfe anderer peBs-Karten (z. B. „+ Tanken“ im Fahrtenbuch, Krankenkasse, ab Versicherungen & Verträge 1.24 „Dokument hochladen“ bei „Bezahlt, aber kein Vertrag“) springen hierher; oben steht dann, wofür hochgeladen wird, und ein Link zurück – den behält auch das Dokument. Was von Versicherungen kommt, geht nach dem Hochladen direkt dorthin.`,
       this._anbieter().length && `Was andere peBs-Integrationen von dir wissen wollen – etwa Tankbelege ohne Tankung oder Tankzahlungen laut Konto ohne Eintrag –, steht unter „Zu tun“ › „Zu entscheiden“: eintragen oder verwerfen, gleich hier.`,
       `<b>Altbestand einmal durchsehen (neu in 1.56):</b> Unter Einstellungen › „Altbestand in Paperless einmal durchsehen“ startest du eine einmalige Durchsicht von allem, was schon in Paperless lag, bevor es den Assistenten gab. Claude wertet jedes Dokument aus wie ein neu angekommenes – Aufgaben unter „Zu tun“, Weitergabe (z. B. Kassenzettel an peBs Einkäufe, Versicherungsunterlagen an peBs Versicherungen &amp; Verträge, Krankmeldungen an die Krankenkasse) und Titel, Absender, Typ, Datum, Tags und Notiz in Paperless. Die Dateien bleiben nur in Paperless, es gibt keine Kopie nach Drive und keinen Ablagevorschlag; in der Liste stehen sie „von Paperless (Altbestand)“. Es geht in Schüben zu 15 (so viele schafft ein Claude-Lauf), frühestens alle 3,5 Stunden – etwa 100 am Tag; neue Dokumente kommen immer zuerst dran. Anhalten, Fortsetzen, „Nächster Schub jetzt“ und Abbrechen gehen dort jederzeit. Die bisherigen Angaben in Paperless merkt sich der Assistent – zurücksetzen lassen sie sich über den Dienst „altbestand“ (zuruecksetzen).`,
+      `<b>Zahlungen einzeln zählen (neu in 1.99):</b> Für den Reiter „Zahlungen“ schaltest du jeden Bereich für sich ein oder aus – „Zu überweisen“, „Ohne Buchung“, „Lastschriften &amp; Gutschriften“, dazu „Bitte bestätigen“ und „Buchung fehlt“. Die Schalter stehen im Balken über dieser Karte, sobald der Reiter „Zahlungen“ offen ist.`,
       `<b>Was links im Menü mitzählt (neu in 1.86):</b> Neben „Zu tun“ zählen jetzt auch „Zahlungen“, „E-Mails“, „Dokumente“ und „Rezepte“ links im Menü und oben am Tab mit. Im Balken über dieser Karte schaltest du das für jeden Reiter ein oder aus; „Alle“ zeigt alle Reiter auf einmal. Orange zählt mit, grau nicht. „Steuer“ hat keine offenen Punkte und zählt deshalb nicht.`,
       `<b>Oben und unten (neu in 1.53):</b> Die Zeile unter „peBs Assistent“ nennt nur noch, was dringend ist oder in keinem Reiter steht – nächste Frist, neue Antworten von Claude, fehlende Buchungen, Rezepte, was gerade verarbeitet wird, nächster Lauf. Wie viel es wo zu tun gibt, steht als Zahl an den <b>Reitern</b> darunter (mit der Maus darüber die Aufteilung); oben im Reiter „Zu tun“ steht, woraus die Zahl besteht – zu entscheiden, Rückfragen, Aufgaben (neu) – zum Hinspringen.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Zahlungen ohne Datei unter „Zu entscheiden“ (z. B. bei „Kosten zuordnen“) haben den Knopf „Beleg suchen“: Der Assistent sucht in Paperless nach dem Betrag und Nummern aus dem Buchungstext und zeigt die Treffer zum Ansehen.`,
@@ -7445,7 +7446,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Noch nicht geprüft:</b> Dokumente, die vor 1.66 ausgewertet wurden oder bei denen die Angabe fehlte, nennt ein Hinweis oben – mit „Neu auswerten lassen“.`,
     ]);
     if (tab === "zahlungen") return this._hilfe("zahlungen", "So funktioniert's", [
-      `<b>Zahlen an den Bereichen:</b> Orange zählt mit – im Assistenten „Buchung fehlt“, „Bitte bestätigen“, „Zu überweisen“ und „Ohne Buchung“; zusammen ergeben sie die Zahl am Reiter. Im Dashboard Finanzen zählt nur „Zu überweisen“. Graue Zahlen sind nur eine Anzahl.`,
+      `<b>Zahlen an den Bereichen (einzeln schaltbar seit 1.99):</b> Orange zählt mit, grau ist nur eine Anzahl. Im Assistenten steht über der Karte für jeden Bereich ein eigener Schalter: „Zu überweisen“, „Ohne Buchung“ und „Lastschriften &amp; Gutschriften“, bei Bedarf auch „Bitte bestätigen“ und „Buchung fehlt“ („Alle“ zeigt immer alle). Was eingeschaltet ist, ergibt zusammen die Zahl am Reiter, oben am Tab und links im Menü. „Lastschriften &amp; Gutschriften“ ist anfangs aus, weil dort nichts zu tun ist. Gilt für dich auf allen Geräten. Im Dashboard Finanzen zählt nur „Zu überweisen“.`,
       `<b>Ohne Buchung (neu in 1.90):</b> Alle Rechnungen, deren Buchung längst da sein müsste und nicht gefunden ist – auch schon abgeschlossene: Lastschriften und Gutschriften eine Woche nach dem Termin (ohne Termin 30 Tage nach dem Rechnungsdatum), laut Beleg bezahlte und abgeschlossene nach einer Woche. Gerechnet wird bis zum Ende der Kontoauszüge. <b>„Abschließen“ beendet die Suche nicht:</b> Es nimmt das Dokument nur aus der Liste „Dokumente“. Gesucht wird nach jedem Import weiter, und solange die Buchung fehlt, bleibt die Rechnung hier – auch nach 400 Tagen. Weg nehmen sie „Trotzdem erledigt“, „Bar bezahlt“ und „Keine Zahlung nötig“.`,
       `<b>Von der Buchung zur Rechnung:</b> In peBs Kontoauszüge steht an jeder zugeordneten Buchung die Rechnung mit Link hierher – seit 1.90 auch, wenn sie nur in einer E-Mail steckt. Umgekehrt führt „Kontoauszüge“ von der Rechnung zur Buchung.`,
       `Hier steht an einer Stelle, <b>was zu überweisen ist</b>: jede Rechnung aus deinen Dokumenten und jede E-Mail mit einer Zahlungsaufgabe (✉), nach Fälligkeit geordnet – überfällige rot, bald fällige orange. Oben steht die Summe aller offenen Beträge; teilweise bezahlte zählen mit dem Rest.`,

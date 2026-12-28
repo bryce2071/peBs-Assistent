@@ -522,7 +522,8 @@ German user interface.*
     zurück.
   - Sensor `sensor.pebs_assistent_zu_ueberweisen`: Anzahl offener Zahlungen; Attribute `summe`, `ohne_betrag`,
     `ueberfaellig`, `naechste_faelligkeit`, `zu_bestaetigen`, `buchung_fehlt`, `bezahlt_markiert`, `erwartet`,
-    `ohne_buchung` (ab 1.90.0: Buchung überfällig und nicht gefunden, auch Abgeschlossenes), `doppelt` (ab 1.63.0),
+    `ohne_buchung` (ab 1.90.0: Buchung überfällig und nicht gefunden, auch Abgeschlossenes), `lastschriften` (ab 1.99.0:
+    Bereich „Lastschriften & Gutschriften“, also `erwartet` ohne die unter `ohne_buchung`), `doppelt` (ab 1.63.0),
     `kontoauszuege_bis`, ab 1.64.0 `kontoauszuege_ab` und `vermutlich_erledigt`, `liste` (nicht im
     Verlauf).
 - **Steuer** (ab 1.66.0, Reiter „Steuer“): Was für die Einkommensteuererklärung zählt, sammelt der Assistent von

@@ -171,6 +171,7 @@ class ZuUeberweisenSensor(_Basis):
             "naechste_faelligkeit": u["naechste_faelligkeit"], "zu_bestaetigen": u["zu_bestaetigen"],
             "buchung_fehlt": u["buchung_fehlt"], "bezahlt_markiert": u["markiert"], "erwartet": u["erwartet"],
             "ohne_buchung": u["ohne_buchung"],  # ab 1.90.0: Buchung überfällig, nicht gefunden
+            "lastschriften": u["lastschriften"],  # ab 1.99.0: Gruppe „Lastschriften & Gutschriften“
             "doppelt": u["doppelt"],  # ab 1.63.0: als doppelt aussortiert
             "kontoauszuege_bis": u["bis"], "kontoauszuege_ab": u["ab"], "vermutlich_erledigt": u["vermutlich"],
             "liste": u["liste"],

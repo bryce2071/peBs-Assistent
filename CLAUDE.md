@@ -28,6 +28,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
+| Bereiche im Reiter Zahlungen einzeln mitzählen (Menü-Zahlen) | `Ab 1.99.0 (Menü-Zahlen` | `kern.py`, `sensor.py`, Karte, `www/peBs-menue-zahlen` |
 | Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Ohne Buchung ab`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
 | Rechnungen älter als die Kontoauszüge („vermutlich erledigt“, Zahlungsaufgaben selbst abschließen) | `älter als die Kontoauszüge`, `_vermutlich_abhaken` | `logik.py`, `kern.py`, Karte |
 | Knöpfe „Als bezahlt markieren“ (Beschriftung, Wunsch des Nutzers) | `Beschriftung „Als bezahlt markieren“` | Karte, `kern.py` |
@@ -1139,6 +1140,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   und Rezepte. Quellen: `sensor.pebs_assistent_in_arbeit` mit `dokumente_offen` und `mails_neu` (müssen den Zahlen an den
   Reitern gleichen), `…_zu_ueberweisen`, `…_rezepte`. Die Reiter findet das Skript über `.tab[data-wert="…"]` mit `.zahl`
   und `.an` – ändert sich das, dort mitziehen. Die Datei hat kein Repo.
+- Ab 1.99.0 (Menü-Zahlen 2.6.0; Wunsch des Nutzers vom 28.12.2026): Die Bereiche im Reiter Zahlungen zählen einzeln –
+  Unterpunkte `ueberweisen`, `ohne`, `lastschriften` (anfangs aus), `bestaetigen`, `fehlt` mit gleicher `gruppe`
+  „zahlungen“ in KARTEN. Quelle: `sensor.pebs_assistent_zu_ueberweisen`, Attribut `lastschriften` = Stand „erwartet“ ohne
+  `ohne_buchung` (nicht `erwartet`, das zählt die unter „Ohne Buchung“ mit). Menü-Zahlen findet die Bereiche über
+  `[data-anker="zg:<Schlüssel>"] .g-zahl` und färbt sie; die Zahl am Reiter überdeckt es mit der Summe der eingeschalteten.
+  Ohne Menü-Zahlen gilt `Z_ZAEHLT`. Ändern sich Anker, `ZAHLUNGS_GRUPPEN` oder `.g-zahl`, dort mitziehen.
 - Hier: `_zuTunTeile`/`_zuTunUebersicht` (Aufteilung der Zahl an „Zu tun“), `_rfNeu`/`_rfTitel`, Zahl an jedem h3/h4
   darunter. In `pebs-zahlungen-karte` ist nur „Zu überweisen“ orange.
 - Claude-Fragen zählen ab 1.95.0 (Wunsch des Nutzers, 27.12.2026: alles, was er in Home Assistant in ein Claude-Feld
@@ -1217,8 +1224,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   keinen solchen Knopf – „Bezahlt“ steht dort nur als Spalte, Überschrift oder Summe.
 - Seit 27.12.2026 Grundregel für alle peBs-Integrationen, da wo es Sinn macht (Wunsch des Nutzers): Bekommt eine andere
   Integration einen Knopf, der etwas als bezahlt markiert, heißt er ebenso „Als bezahlt markieren“ – dieser Abschnitt ist
-  das Vorbild. In den Code-Kommentaren von 1.96.1 (`kern.py`, Karte) steht versehentlich „bis 1.95.0“ statt „bis 1.96.0“ – beim
-  nächsten Update dort mit korrigieren (nur Kommentare, kein eigenes Release dafür).
+  das Vorbild.
 
 ## Veröffentlichung: Lizenz, Haftungsausschluss, keine echten Daten
 

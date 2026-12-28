@@ -2337,3 +2337,16 @@ async def test_gemeinsame_zahlung_mit_zahlungsreferenz(hass, paperless, webdav):
     assert (await dienst(hass, "zahlung", aktion="loesen", id=d2["id"]))["ok"]
     await hass.spaeter_ausloesen()
     assert "zahlung" not in d2 and d1["zahlung"]["buchung"] == "fg:2"
+
+
+@pytest.mark.asyncio
+async def test_lastschriften_ohne_die_ohne_buchung(hass, paperless, webdav, monkeypatch):
+    """Ab 1.99.0: „lastschriften“ zählt den Bereich „Lastschriften & Gutschriften“ – Erwartetes, das schon unter „Ohne
+    Buchung“ steht, nicht noch einmal (sonst zählte es in peBs Menü-Zahlen doppelt)."""
+    kern = await einrichten(hass, paperless, webdav)
+    staende = [{"stand": "erwartet"}, {"stand": "erwartet", "ohne_buchung": True}, {"stand": "erledigt", "ohne_buchung": True},
+               {"stand": "bezahlt"}, None]
+    monkeypatch.setitem(kern.daten, "dokumente", {f"d{i}": {"id": f"d{i}", "nr": i} for i in range(len(staende))})
+    monkeypatch.setattr(kern, "zahlung_status", lambda e, *_a: staende[e["nr"]])
+    u = kern.zahlungen_uebersicht()
+    assert (u["erwartet"], u["ohne_buchung"], u["lastschriften"]) == (2, 2, 1)
