@@ -19,6 +19,10 @@ MAX_SEITEN = 3  # so viele Seiten je Dokument (Gehaltsabrechnungen und Bescheini
 UEBERLAPPUNG = 0.06  # Anteil der Seitenhöhe, um den sich obere und untere Hälfte überlappen
 HOCHFORMAT_AB = 1.15  # höher als breit um diesen Faktor → in zwei Hälften teilen
 SCAN_DPI_MIN = 90  # darunter ist ein Bild eher ein Logo als eine gescannte Seite
+# Kassenzettel (ab 1.101.2): lange, schmale Seiten legen manche Scan-Apps in A4-Breite ab – die dpi sagen dann nichts über
+# die Lesbarkeit (695 Pixel für einen 8 cm breiten Bon sind gut lesbar, ergeben auf A4-Breite aber nur 84 dpi)
+BON_VERHAELTNIS_AB = 2.0
+BON_BREITE_MIN = 400  # Pixel
 SEITENVERHAELTNIS_TOLERANZ = 0.2
 JPEG_QUALITAET = 82
 MAX_PIXEL = 80_000_000  # größere Bilder werden nicht geöffnet (Pillow schützt erst ab der doppelten Größe)
@@ -131,7 +135,7 @@ def _fuellt_seite(b: int, h: int, breite_pt: float, hoehe_pt: float) -> bool:
     if abs(bild_v - seite_v) / seite_v > SEITENVERHAELTNIS_TOLERANZ:
         return False
     dpi = b / (breite_pt / 72)
-    return dpi >= SCAN_DPI_MIN
+    return dpi >= SCAN_DPI_MIN or (hoehe_pt >= BON_VERHAELTNIS_AB * breite_pt and b >= BON_BREITE_MIN)
 
 
 def _zeichenwinkel(seite: Any, name: str) -> int:

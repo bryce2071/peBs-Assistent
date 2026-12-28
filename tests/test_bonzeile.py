@@ -10,7 +10,7 @@ from pypdf.generic import DictionaryObject, NameObject
 from conftest import dienst, einrichten
 from test_werte_lesen import _bild_pdf
 
-from custom_components.pebs_assistent import BonzeileAnsicht, bonzeile, logik
+from custom_components.pebs_assistent import BonzeileAnsicht, bonzeile, logik, seiten
 
 ZEILEN = ["LADEN MUSTER", "KERZE 0,40", "VASE 4,00", "TUCH 1,50", "BECHER 4,00", "SCHALE 4,00", "SUMME EUR 13,90"]
 PREISE = [0.40, 4.0, 1.5, 4.0, 4.0]
@@ -85,3 +85,12 @@ async def test_ansicht_und_dienst(hass, paperless, webdav):
     assert erg["dokumente"]["4711"]["dokument"] == "d1"
     erg = await dienst(hass, "bonzeile", paperless_id=4711, nr=1, preise=[77.77])
     assert not erg["gefunden"] and erg["diagnose"]["seiten"][0]["scan"] and erg["diagnose"]["zuordnung"] == [None]
+
+
+def test_schmaler_bon_auf_a4_breite():
+    """Ab 1.101.2: 695 × 2894 Pixel auf 595 × 2479 Punkt sind nur 84 dpi – und trotzdem ein lesbarer Kassenzettel."""
+    bild = Image.linear_gradient("L").resize((695, 2894)).convert("RGB")
+    daten = _bild_pdf(bild, b"q 595 0 0 2479 0 0 cm /Im0 Do Q", 595, 2479)
+    assert len(seiten.teile(daten)) == 2
+    klein = Image.linear_gradient("L").resize((300, 1250)).convert("RGB")
+    assert seiten.teile(_bild_pdf(klein, b"q 595 0 0 2479 0 0 cm /Im0 Do Q", 595, 2479)) == []

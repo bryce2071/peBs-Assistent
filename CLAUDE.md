@@ -1307,6 +1307,8 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   ist auch bei gleichen Preisen klar, welche gemeint ist), schneidet die Zeile aus dem Scan und unterlegt sie hell. Preis
   nicht gefunden: Bereich zwischen den Nachbarn (`genau` False). Kein Text oder kein Scan: 404, die Karte zeigt kein Bild.
 - Ansicht `/api/pebs_assistent/bonzeile/{pid}/{nr}/{preise}` (nur Dokumente aus der Liste), Dienst `bonzeile` nur zum Prüfen.
+- `seiten.py` ab 1.101.2: lange, schmale Seiten (Kassenzettel, in A4-Breite abgelegt) gelten ab 400 Pixel Breite als Scan,
+  auch unter 90 dpi – vorher bekam Claude von solchen Bons nie ein Bild. Grund für „nicht gefunden“: Dienst `bonzeile`, `diagnose`.
 - Dienst `dokument_stand` (`paperless_ids`) für die Paperless-Ordnung in peBs Strom & Wasser ab 1.33.0: Eintrag, Ort in
   Synology Drive, offene Aufgaben, abgeschlossen. Felder nicht umbenennen, ohne dort mitzuziehen.
 
