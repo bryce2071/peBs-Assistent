@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.99.0";
+const VERSION = "1.99.1";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -372,6 +372,8 @@ const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-
 // Anfang zu sehen ist ({ ganz: true }: das ganze Element, wenn es passt); nur Sprünge aus einer anderen Karte dürfen
 // mit { oben: true } an den oberen Rand. Erkannt werden Elemente am Merkmal (data-…, id, name, for, href; sonst Tag und
 // Klassen) und ihrer Nummer darunter – so übersteht der Halt das Neuzeichnen (innerHTML).
+// „Weitere zeigen“ (Attribut data-pebs-weiter am Knopf, bei Umschaltern nur im zugeklappten Zustand): gehalten wird,
+// was über dem Knopf steht, nicht der Knopf oder das Nächste – neue Zeilen wachsen nach unten, die Ansicht bleibt stehen.
 // Einbinden: PebsPosition.anbinden(this.shadowRoot) direkt nach attachShadow; mehrfaches Anbinden schadet nicht.
 class PebsPosition {
   static anbinden(wurzel) {
@@ -531,8 +533,39 @@ class PebsPosition {
     wurzel.addEventListener("change", merken, true);
     wurzel.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") merken(ev); }, true);
     PebsPosition.global();
+    this.zeichnenAbfangen();
     this.beob = new MutationObserver(() => this.neu());
     this.beob.observe(wurzel, { childList: true, subtree: true });
+  }
+
+  // Zeichnet die Karte alles neu (wurzel.innerHTML = …), ist die neue ha-card einen Moment lang leer. Der Browser
+  // rollte dann ganz nach oben. Deshalb vorher die Höhe festhalten; neu() gibt sie wieder frei.
+  zeichnenAbfangen() {
+    const art = typeof ShadowRoot === "undefined" ? null : Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "innerHTML")
+      || Object.getOwnPropertyDescriptor(window.Element?.prototype || {}, "innerHTML");
+    if (!art?.set || !(this.wurzel instanceof ShadowRoot)) return;
+    const p = this;
+    Object.defineProperty(this.wurzel, "innerHTML", {
+      configurable: true,
+      get() { return art.get.call(this); },
+      set(html) {
+        const host = this.host;
+        if (!p.min && host?.isConnected && host.style) {
+          const h = host.getBoundingClientRect().height;
+          if (h && PebsPosition.rollbar(host).scrollTop >= 1) {
+            p.min = { alt: host.style.minHeight };
+            host.style.minHeight = `${Math.round(h)}px`;
+          }
+        }
+        art.set.call(this, html);
+      },
+    });
+  }
+
+  // Die neue ha-card, solange sie ihren Inhalt noch nicht zeigt (Lit zeichnet erst im nächsten Schritt)
+  unfertig() {
+    const k = this.wurzel.querySelector("ha-card");
+    return k?.shadowRoot && !k.shadowRoot.querySelector("slot") ? k : null;
   }
 
   tippen(ev) {
@@ -547,8 +580,13 @@ class PebsPosition {
       const k = this.eintrag(el);
       if (k) kette.push(k);
     }
+    // Eindeutige Merkmale (data-…, id) zuerst: Klassen allein treffen nach dem Aufklappen leicht die nächste Zeile
+    kette.sort((a, b) => b.sel.includes("[") - a.sel.includes("["));
     const oben = this.obenFinden();
     if (oben) kette.push(oben); // zur Not: was oben im Bild ist
+    const weiter = pfad.find((n) => n?.nodeType === 1 && n.hasAttribute?.("data-pebs-weiter"));
+    const fest = weiter ? this.darueber(weiter) : null;
+    if (fest) kette.splice(0, kette.length, fest);
     if (!kette.length) return;
     PebsPosition.alle.add(this);
     this.anschliessen();
@@ -556,6 +594,18 @@ class PebsPosition {
     this.halt = { kette, seit: jetzt, ende: jetzt + PebsPosition.FENSTER, max: jetzt + PebsPosition.MAX,
       hoehe: host.getBoundingClientRect().height || 0 };
     this.wecker();
+  }
+
+  // Was über einem Knopf „Weitere zeigen“ steht (am Knopf hochsteigen, bis davor etwas mit Merkmal kommt)
+  darueber(knopf) {
+    for (let n = knopf; n && n.getRootNode?.() === this.wurzel; n = n.parentElement) {
+      const oben = n.getBoundingClientRect().top;
+      for (let v = n.previousElementSibling; v; v = v.previousElementSibling) {
+        const k = v.getBoundingClientRect().bottom <= oben + 1 ? this.eintrag(v) : null;
+        if (k) return { ...k, danach: null, davor: null };
+      }
+    }
+    return null;
   }
 
   eintrag(el) {
@@ -594,11 +644,21 @@ class PebsPosition {
   }
 
   // Nach dem Neuzeichnen (MutationObserver – noch vor dem nächsten Bild)
-  neu() {
+  neu(versuch = 0) {
     const jetzt = Date.now();
-    if (this.halt && jetzt > this.halt.ende) this.loslassen();
+    if (this.halt && jetzt > this.halt.ende) this.loslassen(false);
     const host = this.wurzel.host;
-    if (!host?.isConnected) return;
+    if (!host?.isConnected) {
+      this.mindestEnde();
+      return;
+    }
+    const karte = versuch < 5 ? this.unfertig() : null;
+    if (karte) { // erst messen, wenn die ha-card fertig ist – noch vor dem nächsten Bild, notfalls im nächsten
+      const weiter = () => this.neu(versuch + 1);
+      if (versuch < 4) Promise.resolve(karte.updateComplete).then(weiter, weiter);
+      else requestAnimationFrame(weiter);
+      return;
+    }
     PebsPosition.alle.add(this);
     this.anschliessen(); // ab jetzt merkt sich der Baustein beim Rollen, was oben im Bild ist
     if (jetzt < this.frei) {
@@ -611,6 +671,7 @@ class PebsPosition {
     } else if (this.oben && jetzt - this.bewegt > 400 && jetzt - this.gerollt > 200) {
       this.halten([this.oben], false); // nicht, während die Seite noch rollt (Schwung nach dem Wischen)
     }
+    if (!this.halt) this.mindestEnde();
     this.oben = this.obenFinden();
   }
 
@@ -701,10 +762,10 @@ class PebsPosition {
     }, Math.max(50, h.ende - Date.now() + 20));
   }
 
-  loslassen() {
+  loslassen(freigeben = true) {
     this.halt = null;
     clearTimeout(this.uhr);
-    this.mindestEnde();
+    if (freigeben) this.mindestEnde();
   }
 }
 PebsPosition.gebunden = new WeakMap();
