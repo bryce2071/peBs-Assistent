@@ -28,6 +28,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Anweisung für die Claude-Aufgabe | `Anweisung für die Claude-Aufgabe`, `Start-Bitten` | `anweisung/`, `kern.py` |
 | Geburtsdaten, Altersgrenzen | `Haushalt und Ausnahmen` | `kern.py`, `logik.py`, Karte |
 | Person eines Dokuments („Für“) | `Person eines Dokuments` | `logik.py`, `kern.py`, Karte |
+| „Was steht drauf?“ (nicht lesbares Dokument selbst ablesen, Zählerstand) | `Ablesen ab` | `logik.py`, `kern.py`, Karte |
 | Bereiche im Reiter Zahlungen einzeln mitzählen (Menü-Zahlen) | `Ab 1.99.0 (Menü-Zahlen` | `kern.py`, `sensor.py`, Karte, `www/peBs-menue-zahlen` |
 | Zahlungen und Abgleich | `Zahlungsabgleich`, `Zahlungsreferenz ab`, `Nochmals suchen`, `Ohne Buchung ab`, `Bar bezahlt`, `Reiter Zahlungen` | `logik.py`, `kern.py`, Karte |
 | Rechnungen älter als die Kontoauszüge („vermutlich erledigt“, Zahlungsaufgaben selbst abschließen) | `älter als die Kontoauszüge`, `_vermutlich_abhaken` | `logik.py`, `kern.py`, Karte |
@@ -1094,6 +1095,15 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   (`_personHtml`, `_personVon`, Aktionen `person`/`person-auto`) unter den Eckdaten, mit `_kostenChip`; der Chip wird
   50 und 80 Sekunden nach einer Änderung neu geholt (die Kostenaufstellung sammelt Signale 45 Sekunden). Ändert sich
   `person`/`person_von`, in der Kostenaufstellung (`logik.posten_bauen`, `_person_zuordnen`) mitziehen.
+- Ablesen ab 1.103.0 (Wunsch des Nutzers vom 28.12.2026: das Bild ansehen und direkt darunter eintragen, was draufsteht –
+  etwa einen Zählerstand –, statt das To-do nur abhaken zu können): Kasten „Was steht drauf?“ (`_ablesenHtml`, vor „Du
+  solltest etwas tun“) bei `sicherheit` „niedrig“ oder offener Aufgabe „Text nicht erkannt“, mit Vorschau (`ent-dok`,
+  Schlüssel `ablesen:<id>`). Dienst `ablesen` (id, text, sparte, stand, datum | zurueck; `logik.ablesen_pruefen`,
+  `kern._ablesen`) merkt `dok["abgelesen"]` (text, zaehler {sparte, stand, datum, status laeuft|ok|fehler, fehler}, zeit,
+  aufgaben), hakt `logik.ansehen_aufgaben` ab und wertet neu aus; Claude bekommt die Angaben oben in `text` und als
+  `hinweis` (`logik.abgelesen_text`) – kein neuer Dienst, keine neue Anweisung. Zählerstand: im Hintergrund an
+  `pebs_strom_wasser.zaehlerstand_eintragen` mit fester Kennung `assistent_<id>` (Ändern überschreibt, Rückgängig
+  löscht); dort rechnet das 1–2 Minuten. Ändern sich dessen Felder, hier mitziehen. Tests: `tests/test_ablesen.py`.
 - Position halten ab 1.50.0: Die Karte hält ihre Ansicht weiter mit dem eigenen „Ruhig bleiben beim Neuzeichnen“
   (`_ruhigVorher`/`_ruhigNachher`, Elemente mit `data-anker`) – `PebsPosition.anbinden` ist hier deshalb nicht
   eingebunden. Der gemeinsame Baustein `PebsPosition` (gleich in allen peBs-Karten, vor den übrigen Bausteinen) steht

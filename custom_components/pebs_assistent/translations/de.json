@@ -989,6 +989,36 @@
         }
       }
     },
+    "ablesen": {
+      "name": "Selbst abgelesen",
+      "description": "Was auf einem Dokument steht, das die Texterkennung nicht lesen konnte: Text und/oder Zählerstand. Der Zählerstand geht an peBs Strom & Wasser, die Aufgabe zum Ansehen wird abgehakt, und Claude wertet das Dokument mit diesen Angaben neu aus.",
+      "fields": {
+        "id": {
+          "name": "Dokument",
+          "description": "Kennung d…"
+        },
+        "text": {
+          "name": "Text",
+          "description": "Was draufsteht, in eigenen Worten."
+        },
+        "sparte": {
+          "name": "Zähler",
+          "description": "Strom (Bezug), Einspeisung, Wasser oder Gas."
+        },
+        "stand": {
+          "name": "Zählerstand",
+          "description": "Zahl, auch deutsch geschrieben (1.234,5)."
+        },
+        "datum": {
+          "name": "Abgelesen am",
+          "description": "Tag der Ablesung (Pflicht beim Zählerstand)."
+        },
+        "zurueck": {
+          "name": "Rückgängig",
+          "description": "Angaben und Zählerstand wieder entfernen, Aufgabe wieder öffnen."
+        }
+      }
+    },
     "person": {
       "name": "Person eines Dokuments",
       "description": "Für wen ein Dokument ist, von Hand wählen (ändert die Zuordnung in peBs Kostenaufstellung) – oder zurück zur Person aus der Auswertung.",

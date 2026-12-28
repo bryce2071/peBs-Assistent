@@ -989,6 +989,36 @@
         }
       }
     },
+    "ablesen": {
+      "name": "Read by hand",
+      "description": "What a document says that text recognition could not read: text and/or a meter reading. The reading goes to peBs Strom & Wasser, the task to look at it is ticked off and Claude evaluates the document again with these details.",
+      "fields": {
+        "id": {
+          "name": "Document",
+          "description": "ID d…"
+        },
+        "text": {
+          "name": "Text",
+          "description": "What it says, in your own words."
+        },
+        "sparte": {
+          "name": "Meter",
+          "description": "Electricity, feed-in, water or gas."
+        },
+        "stand": {
+          "name": "Meter reading",
+          "description": "Number, German notation allowed (1.234,5)."
+        },
+        "datum": {
+          "name": "Read on",
+          "description": "Day of the reading (required with a reading)."
+        },
+        "zurueck": {
+          "name": "Undo",
+          "description": "Remove the details and the reading, reopen the task."
+        }
+      }
+    },
     "person": {
       "name": "Person of a document",
       "description": "Choose by hand who a document is for (changes the assignment in peBs Kostenaufstellung) – or go back to the person from the evaluation.",

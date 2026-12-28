@@ -134,6 +134,7 @@ from .const import (
     DIENST_PAPERLESS_SUCHEN,
     DIENST_PAPERLESS_TITEL,
     DIENST_PAPERLESS_UEBERNEHMEN,
+    DIENST_ABLESEN,
     DIENST_PERSON,
     DIENST_STEUER,
     DIENST_STEUER_NACHTRAGEN,
@@ -143,6 +144,8 @@ from .const import (
     DIENST_KORRIGIEREN,
     DIENST_VERTEILUNG,
     GERAETE_DOMAIN,
+    STROM_WASSER_DOMAIN,
+    STROM_WASSER_ZAEHLER,
     GERAETE_ERKANNT,
     GERAETE_VERSUCHE,
     DIENST_WEITERLEITEN,
@@ -419,6 +422,7 @@ class Dokumentenimport:
         self._bon_datei: tuple[int, float, bytes] | None = None  # (Paperless-Kennung, Zeit, PDF)
         self._abgleich_sperre = asyncio.Lock()  # Abgleich und Knöpfe der Karte nicht gleichzeitig
         self._tag_timer: dict[str, Callable[[], None]] = {}
+        self._zaehler_sperre = asyncio.Lock()  # abgelesene Zählerstände nacheinander an peBs Strom & Wasser
         self._tag_sperre = asyncio.Lock()  # Tags nacheinander – sonst legen zwei Dokumente denselben Tag doppelt an
         self._steuer_laeuft = False  # ab 1.66.0: Abgleich der Steuer-Angaben mit Paperless (Tag und Feld) unterwegs
         self._steuer_warte: set[str] = set()  # Dokumente, deren Tag und Feld in Paperless nachzuziehen sind
@@ -1626,6 +1630,8 @@ class Dokumentenimport:
             return self._labor_belege()
         if name == DIENST_LABOR_NACHHOLEN:
             return await self._labor_nachholen(daten)
+        if name == DIENST_ABLESEN:
+            return self._ablesen(daten)
         if name == DIENST_PERSON:
             if daten.get("ids") not in (None, "", []):
                 return await self._viele(daten, self._person_setzen)
@@ -2021,7 +2027,15 @@ class Dokumentenimport:
                     "datum": str(d.get("created_date") or d.get("created") or "")[:10],
                 },
             )
-            if not inhalt.strip():
+            if eigen := logik.abgelesen_text(dok.get("abgelesen")):  # ab 1.103.0
+                eintrag["text"] = f"[Vom Nutzer selbst vom Dokument abgelesen]\n{eigen}\n\n{text}".rstrip()
+                eintrag["zeichen"] += len(eigen)
+                eintrag["hinweis"] = (
+                    "Der Nutzer hat das Dokument angesehen und selbst eingetragen, was draufsteht (oben im Text). Diese "
+                    "Angaben gelten: Titel, Art, Datum, Eckdaten und Ablage danach richten, keine Aufgabe zum Ansehen."
+                    + (" Der Zählerstand wird schon in peBs Strom & Wasser eingetragen – dafür keine Aufgabe."
+                       if dok["abgelesen"].get("zaehler") else ""))
+            elif not inhalt.strip():
                 eintrag["hinweis"] = "Paperless hat keinen Text erkannt (Foto zu unscharf oder leere Seite?)."
             antwort["dokumente"].append(eintrag)
         return antwort
@@ -4022,6 +4036,73 @@ class Dokumentenimport:
                 logik.rechnung_aus_dokument(dok) is not None:
             self._abgleich_planen()
         return {"ok": True, **({"hinweise": hinweise} if hinweise else {})}
+
+    @callback
+    def _ablesen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """„Was steht drauf?“ (ab 1.103.0): eigene Angaben zu einem nicht lesbaren Dokument. Hakt die Aufgabe zum Ansehen
+        ab, trägt einen Zählerstand in peBs Strom & Wasser ein und lässt Claude mit den Angaben neu auswerten."""
+        dok = self._dok(daten.get("id"))
+        if dok is None:
+            return {"ok": False, "fehler": "Unbekannte Dokument-Kennung."}
+        alt = dok.get("abgelesen") or {}
+        if wahr(daten.get("zurueck")):
+            if not alt:
+                return {"ok": False, "fehler": "Zu diesem Dokument ist nichts eingetragen."}
+            for a in dok.get("aufgaben") or []:
+                if a.get("id") in (alt.get("aufgaben") or []) and a.get("erledigt"):
+                    a.update(erledigt=None, status="offen")
+            dok.pop("abgelesen")
+            if alt.get("zaehler"):
+                self._zaehler_planen(dok, None)
+            text = "Zurückgenommen – die Angaben sind entfernt."
+        else:
+            neu, fehler = logik.ablesen_pruefen(daten, dt_util.now().date())
+            if neu is None:
+                return {"ok": False, "fehler": fehler}
+            if neu.get("zaehler") and not self.hass.services.has_service(STROM_WASSER_DOMAIN, STROM_WASSER_ZAEHLER):
+                return {"ok": False, "fehler": "peBs Strom & Wasser ist gerade nicht erreichbar – der Zählerstand kann "
+                                               "nicht eingetragen werden."}
+            aufgaben = logik.ansehen_aufgaben(dok)
+            for a in aufgaben:
+                a.update(erledigt=_iso(), status="erledigt")
+                a.pop("spaeter", None)
+            neu.update(zeit=_iso(), aufgaben=[*(alt.get("aufgaben") or []), *(a["id"] for a in aufgaben)])
+            dok["abgelesen"] = neu
+            if neu.get("zaehler"):
+                neu["zaehler"]["status"] = "laeuft"
+                self._zaehler_planen(dok, neu["zaehler"])
+            elif alt.get("zaehler"):
+                self._zaehler_planen(dok, None)
+            text = "Gespeichert" + (" – Aufgabe abgehakt." if aufgaben else ".")
+            if neu.get("zaehler"):
+                text += f" {logik.abgelesen_text({'zaehler': neu['zaehler']})} geht an peBs Strom & Wasser."
+        self._speichern(dok)
+        self._tags_abgleichen_planen(dok["id"])
+        claude = self._neu_auswerten({"id": dok["id"]})
+        if claude.get("ok"):
+            text += " Claude wertet das Dokument damit neu aus."
+        return {"ok": True, "text": text, "angaben": logik.abgelesen_text(dok.get("abgelesen"))}
+
+    def _zaehler_planen(self, dok: dict[str, Any], z: dict[str, Any] | None) -> None:
+        """Zählerstand im Hintergrund eintragen (z) oder entfernen (None): peBs Strom & Wasser rechnet danach neu, das
+        dauert auf kleinen Rechnern 1–2 Minuten. Feste Kennung je Dokument – Ändern überschreibt statt zu verdoppeln."""
+        self.entry.async_create_background_task(self.hass, self._zaehler_melden(dok, z), f"{DOMAIN}_zaehler")
+
+    async def _zaehler_melden(self, dok: dict[str, Any], z: dict[str, Any] | None) -> None:
+        eid = f"assistent_{dok['id']}"
+        daten = {"loeschen": eid} if z is None else {
+            "id": eid, "sparte": z["sparte"], "stand": z["stand"], "datum": z["datum"],
+            "notiz": f"vom Foto abgelesen (peBs Assistent, Paperless #{dok.get('paperless_id')})"}
+        async with self._zaehler_sperre:  # nacheinander, sonst überholt ein Rückgängig das Eintragen
+            try:
+                await self.hass.services.async_call(STROM_WASSER_DOMAIN, STROM_WASSER_ZAEHLER, daten, blocking=True)
+                fehler = ""
+            except Exception as err:  # noqa: BLE001 – steht am Dokument, dort lässt es sich wiederholen
+                _LOGGER.warning("peBs Assistent: Zählerstand nicht an peBs Strom & Wasser übergeben: %s", err)
+                fehler = txt(str(err), 200) or type(err).__name__
+        if z is not None:
+            z.update(status="fehler" if fehler else "ok", fehler=fehler)
+            self._speichern(dok)
 
     @callback
     def _person_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:

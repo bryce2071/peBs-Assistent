@@ -70,7 +70,8 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.102.0";
+const VERSION = "1.103.0";
+const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
@@ -2975,6 +2976,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._statusZurueck = null; // ab 1.59.0: was „Rückgängig“ in der Meldung zurücksetzt ({daten, text})
     this._rfAuf = false; // „Beantwortete Rückfragen“ in „Zu tun“ aufgeklappt
     this._aufAufgabe = null; // in „Zu tun“ aufgeklappte Zeile (Eintrag:Aufgabe bzw. Eintrag:rueckfrage)
+    this._ablesenAuf = ""; // Dokument, dessen „Was steht drauf?“ gerade geändert wird
     this._entwurf = {}; // angefangene Rückfragen je Dokument {text, wann}
     this._neuGezeigt = new Map(); // Rückfrage → Dokument: Antworten, die beim Öffnen neu waren (bleiben markiert, bis es wieder zu ist)
     this._d = null;
@@ -4318,6 +4320,48 @@ class PebsAssistentKarte extends HTMLElement {
     return { name: fuer, von: fuer ? "claude" : "" };
   }
 
+  /* „Was steht drauf?“ (ab 1.103.0): Dokument ohne erkannten Text ansehen und gleich darunter eintragen, was draufsteht –
+     freier Text und/oder Zählerstand. Speichern hakt die Aufgabe zum Ansehen ab. */
+  _ablesenHtml(d) {
+    const ab = d.abgelesen;
+    const unklar = d.auswertung?.sicherheit === "niedrig" || (d.aufgaben || []).some((x) => !x.erledigt && !x.geloescht && /text nicht (erkannt|lesbar)/i.test(x.text || ""));
+    if (!ab && !unklar) return "";
+    const key = `ablesen:${d.id}`;
+    const auf = !ab || this._ablesenAuf === d.id;
+    const z = ab?.zaehler;
+    const kopf = `<div class="person-kopf"><ha-icon icon="mdi:text-box-edit-outline"></ha-icon><b>Was steht drauf?</b><span class="klein">${ab ? "von dir abgelesen" : "Der Text wurde nicht sicher erkannt – ansehen und hier eintragen"}</span></div>`;
+    const zahl = (x) => Number(x).toLocaleString("de-DE", { maximumFractionDigits: 3 });
+    const stand = z ? `<div><b>Zählerstand ${esc((ABLESEN_ZAEHLER[z.sparte] || [z.sparte])[0])}: ${esc(zahl(z.stand))} ${esc((ABLESEN_ZAEHLER[z.sparte] || ["", ""])[1])}</b> am ${esc(datum(z.datum))}</div>
+      <div class="klein ${z.status === "ok" ? "gruen" : ""}">${z.status === "ok" ? "✓ In peBs Strom &amp; Wasser eingetragen" : z.status === "fehler" ? `✗ Nicht in peBs Strom &amp; Wasser eingetragen: ${esc(z.fehler || "Fehler")} – über „Ändern“ noch einmal speichern` : Date.now() - Date.parse(ab.zeit) > 900000 ? "Unklar, ob der Stand in peBs Strom &amp; Wasser ankam – über „Ändern“ noch einmal speichern" : "Wird in peBs Strom &amp; Wasser eingetragen (1–2 Minuten) …"}</div>` : "";
+    const fertig = ab && !auf ? `${stand}${ab.text ? `<div>${esc(ab.text).replace(/\n/g, "<br>")}</div>` : ""}
+      <div class="knoepfe"><button class="knopf klein flach" data-aktion="ablesen-auf" data-dok="${esc(d.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon>Ändern</button><button class="knopf klein flach" data-aktion="ablesen-zurueck" data-dok="${esc(d.id)}"><ha-icon icon="mdi:undo"></ha-icon>Rückgängig</button></div>` : "";
+    let formular = "";
+    if (auf) {
+      const f = this._form[key] || {};
+      const wert = (n, sonst) => esc(f[n] ?? sonst ?? "");
+      const sparte = f.sparte ?? z?.sparte ?? "";
+      const feld = (n) => `data-feld="${n}" data-key="${esc(key)}"`;
+      const zaehler = this._hass?.services?.pebs_strom_wasser?.zaehlerstand_eintragen ? `<div class="klein ablesen-titel">Ist es ein Zähler? Dann den Stand hier – er geht an peBs Strom &amp; Wasser:</div>
+        <div class="ablesen-zeile">
+          <select class="feld" ${feld("sparte")} aria-label="Zähler"><option value="">Zähler wählen …</option>${Object.entries(ABLESEN_ZAEHLER).map(([k, [n, e]]) => `<option value="${k}" ${k === sparte ? "selected" : ""}>${esc(n)} (${esc(e)})</option>`).join("")}</select>
+          <input class="feld" ${feld("stand")} inputmode="decimal" autocomplete="off" placeholder="Zählerstand, z. B. 1234,5" aria-label="Zählerstand" value="${wert("stand", z ? String(z.stand).replace(".", ",") : "")}">
+          <label class="klein">abgelesen am <input class="feld" type="date" ${feld("datum")} value="${wert("datum", z?.datum || d.auswertung?.datum)}"></label>
+        </div>` : "";
+      formular = `<div class="ent-dok" data-ent-dok="/api/${DOMAIN}/datei/${encodeURIComponent(d.id)}" data-ent-dok-key="${esc(key)}"></div>
+        ${zaehler}
+        <div class="klein ablesen-titel">Sonst, oder zusätzlich, in eigenen Worten:</div>
+        <textarea class="feld" ${feld("text")} data-pebs-x="" rows="2" maxlength="2000" placeholder="Was steht drauf? Absender, Datum, Betrag, worum es geht …">${wert("text", ab?.text)}</textarea>
+        <div class="knoepfe"><button class="knopf klein" data-aktion="ablesen" data-dok="${esc(d.id)}"><ha-icon icon="mdi:check"></ha-icon>Speichern und abhaken</button>${ab ? `<button class="knopf klein flach" data-aktion="ablesen-zu" data-dok="${esc(d.id)}">Abbrechen</button>` : ""}</div>`;
+    }
+    const hilfe = this._hilfe("ablesen", "Was steht drauf? – so geht's", [
+      `Erscheint bei Dokumenten, deren Text nicht oder nur unsicher erkannt wurde – das Bild steht direkt darüber.`,
+      `<b>Zählerstand:</b> Zähler, Stand und Tag eintragen – der Stand steht danach in peBs Strom &amp; Wasser beim passenden Zähler (Quelle „von Hand“). Punkt trennt Tausender, Komma die Nachkommastellen.`,
+      `<b>Text:</b> Ein paar Stichworte genügen. Claude wertet das Dokument damit neu aus: Titel, Datum, Ordner und was zu tun ist.`,
+      `<b>Speichern und abhaken</b> erledigt die Aufgabe „Dokument ansehen“ gleich mit. <b>Ändern</b> und <b>Rückgängig</b> stehen danach hier; Rückgängig entfernt auch den Zählerstand wieder.`,
+    ]);
+    return `<div class="person-box ablesen-box" data-anker="ablesen:${esc(d.id)}">${kopf}${fertig}${formular}${hilfe}</div>`;
+  }
+
   /* Box „Für“: Person per Tipp wählen (Personen aus Home Assistant, „niemand Bestimmtes“), zurück auf automatisch,
      dazu Gruppe und Kategorie in peBs Kostenaufstellung – die richtet sich nach der Person. */
   _personHtml(d) {
@@ -5028,6 +5072,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (d.warte_auf_neu) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Wird neu ausgewertet – ${esc(this._sofortSatz())}</div>`;
       html += this._vergleichHtml(d);
       html += `<p class="zusammenfassung" data-anker="zus:${esc(d.id)}">${esc(a.zusammenfassung).replace(/\n/g, "<br>")}</p>`;
+      html += this._ablesenHtml(d); // ab 1.103.0
       html += this._handlungHtml(a.handlung || {}, d);
       const aufgaben = (d.aufgaben || []).filter((x) => !x.geloescht && !(x.system === "weiterleiten" && !x.erledigt)); // offene Frage: im Kasten „Weiterleiten an?“
       if (aufgaben.length) html += aufgaben.map((x) => this._aufgabeHtml(x, d, false)).join("");
@@ -7423,6 +7468,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Was steht drauf? (neu in 1.103):</b> Bei Dokumenten ohne erkannten Text steht im aufgeklappten Eintrag das Bild und direkt darunter ein Feld für das, was du abliest – ein Zählerstand (geht an peBs Strom &amp; Wasser) oder freier Text. „Speichern und abhaken“ erledigt die Aufgabe, Claude wertet das Dokument mit deinen Angaben neu aus.",
       "<b>Nicht lesbare Bonzeilen (neu in 1.101):</b> Unter „Zu entscheiden“ steht bei jeder Zeile eines Kassenzettels, die Claude nicht lesen konnte, welche Zeile es ist („Zeile 3 von 5“), darunter das Bild genau dieser Zeile. Über „Zeile eintragen …“ gibst du Bezeichnung, Stückzahl, Einzelpreis und Kategorie ein. Vorher liest Claude den Bon einmal von selbst mit den Bildern nach.",
       "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen. Ab 1.100.1 lesen alle Benutzer mit; löschen und den Ordner ändern nur Administratoren.",
       "<b>Verarbeitet und weitergeleitet an (neu in 1.85):</b> Jedes aufgeklappte Dokument listet untereinander auf, wo es überall angekommen ist – jede peBs-Integration mit dem Bereich dort (z. B. Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025, der Vertrag in den Versicherungen, die Gruppe in der Kostenaufstellung), dazu Zahlungen, Steuer, Rezepte, Paperless und der Ordner in Drive. „Öffnen“ springt hin. So siehst du beim Kontrollieren der Importe gleich, ob alles richtig gelandet ist. Ist Claude unsicher, wohin ein Dokument gehört, wird nichts automatisch weitergeleitet: „Weiterleiten an …?“ steht dann im Dokument und unter „Zu tun“ und wartet auf dein Ja oder Nein.",
@@ -7635,6 +7681,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Textebene</b> (neu in 1.49, unter „Ablage &amp; Abschluss“ beim Ort in Drive): Hat ein PDF Seiten ohne Text, holt der Assistent den Text aus Paperless – sobald Paperless mit der Texterkennung fertig ist, ersetzt er die Datei in Drive durch dessen Fassung mit Textebene. „Text aus Paperless ergänzt“ heißt: Die Datei in Drive ist jetzt durchsuchbar. „Mit Textebene“: Sie hatte schon Text, etwa aus der Texterkennung der Scan-App. „Nicht ergänzt“ nennt den Grund – Paperless hat auf diesen Seiten auch nichts erkannt, die Seitenzahl wich ab, die Datei in Drive wurde inzwischen geändert (dann bleibt sie, wie sie ist) oder Paperless bzw. Drive waren dreimal nicht erreichbar; im letzten Fall versucht es „Erneut versuchen“ noch einmal. Das Original bleibt immer in Paperless; Name und Ort in Drive ändern sich nicht.`,
       `<b>PDF mit Passwort</b> (neu in 1.57): Passt keins der hinterlegten Passwörter (Einstellungen → „PDFs mit Passwort“), steht das Dokument mit „Passwort fehlt“ in der Liste und wartet – Drive und Paperless bekommen noch nichts. „Passwort hinterlegen“ führt zu den Einstellungen, danach geht es von selbst weiter; „Ohne Entsperren weiter“ verarbeitet es mit Passwort wie früher. Ein entsperrtes Dokument nennt bei den Hinweisen, mit welchem Passwort. Ältere PDFs mit Passwort, die schon in Paperless liegen – auch unter „Zu entscheiden“ –, zeigt die Vorschau mit <b>Entsperren und neu einlesen</b>: Die Fassung ohne Passwort kommt als neues Dokument, übernimmt Titel, Absender, Typ und Tags aus Paperless, und die alte kommt überall weg (in Paperless in den Papierkorb).`,
       `Antippen klappt das Dokument auf: Zusammenfassung, was zu tun ist (grün, sobald das Nötige erledigt ist), Eckdaten, <b>Verarbeitet und weitergeleitet an</b> (neu in 1.85: alle Integrationen und Bereiche, in denen es angekommen ist) und der Ort in Drive. „Ansehen“ öffnet die Datei über Home Assistant – auch unterwegs ohne VPN.`,
+      `<b>Was steht drauf?</b> (neu in 1.103): Wurde der Text nicht oder nur unsicher erkannt, steht oben im Dokument das Bild mit Eingabefeldern darunter – Zählerstand für peBs Strom &amp; Wasser oder freier Text für Claude.`,
       `<b>Für</b> (neu in 1.47): unter den Eckdaten, für wen das Dokument ist – von Claude erkannt, per Tipp auf einen Namen änderbar („niemand Bestimmtes“, „automatisch“). Danach richtet sich peBs Kostenaufstellung: Ausgaben wie Arzt, Zahnarzt, Kleidung oder Mittagessen zählen dort bei dieser Person; der Knopf daneben zeigt Gruppe und Kategorie.`,
       `Das aufgeklappte Dokument trägt einen kräftigen Rahmen und gleitet sanft an den oberen Rand. Ein anderes offenes Dokument klappt dabei zu, ohne dass die Liste springt; erneutes Antippen klappt es zu und lässt es an seinem Platz.`,
       `<b>Vorher → nachher</b> bei Beitrags- oder Preisanpassung, neuem Abschlag, neuer Miete oder Rente: ganz oben im Dokument alter und neuer Betrag mit dem Datum, ab dem er gilt, daneben der Unterschied – <b class="rot">rot</b> = teurer bzw. weniger Einnahme, <b class="gruen">grün</b> = günstiger bzw. mehr Einnahme, mit Prozent und aufs Jahr gerechnet. Dasselbe farbige Kästchen steht in der Liste und bei den Aufgaben, die Zeile auch beim Kopieren, Teilen, in der To-do-Liste und in der Notiz in Paperless.`,
@@ -8090,6 +8137,28 @@ class PebsAssistentKarte extends HTMLElement {
         } else this._meldung("Diese Mail steht im Persönlichen Assistenten unter „E-Mails“.");
         return;
       }
+    }
+    if (a === "ablesen-auf" || a === "ablesen-zu") { // „Was steht drauf?“ (ab 1.103.0)
+      this._ablesenAuf = a === "ablesen-auf" ? dok : "";
+      delete this._form[`ablesen:${dok}`];
+      this._render();
+      return;
+    }
+    if (a === "ablesen" || a === "ablesen-zurueck") {
+      const zurueck = a === "ablesen-zurueck";
+      const daten = { id: dok };
+      if (zurueck) daten.zurueck = true;
+      else for (const f of this.shadowRoot.querySelectorAll(`[data-key="${CSS.escape(`ablesen:${dok}`)}"][data-feld]`)) daten[f.dataset.feld] = f.value.trim();
+      await this._sp.speichern(el, async () => {
+        const r = await this._dienst("ablesen", daten);
+        if (!r?.ok) { if (r) this._meldung(r.fehler || "Nicht gespeichert.", true); return r?.fehler || this._letzterFehler || false; }
+        delete this._form[`ablesen:${dok}`];
+        this._ablesenAuf = "";
+        this._meldung(r.text, false, zurueck ? null : { name: "ablesen-zurueck", dok, text: "Rückgängig" });
+        this._ladenBald();
+        return true;
+      }, zurueck ? { ok: "✓ Zurückgenommen" } : {});
+      return;
     }
     if ((a === "person" || a === "person-auto") && dok) { // „Für“: Person wählen bzw. zurück auf automatisch (ab 1.47.0)
       const daten = a === "person-auto" ? { id: dok, automatisch: true } : { id: dok, person: el.dataset.wert || "" };
@@ -10508,6 +10577,8 @@ class PebsAssistentKarte extends HTMLElement {
       .vt-korr { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 6px; } .vt-wahl { max-width: min(100%, 260px); min-height: 32px; border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 0 6px; } .vt-wahl option { color: initial; } .vt-ort.weg > span { color: var(--ink2); text-decoration: line-through; } .vt-ort.weg > span .klein { text-decoration: none; display: inline-block; } .vt-ziel.aus > ha-icon { color: var(--ink2); }
       .vt-hand { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
       .vt-text { flex: 1; min-width: 0; } .vt-ort { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; overflow-wrap: anywhere; } .vt-ort > span { min-width: 0; } .vt-ort .link { flex: none; }
+      .ablesen-box .feld { box-sizing: border-box; } .ablesen-box textarea.feld { width: 100%; }
+      .ablesen-titel { margin: 8px 0 4px; } .ablesen-zeile { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .ablesen-zeile input[inputmode] { flex: 1 1 160px; min-width: 0; }
       .person-box .pchips { margin: 6px 0 2px; } .person-kosten { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
       .chip.kosten-chip.offen { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
       .chip.ordner-chip { cursor: pointer; background: transparent; font: inherit; font-size: 12px; padding: 2px 9px; color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); white-space: normal; text-align: left; }

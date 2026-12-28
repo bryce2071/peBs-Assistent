@@ -314,6 +314,60 @@ def kosten_pruefen(roh: Any, heute: date) -> tuple[dict[str, Any] | None, list[s
 _FAHRZEUG_NAME = re.compile(r"fahrzeug|kennzeichen|\bkfz\b|\bauto\b|modell|pkw", re.IGNORECASE)
 
 
+# ---------------------------------------------------------------- Selbst abgelesen (ab 1.103.0)
+
+ZAEHLER_SPARTEN = {"strom": ("Strom (Bezug)", "kWh"), "einspeisung": ("Einspeisung", "kWh"), "wasser": ("Wasser", "m³"),
+                   "gas": ("Gas", "m³")}
+_ANSEHEN_AUFGABE = re.compile(r"text nicht (?:erkannt|lesbar)|nicht lesbar|(?:dokument|datei|foto|scan|bild)\b.*\bansehen",
+                              re.IGNORECASE)
+
+
+def ablesen_pruefen(daten: dict[str, Any], heute: date) -> tuple[dict[str, Any] | None, str]:
+    """Eingaben „Selbst abgelesen“ prüfen: (Angaben, Fehler). Zählerstand nur mit Zähler und Tag."""
+    text = mehrzeilig(daten.get("text"), 2000).strip()
+    aus: dict[str, Any] = {"text": text}
+    roh = str(daten.get("stand") if daten.get("stand") is not None else "").strip()
+    if roh:
+        # die ganze Eingabe muss eine Zahl sein – sonst würde aus „12a34“ still 12
+        if not re.fullmatch(r"\d[\d.\s]*(?:,\d+)?(?:\s*(?:kWh|m³|m3))?", roh, re.IGNORECASE):
+            return None, "Der Zählerstand ist keine Zahl (z. B. 1234 oder 1.234,5)."
+        ziffern = re.sub(r"\s*(?:kWh|m³|m3)$", "", roh, flags=re.IGNORECASE)
+        stand = zahl_lesen(re.sub(r"\s", "", ziffern))
+        sparte = str(daten.get("sparte") or "").strip().lower()
+        if sparte not in ZAEHLER_SPARTEN:
+            return None, "Bitte wählen, welcher Zähler es ist."
+        tag = datum_sauber(daten.get("datum"), heute)
+        if not tag:
+            return None, "Bitte angeben, wann der Zähler abgelesen wurde."
+        if tag > heute.isoformat():
+            return None, "Der Tag der Ablesung liegt in der Zukunft."
+        if stand is None:
+            return None, "Der Zählerstand ist keine Zahl (z. B. 1234 oder 1.234,5)."
+        aus["zaehler"] = {"sparte": sparte, "stand": stand, "datum": tag}
+    if not text and "zaehler" not in aus:
+        return None, "Bitte eintragen, was auf dem Dokument steht – oder den Zählerstand."
+    return aus, ""
+
+
+def abgelesen_text(a: Any) -> str:
+    """Die eigenen Angaben als Text (Karte und Claude): Zählerstand, darunter der freie Text."""
+    if not isinstance(a, dict):
+        return ""
+    zeilen = []
+    if z := a.get("zaehler"):
+        name, einheit = ZAEHLER_SPARTEN[z["sparte"]]
+        zeilen.append(f"Zählerstand {name}: {zahl_de(z['stand'], 0, 3)} {einheit}, abgelesen am {datum_de(z['datum'])}")
+    if a.get("text"):
+        zeilen.append(a["text"])
+    return "\n".join(zeilen)
+
+
+def ansehen_aufgaben(dok: dict[str, Any]) -> list[dict[str, Any]]:
+    """Offene Aufgaben, die nur sagen, dass man das nicht lesbare Dokument ansehen soll."""
+    return [a for a in offene_aufgaben(dok) if not a.get("system")
+            and _ANSEHEN_AUFGABE.search(str(a.get("text_original") or a.get("text") or ""))]
+
+
 def person_von(dok: dict[str, Any]) -> dict[str, str]:
     """Für wen ein Dokument ist (ab 1.47.0): von Hand gewählt (dok["fuer_hand"], „“ = niemand Bestimmtes) vor der
     Auswertung (Feld fuer). von: hand, claude oder „“ (keine Person)."""

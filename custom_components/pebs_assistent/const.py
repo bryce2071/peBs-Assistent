@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.102.0"
+VERSION = "1.103.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -187,6 +187,8 @@ ZIEL_FAHRTENBUCH = "fahrtenbuch"
 ZIEL_KRANKENKASSE = "krankenkasse"
 ZIEL_VERSICHERUNGEN = "versicherungen"
 ZIEL_STROM_WASSER = "strom_wasser"
+STROM_WASSER_DOMAIN = "pebs_strom_wasser"
+STROM_WASSER_ZAEHLER = "zaehlerstand_eintragen"  # Zählerstand vom Foto (ab 1.103.0)
 ZIELE: dict[str, dict[str, str]] = {
     ZIEL_KONTOAUSZUEGE: {
         "name": "peBs Kontoauszüge", "kurz": "Kontoauszüge", "domain": "pebs_kontoauszuege",
@@ -370,6 +372,7 @@ DIENST_NAS_BERICHT = "nas_bericht"  # Karte: Bericht der NAS schalten (Mail aus,
 DIENST_PAPERLESS_UEBERNEHMEN = "paperless_uebernehmen"  # Karte: übersprungenes Paperless-Dokument doch übernehmen
 DIENST_REZEPT = "rezept"  # Karte: Rezept eintragen, ändern, als eingelöst markieren, wieder öffnen, entfernen
 DIENST_KOSTEN_BELEGE = "kosten_belege"  # peBs Kostenaufstellung: Belege mit Betrag bzw. Zuordnung (ab 1.45.0)
+DIENST_ABLESEN = "ablesen"  # Karte: was auf einem nicht lesbaren Dokument steht, von Hand (ab 1.103.0)
 DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wählen oder zurück auf automatisch (ab 1.47.0)
 # ab 1.66.0: Steuerliste – Karte: Eintrag eines Dokuments bzw. einer Mail von Hand setzen, zurück auf automatisch oder
 # die Liste lesen; Nachtragen: für viele Dokumente auf einmal (Claude im Chat, nie für die Claude-Aufgabe)

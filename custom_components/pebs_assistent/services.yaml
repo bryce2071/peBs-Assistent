@@ -652,6 +652,35 @@ vergleich:
       example: '[{"name": "Monatsbeitrag", "alt": 80.00, "neu": 86.50, "einheit": "€/Monat", "ab": "2027-01-01"}]'
       selector:
         object:
+ablesen:
+  fields:
+    id:
+      required: true
+      example: "d1a2b3c4d5"
+      selector:
+        text:
+    text:
+      selector:
+        text:
+          multiline: true
+    sparte:
+      selector:
+        select:
+          options:
+            - "strom"
+            - "einspeisung"
+            - "wasser"
+            - "gas"
+    stand:
+      example: "1.234,5"
+      selector:
+        text:
+    datum:
+      selector:
+        date:
+    zurueck:
+      selector:
+        boolean:
 person:
   fields:
     id:
