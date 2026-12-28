@@ -52,6 +52,7 @@ from . import dateien, logik
 from .const import (
     CONF_NUR_ADMINS,
     DATEI_URL,
+    BONZEILE_URL,
     PAPERLESS_DATEI_URL,
     DIENST_ABLEGEN,
     DIENST_ABSCHLIESSEN,
@@ -79,6 +80,8 @@ from .const import (
     DIENST_PAPERLESS_LISTE,
     DIENST_PAPERLESS_SUCHEN,
     DIENST_BELEG_SUCHEN,
+    DIENST_BONZEILE,
+    DIENST_DOKUMENT_STAND,
     DIENST_DUBLETTE,
     DIENST_UEBERALL_LOESCHEN,
     DIENST_ALTBESTAND,
@@ -161,6 +164,7 @@ DIENSTE = (
     DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT, DIENST_PFADE, DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN,
     DIENST_PAPERLESS_TITEL, DIENST_PAPERLESS_UEBERNEHMEN, DIENST_REZEPT, DIENST_PAPERLESS_AUFTRAG,
     DIENST_KOSTEN_BELEGE, DIENST_PERSON, DIENST_WERTE_LESEN, DIENST_EINKAUF_BELEGE, DIENST_EINKAUF_NACHHOLEN, DIENST_BELEG_SUCHEN,
+    DIENST_DOKUMENT_STAND, DIENST_BONZEILE,
     DIENST_UEBERALL_LOESCHEN, DIENST_DUBLETTE, DIENST_LABOR_BELEGE, DIENST_LABOR_NACHHOLEN,
     DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN, DIENST_STEUER, DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS, DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG, DIENST_WEITERLEITEN, DIENST_KORRIGIEREN,
@@ -220,6 +224,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
     hass.http.register_view(PaperlessAnsicht(hass))
+    hass.http.register_view(BonzeileAnsicht(hass))
     return True
 
 
@@ -611,6 +616,30 @@ class PaperlessAnsicht(HomeAssistantView):
         kopf = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
                 "Content-Disposition": f'inline; filename="{_ascii(name or f"dokument-{pid}.pdf")}"'}
         return web.Response(body=inhalt, content_type=typ.split(";")[0], headers=kopf)
+
+
+class BonzeileAnsicht(HomeAssistantView):
+    """GET: eine Zeile eines Kassenzettels als Bild (ab 1.101.0) – neben den Feldern unter „Zu entscheiden“. preise: die
+    Beträge aller Zeilen von oben, mit „_“ getrennt. Nur Kassenzettel, die hier in der Liste stehen."""
+
+    url = BONZEILE_URL + "/{pid}/{nr}/{preise}"
+    name = "api:pebs_assistent:bonzeile"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, pid: str, nr: str, preise: str) -> web.StreamResponse:
+        kern = _geladen(self.hass)
+        if kern is None or not _darf(kern, request.get("hass_user")):
+            return web.Response(status=403, text="Nicht erlaubt")
+        try:
+            erg = await kern.bonzeile(pid, nr, preise.split("_"))
+        except QuellenFehler as err:
+            return web.Response(status=502, text=str(err))
+        if erg is None:
+            return web.Response(status=404, text="Diese Zeile findet sich auf dem Bild nicht.")
+        return web.Response(body=erg[0], content_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
 def _ascii(name: str) -> str:

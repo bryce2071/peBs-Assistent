@@ -1391,6 +1391,22 @@ def offene_aufgaben(dok: dict[str, Any]) -> list[dict[str, Any]]:
     return [a for a in dok.get("aufgaben") or [] if not a.get("erledigt") and not a.get("geloescht")]
 
 
+def dokument_stand(dokumente: Any, paperless_ids: Any) -> dict[str, dict[str, Any]]:
+    """Ab 1.101.0 für die Paperless-Ordnung (peBs Strom & Wasser): Was weiß der Assistent über ein Dokument in
+    Paperless – Eintrag, Ort in Synology Drive, offene Aufgaben, abgeschlossen? Unbekannte Kennungen fehlen."""
+    ids = {str(x) for x in paperless_ids or [] if str(x).isdigit()}
+    aus: dict[str, dict[str, Any]] = {}
+    for dok in dokumente:
+        pid = str(dok.get("paperless_id") or "")
+        if pid not in ids or (pid in aus and dok.get("duplikat")):
+            continue
+        pfad = str(dok.get("drive_pfad") or "")
+        aus[pid] = {"dokument": dok["id"], "ausgewertet": bool(dok.get("auswertung")),
+                    "drive": pfad, "einsortiert": bool((dok.get("ablage") or {}).get("erledigt")),
+                    "aufgaben": len(offene_aufgaben(dok)), "abgeschlossen": bool(dok.get("abgeschlossen"))}
+    return aus
+
+
 def handlung_gesamt(dok: dict[str, Any]) -> str:
     """muss | sollte | erledigt | nein | "" (noch nicht ausgewertet). Alle Aufgaben ohne Tun abgeschlossen (hat sich
     erledigt, nein – mache ich nicht, ignoriert; ab 1.59.0): nein – „Nichts mehr zu tun“ statt „Erledigt“."""

@@ -70,7 +70,8 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.100.3";
+const VERSION = "1.101.0";
+const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -7422,6 +7423,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Nicht lesbare Bonzeilen (neu in 1.101):</b> Unter „Zu entscheiden“ steht bei jeder Zeile eines Kassenzettels, die Claude nicht lesen konnte, welche Zeile es ist („Zeile 3 von 5“), darunter das Bild genau dieser Zeile. Über „Zeile eintragen …“ gibst du Bezeichnung, Stückzahl, Einzelpreis und Kategorie ein. Vorher liest Claude den Bon einmal von selbst mit den Bildern nach.",
       "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen. Ab 1.100.1 lesen alle Benutzer mit; löschen und den Ordner ändern nur Administratoren.",
       "<b>Verarbeitet und weitergeleitet an (neu in 1.85):</b> Jedes aufgeklappte Dokument listet untereinander auf, wo es überall angekommen ist – jede peBs-Integration mit dem Bereich dort (z. B. Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025, der Vertrag in den Versicherungen, die Gruppe in der Kostenaufstellung), dazu Zahlungen, Steuer, Rezepte, Paperless und der Ordner in Drive. „Öffnen“ springt hin. So siehst du beim Kontrollieren der Importe gleich, ob alles richtig gelandet ist. Ist Claude unsicher, wohin ein Dokument gehört, wird nichts automatisch weitergeleitet: „Weiterleiten an …?“ steht dann im Dokument und unter „Zu tun“ und wartet auf dein Ja oder Nein.",
       this._hass?.services?.pebs_geraeteverwaltung && "<b>Als Gerät übernehmen (neu in 1.81):</b> Unter jedem ausgewerteten Dokument (z. B. Rechnung, Typenschild, Systembericht) legt der Knopf ein Gerät in peBs Geräteverwaltung an – mit Seriennummer, Modell, Kaufpreis usw. aus den Eckdaten und dem Dokument gleich dabei. Danach öffnet sich das Gerät dort zum Prüfen und Ergänzen. Gibt es das Gerät schon (gleiche Seriennummer), werden nur leere Felder gefüllt.",
@@ -9875,6 +9877,7 @@ class PebsAssistentKarte extends HTMLElement {
       const istPdf = typ === "application/pdf" || (daten[0] === 0x25 && daten[1] === 0x50 && daten[2] === 0x44 && daten[3] === 0x46);
       if (/^image\/(png|jpe?g|gif|webp|bmp)$/.test(typ)) {
         c.bild = URL.createObjectURL(new Blob([daten], { type: typ }));
+        if (c.pfad.startsWith(BONZEILE)) { c.el.innerHTML = `<img class="bonzeile-bild" src="${c.bild}" alt="Diese Zeile auf dem Kassenzettel">`; return; }
         c.el.innerHTML = `${this._entDokLeiste(c)}<div class="ent-dok-seiten"><img class="ent-dok-bild" src="${c.bild}" alt="Dokument"></div>`;
         this._entDokZoomSetzen(c);
         return;
@@ -9896,6 +9899,7 @@ class PebsAssistentKarte extends HTMLElement {
       // „Entsperren und neu einlesen“ (hinterlegtes Passwort) bzw. „Passwort hinterlegen“
       if (err?.name === "PasswordException") { c.passwort = true; this._entDokPasswortZeigen(c); return; }
       c.fehler = err?.message || String(err);
+      if (c.pfad.startsWith(BONZEILE)) { c.el.innerHTML = `<div class="klein">Kein Bild dieser Zeile: ${esc(c.fehler)} Der ganze Kassenzettel steht unter „Dokument anzeigen“.</div>`; return; }
       c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
     }
   }
@@ -10164,6 +10168,7 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
+      ${verworfen ? "" : this._entZeileHtml(praefix, key, e)}
       ${verworfen ? "" : this._entTabelleHtml(e)}
       ${paar}
       ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
@@ -10210,6 +10215,15 @@ class PebsAssistentKarte extends HTMLElement {
       return `<span class="ent-tab-name${art}">${r.unsicher ? `<ha-icon icon="mdi:alert-outline" title="genau prüfen"></ha-icon>` : ""}${esc(r.name)}</span><span class="ent-tab-wert${art}">${esc(wert(r))}</span><span class="ent-tab-hinweis${art}">${esc(r.hinweis || "")}</span>`;
     }).join("");
     return `<div class="ent-tab">${e.tabelle_titel ? `<div class="ent-tab-titel">${esc(e.tabelle_titel)}</div>` : ""}<div class="ent-tab-gitter">${html}</div></div>`;
+  }
+
+  /* ab 1.101: die nicht lesbare Zeile eines Kassenzettels als Bild direkt am Eintrag (Feld ausschnitt: paperless_id, nr,
+     preise aller Zeilen) – der Assistent sucht die Beträge der Reihe nach im erkannten Text und schneidet aus. */
+  _entZeileHtml(praefix, key, e) {
+    const a = e?.ausschnitt;
+    if (!a || !(Number(a.paperless_id) > 0) || !(Number(a.nr) > 0) || !Array.isArray(a.preise) || !a.preise.length) return "";
+    const pfad = `${BONZEILE}${Number(a.paperless_id)}/${Number(a.nr)}/${a.preise.map((p) => (Number(p) || 0).toFixed(2)).join("_")}`;
+    return `<div class="bonzeile"><div class="klein">So steht die Zeile auf dem Kassenzettel (hell unterlegt):</div><div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(`${praefix}zeile:${key}`)}"></div></div>`;
   }
 
   _entFormHtml(key, e) {
@@ -10638,6 +10652,7 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-tab-gitter .unsicher { color: var(--orange); }
       @media (max-width: 520px) { .ent-tab { margin-left: 0; } .ent-tab-gitter { grid-template-columns: minmax(0, 1fr) max-content; } .ent-tab-hinweis { grid-column: 1 / -1; margin: -2px 0 3px; } .ent-tab-hinweis:empty { display: none; } }
       .ent-knoepfe { margin: 6px 0 0; } .ent-knoepfe .klein ha-icon { --mdc-icon-size: 14px; }
+      .bonzeile { margin: 8px 0 4px; } .bonzeile-bild { display: block; width: 100%; border: 1px solid var(--rand); border-radius: 8px; margin-top: 4px; }
       .ent-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rand); align-items: start; }
       .ent-form .knoepfe, .ent-form .frage { grid-column: 1 / -1; }
       .ent-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ent-feld .feld { margin: 2px 0 0; color: var(--ink); } .ent-feld small { font-size: 11px; }

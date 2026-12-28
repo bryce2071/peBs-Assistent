@@ -60,7 +60,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import dateien, logik, textebene, zu_gross
+from . import bonzeile, dateien, logik, textebene, zu_gross
 from .altbestand import Altbestand
 from .chat_archiv import ChatArchiv
 from .aufraeumen import Aufraeumen
@@ -217,6 +217,10 @@ from .const import (
     BELEG_SUCHE_TAGE_NACH,
     BELEG_SUCHE_TAGE_VOR,
     DIENST_BELEG_SUCHEN,
+    BON_DATEI_S,
+    BONZEILEN_MAX,
+    DIENST_BONZEILE,
+    DIENST_DOKUMENT_STAND,
     DIENST_ENTSPERREN,
     DIENST_PDF_PASSWORT,
     DIENST_DUBLETTE,
@@ -292,6 +296,7 @@ from .nas import Nas, NasFehler
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
 from .paperless_eingang import PaperlessEingang
 from .posteingang import Posteingang
+from .seiten import SeitenFehler
 from .quellen import Paperless, QuellenFehler, WebDav, ZielExistiert, paperless_zugang, webdav_zugang
 from .werte_lesen import WerteLesen
 from . import termin_logik as TL
@@ -410,6 +415,8 @@ class Dokumentenimport:
         self._abmelden: list[Callable[[], None]] = []
         self._sofort_timer: Callable[[], None] | None = None
         self._abgleich_timer: Callable[[], None] | None = None
+        self._bon_sperre = asyncio.Lock()  # Bonzeilen: die Datei eines Bons nur einmal laden
+        self._bon_datei: tuple[int, float, bytes] | None = None  # (Paperless-Kennung, Zeit, PDF)
         self._abgleich_sperre = asyncio.Lock()  # Abgleich und Knöpfe der Karte nicht gleichzeitig
         self._tag_timer: dict[str, Callable[[], None]] = {}
         self._tag_sperre = asyncio.Lock()  # Tags nacheinander – sonst legen zwei Dokumente denselben Tag doppelt an
@@ -1561,6 +1568,15 @@ class Dokumentenimport:
             return await self._paperless_suchen(daten)
         if name == DIENST_BELEG_SUCHEN:
             return await self._beleg_suchen(daten)
+        if name == DIENST_DOKUMENT_STAND:
+            return {"ok": True, "dokumente": logik.dokument_stand(self.daten["dokumente"].values(),
+                                                                   daten.get("paperless_ids"))}
+        if name == DIENST_BONZEILE:
+            try:
+                erg = await self.bonzeile(daten.get("paperless_id"), daten.get("nr"), daten.get("preise"))
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": str(err)}
+            return {"ok": True, "gefunden": erg is not None, **(erg[1] if erg else {})}
         if name == DIENST_UEBERALL_LOESCHEN:
             return await self._ueberall_loeschen(daten)
         if name == DIENST_DUBLETTE:
@@ -4361,6 +4377,28 @@ class Dokumentenimport:
             "tags": [rueck["tags"][t] for t in d.get("tags") or [] if t in rueck["tags"]],
             "seiten": d.get("page_count"),
         }
+
+    async def bonzeile(self, pid: Any, nr: Any, preise: Any) -> tuple[bytes, dict[str, Any]] | None:
+        """Ab 1.101.0: Bild einer Zeile eines Kassenzettels (bonzeile.py) – nur für Dokumente aus der Liste. Die Datei
+        bleibt kurz im Speicher, weil die Karte meist mehrere Zeilen desselben Bons zeigt."""
+        try:
+            kennung, zeile = int(str(pid)), int(str(nr))
+            werte = [float(str(p).replace(",", ".")) for p in preise or []][:BONZEILEN_MAX]
+        except (TypeError, ValueError):
+            return None
+        pl = self._paperless()
+        if pl is None or not werte or not any(str(d.get("paperless_id") or "") == str(kennung)
+                                              for d in self.daten["dokumente"].values()):
+            return None
+        async with self._bon_sperre:
+            alt = self._bon_datei
+            if alt is None or alt[0] != kennung or time.monotonic() - alt[1] > BON_DATEI_S:
+                inhalt, _typ, _name = await pl.laden(kennung)
+                alt = self._bon_datei = (kennung, time.monotonic(), inhalt)
+        try:
+            return await self.hass.async_add_executor_job(bonzeile.ausschnitt, alt[2], werte, zeile)
+        except SeitenFehler as err:
+            raise QuellenFehler(str(err)) from err
 
     async def _beleg_suchen(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Ab 1.53.0 (Karte, „Beleg suchen“ unter „Zu entscheiden“): Zu einer Zahlung ohne Datei passende Dokumente in

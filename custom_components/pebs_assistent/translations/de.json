@@ -1702,6 +1702,34 @@
           "description": "Bei ordner: Pfad in Synology Drive mit Schrägstrich vorne, z. B. /home/Drive/Claude Chat-Archiv; leer = Standard."
         }
       }
+    },
+    "dokument_stand": {
+      "name": "Stand von Dokumenten",
+      "description": "Für peBs Paperless-Ordnung: je Paperless-Kennung der Eintrag im Assistenten, der Ort in Synology Drive und offene Aufgaben (nur lesen, nur Antwort).",
+      "fields": {
+        "paperless_ids": {
+          "name": "Paperless-Kennungen",
+          "description": "Liste der Kennungen in Paperless."
+        }
+      }
+    },
+    "bonzeile": {
+      "name": "Zeile eines Kassenzettels suchen",
+      "description": "Prüft, ob sich eine Zeile anhand der Beträge auf dem Kassenzettel findet – das Bild dazu zeigt die Karte (nur Antwort).",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless-Kennung",
+          "description": "Kennung des Kassenzettels in Paperless."
+        },
+        "nr": {
+          "name": "Zeile",
+          "description": "Nummer der Zeile, von oben ab 1."
+        },
+        "preise": {
+          "name": "Beträge",
+          "description": "Beträge aller Zeilen von oben nach unten."
+        }
+      }
     }
   }
 }

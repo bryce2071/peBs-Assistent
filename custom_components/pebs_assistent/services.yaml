@@ -1373,3 +1373,31 @@ chat_archiv:
       example: "/home/Drive/Claude Chat-Archiv"
       selector:
         text:
+
+dokument_stand:
+  fields:
+    paperless_ids:
+      required: true
+      example: "[12, 34]"
+      selector:
+        object:
+
+bonzeile:
+  fields:
+    paperless_id:
+      required: true
+      example: 12
+      selector:
+        number:
+          mode: box
+    nr:
+      required: true
+      example: 2
+      selector:
+        number:
+          mode: box
+    preise:
+      required: true
+      example: "[0.99, 2.49, 1.29]"
+      selector:
+        object:

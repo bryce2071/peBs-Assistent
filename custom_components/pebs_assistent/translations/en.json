@@ -1702,6 +1702,34 @@
           "description": "With ordner: path in Synology Drive with a leading slash, e.g. /home/Drive/Claude Chat-Archiv; empty = default."
         }
       }
+    },
+    "dokument_stand": {
+      "name": "Document status",
+      "description": "For peBs Paperless-Ordnung: the entry, location in Synology Drive and open tasks per Paperless ID (read only, response only).",
+      "fields": {
+        "paperless_ids": {
+          "name": "Paperless IDs",
+          "description": "List of document IDs in Paperless."
+        }
+      }
+    },
+    "bonzeile": {
+      "name": "Find a receipt line",
+      "description": "Checks whether a line can be located on the receipt by its amounts – the card shows the image (response only).",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless ID",
+          "description": "ID of the receipt in Paperless."
+        },
+        "nr": {
+          "name": "Line",
+          "description": "Line number from the top, starting at 1."
+        },
+        "preise": {
+          "name": "Amounts",
+          "description": "Amounts of all lines from top to bottom."
+        }
+      }
     }
   }
 }

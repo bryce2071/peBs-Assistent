@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.100.3"
+VERSION = "1.101.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -18,6 +18,9 @@ DATEI_URL = "/api/pebs_assistent/datei"
 VORSCHAU_URL = "/api/pebs_assistent/vorschau"
 # ab 1.46.0: Dokument aus Paperless über seine Kennung (Einträge anderer Integrationen unter „Zu entscheiden“)
 PAPERLESS_DATEI_URL = "/api/pebs_assistent/paperless"
+BON_DATEI_S = 120  # so lange bleibt die Datei eines Bons für seine Zeilen im Speicher
+BONZEILEN_MAX = 200
+BONZEILE_URL = "/api/pebs_assistent/bonzeile"  # ab 1.101.0: eine Zeile eines Kassenzettels als Bild
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
 WS_ORT = f"{DOMAIN}/ort"  # wo steht die Karte des Assistenten? (Sprung aus anderen peBs-Karten)
@@ -380,6 +383,8 @@ DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Pos
 DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
 DIENST_LABOR_BELEGE = "labor_belege"  # peBs Laborwerte: Laborbefunde mit Werten (Feld „labor“, ab 1.74.0)
 DIENST_LABOR_NACHHOLEN = "labor_nachholen"  # peBs Laborwerte: Laborbefunde, die schon da sind, lesen lassen
+DIENST_DOKUMENT_STAND = "dokument_stand"  # ab 1.101.0: Stand je Paperless-Kennung (Paperless-Ordnung), nur lesen
+DIENST_BONZEILE = "bonzeile"  # ab 1.101.0: findet sich die Zeile auf dem Kassenzettel? (zum Nachsehen, ohne Bild)
 DIENST_BELEG_SUCHEN = "beleg_suchen"  # ab 1.53.0: Beleg zu einer Zahlung in Paperless suchen (Karte, nur lesen)
 # ab 1.54.0: ein Dokument überall löschen – Paperless (Papierkorb), Einträge im Assistenten samt der hier abgelegten
 # Datei in Synology Drive, offene Aufträge „Werte lesen“; für Knöpfe anderer peBs-Karten, nie für die Claude-Aufgabe
@@ -418,7 +423,7 @@ NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIE
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
                DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_LABOR_BELEGE, DIENST_BELEG_SUCHEN,
-               DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG)
+               DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG, DIENST_DOKUMENT_STAND, DIENST_BONZEILE)
 ALT_TAGE = 90  # so alt (Datum des Dokuments) muss es sein, damit es ohne Aufgabe von selbst abgeschlossen wird
 ALT_WARTEN_S = 30 * 60  # so lange nach der Auswertung: Zahlungsabgleich und Weitergabe sind dann durch
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“

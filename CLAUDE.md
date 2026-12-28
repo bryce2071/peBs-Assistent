@@ -56,6 +56,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
 | ✕ zum Leeren in Eingabe- und Suchfeldern (gemeinsamer Baustein) | `✕ zum Leeren` | Karte (`PebsLeeren`) |
 | Claude Chat-Archiv (Wortlaut der Chats, Markdown in Drive, Karte im Dashboard „Sonstiges“), Chat nachträglich übernehmen | `Chat-Archiv ab`, `Chat nachträglich` | `chat_logik.py`, `chat_archiv.py`, `__init__.py`, Karte (`PebsChatArchivKarte`) |
+| Nicht lesbare Zeile eines Kassenzettels als Bild, Stand je Paperless-Dokument für andere Karten | `Bonzeile ab 1.101.0` | `bonzeile.py`, `logik.py` (`dokument_stand`), `__init__.py` (`BonzeileAnsicht`), Karte (`_entZeileHtml`) |
 
 ## Versionsnummern und Releases
 
@@ -1296,6 +1297,18 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Tests, Beispiele und Kommentare nur mit erfundenen Namen und Orten (z. B. „Musterstadt“): keine echten Namen,
   Adressen, Koordinaten, Kennzeichen, Vertrags- oder Versichertennummern, Zugangsdaten oder Messwerte.
 - Beispiele für Geburtsdaten und PDF-Passwörter nur erfunden (z. B. „01.01.1980“), nie aus echten Dokumenten.
+
+## Nicht lesbare Zeilen von Kassenzetteln (Bonzeile ab 1.101.0)
+
+- Wunsch des Nutzers (28.12.2026): Bei einer nicht lesbaren Zeile will er wissen, welche es ist, den Bereich als Bild daneben
+  sehen und Formularfelder (Bezeichnung, Stückzahl, Einzelpreis, Kategorie). Eintrag und Felder liefert peBs Einkäufe ab
+  1.11.0 (`logik.unlesbar_eintrag`, Feld `ausschnitt`: `paperless_id`, `nr`, `preise` aller Zeilen), das Bild kommt von hier.
+- `bonzeile.py`: sucht die Preise aller Zeilen der Reihe nach im Textteil der archivierten PDF (längste gemeinsame Folge, so
+  ist auch bei gleichen Preisen klar, welche gemeint ist), schneidet die Zeile aus dem Scan und unterlegt sie hell. Preis
+  nicht gefunden: Bereich zwischen den Nachbarn (`genau` False). Kein Text oder kein Scan: 404, die Karte zeigt kein Bild.
+- Ansicht `/api/pebs_assistent/bonzeile/{pid}/{nr}/{preise}` (nur Dokumente aus der Liste), Dienst `bonzeile` nur zum Prüfen.
+- Dienst `dokument_stand` (`paperless_ids`) für die Paperless-Ordnung in peBs Strom & Wasser ab 1.33.0: Eintrag, Ort in
+  Synology Drive, offene Aufgaben, abgeschlossen. Felder nicht umbenennen, ohne dort mitzuziehen.
 
 ## Gemeinsame Bausteine (Stand 28.12.2026)
 
