@@ -91,6 +91,7 @@ from .const import (
     DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS,
     DIENST_ZUSAMMENHANG,
+    DIENST_CHAT_ARCHIV,
     DIENST_KORRIGIEREN,
     DIENST_VERTEILUNG,
     DIENST_WEITERLEITEN,
@@ -124,6 +125,7 @@ from .const import (
     NUR_ADMIN,
     NUR_ANTWORT,
     ORDNER,
+    SIGNAL_CHATS,
     SIGNAL_NEU,
     SPEICHER_SCHLUESSEL,
     SPEICHER_VERSION,
@@ -136,6 +138,9 @@ from .const import (
     WS_MAIL_TEXT,
     WS_ANWEISUNG,
     WS_ANZEIGE,
+    WS_CHAT,
+    WS_CHATS,
+    WS_CHATS_ABO,
     WS_GIROCODE,
     WS_MAILS,
     WS_MAILS_GMAIL,
@@ -159,6 +164,7 @@ DIENSTE = (
     DIENST_UEBERALL_LOESCHEN, DIENST_DUBLETTE, DIENST_LABOR_BELEGE, DIENST_LABOR_NACHHOLEN,
     DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN, DIENST_STEUER, DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS, DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG, DIENST_WEITERLEITEN, DIENST_KORRIGIEREN,
+    DIENST_CHAT_ARCHIV,
 )
 # Geprüft wird im Kern selbst (die Auswertung ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
@@ -207,6 +213,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_anweisung)
     websocket_api.async_register_command(hass, ws_anzeige)
     websocket_api.async_register_command(hass, ws_girocode)
+    websocket_api.async_register_command(hass, ws_chats)
+    websocket_api.async_register_command(hass, ws_chat)
+    websocket_api.async_register_command(hass, ws_chats_abonnieren)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
@@ -395,6 +404,58 @@ async def ws_girocode(hass: HomeAssistant, connection: websocket_api.ActiveConne
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Nur für Administratoren freigegeben.")
         return
     connection.send_result(msg["id"], await kern.girocode(msg["eintrag"], msg.get("iban") or ""))
+
+
+def _chat_kern(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+               ) -> Dokumentenimport | None:
+    """Claude Chat-Archiv: nur für Administratoren (die Chats enthalten alles, was besprochen wurde)."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return None
+    if not getattr(connection.user, "is_admin", False):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Das Chat-Archiv ist nur für Administratoren.")
+        return None
+    return kern
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_CHATS, vol.Optional("suche"): str})
+@websocket_api.async_response
+async def ws_chats(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ab 1.100.0: Liste der Chats (ohne Texte), Ordner in Drive – mit suche dazu die Treffer der Volltextsuche."""
+    kern = _chat_kern(hass, connection, msg)
+    if kern is not None:
+        connection.send_result(msg["id"], await kern.chats.liste(str(msg.get("suche") or "")))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_CHAT, vol.Required("chat"): str,
+                                  vol.Optional("markdown"): bool})
+@websocket_api.async_response
+async def ws_chat(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ab 1.100.0: ein Chat im Wortlaut – mit markdown nur der Text, wie er in Synology Drive steht (zum Kopieren)."""
+    kern = _chat_kern(hass, connection, msg)
+    if kern is None:
+        return
+    chat = await kern.chats.chat(msg["chat"], bool(msg.get("markdown")))
+    if chat is None:
+        connection.send_error(msg["id"], "unbekannt", "Diesen Chat gibt es im Archiv nicht (mehr).")
+        return
+    connection.send_result(msg["id"], chat)
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_CHATS_ABO})
+@callback
+def ws_chats_abonnieren(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ab 1.100.0: meldet der Karte des Chat-Archivs jede Änderung (chat = Kennung des geänderten Chats)."""
+    if _chat_kern(hass, connection, msg) is None:
+        return
+
+    @callback
+    def neu(kennung: str = "") -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], {"chat": kennung}))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_CHATS, neu)
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_ANWEISUNG})

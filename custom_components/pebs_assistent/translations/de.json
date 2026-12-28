@@ -1672,6 +1672,36 @@
           "description": "Bei aendern bzw. annehmen: Auswahl aus „verteilung“."
         }
       }
+    },
+    "chat_archiv": {
+      "name": "Claude Chat-Archiv",
+      "description": "Wortlaut eines Chats mit Claude sichern (nach jeder Antwort), Stand lesen, Titel ändern, löschen oder den Ordner in Synology Drive einstellen – nur Administratoren. Jeder Chat steht danach im Tab „Claude Chat-Archiv“ und als Markdown-Datei in Drive.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "speichern (Standard), stand, titel, loeschen, ordner oder drive (sofort nach Drive schreiben)."
+        },
+        "chat": {
+          "name": "Chat",
+          "description": "Kennung des Chats – Kleinbuchstaben, Ziffern und Bindestriche, z. B. Datum und Thema."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Titel des Chats (Liste, Dateiname in Drive)."
+        },
+        "eintraege": {
+          "name": "Einträge",
+          "description": "Liste aus rolle (nutzer, claude oder hinweis), text (Wortlaut) und zeit (ISO, freiwillig). Schon Gespeichertes kommt nicht doppelt."
+        },
+        "ersetzen": {
+          "name": "Ersetzen",
+          "description": "Den ganzen Chat durch diese Einträge ersetzen statt anzuhängen."
+        },
+        "ordner": {
+          "name": "Ordner in Drive",
+          "description": "Bei ordner: Pfad in Synology Drive mit Schrägstrich vorne, z. B. /home/Drive/Claude Chat-Archiv; leer = Standard."
+        }
+      }
     }
   }
 }

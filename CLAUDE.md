@@ -55,6 +55,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Aussehen und Bedienung der Karte | `Überschriften ab`, `Position halten`, `Suchfelder behalten`, `Kein Knopf im Knopf` | Karte |
 | Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
 | ✕ zum Leeren in Eingabe- und Suchfeldern (gemeinsamer Baustein) | `✕ zum Leeren` | Karte (`PebsLeeren`) |
+| Claude Chat-Archiv (Wortlaut der Chats, Markdown in Drive, Karte im Dashboard „Sonstiges“) | `Chat-Archiv ab` | `chat_logik.py`, `chat_archiv.py`, `__init__.py`, Karte (`PebsChatArchivKarte`) |
 
 ## Versionsnummern und Releases
 
@@ -82,6 +83,9 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 
 - Das Repo ist öffentlich: keine echten Namen, Adressen, Beträge, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits. Beispiele in den Tests sind frei erfunden („Stadtwerke Musterstadt“).
 - Echte Dokumente nur in Home Assistant ansehen; Inhalte nicht in den Chat übernehmen.
+- Claude Chat-Archiv (ab 1.100.0): Wortlaut nur in Home Assistant und im eingestellten Drive-Ordner – nie ins Repo,
+  in Tests nur erfundene Chats. Der Ordner des Nutzers steht in Home Assistant (Dienst `chat_archiv` mit aktion ordner),
+  nicht im Code.
 - Ordner in Synology Drive nur ansehen, wenn „Einsortieren“ eingeschaltet ist (sonst wartet der Nutzer auf seine neue Ordnerstruktur) – ausgenommen der Import-Ordner selbst mit seinen direkten Unterordnern, den der Posteingang jede Minute ansieht, und der Ordner von peBs Kontoauszüge, in den ein Finanzguru-Export gelegt wird. `verbindung_pruefen` listet keine Ordner auf.
 
 ## Aufbau
@@ -859,6 +863,29 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   verweist nur darauf). `kern._geraete_melden` gibt sie nach der Auswertung dorthin (Stand `dok["geraete_stand"]`, der
   Takt wiederholt bis `GERAETE_VERSUCHE`); ob es das Gerät schon gibt, entscheidet allein die Geräteverwaltung
   (`erkannt.py`): anlegen, verknüpfen oder über „Zu entscheiden“ fragen. Ältere Dokumente werden nicht nachgemeldet.
+- Chat-Archiv ab 1.100.0 (Wunsch des Nutzers, 28.12.2026: er schließt Chatfenster gleich, arbeitet nur am Tablet – dort
+  lässt sich in der Claude-App nicht archivieren – und will trotzdem alles nachlesen können, vollständig, automatisch nach
+  jeder Nachricht): Regeln ohne HA in `chat_logik.py` (`kennung_sauber`, `eintraege_sauber` – rolle nutzer|claude|hinweis,
+  auch role/content und JSON-Text –, `zusammenfuehren` – Überlappung am Ende und lange Blöcke weiter oben kommen nicht
+  doppelt, kurze wie „Ja“ dürfen sich wiederholen –, `uebersicht`, `markdown`, `dateiname`, `drive_pfad`
+  = `<Ordner>/<Jahr>/<MM Monat>/<JJJJ-MM-TT HH-MM Titel>.md` nach dem Beginn des Chats, `ordner_sauber`,
+  `ordner_anzeige` – „/home/Drive/…“ heißt „Meine Dateien/…“ –, `suchen`/`normen`/`norm` – Zeichen für Zeichen,
+  damit die Stellen gleich bleiben). Ablauf in `chat_archiv.py` (Klasse `ChatArchiv` am Kern als `chats`): Dienst
+  `chat_archiv` (NUR_ADMIN; aktion speichern|stand|titel|loeschen|ordner|drive), je Chat
+  `<config>/pebs_assistent/chats/<kennung>.json`, Liste ohne Texte im Store `pebs_assistent.chats` (dazu `ordner`,
+  leer = `<Ablage-Wurzel>/Claude Chat-Archiv`), `_cache` mit normierten Texten für die Suche. Nach jeder Änderung
+  `_drive_planen` (CHAT_DRIVE_PAUSE_S) → `drive_schreiben`: Ordner anlegen, PUT, alte Datei bei neuem Titel/Ordner
+  löschen; Stand je Chat in `drive` (pfad, zeit, stand = geaendert, fehler, versuche); `_nachholen` alle
+  CHAT_NACHHOLEN_S. `kern._ordnerliste` nimmt den Ordner aus (nie Ablageort für Dokumente). Websocket `chats` (suche),
+  `chat` (chat, markdown), `chats_abonnieren` (Signal SIGNAL_CHATS mit der Kennung) – alle nur Administratoren
+  (`_chat_kern`). Karte: eigene Klasse `PebsChatArchivKarte` (`custom:pebs-chat-archiv-karte`, Methoden mit `_ca`,
+  baut das Gerüst einmal und zeichnet nur `#ca-inhalt` neu – so behält das Suchfeld beim Tippen den Fokus), Mini-Markdown
+  `caMd`, Markierung der Treffer im DOM (`_caTrefferMarkieren`, `caNorm` wie `chat_logik.norm`), Einstellungen „Ordner in
+  Synology Drive“, Hilfe „So funktioniert's“; Hinweis auch in „Wichtig zu wissen“ der Karte des Assistenten. Wo die Karte
+  liegt: Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“ (`dashboard-sonstiges/chat-archiv`). Ordner beim Nutzer (in HA
+  eingestellt): „Gemeinsame Dateien/98 Archiv/…“ (sein Wunsch am 28.12.2026, statt „Meine Dateien“). Claude archiviert
+  nach jeder Antwort (Regel im Gedächtnis des Nutzers, nicht in diesem Repo): Nachricht und Antwort im Wortlaut als
+  letzter Aufruf vor der Antwort, dieselbe Antwort danach ausgeben. Tests: `tests/test_chat_archiv.py`.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die

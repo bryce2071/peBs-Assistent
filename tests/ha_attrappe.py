@@ -412,9 +412,9 @@ def async_call_later(hass: FakeHass, verzoegerung: float, aktion: Callable[..., 
     return abbrechen
 
 
-def async_dispatcher_send(hass: FakeHass, signal: str) -> None:
+def async_dispatcher_send(hass: FakeHass, signal: str, *argumente: Any) -> None:
     for rueckruf in list(hass.signale.get(signal, [])):
-        rueckruf()
+        rueckruf(*argumente)
 
 
 def async_dispatcher_connect(hass: FakeHass, signal: str, rueckruf: Callable[[], None]) -> Callable[[], None]:

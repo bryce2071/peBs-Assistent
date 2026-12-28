@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.99.1"
+VERSION = "1.100.0"
 REPO = "https://github.com/bryce2071/peBs-Assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -29,10 +29,14 @@ WS_MAILS_GMAIL = f"{DOMAIN}/mails_gmail"  # ab 1.75.0: Suchwörter im ganzen Gma
 WS_ANWEISUNG = f"{DOMAIN}/anweisung"  # Einstellungen: kurzer Text für die Claude-Aufgaben, Arbeitsanweisung
 WS_ANZEIGE = f"{DOMAIN}/anzeige"  # je Benutzer: Standardansicht von „Zu tun“, bis wann die Liste angesehen ist
 WS_GIROCODE = f"{DOMAIN}/girocode"  # ab 1.98.0: GiroCode für eine offene Überweisung (nur Antwort, speichert nichts)
+WS_CHATS = f"{DOMAIN}/chats"  # ab 1.100.0: Claude Chat-Archiv – Liste der Chats, Volltextsuche (nur Administratoren)
+WS_CHAT = f"{DOMAIN}/chat"  # ab 1.100.0: ein Chat im Wortlaut, auf Wunsch als Markdown
+WS_CHATS_ABO = f"{DOMAIN}/chats_abonnieren"  # ab 1.100.0: Meldung nach jeder Änderung im Chat-Archiv
 ZU_TUN_ANSICHTEN = ("frist", "eingang")  # „Zu tun“: nach Frist (Standard) oder neueste zuerst
 KARTE_TYP = "custom:pebs-assistent-karte"
 ORT_ASSISTENT = "assistent"  # Schlüssel der eigenen Karte unter den gefundenen Orten
 SIGNAL_NEU = f"{DOMAIN}_neu"
+SIGNAL_CHATS = f"{DOMAIN}_chats"  # ab 1.100.0: Chat-Archiv geändert (Kennung des Chats)
 
 # Speicher
 SPEICHER_VERSION = 1
@@ -235,6 +239,15 @@ SCHLUESSEL_BYTES = 512
 # nur auf Knopfdruck in der Karte)
 MAIL_SPEICHER = f"{DOMAIN}.mails"
 MAIL_ORDNER = "mails"  # Texte der Mails: <config>/pebs_assistent/mails/<id>.txt
+
+# Claude Chat-Archiv (ab 1.100.0): Wortlaut der Chats mit Claude, je Chat eine Datei, Kopie als Markdown in Drive
+DIENST_CHAT_ARCHIV = "chat_archiv"  # Claude schreibt nach jeder Antwort Nachricht und Antwort hierher
+CHAT_SPEICHER = f"{DOMAIN}.chats"  # Liste der Chats (ohne Texte) und der Ordner in Drive
+CHAT_ORDNER = "chats"  # Wortlaut je Chat: <config>/pebs_assistent/chats/<kennung>.json
+CHAT_DRIVE_NAME = "Claude Chat-Archiv"  # Ordner in Drive ohne Einstellung: <Ablage-Wurzel>/Claude Chat-Archiv
+CHAT_DRIVE_PAUSE_S = 5  # nach einer Änderung kurz sammeln, dann die Datei in Drive schreiben
+CHAT_NACHHOLEN_S = 15 * 60  # so oft wird nachgeholt, was in Drive fehlt oder veraltet ist
+CHAT_DRIVE_VERSUCHE = 40  # danach nur noch auf Knopfdruck (etwa 10 Stunden lang alle 15 Minuten)
 MAIL_ABRUF_S = 10 * 60  # so oft wird das Postfach angesehen (dazu bei jeder neuen Mail laut IMAP-Integration)
 MAIL_ERSTER_ABRUF_TAGE = 3  # beim Einschalten: Mails der letzten Tage
 MAIL_UEBERLAPPUNG_S = 2 * 86400  # gesucht wird ab dem letzten Abruf minus zwei Tage (verspätet zugestellte Mails)
@@ -399,7 +412,7 @@ NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIE
              DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_LABOR_NACHHOLEN,
              DIENST_BELEG_SUCHEN,
              DIENST_UEBERALL_LOESCHEN, DIENST_DUBLETTE, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
-             DIENST_KORRIGIEREN,
+             DIENST_KORRIGIEREN, DIENST_CHAT_ARCHIV,
              DIENST_STEUER_NACHTRAGEN)  # nur Administratoren
 NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIENST_OFFENE_AUFTRAEGE,
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,

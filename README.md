@@ -646,6 +646,16 @@ German user interface.*
   Claude · … Aufgaben“ (ebenso „(N neu)“ und „neue Antwort von Claude“) springt so, dass der Balken direkt unter der
   Kopfleiste steht – vorher stand er ganz unten am Bildrand. Hinweise ohne eigenen Bereich (mögliche Zahlung gefunden,
   Buchung fehlt, Dokumente werden noch ausgewertet) stehen über „Zu entscheiden“.
+- **Claude Chat-Archiv** (ab 1.100.0): Claude schreibt nach jeder Antwort im Chat deine Nachricht und die eigene
+  Antwort im vollen Wortlaut hierher (Dienst `chat_archiv`, nur Administratoren) – so lässt sich jedes Chatfenster
+  gleich schließen und alles später nachlesen. Die Karte `custom:pebs-chat-archiv-karte` (eigener Kartentyp, z. B. als
+  Tab „Claude Chat-Archiv“) zeigt die Chats nach Monaten, sucht in allen (Titel und Text, ohne Groß-/Kleinschreibung,
+  Sprung zur Fundstelle mit ↑ ↓), kopiert einen ganzen Chat in die Zwischenablage und löscht ihn auf Wunsch. Je Chat
+  legt der Assistent eine Markdown-Datei in Synology Drive ab: `<Ordner>/<Jahr>/<MM Monat>/<JJJJ-MM-TT HH-MM
+  Titel>.md`, aktualisiert nach jeder Nachricht; der Ordner ist in der Karte einstellbar (ohne Einstellung
+  `<Ablage-Wurzel>/Claude Chat-Archiv`), schlägt das Schreiben fehl, versucht er es alle 15 Minuten wieder. Doppelt wird
+  nichts gespeichert: Schickt Claude Einträge noch einmal (Zeitüberschreitung, Überlappung), kommt nur Neues dazu.
+  Gesichert wird der Gesprächstext, keine Zwischenschritte.
 - Sensoren `sensor.pebs_assistent_zu_tun` (offene Aufgaben, nächste Frist, Zahlungen zu bestätigen),
   `sensor.pebs_assistent_in_arbeit` und `sensor.pebs_assistent_rezepte` (offene Rezepte; Attribute `bald`,
   `abgelaufen`, `naechster_ablauf` und die Liste – Medikamente nicht im Verlauf).
@@ -828,6 +838,7 @@ es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einka
 | Dienst | Zweck |
 |---|---|
 | `pebs_assistent.offene_dokumente` | für die Claude-Aufgabe: wartende Dokumente mit Text und Rahmendaten |
+| `pebs_assistent.chat_archiv` | ab 1.100.0: Claude Chat-Archiv (nur Administratoren) – `aktion` speichern (Standard: `chat` = Kennung, `titel`, `eintraege` [{rolle nutzer/claude/hinweis, text, zeit}], `ersetzen`), `stand` (mit `chat`: Anzahl und letzte Einträge; ohne: die letzten Chats), `titel`, `loeschen` (auch die Datei in Drive), `ordner` (Ordner in Drive, leer = Standard), `drive` (jetzt nach Drive schreiben) |
 | `pebs_assistent.korrigieren` | ab 1.88.0: zurücknehmen, ändern oder weitergeben, was ein Dokument in einer anderen peBs-Integration bewirkt hat (nur Administratoren) |
 | `pebs_assistent.auswertung_speichern` | Ergebnis speichern, Paperless und Ablage aktualisieren |
 | `pebs_assistent.lauf` | Rückmeldung der Aufgabe nach jedem Lauf |
@@ -924,6 +935,11 @@ bzw. nehmen sie an; Aufgaben, Rückfragen und Vergleich laufen über `aufgabe`,
   hebt das Ereignis `mobile_app.share` wie jedes Ereignis einige Tage in seiner Datenbank auf – wer das nicht möchte,
   schließt es im Recorder aus (`recorder: exclude: event_types: - mobile_app.share`). Die Medikamente stehen nicht
   im Verlauf des Sensors `sensor.pebs_assistent_rezepte`; die Diagnose enthält nur Zahlen.
+- Claude Chat-Archiv (ab 1.100.0): Der Wortlaut der Chats liegt je Chat in `<config>/pebs_assistent/chats/` (die
+  Liste ohne Texte in `.storage/pebs_assistent.chats`) und als Markdown-Datei im eingestellten Ordner in Synology Drive
+  – sehen kann ihn dort jeder, der den Ordner öffnen darf. In Home Assistant liest die Karte nur für Administratoren;
+  Dienst und Websocket-Befehle sind ebenso nur für Administratoren. Gelöscht wird nur auf deinen Knopfdruck (hier und
+  die Datei in Drive). Home Assistant hebt Dienstaufrufe einige Tage in seiner Datenbank auf (große nicht).
 - API-Token und Adresse der Aufgabe liegen in `<config>/pebs_assistent/sofort.json` (Rechte 600), nie in Dienst-
   Antworten, Sensoren oder im Log; die Karte schickt den Token verschlüsselt mit einem Einmalschlüssel.
 - Passwörter für PDFs (ab 1.57.0) liegen genauso in `<config>/pebs_assistent/pdf_passwoerter.json` (Rechte 600) –

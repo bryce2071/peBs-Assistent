@@ -1672,6 +1672,36 @@
           "description": "For aendern or annehmen: choice from “verteilung”."
         }
       }
+    },
+    "chat_archiv": {
+      "name": "Claude chat archive",
+      "description": "Store the wording of a chat with Claude (after every answer), read its state, rename, delete or set the Synology Drive folder – administrators only. Every chat then shows in the tab “Claude Chat-Archiv” and as a Markdown file in Drive.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "speichern (default), stand, titel, loeschen, ordner or drive (write to Drive now)."
+        },
+        "chat": {
+          "name": "Chat",
+          "description": "ID of the chat – lower-case letters, digits and hyphens, e.g. date and topic."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Title of the chat (list, file name in Drive)."
+        },
+        "eintraege": {
+          "name": "Entries",
+          "description": "List of rolle (nutzer, claude or hinweis), text (wording) and zeit (ISO, optional). Entries already stored are not added twice."
+        },
+        "ersetzen": {
+          "name": "Replace",
+          "description": "Replace the whole chat with these entries instead of appending."
+        },
+        "ordner": {
+          "name": "Drive folder",
+          "description": "With ordner: path in Synology Drive with a leading slash, e.g. /home/Drive/Claude Chat-Archiv; empty = default."
+        }
+      }
     }
   }
 }

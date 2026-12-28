@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.99.1";
+const VERSION = "1.100.0";
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
 const DOMAIN = "pebs_assistent";
@@ -7422,6 +7422,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen.",
       "<b>Verarbeitet und weitergeleitet an (neu in 1.85):</b> Jedes aufgeklappte Dokument listet untereinander auf, wo es überall angekommen ist – jede peBs-Integration mit dem Bereich dort (z. B. Gehaltsabrechnungen: Lohnsteuerbescheinigungen · 2025, der Vertrag in den Versicherungen, die Gruppe in der Kostenaufstellung), dazu Zahlungen, Steuer, Rezepte, Paperless und der Ordner in Drive. „Öffnen“ springt hin. So siehst du beim Kontrollieren der Importe gleich, ob alles richtig gelandet ist. Ist Claude unsicher, wohin ein Dokument gehört, wird nichts automatisch weitergeleitet: „Weiterleiten an …?“ steht dann im Dokument und unter „Zu tun“ und wartet auf dein Ja oder Nein.",
       this._hass?.services?.pebs_geraeteverwaltung && "<b>Als Gerät übernehmen (neu in 1.81):</b> Unter jedem ausgewerteten Dokument (z. B. Rechnung, Typenschild, Systembericht) legt der Knopf ein Gerät in peBs Geräteverwaltung an – mit Seriennummer, Modell, Kaufpreis usw. aus den Eckdaten und dem Dokument gleich dabei. Danach öffnet sich das Gerät dort zum Prüfen und Ergänzen. Gibt es das Gerät schon (gleiche Seriennummer), werden nur leere Felder gefüllt.",
       this._anbieter().length && `<b>Dubletten aus allen Integrationen (neu in 1.91):</b> Auch die anderen peBs-Integrationen prüfen ihre Einträge auf Doppeltes. Was sicher doppelt ist, sortieren sie selbst aus – oben unter „Zu tun“ steht dann nur eine Meldung mit „OK“ und „Doch keine – zurückholen“, keine Aufgabe. Ist es nicht sicher, steht unter „Zu entscheiden“ die Frage „Ist das doppelt?“, und direkt darunter siehst du beide Dokumente nebeneinander (am Handy untereinander).`,
@@ -10833,6 +10834,681 @@ class PebsZahlungenKarte extends PebsAssistentKarte {
   _kontextLesen() { /* Sprünge (?pebs=…) gelten der Karte des Assistenten */ }
 }
 
+/* ------------------------------------------------------------------ Claude Chat-Archiv (ab 1.100.0)
+ * Der Wortlaut aller Chats mit Claude: Liste nach Monaten, Volltextsuche, Lesen, ganzen Chat kopieren, löschen. Claude
+ * schreibt nach jeder Antwort Nachricht und Antwort über den Dienst chat_archiv hierher; der Assistent legt je Chat eine
+ * Markdown-Datei in Synology Drive ab (Ordner einstellbar). Eigener Kartentyp – im Dashboard „Sonstiges“ als Tab
+ * „Claude Chat-Archiv“ –, nur für Administratoren. Daten über die Websocket-Befehle chats, chat und chats_abonnieren. */
+const CA_MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+  "November", "Dezember"];
+const CA_ROLLE = { nutzer: "Du", claude: "Claude", hinweis: "Hinweis" };
+const CA_OFFENE_MONATE = 2; // so viele Monate stehen aufgeklappt da, ältere zugeklappt
+
+/* Für Suche und Markierung: klein, ohne Akzente – Zeichen für Zeichen (gleich wie chat_logik.norm im Assistenten). */
+const caNorm = (s) => {
+  const t = String(s ?? "");
+  let aus = "";
+  for (let i = 0; i < t.length; i++) {
+    const z = t[i].normalize("NFD")[0].toLowerCase()[0];
+    aus += z || t[i];
+  }
+  return aus;
+};
+const caWoerter = (suche) => caNorm(suche).split(/\s+/).filter(Boolean).slice(0, 8);
+const caDatum = (iso) => {
+  const d = new Date(iso || NaN);
+  if (Number.isNaN(d.getTime())) return "";
+  const z = (n) => String(n).padStart(2, "0");
+  return `${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+};
+const caKurz = (iso) => {
+  const d = new Date(iso || NaN);
+  if (Number.isNaN(d.getTime())) return "";
+  const z = (n) => String(n).padStart(2, "0");
+  return `${z(d.getDate())}.${z(d.getMonth() + 1)}., ${z(d.getHours())}:${z(d.getMinutes())}`;
+};
+
+/* Wenig Markdown – genug für Claudes Antworten: Überschriften, fett, kursiv, Code, Listen, Tabellen, Zitate, Links
+ * (nur https/http). Alles wird vorher maskiert; es entsteht kein HTML aus dem Text selbst. */
+const caMdInline = (t) => {
+  let s = esc(t);
+  s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[\s(„"])\*([^*\s][^*\n]*?)\*(?=[\s).,;:!?“"]|$)/g, "$1<em>$2</em>");
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  return s;
+};
+const caMd = (roh) => {
+  const zeilen = String(roh ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const aus = [];
+  let absatz = [];
+  let liste = null;
+  let tabelle = null;
+  const absatzZu = () => { if (absatz.length) aus.push(`<p>${absatz.join("<br>")}</p>`); absatz = []; };
+  const listeZu = () => { if (liste) aus.push(`<${liste.art}>${liste.punkte.map((p) => `<li>${p}</li>`).join("")}</${liste.art}>`); liste = null; };
+  const tabelleZu = () => {
+    if (tabelle) {
+      const reihen = tabelle.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+      const zellen = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => caMdInline(c.trim()));
+      const [kopf, ...rest] = reihen.map(zellen);
+      aus.push(`<div class="ca-tab"><table><thead><tr>${(kopf || []).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rest.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+    }
+    tabelle = null;
+  };
+  const alleZu = () => { absatzZu(); listeZu(); tabelleZu(); };
+  for (let i = 0; i < zeilen.length; i++) {
+    const z = zeilen[i];
+    if (/^\s*```/.test(z)) {
+      alleZu();
+      const code = [];
+      for (i++; i < zeilen.length && !/^\s*```/.test(zeilen[i]); i++) code.push(zeilen[i]);
+      aus.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(z)) { absatzZu(); listeZu(); (tabelle = tabelle || []).push(z); continue; }
+    tabelleZu();
+    if (!z.trim()) { absatzZu(); listeZu(); continue; }
+    let m = z.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+    if (m) { absatzZu(); listeZu(); aus.push(`<div class="ca-h">${caMdInline(m[2])}</div>`); continue; }
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(z)) { absatzZu(); listeZu(); aus.push("<hr>"); continue; }
+    m = z.match(/^\s*>\s?(.*)$/);
+    if (m) { absatzZu(); listeZu(); aus.push(`<blockquote>${caMdInline(m[1])}</blockquote>`); continue; }
+    m = z.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+    if (m) {
+      absatzZu();
+      const art = /\d/.test(m[2]) ? "ol" : "ul";
+      if (!liste || liste.art !== art) { listeZu(); liste = { art, punkte: [] }; }
+      liste.punkte.push(`${m[1].length >= 2 ? "&nbsp;&nbsp;" : ""}${caMdInline(m[3])}`);
+      continue;
+    }
+    if (liste && /^\s{2,}\S/.test(z)) { liste.punkte[liste.punkte.length - 1] += `<br>${caMdInline(z.trim())}`; continue; }
+    listeZu();
+    absatz.push(caMdInline(z));
+  }
+  alleZu();
+  return aus.join("");
+};
+
+class PebsChatArchivKarte extends HTMLElement {
+  static getStubConfig() { return {}; }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    PebsPosition.anbinden(this.shadowRoot); // Position halten (gemeinsamer Baustein)
+    this._mk = new PebsMarkieren(this.shadowRoot); // Text markieren und kopieren
+    PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren im Suchfeld
+    PebsAktualisieren.anbinden(this.shadowRoot); // animierter Aktualisieren-Knopf
+    this._caDaten = null; // Antwort von chats (Liste, Ordner)
+    this._caSuche = "";
+    this._caTreffer = null; // Treffer der Volltextsuche je Chat
+    this._caOffen = ""; // Kennung des geöffneten Chats
+    this._caChat = null; // geöffneter Chat mit allen Einträgen
+    this._caZiel = null; // Nummer des Eintrags, zu dem gesprungen wird
+    this._caFehler = "";
+    this._caGeladen = 0;
+    this._caFrage = false; // Löschen bestätigen
+    this._caMeldungText = null; // { text, fehler }
+    this._caMonate = new Map(); // Monat → aufgeklappt (true/false), sonst Standard
+    this._caMarken = [];
+    this._caMarkeNr = 0;
+    this._caListePos = ""; // zuletzt geöffneter Chat – beim Zurück wieder ins Bild
+    this._caAufgebaut = false;
+  }
+
+  setConfig(config) { this._config = config || {}; }
+
+  getCardSize() { return 10; }
+
+  getGridOptions() { return { columns: "full" }; }
+
+  set hass(hass) {
+    const erstes = !this._hass;
+    this._hass = hass;
+    if (erstes) {
+      this._caAufbauen();
+      this._caLaden();
+    }
+    if (!this._caAbo) this._caAbonnieren();
+  }
+
+  connectedCallback() { if (this._hass && !this._caAbo) this._caAbonnieren(); }
+
+  disconnectedCallback() {
+    const abo = this._caAbo;
+    this._caAbo = null;
+    Promise.resolve(abo).then((ab) => { if (typeof ab === "function") ab(); }).catch(() => null);
+  }
+
+  _caAbonnieren() {
+    if (!this._hass?.connection?.subscribeMessage || !this._hass.user?.is_admin) return;
+    this._caAbo = this._hass.connection.subscribeMessage((ev) => this._caGeaendert(ev?.chat || ""),
+      { type: `${DOMAIN}/chats_abonnieren` }).catch(() => null);
+  }
+
+  _caGeaendert(kennung) {
+    clearTimeout(this._caUhr);
+    this._caUhr = setTimeout(async () => {
+      await this._caLaden(false);
+      if (this._caOffen && (!kennung || kennung === this._caOffen)) await this._caOeffnen(this._caOffen, null, true);
+    }, 600);
+  }
+
+  // ---------------------------------------------------------------- Daten
+
+  async _caLaden(zeichnen = true) {
+    if (!this._hass) return;
+    if (!this._hass.user?.is_admin) {
+      this._caFehler = "Das Chat-Archiv ist nur für Administratoren.";
+      this._caZeichnen();
+      return;
+    }
+    try {
+      const d = await this._hass.callWS({ type: `${DOMAIN}/chats`, ...(this._caSuche.trim() ? { suche: this._caSuche } : {}) });
+      this._caDaten = d;
+      this._caTreffer = this._caSuche.trim() ? d.treffer || {} : null;
+      this._caFehler = "";
+      this._caGeladen = Date.now();
+    } catch (err) {
+      this._caFehler = err?.message || String(err);
+    }
+    if (zeichnen || !this._caOffen) this._caZeichnen();
+    else this._caKopfZeichnen();
+  }
+
+  async _caOeffnen(kennung, nr = null, still = false) {
+    try {
+      const chat = await this._hass.callWS({ type: `${DOMAIN}/chat`, chat: kennung });
+      const alt = this._caOffen === kennung ? this._caChat : null;
+      this._caOffen = kennung;
+      this._caChat = chat;
+      this._caListePos = kennung;
+      if (!still) { this._caZiel = nr; this._caFrage = false; }
+      // Neue Einträge im offenen Chat: nur unten anhängen, damit die Ansicht stehen bleibt
+      if (still && alt && this._caAnhaengen(alt, chat)) return;
+      this._caZeichnen();
+      if (!still) this._caHinRollen();
+    } catch (err) {
+      this._caMeldung(`Chat nicht geladen: ${err?.message || err}`, true);
+    }
+  }
+
+  async _caDienst(daten) {
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "chat_archiv", service_data: daten, return_response: true });
+      return r?.response || null;
+    } catch (err) {
+      this._caMeldung(`Fehler: ${err?.message || err}`, true);
+      return null;
+    }
+  }
+
+  _caMeldung(text, fehler = false) {
+    this._caMeldungText = { text, fehler };
+    clearTimeout(this._caMeldungUhr);
+    this._caMeldungUhr = setTimeout(() => { this._caMeldungText = null; this._caMeldungZeichnen(); }, fehler ? 9000 : 6000);
+    this._caMeldungZeichnen();
+  }
+
+  // ---------------------------------------------------------------- Aufbau (einmal) und Zeichnen (nur der Inhalt)
+
+  _caAufbauen() {
+    if (this._caAufgebaut) return;
+    this._caAufgebaut = true;
+    this.shadowRoot.innerHTML = `<style>${this._caCss()}</style>
+      <ha-card>
+        <div class="ca-kopf">
+          <div class="ca-titelzeile">
+            <div class="ca-titel"><ha-icon icon="mdi:chat-processing-outline"></ha-icon><span>Claude Chat-Archiv</span></div>
+            <button class="ca-rund" data-aktion="laden" data-pebs-ak title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button>
+          </div>
+          <div class="ca-unter" id="ca-unter"></div>
+          <div class="ca-stand" id="ca-stand"></div>
+          <div class="ca-suchzeile">
+            <ha-icon icon="mdi:magnify"></ha-icon>
+            <input type="search" name="ca-suche" placeholder="Alle Chats durchsuchen …" autocomplete="off" enterkeyhint="search">
+          </div>
+        </div>
+        <div id="ca-meldung"></div>
+        <div id="ca-inhalt" class="ca-inhalt"></div>
+      </ha-card>`;
+    const feld = this.shadowRoot.querySelector('input[name="ca-suche"]');
+    feld.addEventListener("input", () => {
+      this._caSuche = feld.value;
+      clearTimeout(this._caSuchUhr);
+      this._caSuchUhr = setTimeout(() => {
+        if (this._caOffen && this._caSuche.trim()) { this._caOffen = ""; this._caChat = null; }
+        this._caLaden();
+      }, 300);
+    });
+    feld.addEventListener("keydown", (e) => { if (e.key === "Enter") feld.blur(); });
+    this.shadowRoot.addEventListener("click", (e) => this._caKlick(e));
+    this.shadowRoot.addEventListener("toggle", (e) => {
+      const d = e.target;
+      if (d?.dataset?.monat) this._caMonate.set(d.dataset.monat, d.open);
+    }, true);
+  }
+
+  _caKopfZeichnen() {
+    const d = this._caDaten;
+    const unter = this.shadowRoot.getElementById("ca-unter");
+    const stand = this.shadowRoot.getElementById("ca-stand");
+    if (!unter || !stand) return;
+    const n = d?.chats?.length || 0;
+    unter.textContent = d ? `${n} ${n === 1 ? "Chat" : "Chats"} · Kopie je Chat in Synology Drive: ${d.ordner_anzeige || "–"}` : "";
+    stand.textContent = pebsStand(this._caGeladen);
+  }
+
+  _caMeldungZeichnen() {
+    const el = this.shadowRoot.getElementById("ca-meldung");
+    if (!el) return;
+    const m = this._caMeldungText;
+    el.innerHTML = m ? `<div class="ca-meldung ${m.fehler ? "fehler" : ""}">${esc(m.text)}</div>` : "";
+  }
+
+  _caZeichnen() {
+    this._caAufbauen();
+    this._caKopfZeichnen();
+    this._caMeldungZeichnen();
+    const inhalt = this.shadowRoot.getElementById("ca-inhalt");
+    if (!inhalt) return;
+    if (this._caFehler && !this._caDaten) {
+      inhalt.innerHTML = `<div class="ca-leer fehler">${esc(this._caFehler)}</div>`;
+      return;
+    }
+    if (!this._caDaten) {
+      inhalt.innerHTML = '<div class="ca-leer">Wird geladen …</div>';
+      return;
+    }
+    inhalt.innerHTML = this._caOffen && this._caChat ? this._caLesenHtml() : this._caListeHtml();
+    if (this._caOffen && this._caChat) this._caTrefferMarkieren();
+  }
+
+  // ---------------------------------------------------------------- Liste
+
+  _caDriveText(c) {
+    const d = c.drive || {};
+    if (d.fehler) return '<span class="ca-drive fehler" title="Synology Drive: noch nicht gesichert">⚠ Drive</span>';
+    if (!d.pfad || d.stand !== c.geaendert) return '<span class="ca-drive warte" title="Wird gleich in Synology Drive gesichert">⏳ Drive</span>';
+    return '<span class="ca-drive ok" title="In Synology Drive gesichert">✓ Drive</span>';
+  }
+
+  _caListeHtml() {
+    const d = this._caDaten;
+    const suche = this._caSuche.trim();
+    let chats = [...(d.chats || [])].sort((a, b) => String(b.beginn || "").localeCompare(String(a.beginn || "")));
+    if (this._caTreffer) chats = chats.filter((c) => this._caTreffer[c.kennung]);
+    const teile = [];
+    if (suche) {
+      const fund = chats.reduce((s, c) => s + (this._caTreffer[c.kennung]?.anzahl || 0), 0);
+      teile.push(`<div class="ca-suchinfo">${chats.length ? `${chats.length} ${chats.length === 1 ? "Chat" : "Chats"} mit „${esc(suche)}“ · ${fund} ${fund === 1 ? "Fundstelle" : "Fundstellen"}` : `Kein Chat mit „${esc(suche)}“.`}</div>`);
+    } else if (!chats.length) {
+      teile.push(`<div class="ca-leer">Noch keine Chats im Archiv. Claude schreibt jeden Chat nach jeder Antwort hierher – sobald der erste gesichert ist, steht er hier.</div>`);
+    }
+    const monate = new Map();
+    for (const c of chats) {
+      const dt = new Date(c.beginn || c.angelegt || NaN);
+      const schluessel = Number.isNaN(dt.getTime()) ? "ohne" : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+      if (!monate.has(schluessel)) monate.set(schluessel, { name: Number.isNaN(dt.getTime()) ? "Ohne Datum" : `${CA_MONATE[dt.getMonth()]} ${dt.getFullYear()}`, chats: [] });
+      monate.get(schluessel).chats.push(c);
+    }
+    let nr = 0;
+    for (const [schluessel, m] of monate) {
+      const offen = suche || (this._caMonate.has(schluessel) ? this._caMonate.get(schluessel) : nr < CA_OFFENE_MONATE)
+        || m.chats.some((c) => c.kennung === this._caListePos);
+      nr++;
+      teile.push(`<details class="ca-monat" data-monat="${esc(schluessel)}" ${offen ? "open" : ""}>
+        <summary><span>${esc(m.name)}</span><span class="ca-anzahl">${m.chats.length}</span><ha-icon class="ca-pfeil" icon="mdi:chevron-down"></ha-icon></summary>
+        <div class="ca-liste">${m.chats.map((c) => this._caZeileHtml(c)).join("")}</div>
+      </details>`);
+    }
+    teile.push(this._caEinstellungenHtml(), this._caHilfeHtml());
+    return teile.join("");
+  }
+
+  _caZeileHtml(c) {
+    const t = this._caTreffer?.[c.kennung];
+    const zeit = caKurz(c.beginn);
+    const bis = c.ende && caKurz(c.ende) !== zeit ? ` – ${caKurz(c.ende)}` : "";
+    const stellen = (t?.stellen || []).map((s) => `<button class="ca-stelle" data-aktion="oeffnen" data-chat="${esc(c.kennung)}" data-nr="${s.nr}"><span class="ca-stelle-wer">${esc(CA_ROLLE[s.rolle] || s.rolle)}:</span> ${esc(s.ausschnitt)}</button>`).join("");
+    return `<div class="ca-eintrag" data-chat-zeile="${esc(c.kennung)}">
+      <button class="ca-zeile" data-aktion="oeffnen" data-chat="${esc(c.kennung)}">
+        <span class="ca-z-titel">${esc(c.titel || c.kennung)}</span>
+        <span class="ca-z-meta">${esc(zeit + bis)} · ${c.anzahl} ${c.anzahl === 1 ? "Eintrag" : "Einträge"}${t ? ` · ${t.anzahl} ${t.anzahl === 1 ? "Treffer" : "Treffer"}` : ""} · ${this._caDriveText(c)}</span>
+        ${c.vorschau && !t ? `<span class="ca-z-vorschau">${esc(c.vorschau)}</span>` : ""}
+      </button>${stellen}
+    </div>`;
+  }
+
+  _caEinstellungenHtml() {
+    const d = this._caDaten;
+    const fehler = (d.chats || []).filter((c) => c.drive?.fehler);
+    return `<details class="ca-einst">
+      <summary><ha-icon icon="mdi:folder-cog-outline"></ha-icon><span>Ordner in Synology Drive</span><ha-icon class="ca-pfeil" icon="mdi:chevron-down"></ha-icon></summary>
+      <div class="ca-einst-inhalt">
+        <div>Jetzt: <b>${esc(d.ordner_anzeige || "–")}</b>${d.standard ? " (Standard)" : ""}</div>
+        <div class="ca-klein">Darin je Jahr und Monat ein Ordner, z. B. „2026/12 Dezember“, und je Chat eine Datei „Datum Uhrzeit Titel.md“. Pfad mit „/“ vorne, so wie die WebDAV-Verbindung ihn sieht (z. B. „/Gemeinsame Dateien/…“) – „Meine Dateien/…“ geht auch. Leer = Standard (${esc(d.standard_anzeige || "")}).</div>
+        ${d.webdav ? "" : '<div class="ca-klein fehler">Keine WebDAV-Verbindung im Assistenten eingestellt – ohne sie gibt es keine Kopie in Drive.</div>'}
+        <div class="ca-ordnerzeile"><input type="text" name="ca-ordner" placeholder="${esc(d.ordner || "")}" value="${esc(d.standard ? "" : d.ordner || "")}"><button class="ca-knopf" data-aktion="ordner">Speichern</button></div>
+        ${fehler.length ? `<div class="ca-klein fehler">${fehler.length} ${fehler.length === 1 ? "Chat ist" : "Chats sind"} noch nicht in Drive: ${esc(fehler[0].drive.fehler)}</div>` : ""}
+        <button class="ca-knopf flach" data-aktion="drive-alle"><ha-icon icon="mdi:cloud-upload-outline"></ha-icon>Alle Chats neu nach Drive schreiben</button>
+      </div>
+    </details>`;
+  }
+
+  _caHilfeHtml() {
+    const d = this._caDaten;
+    const punkte = [
+      "<b>Automatisch:</b> Claude schreibt nach jeder Antwort deine Nachricht und die eigene Antwort im vollen Wortlaut hierher – du musst nichts sagen und kannst das Chatfenster danach gleich schließen.",
+      "<b>Was drinsteht:</b> der Gesprächstext, also deine Nachrichten und Claudes Antworten. Zwischenschritte (Suchen, Werkzeuge, Rechnungen im Hintergrund) stehen nicht drin – was dabei herauskam, steht in der Antwort. Hinweise (grau) sagen z. B., wenn der Anfang eines Chats nur als Zusammenfassung erhalten ist.",
+      `<b>Synology Drive:</b> Je Chat eine Textdatei (Markdown) in „${esc(d?.ordner_anzeige || "")}“, darin je Jahr und Monat ein Ordner. Die Datei wird nach jeder Nachricht aktualisiert; ändert sich der Titel, kommt sie unter dem neuen Namen und die alte weg. ✓ Drive = gesichert, ⏳ = kommt gleich, ⚠ = hat nicht geklappt (der Assistent versucht es alle 15 Minuten wieder). Die Datei lässt sich mit jedem Texteditor öffnen. Den Ordner stellst du unter „Ordner in Synology Drive“ ein.`,
+      "<b>Suchen:</b> Das Suchfeld sucht in allen Chats (Titel und Text, Groß-/Kleinschreibung egal). Ein Tipp auf eine Fundstelle öffnet den Chat genau dort; im Chat springen ↑ ↓ von Treffer zu Treffer.",
+      "<b>Kopieren und löschen:</b> „Ganzen Chat kopieren“ legt den Text so in die Zwischenablage, wie er in Drive steht – zum Einfügen in einen neuen Chat mit Claude. „Chat löschen“ löscht ihn hier und die Datei in Drive.",
+      "<b>Ohne Verbindung:</b> Erreicht Claude Home Assistant gerade nicht, fehlt die Nachricht hier. Claude schickt beim nächsten Mal die fehlenden mit; doppelt wird nichts gespeichert.",
+      "<b>Wer es sieht:</b> Nur Administratoren in Home Assistant. In Drive alle, die den Ordner öffnen dürfen.",
+    ];
+    return `<details class="pebs-hilfe" data-hilfe="chat-archiv"><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon>So funktioniert's<ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><ul>${punkte.map((p) => `<li>${p}</li>`).join("")}</ul><div class="ca-klein">Neu in peBs Assistent 1.100 (28.12.2026).</div></details>`;
+  }
+
+  // ---------------------------------------------------------------- Lesen
+
+  _caLesenHtml() {
+    const c = this._caChat;
+    const d = c.drive || {};
+    const spanne = caDatum(c.beginn) + (c.ende && caDatum(c.ende) !== caDatum(c.beginn) ? ` bis ${caDatum(c.ende)}` : "");
+    const drive = d.fehler
+      ? `<span class="fehler">⚠ Noch nicht in Synology Drive: ${esc(d.fehler)}</span> <button class="ca-knopf klein" data-aktion="drive-einer">Erneut versuchen</button>`
+      : d.pfad
+        ? `${d.stand === c.geaendert ? "✓" : "⏳"} In Synology Drive: ${esc(d.anzeige || d.pfad)}${d.zeit ? ` · ${esc(caDatum(d.zeit))}` : ""}`
+        : "⏳ Wird gleich in Synology Drive gesichert.";
+    const frage = this._caFrage ? `<div class="ca-frage">
+        <div><b>Chat wirklich löschen?</b> Er verschwindet hier und die Datei in Synology Drive wird gelöscht. Das lässt sich nicht rückgängig machen.</div>
+        <div class="ca-knoepfe"><button class="ca-knopf rot" data-aktion="loeschen">Ja, löschen</button><button class="ca-knopf flach" data-aktion="loeschen-nein">Abbrechen</button></div>
+      </div>` : "";
+    const woerter = caWoerter(this._caSuche);
+    const nav = woerter.length ? `<div class="ca-nav" id="ca-nav"><span id="ca-nav-text"></span><button class="ca-rund klein" data-aktion="treffer-zurueck" title="Voriger Treffer"><ha-icon icon="mdi:chevron-up"></ha-icon></button><button class="ca-rund klein" data-aktion="treffer-vor" title="Nächster Treffer"><ha-icon icon="mdi:chevron-down"></ha-icon></button></div>` : "";
+    return `<div class="ca-lesen">
+      <button class="ca-knopf flach" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon>Alle Chats</button>
+      <div class="ca-l-titel">${esc(c.titel || c.kennung)}</div>
+      <div class="ca-l-meta">${esc(spanne)} · ${c.anzahl} ${c.anzahl === 1 ? "Eintrag" : "Einträge"}</div>
+      <div class="ca-l-drive">${drive}</div>
+      <div class="ca-knoepfe"><button class="ca-knopf" data-aktion="kopieren"><ha-icon icon="mdi:content-copy"></ha-icon>Ganzen Chat kopieren</button><button class="ca-knopf flach" data-aktion="loeschen-frage"><ha-icon icon="mdi:delete-outline"></ha-icon>Chat löschen …</button></div>
+      ${frage}${nav}
+      <div class="ca-verlauf">${(c.eintraege || []).map((e, i) => this._caNachrichtHtml(e, i)).join("")}</div>
+      <button class="ca-knopf flach" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon>Alle Chats</button>
+    </div>`;
+  }
+
+  _caNachrichtHtml(e, i) {
+    const rolle = CA_ROLLE[e.rolle] ? e.rolle : "hinweis";
+    return `<div class="ca-msg ${rolle}" data-nr="${i}">
+      <div class="ca-msg-kopf">${esc(CA_ROLLE[rolle])}${e.zeit ? ` · ${esc(caKurz(e.zeit))}` : ""}</div>
+      <div class="ca-text">${caMd(e.text)}</div>
+    </div>`;
+  }
+
+  _caAnhaengen(alt, neu) {
+    const a = alt.eintraege || [];
+    const n = neu.eintraege || [];
+    if (n.length <= a.length || a.some((e, i) => e.text !== n[i]?.text || e.rolle !== n[i]?.rolle)) return false;
+    const verlauf = this.shadowRoot.querySelector(".ca-verlauf");
+    if (!verlauf) return false;
+    verlauf.insertAdjacentHTML("beforeend", n.slice(a.length).map((e, i) => this._caNachrichtHtml(e, a.length + i)).join(""));
+    const meta = this.shadowRoot.querySelector(".ca-l-meta");
+    if (meta) meta.textContent = `${caDatum(neu.beginn)}${neu.ende && caDatum(neu.ende) !== caDatum(neu.beginn) ? ` bis ${caDatum(neu.ende)}` : ""} · ${neu.anzahl} ${neu.anzahl === 1 ? "Eintrag" : "Einträge"}`;
+    return true;
+  }
+
+  _caTrefferMarkieren() {
+    this._caMarken = [];
+    const woerter = caWoerter(this._caSuche);
+    const verlauf = this.shadowRoot.querySelector(".ca-verlauf");
+    if (!woerter.length || !verlauf) return;
+    const gang = document.createTreeWalker(verlauf, NodeFilter.SHOW_TEXT);
+    const knoten = [];
+    while (gang.nextNode()) if (gang.currentNode.parentElement?.closest(".ca-text")) knoten.push(gang.currentNode);
+    for (const k of knoten) {
+      const t = k.nodeValue;
+      const n = caNorm(t);
+      const stellen = [];
+      for (const w of woerter) {
+        for (let i = n.indexOf(w); i >= 0; i = n.indexOf(w, i + w.length)) stellen.push([i, i + w.length]);
+      }
+      if (!stellen.length) continue;
+      stellen.sort((x, y) => x[0] - y[0]);
+      const frag = document.createDocumentFragment();
+      let pos = 0;
+      for (const [a, b] of stellen) {
+        if (a < pos) continue;
+        if (a > pos) frag.append(t.slice(pos, a));
+        const m = document.createElement("mark");
+        m.className = "ca-mark";
+        m.textContent = t.slice(a, b);
+        frag.append(m);
+        this._caMarken.push(m);
+        pos = b;
+      }
+      if (pos < t.length) frag.append(t.slice(pos));
+      k.replaceWith(frag);
+    }
+    this._caMarkeNr = 0;
+    if (this._caZiel !== null) {
+      const ab = this._caMarken.findIndex((m) => Number(m.closest(".ca-msg")?.dataset.nr) >= this._caZiel);
+      this._caMarkeNr = Math.max(0, ab);
+    }
+    this._caNavText();
+  }
+
+  _caNavText() {
+    const el = this.shadowRoot.getElementById("ca-nav-text");
+    if (!el) return;
+    const n = this._caMarken.length;
+    el.textContent = n ? `Treffer ${this._caMarkeNr + 1} von ${n} für „${this._caSuche.trim()}“` : `„${this._caSuche.trim()}“ steht nur im Titel.`;
+    this._caMarken.forEach((m, i) => m.classList.toggle("aktuell", i === this._caMarkeNr));
+  }
+
+  _caHinRollen() {
+    requestAnimationFrame(() => {
+      let ziel = null;
+      if (this._caMarken.length) ziel = this._caMarken[this._caMarkeNr];
+      else if (this._caZiel !== null) ziel = this.shadowRoot.querySelector(`.ca-msg[data-nr="${this._caZiel}"]`);
+      PebsPosition.zeigen(ziel || this.shadowRoot.querySelector(".ca-lesen") || this, { ganz: !ziel });
+    });
+  }
+
+  // ---------------------------------------------------------------- Knöpfe
+
+  async _caKlick(e) {
+    const el = e.target?.closest?.("[data-aktion]");
+    if (!el || !this.shadowRoot.contains(el)) return;
+    const a = el.dataset.aktion;
+    if (a === "laden") {
+      PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
+        await this._caLaden(false);
+        if (this._caOffen) await this._caOeffnen(this._caOffen, null, true);
+        else this._caZeichnen();
+        return this._caFehler || true;
+      });
+      return;
+    }
+    if (a === "oeffnen") {
+      const nr = el.dataset.nr !== undefined ? Number(el.dataset.nr) : null;
+      await this._caOeffnen(el.dataset.chat, nr);
+      return;
+    }
+    if (a === "zurueck") {
+      this._caOffen = "";
+      this._caChat = null;
+      this._caFrage = false;
+      this._caZeichnen();
+      requestAnimationFrame(() => {
+        const zeile = this._caListePos && this.shadowRoot.querySelector(`[data-chat-zeile="${CSS.escape(this._caListePos)}"]`);
+        PebsPosition.zeigen(zeile || this.shadowRoot.querySelector("ha-card"), { ganz: true });
+      });
+      return;
+    }
+    if (a === "treffer-vor" || a === "treffer-zurueck") {
+      const n = this._caMarken.length;
+      if (!n) return;
+      this._caMarkeNr = (this._caMarkeNr + (a === "treffer-vor" ? 1 : n - 1)) % n;
+      this._caNavText();
+      PebsPosition.zeigen(this._caMarken[this._caMarkeNr]);
+      return;
+    }
+    if (a === "kopieren") {
+      const r = await this._hass.callWS({ type: `${DOMAIN}/chat`, chat: this._caOffen, markdown: true }).catch((err) => {
+        this._caMeldung(`Nicht kopiert: ${err?.message || err}`, true);
+        return null;
+      });
+      if (!r?.markdown) return;
+      const ok = await this._caZwischenablage(r.markdown);
+      this._caMeldung(ok ? `Kopiert – ${r.markdown.length.toLocaleString("de-DE")} Zeichen in der Zwischenablage.`
+        : "Kopieren hat nicht geklappt – der Browser erlaubt hier keine Zwischenablage. Text in der Datei in Synology Drive öffnen.", !ok);
+      return;
+    }
+    if (a === "loeschen-frage" || a === "loeschen-nein") {
+      this._caFrage = a === "loeschen-frage";
+      this._caZeichnen();
+      return;
+    }
+    if (a === "loeschen") {
+      const r = await this._caDienst({ aktion: "loeschen", chat: this._caOffen });
+      if (!r) return;
+      if (!r.ok) { this._caMeldung(r.fehler || "Nicht gelöscht.", true); return; }
+      this._caOffen = "";
+      this._caChat = null;
+      this._caFrage = false;
+      this._caListePos = "";
+      this._caMeldung(r.text || "Gelöscht.");
+      await this._caLaden();
+      return;
+    }
+    if (a === "drive-einer" || a === "drive-alle") {
+      const r = await this._caDienst({ aktion: "drive", ...(a === "drive-einer" ? { chat: this._caOffen } : {}) });
+      if (r) this._caMeldung(r.ok ? r.text || "Wird geschrieben." : r.fehler || "Nicht geklappt.", !r.ok);
+      return;
+    }
+    if (a === "ordner") {
+      const feld = this.shadowRoot.querySelector('input[name="ca-ordner"]');
+      const r = await this._caDienst({ aktion: "ordner", ordner: feld?.value || "" });
+      if (!r) return;
+      this._caMeldung(r.ok ? r.text || "Gespeichert." : r.fehler || "Nicht gespeichert.", !r.ok);
+      if (r.ok) await this._caLaden();
+    }
+  }
+
+  async _caZwischenablage(text) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (err) {
+      /* weiter mit dem Notweg */
+    }
+    try {
+      const feld = document.createElement("textarea");
+      feld.value = text;
+      feld.setAttribute("readonly", "");
+      feld.style.cssText = "position:fixed;top:0;left:0;opacity:0;";
+      document.body.appendChild(feld);
+      feld.select();
+      const ok = document.execCommand("copy");
+      feld.remove();
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------- Aussehen
+
+  _caCss() {
+    return `
+      :host { --ca-akzent: var(--primary-color, #257de0); --ca-rand: var(--divider-color, rgba(127,127,127,.25)); --ca-grau: var(--secondary-text-color, #727272); }
+      ha-card { padding: 14px 14px 10px; }
+      .ca-titelzeile { display: flex; align-items: center; gap: 8px; }
+      .ca-titel { display: flex; align-items: center; gap: 8px; font-size: 1.15rem; font-weight: 600; flex: 1; min-width: 0; }
+      .ca-titel ha-icon { color: var(--ca-akzent); }
+      .ca-unter, .ca-stand { color: var(--ca-grau); font-size: .85rem; margin-top: 2px; }
+      .ca-suchzeile { display: flex; align-items: center; gap: 6px; margin: 10px 0 4px; border: 1px solid var(--ca-rand); border-radius: 10px; padding: 0 8px; background: var(--card-background-color, #fff); }
+      .ca-suchzeile ha-icon { color: var(--ca-grau); --mdc-icon-size: 20px; flex: none; }
+      .ca-suchzeile input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--primary-text-color); font: inherit; font-size: 1rem; padding: 10px 2px; }
+      button { font: inherit; }
+      .ca-rund { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%; cursor: pointer; color: var(--ca-akzent); border: 1px solid var(--ca-rand); flex: none; }
+      .ca-rund.klein { width: 32px; height: 32px; }
+      .ca-knopf { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; min-height: 36px; border-radius: 18px; cursor: pointer; background: var(--ca-akzent); color: var(--text-primary-color, #fff); font-size: .9rem; font-weight: 500; }
+      .ca-knopf.flach { background: transparent; color: var(--ca-akzent); border: 1px solid var(--ca-rand); }
+      .ca-knopf.rot { background: var(--error-color, #db4437); }
+      .ca-knopf.klein { padding: 3px 10px; min-height: 28px; font-size: .82rem; }
+      .ca-knopf ha-icon { --mdc-icon-size: 18px; }
+      .ca-knoepfe { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+      .ca-meldung { margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--success-color, #43a047) 14%, transparent); }
+      .ca-meldung.fehler, .ca-frage { background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent); }
+      .ca-frage { margin: 8px 0; padding: 10px 12px; border-radius: 10px; }
+      .fehler { color: var(--error-color, #db4437); }
+      .ca-leer { padding: 18px 4px; color: var(--ca-grau); }
+      .ca-suchinfo { margin: 8px 2px; color: var(--ca-grau); font-size: .9rem; }
+      details.ca-monat, details.ca-einst { border-top: 1px solid var(--ca-rand); }
+      details.ca-monat > summary, details.ca-einst > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 10px 2px; font-weight: 600; }
+      details > summary::-webkit-details-marker { display: none; }
+      .ca-anzahl { color: var(--ca-grau); font-weight: 400; font-size: .85rem; }
+      .ca-pfeil { margin-left: auto; transition: transform .2s; color: var(--ca-grau); }
+      details[open] > summary .ca-pfeil, details[open] > summary .pebs-hilfe-pfeil { transform: rotate(180deg); }
+      .ca-liste { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; }
+      .ca-eintrag { border: 1px solid var(--ca-rand); border-radius: 12px; overflow: hidden; }
+      .ca-zeile { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 12px; cursor: pointer; }
+      .ca-z-titel { font-weight: 600; overflow-wrap: anywhere; }
+      .ca-z-meta { color: var(--ca-grau); font-size: .82rem; }
+      .ca-z-vorschau { color: var(--secondary-text-color); font-size: .85rem; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .ca-drive.ok { color: var(--success-color, #43a047); }
+      .ca-drive.warte { color: var(--ca-grau); }
+      .ca-drive.fehler { color: var(--error-color, #db4437); }
+      .ca-stelle { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 7px 12px; border-top: 1px dashed var(--ca-rand); cursor: pointer; font-size: .85rem; line-height: 1.35; overflow-wrap: anywhere; }
+      .ca-stelle-wer { color: var(--ca-akzent); font-weight: 600; }
+      .ca-einst-inhalt { display: flex; flex-direction: column; gap: 8px; padding: 0 2px 12px; }
+      .ca-einst-inhalt ha-icon, details.ca-einst > summary ha-icon:first-child { --mdc-icon-size: 20px; }
+      .ca-klein { color: var(--ca-grau); font-size: .82rem; line-height: 1.4; }
+      .ca-klein.fehler { color: var(--error-color, #db4437); }
+      .ca-ordnerzeile { display: flex; gap: 8px; align-items: center; }
+      .ca-ordnerzeile input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ca-rand); background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit; }
+      details.pebs-hilfe { border: 1px dashed var(--ca-rand); border-radius: 10px; padding: 6px 10px; margin: 10px 0 4px; }
+      details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--ca-akzent); font-size: 13px; font-weight: 500; }
+      details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+      details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; transition: transform .2s; }
+      details.pebs-hilfe ul { margin: 8px 0 4px; padding-left: 18px; font-size: .88rem; line-height: 1.45; }
+      details.pebs-hilfe li { margin-bottom: 6px; }
+      .ca-lesen { padding-top: 4px; }
+      .ca-l-titel { font-size: 1.2rem; font-weight: 600; margin: 12px 0 2px; overflow-wrap: anywhere; }
+      .ca-l-meta, .ca-l-drive { color: var(--ca-grau); font-size: .85rem; margin-top: 2px; overflow-wrap: anywhere; }
+      .ca-nav { position: sticky; top: var(--header-height, 0px); z-index: 2; display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin: 6px 0; border-radius: 10px; background: var(--card-background-color, #fff); border: 1px solid var(--ca-rand); font-size: .85rem; }
+      .ca-nav span { flex: 1; min-width: 0; }
+      .ca-verlauf { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 14px; }
+      .ca-msg { max-width: 92%; padding: 8px 12px 10px; border-radius: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+      .ca-msg.nutzer { align-self: flex-end; background: color-mix(in srgb, var(--ca-akzent) 14%, transparent); border-bottom-right-radius: 4px; }
+      .ca-msg.claude { align-self: flex-start; background: var(--secondary-background-color, rgba(127,127,127,.1)); border-bottom-left-radius: 4px; }
+      .ca-msg.hinweis { align-self: center; max-width: 100%; border: 1px dashed var(--ca-rand); color: var(--ca-grau); font-size: .88rem; }
+      .ca-msg-kopf { font-size: .78rem; font-weight: 600; color: var(--ca-grau); margin-bottom: 4px; }
+      .ca-text p { margin: 0 0 8px; }
+      .ca-text p:last-child { margin-bottom: 0; }
+      .ca-text ul, .ca-text ol { margin: 4px 0 8px; padding-left: 22px; }
+      .ca-text li { margin: 2px 0; }
+      .ca-text .ca-h { font-weight: 700; margin: 10px 0 4px; }
+      .ca-text blockquote { margin: 4px 0; padding: 2px 10px; border-left: 3px solid var(--ca-rand); color: var(--secondary-text-color); }
+      .ca-text code { font-family: var(--code-font-family, monospace); font-size: .86em; padding: 1px 4px; border-radius: 4px; background: rgba(127,127,127,.15); }
+      .ca-text pre { overflow-x: auto; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.12); }
+      .ca-text pre code { padding: 0; background: none; }
+      .ca-text hr { border: 0; border-top: 1px solid var(--ca-rand); margin: 10px 0; }
+      .ca-text a { color: var(--ca-akzent); }
+      .ca-tab { overflow-x: auto; margin: 6px 0; }
+      .ca-tab table { border-collapse: collapse; font-size: .86rem; }
+      .ca-tab th, .ca-tab td { border: 1px solid var(--ca-rand); padding: 4px 8px; text-align: left; vertical-align: top; }
+      mark.ca-mark { background: color-mix(in srgb, #ffc107 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+      mark.ca-mark.aktuell { background: #ff9800; color: #000; }
+    `;
+  }
+}
+
 if (!customElements.get("pebs-assistent-karte")) {
   customElements.define("pebs-assistent-karte", PebsAssistentKarte);
   window.customCards = window.customCards || [];
@@ -10843,4 +11519,9 @@ if (!customElements.get("pebs-zahlungen-karte")) {
   customElements.define("pebs-zahlungen-karte", PebsZahlungenKarte);
   window.customCards = window.customCards || [];
   window.customCards.push({ type: "pebs-zahlungen-karte", name: "peBs Zahlungen", description: "Alles, was zu überweisen ist – abhaken, mit den Kontoauszügen abgleichen und archivieren", preview: false });
+}
+if (!customElements.get("pebs-chat-archiv-karte")) {
+  customElements.define("pebs-chat-archiv-karte", PebsChatArchivKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-chat-archiv-karte", name: "peBs Claude Chat-Archiv", description: "Alle Chats mit Claude im Wortlaut – suchen, lesen, kopieren; Kopie je Chat in Synology Drive", preview: false });
 }

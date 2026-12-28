@@ -62,6 +62,7 @@ from homeassistant.util import dt as dt_util
 
 from . import dateien, logik, textebene, zu_gross
 from .altbestand import Altbestand
+from .chat_archiv import ChatArchiv
 from .aufraeumen import Aufraeumen
 from .const import (
     ABLAGEORTE_S,
@@ -138,6 +139,7 @@ from .const import (
     DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS,
     DIENST_ZUSAMMENHANG,
+    DIENST_CHAT_ARCHIV,
     DIENST_KORRIGIEREN,
     DIENST_VERTEILUNG,
     GERAETE_DOMAIN,
@@ -432,6 +434,7 @@ class Dokumentenimport:
         self.termine = Termine(self)  # ab 1.60.0: Termine im Kalender für Rückfragen (prüfen, auf Wunsch verschieben)
         self.werte = Werte(self)  # ab 1.78.0: Sensoren und To-do-Liste rechnen je Änderung nur einmal
         self.verbund = Verbund(self)  # ab 1.69.0: Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen
+        self.chats = ChatArchiv(self)  # ab 1.100.0: Claude Chat-Archiv (Wortlaut der Chats, Kopie in Drive)
 
     # ------------------------------------------------------------ Lebenszyklus
 
@@ -460,6 +463,7 @@ class Dokumentenimport:
         self._steuer_umstellen()  # ab 1.66.0: Aufgaben „… vormerken“ übernimmt die Steuerliste – einmal für alle
         self.start = await async_start_daten_lesen(self.hass)
         await self.schutz.async_laden()
+        await self.chats.async_laden()
 
     def _direkte_umstellen(self) -> None:
         """1.35.0 führte direkt in Paperless angekommene Dokumente als Duplikat (in Paperless nichts ändern). Ab 1.36.0
@@ -501,6 +505,7 @@ class Dokumentenimport:
         self._abmelden.append(async_call_later(self.hass, 60, self.pl_eingang.pruefen))
         self.mail.starten()  # Postfach: alle 10 Minuten und bei jeder neuen Mail laut IMAP-Integration
         self._abmelden += self.verbund.starten()  # peBs-Verbund: Einträge der Integrationen holen (ab 1.69.0)
+        self.chats.starten()  # Chat-Archiv: was in Drive fehlt, alle 15 Minuten nachholen (ab 1.100.0)
         # E-Rezepte aus dem Teilen-Menü der Home-Assistant-App (andere Freigaben bleiben unberührt)
         if self.opt.get(CONF_REZEPTE_TEILEN):
             self._abmelden.append(self.hass.bus.async_listen(TEILEN_EREIGNIS, self._geteilt))
@@ -512,6 +517,7 @@ class Dokumentenimport:
         self._abmelden.clear()
         self.post.stoppen()
         self.mail.stoppen()
+        self.chats.stoppen()
         if self._sofort_timer:
             self._sofort_timer()
             self._sofort_timer = None
@@ -527,6 +533,7 @@ class Dokumentenimport:
         self._laufend.clear()
         await self._store.async_save(self.daten)
         await self.mail.async_sichern()
+        await self.chats.async_sichern()
 
     @callback
     def _speichern(self, eintrag: dict[str, Any] | None = None) -> None:
@@ -1465,6 +1472,8 @@ class Dokumentenimport:
             return await self.verbund.zusammenhang(daten)
         if name == DIENST_VERTEILUNG:
             return await self.verbund.verteilung(daten)
+        if name == DIENST_CHAT_ARCHIV:
+            return await self.chats.dienst(daten)
         if name == DIENST_KORRIGIEREN:
             return await self.verbund.korrigieren(daten)
         if name == DIENST_WEITERLEITEN:
@@ -2130,10 +2139,11 @@ class Dokumentenimport:
         if eintrag and time.monotonic() - eintrag[0] < CACHE_S:
             return eintrag[1]
         try:
-            pfade, gekuerzt = await wd.ordner_baum(wurzel, ORDNER_TIEFE, MAX_ORDNER, [self.import_ordner])
+            ausnahmen = [self.import_ordner, self.chats.ordner]  # ab 1.100.0: nie ins Chat-Archiv einsortieren
+            pfade, gekuerzt = await wd.ordner_baum(wurzel, ORDNER_TIEFE, MAX_ORDNER, ausnahmen)
         except QuellenFehler as err:
             return str(err)
-        ordner = [o for o in logik.ordner_filtern(pfade, wurzel, [self.import_ordner])
+        ordner = [o for o in logik.ordner_filtern(pfade, wurzel, ausnahmen)
                   if not any(t.startswith("_") for t in o.split("/"))]
         self._cache[schluessel] = (time.monotonic(), (ordner, gekuerzt))
         return ordner, gekuerzt

@@ -1341,3 +1341,35 @@ zusammenhang:
     voll:
       selector:
         boolean:
+
+chat_archiv:
+  fields:
+    aktion:
+      selector:
+        select:
+          options:
+            - speichern
+            - stand
+            - titel
+            - loeschen
+            - ordner
+            - drive
+    chat:
+      example: "2026-12-28-tarif-check"
+      selector:
+        text:
+    titel:
+      example: "Tarif-Check und Chat-Archiv"
+      selector:
+        text:
+    eintraege:
+      example: '[{"rolle": "nutzer", "text": "Hallo"}, {"rolle": "claude", "text": "Hallo!"}]'
+      selector:
+        object:
+    ersetzen:
+      selector:
+        boolean:
+    ordner:
+      example: "/home/Drive/Claude Chat-Archiv"
+      selector:
+        text:
