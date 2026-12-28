@@ -55,7 +55,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Aussehen und Bedienung der Karte | `Überschriften ab`, `Position halten`, `Suchfelder behalten`, `Kein Knopf im Knopf` | Karte |
 | Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
 | ✕ zum Leeren in Eingabe- und Suchfeldern (gemeinsamer Baustein) | `✕ zum Leeren` | Karte (`PebsLeeren`) |
-| Claude Chat-Archiv (Wortlaut der Chats, Markdown in Drive, Karte im Dashboard „Sonstiges“) | `Chat-Archiv ab` | `chat_logik.py`, `chat_archiv.py`, `__init__.py`, Karte (`PebsChatArchivKarte`) |
+| Claude Chat-Archiv (Wortlaut der Chats, Markdown in Drive, Karte im Dashboard „Sonstiges“), Chat nachträglich übernehmen | `Chat-Archiv ab`, `Chat nachträglich` | `chat_logik.py`, `chat_archiv.py`, `__init__.py`, Karte (`PebsChatArchivKarte`) |
 
 ## Versionsnummern und Releases
 
@@ -896,6 +896,19 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   eingestellt): „Gemeinsame Dateien/98 Archiv/…“ (sein Wunsch am 28.12.2026, statt „Meine Dateien“). Claude archiviert
   nach jeder Antwort (Regel im Gedächtnis des Nutzers, nicht in diesem Repo): Nachricht und Antwort im Wortlaut als
   letzter Aufruf vor der Antwort, dieselbe Antwort danach ausgeben. Tests: `tests/test_chat_archiv.py`.
+- Chat nachträglich übernehmen (Vorgehen, am 28.12.2026 an einem Chat über mehrere Wochen erprobt): Den Verlauf liefert
+  `read_conversation(conversation_id="current", page_token="tN", max_turns=1)` Runde für Runde (N = 0 … total_turns − 1).
+  Große Runden legt das Werkzeug als Datei ab; daraus per Skript nur das Sichtbare nehmen: Text vor dem ersten und nach
+  dem letzten Werkzeugaufruf und jede `SendUserMessage`-Nachricht, Auswahlkarten (`AskUserQuestion`) als Eintrag
+  „Rückfrage (Auswahlkarte)“ mit Fragen und Optionen; Zwischentexte zwischen den Werkzeugen weglassen, leere Runden
+  (unterbrochen durch eine neue Nachricht) überspringen. Die Wahl auf einer Karte steht nicht im Verlauf – nur aus dem
+  Gedächtnis als „(Auswahl) …“, sonst weglassen. Speichern: erster Aufruf mit `ersetzen: true`, danach anhängen (höchstens
+  `MAX_JE_AUFRUF` Einträge je Aufruf; der erste Eintrag eines Aufrufs darf nicht gleich dem letzten davor sein, sonst gilt
+  er als Überlappung). Uhrzeiten hat der Verlauf nicht: aus GitHub ableiten (Repo angelegt, Releases, Commits), sonst
+  schätzen und das im ersten Eintrag (rolle hinweis) sagen – die früheste Zeit bestimmt den Dateinamen in Drive. Danach
+  mit `ha_call_service(ws_command="pebs_assistent/chat", data={"chat": …})` (Ergebnis als Datei) gegen die Abschriften
+  prüfen. Vor dem Löschen eines Chats: geplante Aufgaben, die in die Sitzung des Chats melden (`persistent_session_id`),
+  hängen an ihm; solche mit `persist_session: false` laufen unabhängig.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach; `tests/conftest.py` enthält Nachbauten von Paperless und WebDAV.
 - Anweisung für die Claude-Aufgabe (ab 1.21.0): In den Aufgaben steht nur der kurze Text
   `custom_components/pebs_assistent/anweisung/aufgabe.md` (feste Regeln mit der Liste der erlaubten Dienste, „hol die
