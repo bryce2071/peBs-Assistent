@@ -240,7 +240,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   Familienaufgaben (ab 1.13.0); `verweiseLaden` holt `familienaufgaben.verweise` für alle Karten der Seite (höchstens
   einmal je Minute, sofort nach dem Anlegen) und ersetzt nur den Hinweis unter den Knöpfen (`angelegtSpan` – ein offenes
   Frage-Feld bleibt); erledigt → „· erledigt“, gelöscht → kein Hinweis. Gleich in allen peBs-Karten mit dem Baustein –
-  beim Übernehmen in neue Karten mitnehmen. Beschreibung samt Abgleich für ältere Karten: CLAUDE.md in peBs-ha_familytasks.
+  beim Übernehmen in neue Karten mitnehmen. Beschreibung samt Abgleich für ältere Karten: CLAUDE.md in peBs-ha-familienaufgaben.
 - Neue Antworten ab 1.5.0 (Karte; Wunsch des Nutzers vom 07.12.2026: an jedem Eintrag mit ungelesener Antwort von Claude
   ein Marker): `_neueAntworten(d, mitOffen)` = beantwortete Rückfragen ohne `gelesen`; mit `mitOffen` auch die, die beim
   Aufklappen neu waren – `_neuGezeigt` (Map Rückfrage → Dokument) hält sie, bis ihr Dokument wieder zu ist
