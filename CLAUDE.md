@@ -59,6 +59,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 
 ## Versionsnummern und Releases
 
+- Umbenannt am 28.12.2026: Das Repo hieß bis dahin `peBs-Assistent`. GitHub leitet alte Adressen weiter; der Marketplace
+  behält in Home Assistant Ordner, Domain und Karten-Adresse unverändert – dort heißt also nichts neu.
 - Jede Änderung an `custom_components/` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
 - Die Nummer steht an diesen Stellen und muss überall gleich sein (der Test `tests/test_paket.py` prüft das):
   - `custom_components/pebs_assistent/manifest.json` („version“)
@@ -66,10 +68,10 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   - `custom_components/pebs_assistent/frontend/pebs-assistent-karte.js` (`VERSION`)
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
-- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-Assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Arbeiten gleichzeitig andere Sitzungen über dieselbe MCP-Verbindung mit Home Assistant, starten sie nach ihren Updates ebenfalls neu – vor Prüfungen im Supervisor-Log nachsehen („Restarting homeassistant“; im Log des ha_mcp-Add-ons zeigt `check_config` kurz davor, über welche Verbindung der Neustart kam).
+- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Arbeiten gleichzeitig andere Sitzungen über dieselbe MCP-Verbindung mit Home Assistant, starten sie nach ihren Updates ebenfalls neu – vor Prüfungen im Supervisor-Log nachsehen („Restarting homeassistant“; im Log des ha_mcp-Add-ons zeigt `check_config` kurz davor, über welche Verbindung der Neustart kam).
 - Pushen andere Sitzungen gleichzeitig (am 09.12.2026 dreimal hintereinander): vor dem Push `git fetch`, auf `origin/main` neu aufsetzen und die eigene Nummer über das neueste Release hinaus erhöhen – eine Nummer, die nicht höher als das letzte Release ist, lehnt die Action ab. Antwortet die MCP-Verbindung zu Home Assistant mit „Bad Gateway“, startet Home Assistant meist gerade neu: ein bis zwei Minuten warten, mit `ha_get_hacs_info` nachsehen, was schon installiert ist, erst dann wiederholen.
 - Startet die Action „Release“ nach dem Push nicht (am 07.12.2026 bei 1.5.0: Push angekommen, nach 7 Minuten noch kein
-  Lauf), über ihren Auslöser `workflow_dispatch` starten: `gh workflow run release.yml -R bryce2071/peBs-Assistent --ref
+  Lauf), über ihren Auslöser `workflow_dispatch` starten: `gh workflow run release.yml -R bryce2071/peBs-ha-assistent --ref
   main` (die Prüfung ebenso mit `validate.yml`). Die Action legt Tag und Release dann wie sonst an – nichts von Hand taggen.
 - Die Action „Prüfen“ läuft auch hassfest: In `translations/*.json` keine spitzen Klammern (z. B. `<Eintrag>`) – Platzhalter in Großbuchstaben schreiben (`EINTRAGS-ID`), sonst schlägt die Prüfung fehl (so in 1.22.1 behoben).
 
@@ -744,7 +746,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `auftrag_speichern`; die Regeln kommen mit den Daten (`anleitung`), in der Arbeitsanweisung steht nur ein Satz in
   Schritt 4. Ereignis `pebs_assistent_paperless_geaendert` nach jeder Änderung (peBs Strom & Wasser liest dann neu);
   die Karte in Strom & Wasser liest Aufträge und Ergebnisse über `pebs_assistent/fragen` (Schlüssel `pl-<Befund>`).
-  Ändern sich Dienst, Felder oder Ergebnis, im Repo peBs-strom-wasser-kostentracking (Karte Paperless-Ordnung,
+  Ändern sich Dienst, Felder oder Ergebnis, im Repo peBs-ha-strom-wasser-analysen (Karte Paperless-Ordnung,
   `koordinator.py`) mitziehen.
   Doppel löschen ab 1.100.2 (Anlass: „Übernehmen“ zeigte ✓, gelöscht wurde nichts – `_doppel_loeschen` ließ alles aus,
   was der Assistent führt, und seit dem Altbestand führt er fast alles): Führt er auch das behaltene Dokument, geht die

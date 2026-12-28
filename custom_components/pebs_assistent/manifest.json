@@ -15,13 +15,13 @@
     "http",
     "websocket_api"
   ],
-  "documentation": "https://github.com/bryce2071/peBs-Assistent",
+  "documentation": "https://github.com/bryce2071/peBs-ha-assistent",
   "integration_type": "service",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/bryce2071/peBs-Assistent/issues",
+  "issue_tracker": "https://github.com/bryce2071/peBs-ha-assistent/issues",
   "requirements": [
     "pypdf>=4.0.0"
   ],
   "single_config_entry": true,
-  "version": "1.100.2"
+  "version": "1.100.3"
 }

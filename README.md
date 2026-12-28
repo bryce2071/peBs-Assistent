@@ -378,8 +378,8 @@ German user interface.*
   Termin noch auf der neuen Zeit steht). Die Aufgabe dazu hakt der Assistent ab (Marke `mit_termin`), Rückgängig
   öffnet sie wieder.
 - **Rückfragen anderer peBs-Integrationen**: Dieselbe Claude-Aufgabe beantwortet auch die Rückfragen aus
-  [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht) und
-  [peBs Hausanalyse Live](https://github.com/bryce2071/peBs-hausanalyse-live-ha). Diese starten die Aufgabe über
+  [peBs Versicherungen & Verträge](https://github.com/bryce2071/peBs-ha-versicherungs-vertrags-uebersicht) und
+  [peBs Hausanalyse Live](https://github.com/bryce2071/peBs-ha-live-hausanalysen). Diese starten die Aufgabe über
   `claude_starten` – mit dem Token, der Sammelpause und der Stundengrenze des Assistenten; läuft gerade ein Lauf,
   startet sie direkt danach, und hat ein Lauf die Rückfragen inzwischen beantwortet, entfällt der Start (vorher fragt
   der Assistent dort `offene_auftraege` mit `nur_anzahl`). Im Text des Starts steht je Integration eine Zeile wie
@@ -686,7 +686,7 @@ Die Dokumente liegen nur in deinem Home Assistant, Paperless und Synology Drive 
 
 ## Installation
 
-1. Marketplace (HACS) → Benutzerdefinierte Repositories → `https://github.com/bryce2071/peBs-Assistent`, Kategorie
+1. Marketplace (HACS) → Benutzerdefinierte Repositories → `https://github.com/bryce2071/peBs-ha-assistent`, Kategorie
    Integration → herunterladen → Home Assistant neu starten.
 2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Assistent**: Paperless- und WebDAV-Zugang,
    Import-Ordner, Ablage-Ordner, Einsortieren (zunächst „aus“), Tags (importiert, zu erledigen, bezahlt).
