@@ -619,7 +619,9 @@ German user interface.*
   Auftrags, vorhandene Namen (neue Korrespondenten nur, wenn Claude sie unter `neu.korrespondenten` nennt, mit
   „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs-, Import-, Zu-erledigen- und Bezahlt-Tag nie.
   Fehler gehen an Claude zurück; beim zweiten Versuch wird übernommen, was passt. Neue Tags und Typen sowie das
-  Löschen von Doppeln sind nur Vorschläge (`paperless_auftrag` mit `uebernehmen` bzw. `verwerfen`): Doppel kommen in
+  Löschen von Doppeln sind nur Vorschläge (`paperless_auftrag` mit `uebernehmen` bzw. `verwerfen`): Ab 1.100.2 auch bei
+  Dokumenten, die der Assistent führt (der Eintrag geht mit, die Datei in Drive bleibt); geht es nicht, bleibt der
+  Vorschlag mit dem Grund offen. Doppel kommen in
   den Papierkorb von Paperless, vorher gehen Tags, Notizen, fehlender Korrespondent, Typ, Speicherpfad und eigene
   Felder ans behaltene Dokument; mit Archivnummer oder vom Assistenten geführte Dokumente werden nie gelöscht.
   `rueckgaengig` nimmt zurück, was seitdem niemand von Hand geändert hat, und holt gelöschte Doppel aus dem Papierkorb.

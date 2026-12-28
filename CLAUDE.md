@@ -746,6 +746,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   die Karte in Strom & Wasser liest Aufträge und Ergebnisse über `pebs_assistent/fragen` (Schlüssel `pl-<Befund>`).
   Ändern sich Dienst, Felder oder Ergebnis, im Repo peBs-strom-wasser-kostentracking (Karte Paperless-Ordnung,
   `koordinator.py`) mitziehen.
+  Doppel löschen ab 1.100.2 (Anlass: „Übernehmen“ zeigte ✓, gelöscht wurde nichts – `_doppel_loeschen` ließ alles aus,
+  was der Assistent führt, und seit dem Altbestand führt er fast alles): Führt er auch das behaltene Dokument, geht die
+  Kopie in den Papierkorb und ihr Eintrag über `_aus_liste` weg (`_eintraege_weg`; Abschrift ohne `zahlung` in
+  `daten["doppel_entfernt"]`, höchstens `DOPPEL_MERKEN`, `_eintraege_zurueck` bei Rückgängig); die Drive-Datei bleibt.
+  `_haelt_fest` nennt, was dagegen spricht. Ein Fehlschlag setzt `v["fehler"]` und lässt den Vorschlag offen, die Antwort
+  ist `ok: false` mit `fehler`, wenn gar nichts ging. `fehlgeschlagene_oeffnen` öffnet beim Laden die früher
+  fälschlich abgehakten. Tests: `test_doppel_die_der_assistent_fuehrt`, `test_doppel_bleibt_offen`.
 - Von Hand zuordnen ab 1.44.0: `paperless_auftrag` mit aktion `zuordnen` (`Aufraeumen._zuordnen`; was korrespondent|
   dokumenttyp, `dokumente`, Feld `korrespondent` bzw. `dokumenttyp` = „#Kennung“ aus der Liste oder Name – gefunden
   über `logik.name_finden`, neu nur mit `anlegen` und „Automatisch“ –, dazu herkunft/schluessel wie bei `neu`). Kein

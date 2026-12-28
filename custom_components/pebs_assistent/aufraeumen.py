@@ -18,6 +18,7 @@ gibt markierten Dokumenten einen vorhandenen oder neuen Korrespondenten bzw. Dok
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from typing import Any
 
@@ -39,6 +40,7 @@ from .quellen import Paperless, QuellenFehler
 
 _LOGGER = logging.getLogger(__name__)
 OFFEN = ("geplant", "faellig", "laeuft")
+DOPPEL_MERKEN = 60  # so viele Einträge gelöschter Kopien bleiben für „Rückgängig“ gemerkt
 
 
 def _iso() -> str:
@@ -366,6 +368,7 @@ class Aufraeumen:
             if weg:
                 try:
                     await pl.papierkorb_zurueck(weg)
+                    self._eintraege_zurueck(weg)
                     for v in a["paperless_plan"]["vorschlaege"]:
                         if v.get("geloescht"):
                             v["wieder_da"] = _iso()
@@ -435,6 +438,7 @@ class Aufraeumen:
         for k in ("geaendert", "uebersprungen", "fehler", "angelegt"):
             erg.setdefault(k, [])
         texte: list[str] = []
+        nicht: list[str] = []
         geaendert = 0
         async with self._sperre:
             for n in nummern:
@@ -454,51 +458,127 @@ class Aufraeumen:
                     v["ergebnis"] = (f"„{v['name']}“ angelegt und {len(erg['geaendert']) - vorher} Dokument"
                                      f"{'' if len(erg['geaendert']) - vorher == 1 else 'en'} gegeben.")
                 elif v["art"] == "doppel":
-                    v["ergebnis"] = await self._doppel_loeschen(pl, v, erg)
+                    geschafft, text, weg = await self._doppel_loeschen(pl, v)
+                    geaendert += weg
+                    if not geschafft:  # ab 1.100.2: bleibt offen, statt als übernommen zu gelten
+                        v["fehler"] = text
+                        nicht.append(text)
+                        continue
+                    v.pop("fehler", None)
+                    v["ergebnis"] = text
                 v["erledigt"] = _iso()
                 texte.append(v.get("ergebnis") or "")
-                geaendert += len(erg["geaendert"]) - vorher + len(v.get("geloescht") or [])
+                geaendert += len(erg["geaendert"]) - vorher
             self.kern._speichern()  # noqa: SLF001
         if geaendert:
             self._melden(f, a, geaendert)
-        return {"ok": True, "text": " ".join(t for t in texte if t), "anzahl": geaendert}
+        if nicht and not texte and not geaendert:
+            return {"ok": False, "fehler": " ".join(nicht), "anzahl": 0}
+        return {"ok": True, "text": " ".join(t for t in [*texte, *nicht] if t), "anzahl": geaendert}
 
-    async def _doppel_loeschen(self, pl: Paperless, v: dict[str, Any], erg: dict[str, Any]) -> str:
-        """Kopien eines Doppels löschen (Papierkorb von Paperless) – nach dem Übertragen der Angaben."""
+    def _eintraege(self, nr: int) -> list[dict[str, Any]]:
+        return [d for d in self.kern.daten["dokumente"].values() if str(d.get("paperless_id") or "") == str(nr)]
+
+    def _haelt_fest(self, d: dict[str, Any]) -> str:
+        """Warum eine Kopie, die der Assistent führt, noch nicht weg darf – sonst „“."""
+        if d["id"] in self.kern._laufend or not d.get("auswertung") or d.get("warte_auf_neu"):  # noqa: SLF001
+            return "wird im peBs Assistenten noch verarbeitet"
+        if any(not x.get("erledigt") and not x.get("geloescht") for x in d.get("aufgaben") or []):
+            return "hat noch offene Aufgaben unter „Zu tun“"
+        if any(x.get("status") in OFFEN for x in d.get("auftraege") or []):
+            return "hat noch eine offene Rückfrage an Claude"
+        if d.get("zahlung_hand"):
+            return "ist von dir als bezahlt markiert – erst die Zahlung am anderen Dokument markieren und hier lösen"
+        return ""
+
+    async def _doppel_loeschen(self, pl: Paperless, v: dict[str, Any]) -> tuple[bool, str, int]:
+        """Kopien eines Doppels löschen (Papierkorb von Paperless) – nach dem Übertragen der Angaben. Ab 1.100.2 auch
+        Kopien, die der Assistent führt, wenn er das behaltene Dokument ebenfalls führt: ihr Eintrag geht mit
+        (Abschrift für „Rückgängig“ in ``daten["doppel_entfernt"]``), die Datei in Synology Drive bleibt liegen.
+        Antwort: ob alles geschafft ist, der Text für die Karte und wie viele Kopien weg sind."""
         try:
             behalten = await pl.dokument(int(v["behalten"]))
         except QuellenFehler as err:
-            return f"#{v['behalten']} ist nicht mehr da ({err}) – nichts gelöscht."
+            return False, f"#{v['behalten']} ist nicht mehr da ({err}) – nichts gelöscht.", 0
         verwaltet = self._verwaltet()
         weg: list[dict[str, Any]] = []
         hinweise: list[str] = []
         for n in v.get("loeschen") or []:
+            if not await pl.gibt_es(int(n)):
+                continue  # schon weg
             try:
                 d = await pl.dokument(int(n))
-            except QuellenFehler:
-                continue  # schon weg
+            except QuellenFehler as err:
+                hinweise.append(f"#{n}: {err}"[:200])
+                continue
+            grund = next((g for x in self._eintraege(int(n)) if (g := self._haelt_fest(x))), "")
             if d.get("archive_serial_number"):
                 hinweise.append(f"#{n} hat eine Archivnummer – nicht gelöscht")
-            elif int(n) in verwaltet:
-                hinweise.append(f"#{n} führt der peBs Assistent – nicht gelöscht")
+            elif int(n) in verwaltet and int(v["behalten"]) not in verwaltet:
+                hinweise.append(f"#{n} führt der peBs Assistent, #{v['behalten']} nicht – nicht gelöscht")
+            elif grund:
+                hinweise.append(f"#{n} {grund} – nicht gelöscht")
             else:
                 weg.append(d)
         geloescht: list[int] = []
+        drive = 0
         if weg:
             try:
                 werte = R.doppel_werte(behalten, weg)
                 if werte:
                     await pl.aendern(int(v["behalten"]), werte)
                 for d in weg:
-                    for notiz in await pl.notizen_lesen(int(d["id"])):
-                        await pl.notiz(int(v["behalten"]), f"(aus #{d['id']}) {notiz}"[:2000])
-                    await pl.loeschen(int(d["id"]))
-                    geloescht.append(int(d["id"]))
+                    nr = int(d["id"])
+                    for notiz in await pl.notizen_lesen(nr):
+                        await pl.notiz(int(v["behalten"]), f"(aus #{nr}) {notiz}"[:2000])
+                    await pl.loeschen(nr)
+                    geloescht.append(nr)
+                    drive += await self._eintraege_weg(nr)
             except QuellenFehler as err:
                 hinweise.append(str(err)[:200])
-        v["geloescht"] = geloescht
+        if geloescht:
+            v["geloescht"] = ([] if v.get("wieder_da") else list(v.get("geloescht") or [])) + geloescht
+            v.pop("wieder_da", None)
         if not geloescht:
-            return "; ".join(hinweise) or "Nichts gelöscht."
+            return not hinweise, "; ".join(hinweise) or "Die Kopie war schon weg.", 0
         text = (f"{len(geloescht)} Kopie{'' if len(geloescht) == 1 else 'n'} von „{txt(behalten.get('title'), 80)}“ in "
                 "den Papierkorb von Paperless gelegt")
-        return text + (f" ({'; '.join(hinweise)})." if hinweise else ".")
+        if drive:
+            text += " – die Datei in Synology Drive bleibt" if drive == 1 else " – die Dateien in Synology Drive bleiben"
+        return not hinweise, text + (f" ({'; '.join(hinweise)})." if hinweise else "."), len(geloescht)
+
+    async def _eintraege_weg(self, nr: int) -> int:
+        """Einträge einer gelöschten Kopie aus der Liste nehmen; Zahl der Dateien, die in Synology Drive bleiben."""
+        ablage = self.kern.daten["doppel_entfernt"]
+        drive = 0
+        for d in self._eintraege(nr):
+            ablage.pop(d["id"], None)
+            ablage[d["id"]] = {"zeit": _iso(), "dok": copy.deepcopy({k: x for k, x in d.items() if k != "zahlung"})}
+            drive += bool(d.get("drive_pfad"))
+            await self.kern._aus_liste(d)  # noqa: SLF001
+        while len(ablage) > DOPPEL_MERKEN:
+            ablage.pop(next(iter(ablage)))
+        self.kern._abgleich_planen()  # noqa: SLF001 – eine Zahlung der Kopie findet jetzt zum behaltenen Dokument
+        return drive
+
+    def _eintraege_zurueck(self, nummern: list[int]) -> None:
+        """„Rückgängig“: die Einträge der Kopien wieder in die Liste – die Zahlung sucht der Abgleich neu."""
+        ablage = self.kern.daten["doppel_entfernt"]
+        for kennung, x in list(ablage.items()):
+            if x["dok"].get("paperless_id") not in nummern:
+                continue
+            ablage.pop(kennung)
+            if not self._eintraege(int(x["dok"]["paperless_id"])):
+                self.kern.daten["dokumente"][kennung] = {**x["dok"], "lokal": ""}
+        self.kern._abgleich_planen()  # noqa: SLF001
+
+    def fehlgeschlagene_oeffnen(self) -> None:
+        """Bis 1.100.1 galten Vorschläge als übernommen, obwohl nichts gelöscht wurde („führt der peBs Assistent“) –
+        beim Laden wieder öffnen, damit „Übernehmen“ sie jetzt wirklich umsetzt."""
+        for f in self.kern.daten["fragen"].values():
+            for a in f.get("auftraege") or []:
+                for v in (a.get("paperless_plan") or {}).get("vorschlaege") or []:
+                    if v.get("art") == "doppel" and v.get("erledigt") and not v.get("geloescht") \
+                            and "führt der peBs Assistent" in str(v.get("ergebnis") or ""):
+                        for k in ("erledigt", "ergebnis", "geloescht"):
+                            v.pop(k, None)

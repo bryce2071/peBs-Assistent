@@ -400,7 +400,7 @@ class Dokumentenimport:
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
                                       "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {},
                                       "steuer": {}, "verbund": {"log": [], "links": []}, "haushalt": {},
-                                      "dubletten": {}}  # dubletten: {liste: Meldungen „war eine Dublette“} (1.87.0)
+                                      "dubletten": {}, "doppel_entfernt": {}}  # dubletten: {liste: Meldungen „war eine Dublette“} (1.87.0)
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -458,6 +458,7 @@ class Dokumentenimport:
                 if a.get("lesen") and a.get("status") == "laeuft":
                     a["status"] = "faellig"
         # unter 1.74.0 über „Werte lesen“ gelesene Laborwerte an ihr Dokument schreiben (ab 1.74.1 gleich beim Lesen)
+        self.aufraeumen.fehlgeschlagene_oeffnen()  # ab 1.100.2: Doppel, die nur scheinbar gelöscht wurden
         logik.labor_nachtragen(self.daten["dokumente"], self.daten["fragen"].values())
         await self.mail.async_laden()
         self._steuer_umstellen()  # ab 1.66.0: Aufgaben „… vormerken“ übernimmt die Steuerliste – einmal für alle

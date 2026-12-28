@@ -357,3 +357,66 @@ async def test_von_hand_zuordnen_neu_anlegen_und_rueckgaengig(hass, paperless, w
     zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=erg["auftrag"])
     assert zurueck["ok"] and zurueck["anzahl"] == 1, zurueck
     assert paperless.dokumente[901]["correspondent"] is None and paperless.dokumente[904]["correspondent"] == 4
+
+
+# ---------------------------------------------------------------- Doppel, die der Assistent führt (ab 1.100.2)
+
+async def _doppel_auftrag(hass, kern, paare):
+    neu = await dienst(hass, "paperless_auftrag", **dict(NEU, was="doppel", schluessel="pl-ordnung_doppelt",
+                                                          gruppen=[list(p) for p in paare]))
+    kennung = neu["auftraege"][0]
+    await dienst(hass, "offene_auftraege")
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Doppelt.",
+                       paperless={"doppel": [{"behalten": a, "loeschen": [b]} for a, b in paare]})
+    assert gut["ok"], gut
+    await fertig(kern)
+    return kennung, kern._auftrag_finden(kennung)[0]["paperless_plan"]["vorschlaege"]  # noqa: SLF001
+
+
+def _eintrag(kennung, nr, **mehr):
+    return {"id": kennung, "name": f"{kennung}.pdf", "von": "Pia", "hochgeladen": "2026-12-01T10:00:00+01:00",
+            "status": "ausgewertet", "paperless_id": nr, "aufgaben": [], "schritte": {}, "auftraege": [],
+            "auswertung": {"titel": "Beleg", "stand": "2026-12-01T10:05:00+01:00"}, **mehr}
+
+
+@pytest.mark.asyncio
+async def test_doppel_die_der_assistent_fuehrt(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.dokumente.update({901: _dok(901, "Beleg"), 902: _dok(902, "Beleg", tags=[7])})
+    pfad = "/home/Drive/Ablage/Beleg.pdf"
+    kern.daten["dokumente"].update({"da": _eintrag("da", 901),
+                                    "db": _eintrag("db", 902, drive_pfad=pfad, schritte={"drive": {"ok": True}})})
+    kennung, vs = await _doppel_auftrag(hass, kern, [(901, 902)])
+    # bis 1.100.1 als übernommen gezählt, obwohl nichts gelöscht wurde: beim Laden wieder offen
+    vs[0].update(erledigt="2026-12-02T10:00:00+01:00", geloescht=[],
+                 ergebnis="#902 führt der peBs Assistent – nicht gelöscht")
+    kern.aufraeumen.fehlgeschlagene_oeffnen()
+    assert "erledigt" not in vs[0] and "ergebnis" not in vs[0]
+
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="0")
+    assert erg["ok"] and erg["anzahl"] == 1 and "Synology Drive bleibt" in erg["text"], erg
+    assert 902 not in paperless.dokumente and paperless.dokumente[901]["tags"] == [7]
+    assert "db" not in kern.daten["dokumente"] and "da" in kern.daten["dokumente"]
+    assert vs[0]["erledigt"] and vs[0]["geloescht"] == [902]
+
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung)
+    assert zurueck["ok"] and 902 in paperless.dokumente
+    assert kern.daten["dokumente"]["db"]["drive_pfad"] == pfad and not kern.daten["doppel_entfernt"]
+
+
+@pytest.mark.asyncio
+async def test_doppel_bleibt_offen(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.dokumente.update({n: _dok(n, "Beleg") for n in (911, 912, 913, 914)})
+    kern.daten["dokumente"].update({
+        "da": _eintrag("da", 911),
+        "db": _eintrag("db", 912, aufgaben=[{"id": "a1", "text": "Anrufen", "erledigt": None}]),
+        "dd": _eintrag("dd", 914)})
+    kennung, vs = await _doppel_auftrag(hass, kern, [(911, 912), (913, 914)])
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="alle")
+    assert not erg["ok"] and "offene Aufgaben" in erg["fehler"] and "#913 nicht" in erg["fehler"], erg
+    assert not paperless.geloescht and all(v["fehler"] and not v.get("erledigt") for v in vs)
+    # Aufgabe abgehakt: derselbe Knopf klappt
+    kern.daten["dokumente"]["db"]["aufgaben"][0]["erledigt"] = "2026-12-02T10:00:00+01:00"
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="0")
+    assert erg["ok"] and vs[0]["erledigt"] and "fehler" not in vs[0] and paperless.geloescht == [912]
