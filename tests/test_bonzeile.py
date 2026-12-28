@@ -83,3 +83,5 @@ async def test_ansicht_und_dienst(hass, paperless, webdav):
     assert erg["gefunden"] and erg["genau"]
     erg = await dienst(hass, "dokument_stand", paperless_ids=[4711])
     assert erg["dokumente"]["4711"]["dokument"] == "d1"
+    erg = await dienst(hass, "bonzeile", paperless_id=4711, nr=1, preise=[77.77])
+    assert not erg["gefunden"] and erg["diagnose"]["seiten"][0]["scan"] and erg["diagnose"]["zuordnung"] == [None]

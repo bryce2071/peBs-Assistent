@@ -1576,6 +1576,13 @@ class Dokumentenimport:
                 erg = await self.bonzeile(daten.get("paperless_id"), daten.get("nr"), daten.get("preise"))
             except QuellenFehler as err:
                 return {"ok": False, "fehler": str(err)}
+            if erg is None and self._bon_datei:
+                try:
+                    preise = [float(str(p).replace(",", ".")) for p in daten.get("preise") or []][:BONZEILEN_MAX]
+                except ValueError:
+                    preise = []
+                return {"ok": True, "gefunden": False, "diagnose": await self.hass.async_add_executor_job(
+                    bonzeile.diagnose, self._bon_datei[2], preise)}
             return {"ok": True, "gefunden": erg is not None, **(erg[1] if erg else {})}
         if name == DIENST_UEBERALL_LOESCHEN:
             return await self._ueberall_loeschen(daten)

@@ -151,3 +151,34 @@ def ausschnitt(daten: bytes, preise: list[float], nr: int) -> tuple[bytes, dict[
     puffer = io.BytesIO()
     stueck.save(puffer, "JPEG", quality=85)
     return puffer.getvalue(), ort
+
+
+def diagnose(daten: bytes, preise: list[float]) -> dict[str, Any]:
+    """Warum findet sich eine Zeile (nicht)? Nur Zahlen, kein Text – für den Dienst ``bonzeile`` (ab 1.101.1)."""
+    from pypdf import PdfReader  # noqa: PLC0415
+
+    if not daten or not ist_pdf(daten):
+        return {"pdf": False, "bytes": len(daten or b"")}
+    aus: dict[str, Any] = {"pdf": True, "seiten": []}
+    try:
+        leser = PdfReader(io.BytesIO(daten))
+        if leser.is_encrypted:
+            leser.decrypt("")
+        for seite in list(leser.pages)[:MAX_SEITEN]:
+            text = seite.extract_text() or ""
+            bilder = []
+            res = seite.get("/Resources")
+            xo = res.get_object().get("/XObject") if res is not None else None
+            for ref in (xo.get_object().values() if xo is not None else []):
+                o = ref.get_object()
+                bilder.append([str(o.get("/Subtype")), o.get("/Width"), o.get("/Height"), str(o.get("/Filter"))])
+            aus["seiten"].append({"breite": float(seite.mediabox.width), "hoehe": float(seite.mediabox.height),
+                                  "drehung": seite.get("/Rotate"), "zeichen": len(text),
+                                  "betraege_im_text": preise_lesen(text)[:20], "bilder": bilder[:10],
+                                  "scan": _scan_der_seite(seite) is not None})
+        gefunden = stellen(leser)
+        aus["stellen"] = [[n, round(h, 4), c] for n, h, c in gefunden[:30]]
+        aus["zuordnung"] = zuordnen([round(abs(p) * 100) for p in preise], gefunden)
+    except Exception as err:  # noqa: BLE001 – reine Diagnose
+        aus["fehler"] = f"{type(err).__name__}: {err}"[:200]
+    return aus
