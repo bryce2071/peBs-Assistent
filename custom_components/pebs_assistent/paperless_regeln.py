@@ -6,7 +6,8 @@ Ausstellungsdatum, fehlende Angaben im Posteingang oder ob mögliche Doppel wirk
 der Claude-Aufgabe des Assistenten (Schritt 4, Rückfragen) und speichert mit ``auftrag_speichern`` im Feld
 ``paperless``. Eingetragen wird von der Integration selbst – nur, was zum Auftrag passt: Tags nur dazu, nichts
 überschreiben, nur Dokumente des Auftrags, Posteingangs- und Sondertags nie. Neue Tags und Dokumenttypen sowie das
-Löschen von Doppeln sind nur Vorschläge, die erst ein Knopfdruck in der Karte umsetzt.
+Löschen von Doppeln sind nur Vorschläge, die erst ein Knopfdruck in der Karte umsetzt – ab 1.104.0 außer neuen Tags,
+denen kein vorhandener ähnelt (``tag_selbst``): Die legt die Integration sofort an.
 
 Hier: Texte für Claude, Teilaufträge, Prüfen der Entscheidung, Berechnen der Änderungen, Rückgängig und das Übertragen
 der Angaben beim Löschen von Doppeln.
@@ -55,13 +56,19 @@ _GEMEINSAM = (
     "anhand der Namen korrigieren oder den Eintrag weglassen und einmal neu senden. Ist dokumente leer: antwort "
     "„Schon erledigt.“ ohne paperless."
 )
+# Ab 1.104.0 (Wunsch des Nutzers vom 29.12.2026): fehlende Tags legt der Assistent selbst an; nie nur erwähnen
+_NEUE_TAGS = (
+    "Steht Verschiedenes auf einem Dokument, bekommt jedes Thema seinen Tag (Kassenbon mit Bier und Lotto: "
+    "„Lebensmittel“ und „Lotto“). Fehlt für ein eindeutiges Thema ein Tag, nenn ihn unter neu: \"neu\": {\"tags\": "
+    "[{\"name\": \"Restaurant\", \"dokumente\": [12, 13]}]} – kurzer, allgemeiner Name. Er wird sofort angelegt und "
+    "gesetzt; nur wenn es einen ähnlichen gibt, fragt die Karte vorher. Nie bloß in der Antwort schreiben, dass ein "
+    "Tag fehlt."
+)
 _JE_AUFGABE = {
     "tags": (
         "Je Dokument 1–3 vorhandene Tags, z. B. {\"tags\": [\"Haus/Energie\", \"Strom\"]}: zuerst die Tags "
         "gleichartiger Dokumente desselben Korrespondenten (vorbilder), dazu passend zum Inhalt. Tags kommen nur "
-        "dazu, nie weg. Tags aus sonder_tags nie setzen. Wäre ein neuer Tag sinnvoll, ihn unter neu vorschlagen: "
-        "\"neu\": {\"tags\": [{\"name\": \"Restaurant\", \"dokumente\": [12, 13]}]} – angelegt wird er erst nach "
-        "Zustimmung in der Karte."
+        "dazu, nie weg. Tags aus sonder_tags nie setzen. " + _NEUE_TAGS
     ),
     "korrespondent": (
         "Je Dokument den Absender bzw. Aussteller, z. B. {\"korrespondent\": \"Stadtwerke Musterstadt\"}: Briefkopf, "
@@ -87,8 +94,9 @@ _JE_AUFGABE = {
     "posteingang": (
         "Dokumente im Posteingang: nur fehlende Angaben ergänzen – korrespondent, dokumenttyp, 1–3 tags und bei "
         "Titeln wie Dateinamen einen sprechenden titel (Regeln wie bei den einzelnen Aufträgen: vorhandene Namen, "
-        "neue Korrespondenten zusätzlich unter neu.korrespondenten, neue Tags und Typen nur als Vorschlag unter "
-        "neu). Vorhandene Angaben bleiben. Hat ein Dokument danach Korrespondent, Typ und einen inhaltlichen Tag, "
+        "neue Korrespondenten zusätzlich unter neu.korrespondenten, neue Typen nur als Vorschlag unter neu). "
+        + _NEUE_TAGS + " Sag in der Antwort zu jedem Dokument einen Satz, auch wenn nichts zu ändern war. "
+        "Vorhandene Angaben bleiben. Hat ein Dokument danach Korrespondent, Typ und einen inhaltlichen Tag, "
         "nimmt Home Assistant es von selbst aus dem Posteingang."
     ),
     "doppel": (
@@ -209,6 +217,13 @@ def hand_meldung(name: str, erg: dict[str, Any]) -> str:
     if erg.get("fehler"):
         teile.append(f"{len(erg['fehler'])} mit Fehler")
     return ", ".join(teile) + "."
+
+
+def tag_selbst(v: dict[str, Any], tags: dict[str, int]) -> bool:
+    """Ab 1.104.0: Darf der vorgeschlagene Tag ohne Rückfrage angelegt werden? Ja, wenn ihm kein vorhandener ähnelt und
+    er zu Dokumenten des Auftrags gehört – im Zweifel („Lotto“ neben „Lotto & Toto“) bleibt es ein Vorschlag."""
+    return bool(v.get("art") == "tag" and v.get("dokumente") and not v.get("erledigt") and not v.get("verworfen")
+                and not aehnliche_namen(tags, str(v.get("name") or "")))
 
 
 def offen(was: str, d: dict[str, Any], posteingang: set[int]) -> bool:

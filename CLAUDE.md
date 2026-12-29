@@ -757,6 +757,10 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `_haelt_fest` nennt, was dagegen spricht. Ein Fehlschlag setzt `v["fehler"]` und lässt den Vorschlag offen, die Antwort
   ist `ok: false` mit `fehler`, wenn gar nichts ging. `fehlgeschlagene_oeffnen` öffnet beim Laden die früher
   fälschlich abgehakten. Tests: `test_doppel_die_der_assistent_fuehrt`, `test_doppel_bleibt_offen`.
+- Neue Tags von selbst ab 1.104.0 (Wunsch des Nutzers vom 29.12.2026, Anlass: Bon mit Bier und Lotto, Claude schrieb nur
+  „Einen Tag für Lotto gibt es nicht“): `paperless_regeln.tag_selbst` (nichts Ähnliches vorhanden) → `Aufraeumen._tags_selbst`
+  legt an und setzt; Vorschlag dann `erledigt`, `von_selbst`. Bei Ähnlichem bleibt es beim „Übernehmen“. Dokumenttypen
+  weiter nur als Vorschlag. Regeln für Claude: `_NEUE_TAGS`. Die geplante Aufgabe „Paperless – Tags vergeben“ darf dasselbe.
 - Von Hand zuordnen ab 1.44.0: `paperless_auftrag` mit aktion `zuordnen` (`Aufraeumen._zuordnen`; was korrespondent|
   dokumenttyp, `dokumente`, Feld `korrespondent` bzw. `dokumenttyp` = „#Kennung“ aus der Liste oder Name – gefunden
   über `logik.name_finden`, neu nur mit `anlegen` und „Automatisch“ –, dazu herkunft/schluessel wie bei `neu`). Kein

@@ -618,7 +618,8 @@ German user interface.*
   `auftrag_speichern` im Feld `paperless`. Eingetragen wird vom Assistenten selbst – geprüft: nur Dokumente des
   Auftrags, vorhandene Namen (neue Korrespondenten nur, wenn Claude sie unter `neu.korrespondenten` nennt, mit
   „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs-, Import-, Zu-erledigen- und Bezahlt-Tag nie.
-  Fehler gehen an Claude zurück; beim zweiten Versuch wird übernommen, was passt. Neue Tags und Typen sowie das
+  Fehler gehen an Claude zurück; beim zweiten Versuch wird übernommen, was passt. Neue Tags legt er ab 1.104.0 selbst an,
+  wenn es nichts Ähnliches gibt. Ähnliche Tags, neue Typen sowie das
   Löschen von Doppeln sind nur Vorschläge (`paperless_auftrag` mit `uebernehmen` bzw. `verwerfen`): Doppel kommen in
   den Papierkorb von Paperless, vorher gehen Tags, Notizen, fehlender Korrespondent, Typ, Speicherpfad und eigene
   Felder ans behaltene Dokument; mit Archivnummer werden sie nie gelöscht.

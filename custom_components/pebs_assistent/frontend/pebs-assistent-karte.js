@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.103.2";
+const VERSION = "1.104.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -7468,6 +7468,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Paperless-Ordnung legt fehlende Tags selbst an (neu in 1.104):</b> Passt kein vorhandener Tag (z. B. für Lotto auf einem Kassenbon), legt der Assistent ihn an und setzt ihn gleich. Gibt es schon einen ähnlichen, fragt er vorher. „Rückgängig“ steht beim Auftrag im Reiter Paperless-Ordnung.",
       "<b>Was steht drauf? (neu in 1.103):</b> Bei Dokumenten ohne erkannten Text steht im aufgeklappten Eintrag das Bild und direkt darunter ein Feld für das, was du abliest – ein Zählerstand (geht an peBs Strom &amp; Wasser) oder freier Text. „Speichern und abhaken“ erledigt die Aufgabe, Claude wertet das Dokument mit deinen Angaben neu aus.",
       "<b>Nicht lesbare Bonzeilen (neu in 1.101):</b> Unter „Zu entscheiden“ steht bei jeder Zeile eines Kassenzettels, die Claude nicht lesen konnte, welche Zeile es ist („Zeile 3 von 5“), darunter das Bild genau dieser Zeile. Über „Zeile eintragen …“ gibst du Bezeichnung, Stückzahl, Einzelpreis und Kategorie ein. Vorher liest Claude den Bon einmal von selbst mit den Bildern nach.",
       "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen. Ab 1.100.1 lesen alle Benutzer mit; löschen und den Ordner ändern nur Administratoren.",

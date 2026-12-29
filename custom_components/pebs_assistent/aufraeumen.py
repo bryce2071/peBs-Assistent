@@ -257,6 +257,7 @@ class Aufraeumen:
                             continue
                         aenderung.update(korrespondent=k, korrespondent_name=name)
                     await self._eintragen(pl, int(schluessel), aenderung, erg)
+                await self._tags_selbst(pl, a, erg)
             erg["zeit"] = _iso()
             a.update(paperless_ergebnis=erg, paperless_stand="fertig")
             self.kern._speichern()  # noqa: SLF001
@@ -264,6 +265,29 @@ class Aufraeumen:
             _LOGGER.info("peBs Assistent: Paperless aufgeräumt (%s): %s Dokument(e) geändert",
                          a["paperless"].get("was"), len(erg["geaendert"]))
             self._melden(f, a, len(erg["geaendert"]))
+
+    async def _tags_selbst(self, pl: Paperless, a: dict[str, Any], erg: dict[str, Any]) -> None:
+        """Ab 1.104.0: Neue Tags, denen kein vorhandener ähnelt, gleich anlegen und setzen (``R.tag_selbst``). Klappt es
+        nicht, bleibt der Vorschlag offen und steht mit „Übernehmen“ in der Karte."""
+        for v in a["paperless_plan"].get("vorschlaege") or []:
+            if v.get("art") != "tag":
+                continue
+            try:
+                if not R.tag_selbst(v, await self.kern._namen("tags", pl, neu=True)):  # noqa: SLF001
+                    continue
+                nr = await self._name_neu(pl, "tags", v["name"], erg, auto=False)
+            except QuellenFehler as err:
+                erg["fehler"].append({"text": f"„{v['name']}“: {err}"[:200]})
+                continue
+            if nr is None:
+                continue
+            vorher = len(erg["geaendert"])
+            for dok in v["dokumente"]:
+                await self._eintragen(pl, int(dok), {"tags": [nr], "tag_namen": [v["name"]]}, erg,
+                                      herkunft="Tag neu angelegt")
+            n = len(erg["geaendert"]) - vorher
+            v.update(erledigt=_iso(), von_selbst=True,
+                     ergebnis=f"„{v['name']}“ von selbst angelegt und {n} Dokument{'' if n == 1 else 'en'} gegeben.")
 
     # ------------------------------------------------------------ Von Hand zuordnen (ab 1.44.0)
 

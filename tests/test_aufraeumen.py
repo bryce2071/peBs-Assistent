@@ -130,7 +130,7 @@ NEU = dict(aktion="neu", herkunft="peBs Strom & Wasser", schluessel="pl-ordnung_
 @pytest.mark.asyncio
 async def test_tags_vergeben_mit_vorschlag_und_rueckgaengig(hass, paperless, webdav):
     kern = await einrichten(hass, paperless, webdav)
-    paperless.namen_daten["tags"].update({"HA-Import": 9, "_neu": 10})
+    paperless.namen_daten["tags"].update({"HA-Import": 9, "_neu": 10, "Restaurant & Café": 11})  # ähnlich: fragen
     paperless.posteingang = {10}
     paperless.dokumente.update({501: _dok(501, "Stromrechnung November", correspondent=3),
                                 502: _dok(502, "Restaurant Musterstadt Rechnung"),
@@ -420,3 +420,28 @@ async def test_doppel_bleibt_offen(hass, paperless, webdav):
     kern.daten["dokumente"]["db"]["aufgaben"][0]["erledigt"] = "2026-12-02T10:00:00+01:00"
     erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="0")
     assert erg["ok"] and vs[0]["erledigt"] and "fehler" not in vs[0] and paperless.geloescht == [912]
+
+
+@pytest.mark.asyncio
+async def test_neuer_tag_wird_von_selbst_angelegt(hass, paperless, webdav):
+    """Ab 1.104.0: Bon mit Bier und Lotto – „Lotto“ gibt es noch nicht und nichts Ähnliches: anlegen und setzen."""
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.dokumente[701] = _dok(701, "Kassenbon Tankstelle Musterstadt", correspondent=3, document_type=5)
+    neu = await dienst(hass, "paperless_auftrag", **dict(NEU, was="posteingang", dokumente=[701]))
+    kennung = neu["auftraege"][0]
+    offen = await dienst(hass, "offene_auftraege")
+    regeln = offen["auftraege"][0]["dokument"]["paperless_auftrag"]["anleitung"]
+    assert "sofort angelegt" in regeln and "zu jedem Dokument einen Satz" in regeln
+    gut = await dienst(hass, "auftrag_speichern", auftrag=kennung, antwort="Bier und Lotto.",
+                       paperless={"dokumente": {"701": {"tags": ["Haus"]}},
+                                  "neu": {"tags": [{"name": "Lotto", "dokumente": [701]}]}})
+    assert gut["ok"], gut
+    await fertig(kern)
+    lotto = paperless.namen_daten["tags"]["Lotto"]
+    assert paperless.dokumente[701]["tags"] == [7, lotto] and ("tags", "Lotto", False) in paperless.angelegt
+    a = kern.daten["fragen"][neu["frage"]]["auftraege"][0]
+    assert a["paperless_ergebnis"]["angelegt"] == ["Lotto"]
+    v = a["paperless_plan"]["vorschlaege"][0]
+    assert v["erledigt"] and v["von_selbst"] and "von selbst angelegt" in v["ergebnis"]
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung)
+    assert zurueck["ok"] and paperless.dokumente[701]["tags"] == []
