@@ -233,8 +233,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_DATEN})
-@callback
-def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+@websocket_api.async_response
+async def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     kern = _geladen(hass)
     if kern is None:
         connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
@@ -243,6 +243,8 @@ def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED,
                               "Dokumente – in den Einstellungen nur für Administratoren freigegeben.")
         return
+    if kern.zahlungen_viele():
+        await kern.zahlungen_vorrechnen()  # ab 1.103.2: in Stücken – ergebnis() braucht danach nur das Gemerkte
     # Ansicht je Benutzer: Standard von „Zu tun“ und bis wann er die Liste angesehen hat (Markierung „neu“)
     connection.send_result(msg["id"], {**kern.ergebnis(), "anzeige": kern.anzeige_fuer(_benutzer_id(connection))})
 

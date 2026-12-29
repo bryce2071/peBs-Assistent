@@ -1207,12 +1207,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   abhängt, gehört in den Fingerabdruck; „doppelt“ hängt an einer zweiten Rechnung und wird nie gemerkt.
 - Beim Start, an jedem neuen Tag und nach neuen Kontoauszügen ist alles neu: dann rechnet `zahlungen_vorrechnen` in
   Stücken von `VORRECHNEN_S` und die Entitäten schreiben danach (ab `VORRECHNEN_AB` Einträgen).
-- Gemessen am 29.12.2026 nach dem ersten Neustart mit 1.103.1: einmal 0,9 Sekunden (`zu_ueberweisen`) noch während des
-  Starts, danach in 12 Minuten nichts mehr. Ob es dabei bleibt, zeigt die Log-Suche nach „Updating state“ und „took“.
-  Nach dem Neustart um 18:06 dann einmal 6,6 Sekunden (18:12:35, knapp 3 Minuten nach dem Start). Ursache offen. Vermutung:
-  Etwas anderes hielt ganz Home Assistant an, der Sensor rechnete nur gerade – auch fremde Sensoren (evcc, SolarNet) melden
-  einzelne Stillstände von knapp 3 Sekunden, und in derselben Zeit brachen Verbindungen ab. Vor weiteren Änderungen hier
-  erst den Auslöser suchen (was läuft in den ersten Minuten nach dem Start in Hintergrund-Threads?).
+- **Ab 1.103.2 (Zahlungsabgleich in Stücken):** Die Messung in peBs Logs-Auswertung (`stillstand.py`) zeigte am 29.12.2026,
+  gut zwei Minuten nach dem Start, 29 Sekunden Stillstand am Stück im Abgleich (die App zeigte „Verbindung getrennt“, es sah
+  aus wie ein Neustart) und 10 Sekunden bei `kosten_belege`. Ursache: `zahlung_finden` für jede Rechnung gegen alle
+  Buchungen ohne Pause. Seitdem `_Luft.holen()` in allen langen Schleifen (`_abgleichen`, `_kosten_belege`,
+  `zahlungen_vorrechnen`), `haeufige_nummern` im Hintergrund-Thread, und `ws_daten` rechnet vor. Neue Schleifen über alle
+  Dokumente, Mails oder Buchungen ebenso. Nach jedem `holen()` kann ein Eintrag entfernt oder geändert sein – vor dem
+  Ändern neu prüfen (wie in `_abgleichen`). Test: `test_abgleich_laesst_home_assistant_arbeiten`.
 
 ## Zahlen vom Menü bis zum Eintrag (ab 1.84.0, Regel für alle peBs-Karten)
 

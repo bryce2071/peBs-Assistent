@@ -393,6 +393,19 @@ async def async_start_daten_schreiben(hass: HomeAssistant, daten: StartDaten) ->
 # ---------------------------------------------------------------- Kern
 
 
+class _Luft:
+    """Langes Rechnen in der Ereignisschleife in Stücke teilen (ab 1.103.2): holen() lässt Home Assistant nach
+    VORRECHNEN_S kurz weiterarbeiten. Danach kann sich alles geändert haben – Einträge vor dem Ändern neu prüfen."""
+
+    def __init__(self) -> None:
+        self._seit = time.perf_counter()
+
+    async def holen(self) -> None:
+        if time.perf_counter() - self._seit > VORRECHNEN_S:
+            await asyncio.sleep(0)
+            self._seit = time.perf_counter()
+
+
 class Dokumentenimport:
     """Hält die Dokumentenliste, verarbeitet Uploads und bedient Dienste, Karte, Sensoren und To-do-Liste."""
 
@@ -1628,7 +1641,7 @@ class Dokumentenimport:
         if name == DIENST_REZEPT:
             return self._rezept_dienst(daten)
         if name == DIENST_KOSTEN_BELEGE:
-            return self._kosten_belege(daten)
+            return await self._kosten_belege(daten)
         if name == DIENST_EINKAUF_BELEGE:
             return self._einkauf_belege()
         if name == DIENST_EINKAUF_NACHHOLEN:
@@ -1649,14 +1662,16 @@ class Dokumentenimport:
             return self._steuer_nachtragen(daten)
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
 
-    def _kosten_belege(self, daten: dict[str, Any]) -> dict[str, Any]:
+    async def _kosten_belege(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Für peBs Kostenaufstellung: ausgewertete Dokumente mit Betrag bzw. Zuordnung (Feld „kosten“), mit ihrer
         Zahlung laut Kontoauszügen und erledigten Aufgaben – ab einem Datum (ab, JJJJ-MM-TT). Nur lesen."""
         ab = logik.datum_sauber(daten.get("ab")) or ""
         heute = dt_util.now().date()
         bis = str(self.daten.get("abgleich", {}).get("bis") or "")
         aus = []
+        luft = _Luft()  # ab 1.103.2: Home Assistant zwischendurch arbeiten lassen
         for dok in self._sortiert():
+            await luft.holen()
             if dok.get("frage") or dok.get("mail"):
                 continue
             if self._doppelt(dok):  # ab 1.63.0: dieselbe Rechnung wie ein anderes Dokument – zählt dort, nicht zweimal
@@ -4957,17 +4972,16 @@ class Dokumentenimport:
     def zahlungen_viele(self) -> bool:
         return len(self.daten["dokumente"]) + len(self.mail.daten["mails"]) > VORRECHNEN_AB
 
-    async def zahlungen_vorrechnen(self) -> None:
+    async def zahlungen_vorrechnen(self, bis: str | None = None, ab: str | None = None) -> None:
         """Nach dem Start und an jedem neuen Tag ist alles neu zu rechnen: in kleinen Stücken, damit Home Assistant
         dazwischen weiterarbeitet. Danach kommen Sensoren und Karte mit dem Gemerkten aus (ab 1.103.1)."""
         heute = dt_util.now().date()
-        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
-        beginn = time.perf_counter()
+        if bis is None:
+            bis = str(self.daten.get("abgleich", {}).get("bis") or "")
+        luft = _Luft()
         for e in [*self.daten["dokumente"].values(), *self.mail.daten["mails"].values()]:
-            self.zahlung_status(e, heute, bis)
-            if time.perf_counter() - beginn > VORRECHNEN_S:
-                await asyncio.sleep(0)
-                beginn = time.perf_counter()
+            self.zahlung_status(e, heute, bis, ab)
+            await luft.holen()
 
     def _zahlung_rechnen(self, e: dict[str, Any], heute: date, bis: str, ab: str) -> dict[str, Any] | None:
         if not e.get("auswertung") or e.get("warte_auf_neu") or e.get("frage"):
@@ -5271,6 +5285,7 @@ class Dokumentenimport:
         danach noch nicht bezahlt, sucht _gruendlich_suchen mit denselben Buchungen weiter (Ergebnis unter „suche“)."""
         await self._zahlungsreferenzen_nachholen()  # ab 1.79.0
         self._doppelte_pruefen()  # ab 1.63.0: Doppel zuerst aussortieren – die Buchung gehört der behaltenen Rechnung
+        luft = _Luft()  # ab 1.103.2: am Stück stand Home Assistant hier bis zu 29 Sekunden still
         heute = dt_util.now().date()
         rechnungen = self._rechnungen()
         pruefen = [(d, r) for d, r in rechnungen if not self._vollstaendig(d) and not self._doppelt(d)]
@@ -5304,7 +5319,11 @@ class Dokumentenimport:
         # gefundene Zahlung gelten als vermutlich erledigt (logik.vor_kontoauszuegen). Ohne Buchungen bleibt der alte Tag.
         ab = max(erste, grenze) if erste else self._kontoauszuege_ab()
         if starts:
-            buchungen = [b for b in (logik.buchung_vorbereiten(x) for x in roh) if b]
+            await luft.holen()
+            for x in roh:
+                if b := logik.buchung_vorbereiten(x):
+                    buchungen.append(b)
+                await luft.holen()
             bis = max((b["datum"] for b in buchungen), default="")
             if not buchungen:  # peBs Kontoauszüge startet noch oder hat keine Buchungen: Vorschläge nicht verwerfen
                 self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "zeit": _iso(),
@@ -5314,7 +5333,8 @@ class Dokumentenimport:
                 return {"ok": True, "geprueft": 0, "bezahlt": [], "teilweise": 0, "vorschlaege": 0, "unklar": 0,
                         "bis": "", "text": self.daten["abgleich"]["text"]}
         nach_id = {b["id"]: b for b in buchungen}
-        haeufig = logik.haeufige_nummern([r for _d, r in rechnungen + mails], buchungen)
+        haeufig = await self.hass.async_add_executor_job(
+            logik.haeufige_nummern, [r for _d, r in rechnungen + mails], buchungen)
         nummern = {d["id"]: {x["wert"] for x in r["referenzen"] if x["fest"] and x["wert"] not in haeufig}
                    for d, r in rechnungen if not self._doppelt(d)}  # ein Doppel ist keine eigene Rechnung
         vergeben = {i for d, _r in rechnungen for i in self._zahlung_ids(d)}
@@ -5336,6 +5356,9 @@ class Dokumentenimport:
                     bezahlt.append((dok.get("auswertung") or {}).get("titel") or dok["name"])
             vergeben |= {b["id"] for b in g["buchungen"]}
         for dok, r in sorted(((d, r) for d, r in pruefen if not self._vollstaendig(d)), key=lambda x: (not nummern.get(x[0]["id"]), x[1]["datum"] or "9999")):
+            await luft.holen()
+            if self._eintrag(dok["id"]) is not dok or self._vollstaendig(dok) or self._doppelt(dok):
+                continue  # inzwischen entfernt oder von Hand erledigt
             eigene = set(self._zahlung_ids(dok))
             fremde = {n for k, v in nummern.items() if k != dok["id"] for n in v}
             erg = logik.zahlung_finden(r, buchungen, vergeben=vergeben - eigene,
@@ -5366,6 +5389,9 @@ class Dokumentenimport:
                                                  haeufig} for m, r in mails if not self._doppelt(m)}}
         vergeben |= {i for m, _r in mails for i in self._zahlung_ids(m)}
         for m, r in sorted(mails_pruefen, key=lambda x: (not nummern_mails.get(x[0]["id"]), x[1]["datum"] or "9999")):
+            await luft.holen()
+            if self._eintrag(m["id"]) is not m or self._vollstaendig(m) or self._doppelt(m):
+                continue
             eigene = set(self._zahlung_ids(m))
             fremde = {n for k, v in nummern_mails.items() if k != m["id"] for n in v}
             erg = logik.zahlung_finden(r, buchungen, vergeben=vergeben - eigene,
@@ -5400,6 +5426,7 @@ class Dokumentenimport:
             gesucht = self._gruendlich_suchen(suche, [x for x in pruefen + mails_pruefen if x[0]["id"] == suche],
                                               buchungen, haeufig, nummern_mails, vergeben, heute, bis)
         pruefen = pruefen + mails_pruefen
+        await self.zahlungen_vorrechnen(bis, ab)  # ab 1.103.2: danach reicht das Gemerkte
         abgehakt = self._vermutlich_abhaken(heute, bis, ab)  # ab 1.96.0
         ohne = [(d, r) for d, r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege")]
         # ab 1.64.0: älter als die Kontoauszüge – ohne Markierung vermutlich erledigt, mit ihr erledigt

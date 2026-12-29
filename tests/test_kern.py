@@ -1,6 +1,8 @@
 """Ablauf mit Attrappen: hochladen → Drive → Paperless → Auswertung → Paperless-Daten, Aufgaben, Ablage, Sofort-Start."""
 
+import asyncio
 import base64
+import copy
 import io
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ from PIL import Image
 import pytest
 
 import ha_attrappe
+from custom_components.pebs_assistent import kern as kern_modul
 from conftest import AUSWERTUNG, ROUTINE, TOKEN, dienst, einrichten, fertig
 
 PDF = b"%PDF-1.4\n% Testdokument\n"
@@ -2157,7 +2160,7 @@ async def test_zu_tun_eingang_und_ansicht_je_benutzer(hass, paperless, webdav):
     assert karte["aufgaben"][2]["erstellt"] == spaeter  # die Karte bekommt den Eingang
 
     pia, petra, kind = Verbindung("u-pia"), Verbindung("u-petra"), Verbindung("u-kind", admin=False)
-    paket.ws_daten(hass, pia, {"id": 1, "type": "pebs_assistent/daten"})
+    await paket.ws_daten(hass, pia, {"id": 1, "type": "pebs_assistent/daten"})
     assert pia.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
     assert len(pia.ergebnisse[-1]["dokumente"]) == 2
     paket.ws_anzeige(hass, pia, {"id": 2, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
@@ -2173,7 +2176,7 @@ async def test_zu_tun_eingang_und_ansicht_je_benutzer(hass, paperless, webdav):
     assert [f[0] for f in pia.fehler] == ["ungueltig", "ungueltig"]
     assert hass.speicher["pebs_assistent.daten"]["anzeige"]["u-pia"] == {"zu_tun": "eingang", "gesehen": spaeter}
 
-    paket.ws_daten(hass, petra, {"id": 8, "type": "pebs_assistent/daten"})  # jeder Benutzer für sich
+    await paket.ws_daten(hass, petra, {"id": 8, "type": "pebs_assistent/daten"})  # jeder Benutzer für sich
     assert petra.ergebnisse[-1]["anzeige"] == {"zu_tun": "frist", "gesehen": None}
     paket.ws_anzeige(hass, kind, {"id": 9, "type": "pebs_assistent/anzeige", "zu_tun": "eingang"})
     assert kind.fehler and kind.fehler[0][0] == "unauthorized" and "u-kind" not in kern.daten["anzeige"]
@@ -2350,3 +2353,36 @@ async def test_lastschriften_ohne_die_ohne_buchung(hass, paperless, webdav, monk
     monkeypatch.setattr(kern, "zahlung_status", lambda e, *_a: staende[e["nr"]])
     u = kern.zahlungen_uebersicht()
     assert (u["erwartet"], u["ohne_buchung"], u["lastschriften"]) == (2, 2, 1)
+
+
+@pytest.mark.asyncio
+async def test_abgleich_laesst_home_assistant_arbeiten(hass, paperless, webdav, monkeypatch):
+    """Ab 1.103.2: Der Abgleich rechnet in Stücken; was dabei entfernt wird, fasst er nicht mehr an."""
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(i, "2026-12-05", -100.0 - i, f"Firma{i} Musterstadt", f"Rechnung RE{70000 + i}")
+                             for i in range(1, 31)])
+    d = await ausgewertet(hass, kern)
+    for i in range(1, 31):
+        aus = {**copy.deepcopy(d["auswertung"]), "titel": f"Rechnung {i}", "absender": f"Firma{i} Musterstadt",
+               "zahlung": {"betrag": 100.0 + i, "empfaenger": f"Firma{i} Musterstadt", "art": "ueberweisung",
+                           "referenz": f"RE{70000 + i}"},
+               "eckdaten": [{"name": "Rechnungsnummer", "wert": f"RE{70000 + i}"}]}
+        kern.daten["dokumente"][f"dtest{i}"] = {**copy.deepcopy(d), "id": f"dtest{i}", "auswertung": aus, "aufgaben": [],
+                                                "zahlungsreferenzen": [], "paperless_id": 9000 + i}
+        kern.daten["dokumente"][f"dtest{i}"].pop("zahlung", None)
+    monkeypatch.setattr(kern_modul, "VORRECHNEN_S", 0.0)
+    gestoppt = {}
+    original = kern_modul.logik.zahlung_finden
+
+    def finden(*args, **kwargs):
+        if not gestoppt:  # während der ersten Suche entfernt jemand ein Dokument, sobald Luft ist
+            gestoppt["weg"] = next(k for k in ("dtest30", "dtest1") if k != kwargs["dok_id"])
+            gestoppt["dok"] = kern.daten["dokumente"][gestoppt["weg"]]
+            asyncio.get_running_loop().call_soon(kern.daten["dokumente"].pop, gestoppt["weg"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(kern_modul.logik, "zahlung_finden", finden)
+    erg = await kern._zahlungen_abgleichen()
+    assert erg["ok"] and "zahlung" not in gestoppt["dok"]
+    bezahlt = [k for k, x in kern.daten["dokumente"].items() if k.startswith("dtest") and x.get("zahlung")]
+    assert len(bezahlt) == 29
