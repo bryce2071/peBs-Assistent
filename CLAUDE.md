@@ -1207,6 +1207,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   abhängt, gehört in den Fingerabdruck; „doppelt“ hängt an einer zweiten Rechnung und wird nie gemerkt.
 - Beim Start, an jedem neuen Tag und nach neuen Kontoauszügen ist alles neu: dann rechnet `zahlungen_vorrechnen` in
   Stücken von `VORRECHNEN_S` und die Entitäten schreiben danach (ab `VORRECHNEN_AB` Einträgen).
+- Gemessen am 29.12.2026 nach dem ersten Neustart mit 1.103.1: einmal 0,9 Sekunden (`zu_ueberweisen`) noch während des
+  Starts, danach in 12 Minuten nichts mehr. Ob es dabei bleibt, zeigt die Log-Suche nach „Updating state“ und „took“.
 
 ## Zahlen vom Menü bis zum Eintrag (ab 1.84.0, Regel für alle peBs-Karten)
 
