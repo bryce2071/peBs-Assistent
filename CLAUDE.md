@@ -760,7 +760,8 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 - Neue Tags von selbst ab 1.104.0 (Wunsch des Nutzers vom 29.12.2026, Anlass: Bon mit Bier und Lotto, Claude schrieb nur
   „Einen Tag für Lotto gibt es nicht“): `paperless_regeln.tag_selbst` (nichts Ähnliches vorhanden) → `Aufraeumen._tags_selbst`
   legt an und setzt; Vorschlag dann `erledigt`, `von_selbst`. Bei Ähnlichem bleibt es beim „Übernehmen“. Dokumenttypen
-  weiter nur als Vorschlag. Regeln für Claude: `_NEUE_TAGS`. Die geplante Aufgabe „Paperless – Tags vergeben“ darf dasselbe.
+  weiter nur als Vorschlag. Regeln für Claude: `_NEUE_TAGS`. Die geplante Aufgabe
+  „Paperless – Tags vergeben“ legt weiter keine an (Stand 29.12.2026, Freigabe des Nutzers steht aus).
 - Von Hand zuordnen ab 1.44.0: `paperless_auftrag` mit aktion `zuordnen` (`Aufraeumen._zuordnen`; was korrespondent|
   dokumenttyp, `dokumente`, Feld `korrespondent` bzw. `dokumenttyp` = „#Kennung“ aus der Liste oder Name – gefunden
   über `logik.name_finden`, neu nur mit `anlegen` und „Automatisch“ –, dazu herkunft/schluessel wie bei `neu`). Kein
