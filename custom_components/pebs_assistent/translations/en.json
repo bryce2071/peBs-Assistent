@@ -1852,6 +1852,20 @@
           "description": "Only show what would happen."
         }
       }
+    },
+    "beleg_stand": {
+      "name": "Receipt status (peBs Einkäufe)",
+      "description": "For peBs Einkäufe: reports for each receipt whether its form is open or completed and, once completed, the tags from its categories – the assistant sets them in Paperless.",
+      "fields": {
+        "belege": {
+          "name": "Receipts",
+          "description": "List with paperless_id, stand (offen or abgeschlossen) and tags."
+        },
+        "herkunft": {
+          "name": "Source",
+          "description": "The reporting integration."
+        }
+      }
     }
   }
 }

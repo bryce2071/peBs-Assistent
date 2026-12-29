@@ -66,6 +66,38 @@ def faellig(befunde: list[dict[str, Any]], auto: dict[str, dict[str, str]], bele
     return aus
 
 
+def ohne_belege(o: dict[str, Any], belege: set[int]) -> int:
+    """Ab 1.106.0: Kassenbelege mit offenem Belegformular (peBs Einkäufe) aus allen Befunden nehmen – weder Claude noch
+    du sollt dort etwas an ihnen ergänzen, solange das Formular offen ist. Ändert ``o``; Rückgabe: wie viele Einträge
+    herausfielen."""
+    if not belege:
+        return 0
+    weg = 0
+    bleiben = []
+    for b in o.get("befunde") or []:
+        doks = b.get("dokumente")
+        if not isinstance(doks, list) or not doks:
+            bleiben.append(b)
+            continue
+        rest = [d for d in doks if int(d.get("id") or 0) not in belege]
+        n = len(doks) - len(rest)
+        if n:
+            weg += n
+            b["dokumente"] = rest
+            b["anzahl"] = max(len(rest), int(b.get("anzahl") or 0) - n)
+            if "beispiele" in b:
+                b["beispiele"] = rest[:8]
+            if b.get("id") == "ordnung_posteingang":
+                b["text"] = ordnung.eingang_text(rest)
+            if "doppel_gruppen" in b:
+                b["doppel_gruppen"] = [g for g in b["doppel_gruppen"] if not set(g) & belege]
+        if rest:
+            bleiben.append(b)
+    if weg:
+        o["befunde"] = bleiben
+    return weg
+
+
 def teilen(o: dict[str, Any], auto: dict[str, dict[str, str]], belegt: set[int]
            ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Befunde aufteilen in (Fragen an dich, gerade in Arbeit). Befunde ohne Auftrag für Claude (Zugangsdaten, fast

@@ -1110,6 +1110,17 @@ werte_lesen:
       selector:
         text:
 
+beleg_stand:
+  fields:
+    belege:
+      required: true
+      selector:
+        object:
+    herkunft:
+      example: "pebs_einkaeufe"
+      selector:
+        text:
+
 einkauf_belege:
 
 einkauf_nachholen:

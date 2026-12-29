@@ -58,6 +58,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
 | ✕ zum Leeren in Eingabe- und Suchfeldern (gemeinsamer Baustein) | `✕ zum Leeren` | Karte (`PebsLeeren`) |
 | Claude Chat-Archiv (Wortlaut der Chats, Markdown in Drive, Karte im Dashboard „Sonstiges“), Chat nachträglich übernehmen | `Chat-Archiv ab`, `Chat nachträglich` | `chat_logik.py`, `chat_archiv.py`, `__init__.py`, Karte (`PebsChatArchivKarte`) |
+| Belegformular für Kassenbelege (Formular in „Zu entscheiden“ und im Dokument, Tags in Paperless erst nach dem Abschließen) | `Belegformular ab 1.106.0` | Karte (`_belegHtml`, `_belegDokHtml`), `kern.py` (`_beleg_stand_dienst`, `_beleg_tags`, `_beleg_wartet`), `logik.py` (`beleg_stand_sauber`, `EINKAUF_ANLEITUNG`), `ordnung_ablauf.py` (`ohne_belege`), `tests/browser_beleg.py` |
 | Nicht lesbare Zeile eines Kassenzettels als Bild, Stand je Paperless-Dokument für andere Karten | `Bonzeile ab 1.101.0` | `bonzeile.py`, `logik.py` (`dokument_stand`), `__init__.py` (`BonzeileAnsicht`), Karte (`_entZeileHtml`) |
 
 ## Versionsnummern und Releases
@@ -1403,3 +1404,50 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 ## Gemeinsame Bausteine (Stand 28.12.2026)
 
 - `PebsPosition` ab 1.99.1 (28.12.2026) wieder gleich wie in allen peBs-Karten (aus peBs Einkäufe): fängt `wurzel.innerHTML = …` ab und hält die Höhe der Karte, bis die neue `ha-card` ihren Inhalt zeigt; beim Tippen gelten zuerst Elemente mit `data-…`/`id`, dann erst Klassen; kennt „Weitere zeigen“-Knöpfe: Mit dem Attribut `data-pebs-weiter` am Knopf (bei Umschaltern nur zugeklappt) hält er fest, was über dem Knopf steht, und neue Zeilen wachsen nach unten. Hier ohne Wirkung, weil die Karte `PebsPosition.anbinden` nicht aufruft.
+
+## Belegformular ab 1.106.0 (mit peBs Einkäufe ab 1.14.0)
+
+- Wunsch des Nutzers vom 29.12.2026 („eindeutig und endgültig“, Anlass: ein Bon, von dem die Texterkennung nur die Preise
+  las): jeder Kassenbeleg als Formular, das er jederzeit von Hand ändern kann – Kopf (Belegdatum, Zahlungsvermerk,
+  Absender, Gesamtsumme, MwSt., Netto, Brutto), je Zeile Stück, Einzelpreis, Gesamtpreis, Bezeichnung, daneben wohin es in
+  der Einkaufsauswertung gehört (Auswahl mit Suchen beim Tippen und „Neu anlegen“, kein Paperless-Tag), ein großes Feld
+  „Nicht für die Auswertung benötigte Textbereiche“. Kann Claude alles zuordnen, schließt sich der Beleg selbst ab; sonst
+  Foto und Formular nebeneinander, „Speichern“/„Abschließen“, und der Beleg kommt wieder, bis er abgeschlossen ist.
+- **Grundregel des Nutzers (29.12.2026, für alle peBs-Integrationen):** Alles, was er beim Import selbst entscheiden oder
+  eingeben muss, steht nur noch hier im Assistenten – als Formular mit dem Unklaren (z. B. dem Foto) daneben. Andere
+  Karten zeigen dafür höchstens einen Hinweis mit Sprung. Dies ist der erste Fall; weitere Integrationen folgen.
+- Aufteilung: Die Regeln und Werte liegen in peBs Einkäufe (`beleg.py` dort: Formular, Speichern, von selbst
+  abschließen, eigene Kategorien, Tags je Kategorie). Hier: Anzeige, Paperless und Claudes Lesung.
+- Karte: Feld `beleg` eines Eintrags in „Zu entscheiden“ → `_belegHtml(f, pfad, schl)` (README „Belegformular in „Zu
+  entscheiden““). Eingaben in `this._form["beleg:<Bon>"]` (`k.<Kopffeld>`, `z.<Zeile>.<Feld>`, `rest`) wie bei den
+  anderen Formularen – so überstehen sie das Neuzeichnen; Zeilen (neu, gelöscht) in `_belegZeilen`. Ohne Neuzeichnen
+  (die Schreibmarke bleibt): Liste unter „Gehört zu“ (`_belegKatZeigen`: filtert beim Tippen über Name und Beispiele,
+  springt beim Öffnen zur gewählten, „… neu anlegen“ → `pebs_einkaeufe.beleg` mit `kategorie_neu`), Mitrechnen von
+  Stück, Einzelpreis, Gesamtpreis und die Zeile „Die Zeilen ergeben …“ (`_belegVerdrahten`, `_belegSummeHtml`).
+  Gespeichert wird der Name der Kategorie und beim Einsammeln (`_belegWerte`) zur Kennung aufgelöst. Von mehreren
+  Belegen ist nur der erste offen (`_belegErster`, `_belegAuf`/`_belegZu`): jedes offene Formular lädt sein Bild. Im
+  aufgeklappten Dokument steht „Beleg bearbeiten“ (`_belegDokHtml`, `_belegHolen` → Dienst `beleg` mit `holen`) – auch
+  für abgeschlossene. Anordnung über Container-Abfrage: ab 720 px Breite der Karte Beleg links (bleibt beim Rollen im
+  Bild), sonst oben. Erklärung: „Belegformular – so geht's“ im Formular, dazu „Wichtig zu wissen“ und „So
+  funktioniert's“ (Zu tun) – bei Änderungen alle drei und die Karte von peBs Einkäufe mitziehen.
+  Im Browser prüfen: `tests/browser_beleg.py` (mit `tests/browser_beleg.html`, erfundene Daten).
+- Paperless: `daten["belege"]` (Paperless-Kennung → stand, tags, gesetzt = Kennungen der von hier gesetzten Tags).
+  peBs Einkäufe meldet mit `beleg_stand` (`logik.beleg_stand_sauber`): offen → nichts tun; abgeschlossen mit `tags` →
+  `_beleg_tags` setzt sie (fehlende anlegen, früher von hier gesetzte, die nicht mehr passen, wegnehmen; fremde Tags
+  bleiben), Ereignis `pebs_assistent_paperless_geaendert`; abgeschlossen ohne `tags` (Belege von vor dem Formular) →
+  nichts ändern. Nicht angekommene schickt peBs Einkäufe wieder (`ok_ids`), nach `BELEG_TAG_VERSUCHE` Fehlschlägen gilt
+  es als angekommen (Fehler in `belege[…].fehler`). Aus dem Posteingang nimmt das Dokument danach die Regel in Home
+  Assistant (Abschnitt „Paperless-Posteingang“), nicht dieser Code.
+- Solange das Formular offen ist (`_beleg_wartet`, nur wenn es `pebs_einkaeufe.beleg` gibt – sonst alles wie bisher):
+  `_paperless_eintragen` setzt Claudes `paperless.tags` nicht (Titel, Absender, Typ schon), `_nichts_grund` gibt „beleg“
+  (kein „Fertiges schließt sich selbst ab“), `ordnung_ablauf.ohne_belege` nimmt das Dokument aus allen Befunden der
+  Paperless-Ordnung, `dokument_stand` liefert `beleg` offen | abgeschlossen. Ein eben ausgewerteter Beleg, den peBs
+  Einkäufe noch nicht gemeldet hat, gilt als offen.
+- Claude: `EINKAUF_ANLEITUNG` verlangt zusätzlich mwst, netto, brutto, vermerk, rest und sagt, dass `paperless.tags`
+  bei Belegen leer bleibt (`einkauf_pruefen` übernimmt die Felder; `rest` zeilenweise maskiert). Kein neuer Dienst für
+  Claude, die Arbeitsanweisung ist unverändert.
+- Geplante Aufgabe „Paperless – Tags vergeben“ (nicht in diesem Repo): überspringt seit 29.12.2026 Kassenbelege – sie
+  fragt `pebs_assistent.dokument_stand` und lässt alles mit `beleg` ≠ "" aus. Feld nicht umbenennen, ohne den
+  Aufgabentext anzupassen.
+- Ändern sich Felder des Formulars oder der Dienste `beleg`/`beleg_stand`: im Repo peBs-ha-einkaeufe (`beleg.py`,
+  `kern._belege_melden`, `kern._beleg_dienst`) mitziehen. Tests: `tests/test_beleg.py`.

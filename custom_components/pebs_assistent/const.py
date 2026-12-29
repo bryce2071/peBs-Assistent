@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.105.0"
+VERSION = "1.106.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -386,6 +386,11 @@ STEUER_FELD = "Steuerjahr"  # benutzerdefiniertes Feld in Paperless (Ganzzahl) m
 STEUER_JE_TAKT = 25  # so viele Dokumente gleicht der Takt höchstens mit Paperless ab (Tag und Feld)
 STEUER_NACHTRAGEN_MAX = 300  # Einträge je Aufruf von steuer_nachtragen
 DIENST_EINKAUF_BELEGE = "einkauf_belege"  # peBs Einkäufe: Kassenzettel mit Positionen (Feld „einkauf“, ab 1.51.0)
+DIENST_BELEG_STAND = "beleg_stand"  # ab 1.106.0: peBs Einkäufe meldet je Beleg offen/abgeschlossen und die Tags dazu
+BELEG_DOMAIN = "pebs_einkaeufe"
+BELEG_DIENST = "beleg"  # das Belegformular gibt es dort ab 1.14.0 – erst damit warten Belege im Posteingang
+BELEG_TAG_VERSUCHE = 5
+BELEG_WARTEN_MIN = 45  # so lange gilt ein eben ausgewerteter Beleg ohne Meldung von peBs Einkäufe als offen
 DIENST_EINKAUF_NACHHOLEN = "einkauf_nachholen"  # peBs Einkäufe: ältere Kassenzettel aus Paperless lesen lassen
 DIENST_LABOR_BELEGE = "labor_belege"  # peBs Laborwerte: Laborbefunde mit Werten (Feld „labor“, ab 1.74.0)
 DIENST_LABOR_NACHHOLEN = "labor_nachholen"  # peBs Laborwerte: Laborbefunde, die schon da sind, lesen lassen

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.105.0";
+const VERSION = "1.106.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -204,6 +204,7 @@ const NICHTS_GRUND = [
   ["problem", "mit Problem"],
   ["arbeit", "in Arbeit"],
   ["einsortieren", "zum Einsortieren im Import-Ordner"],
+  ["beleg", "mit offenem Belegformular"],
 ];
 const STATUS_FARBE = { neu: "info", drive: "info", paperless: "info", wartet: "warten", ausgewertet: "gut", abgelegt: "gut", weitergegeben: "gut", fehler: "fehler" };
 const STATUS_ICON = { neu: "mdi:upload", drive: "mdi:cloud-upload-outline", paperless: "mdi:text-recognition", wartet: "mdi:timer-sand", ausgewertet: "mdi:check", abgelegt: "mdi:folder-check-outline", weitergegeben: "mdi:share-circle", fehler: "mdi:alert-circle-outline" };
@@ -2996,6 +2997,14 @@ class PebsAssistentKarte extends HTMLElement {
     this._dubAnsicht = new Map(); // Dubletten-Frage: beide Dokumente von Hand ein- oder ausgeblendet (ab 1.89.0)
     this._entDokAuf = new Set(); // Einträge mit „Dokument anzeigen“ (mit offenem Formular immer)
     this._entDoks = new Map(); // Adresse des Dokuments → {el, pdf, zoom, seiten, bis, …} (bleibt beim Neuzeichnen)
+    this._belegZeilen = new Map(); // ab 1.106.0 Belegformular: Schlüssel → Zeilen [{zid, basis, weg}]
+    this._belegDok = new Map(); // Dokument → {laedt} | {form} | {fehler} („Beleg bearbeiten“ im Dokument)
+    this._belegListen = null; // Auswahllisten von peBs Einkäufe (Kategorien, Personen, Zahlungsvermerke)
+    this._belegBusy = null;
+    this._belegFrage = null;
+    this._belegAuf = new Set(); // Einträge unter „Zu entscheiden“, deren Formular du aufgeklappt hast
+    this._belegZu = new Set(); // … bzw. zugeklappt (der erste steht sonst von selbst offen)
+    this._belegErster = null;
     this._belegSuche = new Map(); // ab 1.53: „Beleg suchen“ je Eintrag bzw. Zeile → {laedt} | {treffer, gesucht, hinweis, mehr} | {fehler}
     this._hochZiel = null; // Upload für einen Eintrag (z. B. Beleg zu einer Tankzahlung): {ziel, titel}
     this._abschlussFrage = null; // offene Aufgaben beim Abschließen: {dok, art: "abschliessen" | "einsortieren-abschliessen"}
@@ -3120,6 +3129,7 @@ class PebsAssistentKarte extends HTMLElement {
       zurueck: pfadOk(zurueck) ? zurueck : "", zurueckText: kurz("pebs_zurueck_text", 80), herkunft: kurz("pebs_herkunft", 120), alle: false,
       dok: kurz("pebs_dok", 40),
     };
+    if (art === "dokument" && q.get("pebs_beleg") && this._kontext.dok && this._hass) setTimeout(() => { if (!this._belegDok.has(this._kontext?.dok)) this._belegHolen(this._kontext.dok); }, 600); // ab 1.106.0
     this._hochZiel = null;
     const mit = window.pebsAssistent?._mitgegeben;
     if (art === "hochladen" && mit?.dateien?.length && Date.now() - mit.zeit < 60000) {
@@ -5132,6 +5142,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (a.hinweis) html += `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(a.hinweis)}</div>`;
       if (a.sicherheit === "niedrig") html += `<div class="hinweis"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Die Auswertung ist unsicher – bitte das Dokument selbst ansehen.</div>`;
       html += this._verteilungHtml(d); // ab 1.85.0
+      html += this._belegDokHtml(d); // ab 1.106.0: Belegformular (peBs Einkäufe)
       html += this._personHtml(d);
       html += this._steuerBoxHtml(d); // ab 1.66.0
       html += this._zahlungHtml(d);
@@ -7515,6 +7526,8 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+"<b>Belegformular (neu in 1.106):</b> Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken) ist ein Formular, das du jederzeit von Hand ändern kannst: Belegdatum, Zahlungsvermerk, Absender, Gesamtsumme, MwSt., Netto, Brutto und jede Zeile mit Stück, Einzelpreis, Gesamtpreis, Bezeichnung und „Gehört zu“ (wohin sie in der Einkaufsauswertung zählt – tippen sucht, „… neu anlegen“ legt eine Kategorie an), dazu ein großes Feld für alles, was die Auswertung nicht braucht. Kann Claude alles zuordnen, schließt sich der Beleg von selbst ab. Sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ – der Beleg links bzw. oben, das Formular daneben –, bis nichts mehr offen ist. Abgeschlossene änderst du im Dokument unter „Beleg bearbeiten“. Das Formular gibt es nur hier im Assistenten; die Werte liegen in peBs Einkäufe (ab 1.14.0).",
+"<b>Belege und Paperless (neu in 1.106):</b> Ein Kassenbeleg bekommt in Paperless erst nach dem Abschließen seine Tags – aus den Zuordnungen seiner Zeilen (z. B. Lotto → „Lotto“, Tanken → „Auto“ und „Tanken Benzin“), fehlende Tags legt der Assistent an – und verlässt erst dann den Posteingang. Bis dahin lassen ihn auch „Paperless aufräumen“ und die geplante Aufgabe „Paperless – Tags vergeben“ in Ruhe, und das Dokument schließt sich hier nicht von selbst ab.",
 "<b>Paperless räumt sich selbst auf (neu in 1.105):</b> Fehlt einem Dokument in Paperless etwas, ergänzt Claude es von selbst – Absender, Dokumenttyp, Tags, Titel. Nur was er nicht klären kann, wird eine Frage unter „Zu tun“ › „Paperless aufräumen“ und zählt dort orange mit. Der Tab „Paperless-Ordnung“ ist nur noch zum Ansehen: Zahlen, was gerade in Arbeit ist und die Liste der Importe. peBs Strom &amp; Wasser braucht es dafür nicht mehr.",
       "<b>Jeder Beleg ist ein Einkauf (neu in 1.105):</b> Nicht nur Kassenzettel aus Läden, auch Belege von Restaurant, Imbiss, Tankstelle, Eintritt oder Friseur gehen jetzt mit allen Zeilen an peBs Einkäufe. Tankbelege gehen zusätzlich wie bisher ans Fahrtenbuch. Online-Bestellungen und Rechnungen zum Überweisen bleiben draußen. Lange Bons werden bis 1000 Zeilen gelesen (vorher 200).",
       "<b>Paperless-Ordnung legt fehlende Tags selbst an (neu in 1.104):</b> Passt kein vorhandener Tag (z. B. für Lotto auf einem Kassenbon), legt der Assistent ihn an und setzt ihn gleich. Gibt es schon einen ähnlichen, fragt er vorher. „Rückgängig“ steht beim Auftrag unter „Zu tun“ › „Paperless aufräumen“ › „Erledigt“.",
@@ -7652,6 +7665,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
+      this._hass?.services?.pebs_einkaeufe?.beleg && `<b>Beleg prüfen (neu in 1.106):</b> Unter „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ stehen Kassenbelege, bei denen Claude nicht alles zuordnen konnte – als Formular mit dem Beleg daneben. Der erste ist aufgeklappt, die anderen öffnet „Beleg prüfen“. Trag ein, was fehlt (orange markiert, oben als Liste), und tipp „Abschließen“ – ist danach nichts mehr offen, verschwindet der Beleg; sonst bleibt er, bis er abgeschlossen ist. Alles Weitere steht im Formular unter „Belegformular – so geht's“.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“. Unter einem Eintrag steht zugeklappt „Dazu in anderen Integrationen“, wenn andere peBs-Integrationen etwas dazu wissen (Buchung, Kassenzettel, Dokument …) – antippen klappt es auf.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“; seit 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende jedes offenen Bereichs – danach steht der zugeklappte Balken oben im Bild. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
@@ -7982,6 +7996,7 @@ class PebsAssistentKarte extends HTMLElement {
       el.addEventListener("focus", neu);
     });
     this._ordnerChipsVerdrahten(r);
+    this._belegVerdrahten(r); // ab 1.106.0
     r.querySelectorAll("input[name=sammel-dok]").forEach((el) => el.addEventListener("change", () => {
       if (el.checked) this._sammelAus.delete(el.dataset.dok); else this._sammelAus.add(el.dataset.dok);
       this._render();
@@ -8349,6 +8364,40 @@ class PebsAssistentKarte extends HTMLElement {
         const ok = await PebsWeitergeben.kopieren(text);
         this._meldung(ok ? "Herunterladen ging nicht – die Liste ist stattdessen als Tabelle kopiert." : "Herunterladen ging nicht.", !ok);
       }
+      return;
+    }
+    // ab 1.106.0: Belegformular
+    if (a === "beleg-speichern") { await this._belegSpeichern(el.dataset.key, el.dataset.wert === "abschliessen" ? "abschliessen" : "speichern"); return; }
+    if (a === "beleg-zeile-neu" || a === "beleg-zeile-weg") {
+      const f = this._belegFinden(el.dataset.key);
+      if (!f) return;
+      const z = this._belegZeilenVon(f);
+      if (a === "beleg-zeile-neu") z.push({ zid: `n${Date.now().toString(36)}${z.length}`, basis: null });
+      else { const x = z.find((y) => y.zid === el.dataset.wert); if (x) x.weg = true; }
+      this._render();
+      return;
+    }
+    if (a === "beleg-auf") {
+      const key = el.dataset.key;
+      const offen = this._belegAuf.has(key) || (this._belegErster === key && !this._belegZu.has(key));
+      if (offen) { this._belegAuf.delete(key); this._belegZu.add(key); } else { this._belegZu.delete(key); this._belegAuf.add(key); }
+      this._render();
+      return;
+    }
+    if (a === "beleg-verwerfen") { this._belegLeeren(el.dataset.key); this._render(); return; }
+    if (a === "beleg-tun") {
+      const texte = { neu_lesen: ["Claude liest den Beleg mit den Bildern neu – deine Eingaben an diesem Beleg werden dabei ersetzt.", "Neu lesen lassen"], zuruecksetzen: ["Den Beleg wieder so herstellen, wie Claude ihn gelesen hat? Deine Änderungen gehen verloren.", "Zurücksetzen"], nicht_zaehlen: ["Diesen Beleg nicht mehr mitzählen? Er fällt aus allen Auswertungen (in peBs Einkäufe mit „Wieder mitzählen“ zurückzuholen).", "Nicht mitzählen"] }[el.dataset.wert];
+      if (!texte) return;
+      this._belegFrage = { fk: el.dataset.key, aktion: el.dataset.wert, text: texte[0], knopf: texte[1] };
+      this._render();
+      return;
+    }
+    if (a === "beleg-ja") { const fr = this._belegFrage; this._belegFrage = null; if (fr) await this._belegTun(fr.fk, fr.aktion); return; }
+    if (a === "beleg-nein") { this._belegFrage = null; this._render(); return; }
+    if (a === "beleg-dok") {
+      const id = dok || el.dataset.key;
+      if (this._belegDok.has(id)) { const v = this._belegDok.get(id); this._belegDok.delete(id); if (v?.form) this._belegLeeren(this._belegSchl(v.form)); this._render(); }
+      else this._belegHolen(id);
       return;
     }
     if (a === "einkauf-oeffnen" && dok) {
@@ -9785,6 +9834,7 @@ class PebsAssistentKarte extends HTMLElement {
         const r = await this._hass.callWS({ type: "call_service", domain, service: "assistent_offen", service_data: { mit_verworfen: true }, return_response: true });
         const res = r?.response;
         if (res?.ok) aus.push({ domain, name: res.name || domain, gruppen: res.gruppen || [], meldungen: res.meldungen || [] });
+        if (res?.ok && res.beleg_listen) this._belegListen = res.beleg_listen; // ab 1.106.0: Auswahllisten des Belegformulars
         else aus.push({ domain, name: domain, gruppen: [], fehler: res?.fehler || "keine Antwort" });
       } catch (err) {
         aus.push({ domain, name: domain, gruppen: [], fehler: err?.message || String(err) });
@@ -9832,6 +9882,11 @@ class PebsAssistentKarte extends HTMLElement {
     let html = "";
     let anzahl = 0;
     this._entPaarErster = null;
+    // ab 1.106.0: der erste Eintrag mit Belegformular steht offen da (die anderen auf Tipp)
+    this._belegErster = null;
+    for (const a of this._ents) for (const g of a.gruppen || []) for (const e of g.eintraege || []) {
+      if (!this._belegErster && e.beleg && (!k || ((!k.ziel || k.ziel === a.domain) && (!k.gruppe || k.gruppe === g.key)))) this._belegErster = this._entSchluessel(a, g, e);
+    }
     for (const a of this._ents) {
       if (k && k.ziel && k.ziel !== a.domain) continue;
       if (a.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>${esc(a.name)}</b><div>${esc(a.fehler)}</div></div></div>`;
@@ -10274,9 +10329,16 @@ class PebsAssistentKarte extends HTMLElement {
     const art = e.art === "vorschlag" ? "vorschlag" : e.art === "regel" ? "regel" : "";
     // Dokument des Eintrags (Paperless bzw. Datei der Integration): mit offenem Formular immer, sonst auf Wunsch
     const paar = verworfen ? "" : this._entPaarHtml(key, e, praefix); // ab 1.91.0: beide Dokumente unter der Frage
+    // ab 1.106.0: Eintrag mit Belegformular (Feld beleg) – Bild und Formular stehen immer nebeneinander offen
+    // (im aufgeklappten Dokument – praefix – steht dafür „Beleg bearbeiten“). Von mehreren Belegen ist der erste
+    // offen, die anderen klappt „Beleg prüfen“ auf: jedes offene Formular lädt sein Bild.
+    const belegDa = !verworfen && !praefix && e.beleg && typeof e.beleg === "object" ? e.beleg : null;
+    const belegOffen = !!belegDa && (this._belegAuf.has(key) || (this._belegErster === key && !this._belegZu.has(key)));
+    const beleg = belegOffen ? belegDa : null;
+    const belegKnopf = belegDa ? `<button class="knopf klein ${belegOffen ? "flach" : ""}" data-aktion="beleg-auf" data-key="${esc(key)}"><ha-icon icon="${belegOffen ? "mdi:chevron-up" : "mdi:receipt-text-edit-outline"}"></ha-icon>${belegOffen ? "Formular zuklappen" : "Beleg prüfen"}</button>` : "";
     const dokPfad = verworfen || paar ? "" : this._entDokPfad(e);
-    const dokAuf = !!dokPfad && (auf || this._entDokAuf.has(key));
-    const dokKnopf = dokPfad && !auf ? this._entDokKnopf(key, e, dokPfad, dokAuf) : "";
+    const dokAuf = !beleg && !!dokPfad && (auf || this._entDokAuf.has(key));
+    const dokKnopf = dokPfad && !auf && !belegDa ? this._entDokKnopf(key, e, dokPfad, dokAuf) : "";
     const suche = !verworfen && !paar && !dokPfad && !(Array.isArray(e.details) && e.details.length) && this._belegSucheMoeglich(e)
       ? this._belegSucheTeile(key, e, `${e.titel || ""} ${e.unter || ""} ${e.hinweis || ""}`) : null;
     return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
@@ -10294,12 +10356,13 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
+      ${beleg ? this._belegHtml(beleg, dokPfad, `${praefix}beleg:${key}`) : ""}
       ${verworfen ? "" : this._entZeileHtml(praefix, key, e)}
       ${verworfen ? "" : this._entTabelleHtml(e)}
       ${paar}
       ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
       ${verworfen ? "" : this._entVerbundHtml(a, e)}
-      <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}</div>
+      <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}${belegKnopf}</div>
       ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
       ${dokAuf ? `<div class="ent-dok" data-ent-dok="${esc(dokPfad)}" data-ent-dok-key="${esc(praefix + key)}" data-anker="${praefix}entdok:${esc(key)}"></div>` : ""}
       ${suche?.liste || ""}
@@ -10350,6 +10413,363 @@ class PebsAssistentKarte extends HTMLElement {
     if (!a || !(Number(a.paperless_id) > 0) || !(Number(a.nr) > 0) || !Array.isArray(a.preise) || !a.preise.length) return "";
     const pfad = `${BONZEILE}${Number(a.paperless_id)}/${Number(a.nr)}/${a.preise.map((p) => (Number(p) || 0).toFixed(2)).join("_")}`;
     return `<div class="bonzeile"><div class="klein">So steht die Zeile auf dem Kassenzettel (hell unterlegt):</div><div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(`${praefix}zeile:${key}`)}"></div></div>`;
+  }
+
+  /* ------------------------------------------------------------------ Belegformular (ab 1.106.0)
+     Wunsch des Nutzers vom 29.12.2026: jeder Kassenbeleg als Formular, das Foto daneben, alles von Hand änderbar –
+     und nur hier im Assistenten (Grundregel für alle peBs-Integrationen). Das Formular liefert peBs Einkäufe (ab
+     1.14.0): Feld beleg eines Eintrags unter „Zu entscheiden“ bzw. Dienst pebs_einkaeufe.beleg (holen, speichern,
+     abschliessen, zuruecksetzen, neu_lesen, nicht_zaehlen, kategorie_neu). Eingaben liegen wie bei den anderen
+     Formularen in this._form (Schlüssel „beleg:<Bon>“, Felder „k.<Kopffeld>“, „z.<Zeile>.<Feld>“, „rest“) und
+     überstehen so das Neuzeichnen; die Zeilen (auch neue und gelöschte) merkt this._belegZeilen. */
+  _belegSchl(f) { return `beleg:${f.id}`; }
+
+  _belegZahl(x, stellen = 2) {
+    if (x === null || x === undefined || x === "") return "";
+    const n = Number(x);
+    if (!Number.isFinite(n)) return "";
+    return stellen === 2 ? n.toFixed(2).replace(".", ",") : String(Math.round(n * 1000) / 1000).replace(".", ",");
+  }
+
+  _belegKatName(wert) { return (this._belegListen?.kategorien || []).find((k) => k.wert === wert)?.name || ""; }
+
+  /* Zeilen des Formulars: die vom Beleg plus die hier hinzugefügten, ohne die hier gelöschten. */
+  _belegZeilenVon(f) {
+    const fk = this._belegSchl(f);
+    let z = this._belegZeilen.get(fk);
+    if (!z) {
+      z = (f.zeilen || []).map((x, i) => ({ zid: `a${i}`, basis: x }));
+      this._belegZeilen.set(fk, z);
+    }
+    return z;
+  }
+
+  _belegWert(fk, feld, standard) {
+    const w = this._form[fk];
+    return w && feld in w ? w[feld] : standard;
+  }
+
+  /* Das Formular. schl = Schlüssel für das Bild daneben, pfad = Adresse des Dokuments ("" = keins). */
+  _belegHtml(f, pfad, schl) {
+    if (!f || !f.id) return "";
+    const fk = this._belegSchl(f);
+    const L = this._belegListen || { kategorien: [], personen: [{ wert: "", name: "Familie" }], vermerke: [] };
+    const busy = this._belegBusy === fk;
+    const k = f.kopf || {};
+    const feld = (name, text, wert, extra = "") => `<label class="ent-feld beleg-f-${name}"><span>${text}</span><input class="feld" data-key="${esc(fk)}" data-feld="k.${name}" value="${esc(this._belegWert(fk, `k.${name}`, wert))}" autocomplete="off" ${extra}></label>`;
+    const fehlt = new Set(f.offen_arten || []);
+    const kopf = `<div class="beleg-kopf">
+        <label class="ent-feld${fehlt.has("datum") ? " beleg-fehlt" : ""}"><span>Belegdatum</span><input class="feld" type="date" data-key="${esc(fk)}" data-feld="k.datum" value="${esc(this._belegWert(fk, "k.datum", k.datum || ""))}"></label>
+        ${feld("uhrzeit", "Uhrzeit", k.uhrzeit || "", 'inputmode="numeric" placeholder="HH:MM"')}
+        <label class="ent-feld beleg-breit${fehlt.has("absender") ? " beleg-fehlt" : ""}"><span>Absender (von wem der Beleg ist)</span><input class="feld" data-key="${esc(fk)}" data-feld="k.absender" value="${esc(this._belegWert(fk, "k.absender", k.absender || ""))}" autocomplete="off"></label>
+        <label class="ent-feld beleg-breit"><span>Zahlungsvermerk</span><select class="feld" data-key="${esc(fk)}" data-feld="k.vermerk">${(L.vermerke || []).map((v) => `<option value="${esc(v.wert)}" ${String(this._belegWert(fk, "k.vermerk", k.vermerk || "bezahlt")) === v.wert ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select></label>
+        <label class="ent-feld${fehlt.has("summe") ? " beleg-fehlt" : ""}"><span>Gesamtsumme (€)</span><input class="feld" inputmode="decimal" data-key="${esc(fk)}" data-feld="k.summe" data-beleg-rechnen="${esc(fk)}" value="${esc(this._belegWert(fk, "k.summe", this._belegZahl(k.summe)))}" autocomplete="off"></label>
+        ${feld("mwst", "MwSt. (€)", this._belegZahl(k.mwst), 'inputmode="decimal"')}
+        ${feld("netto", "Netto (€)", this._belegZahl(k.netto), 'inputmode="decimal"')}
+        ${feld("brutto", "Brutto (€)", this._belegZahl(k.brutto), 'inputmode="decimal"')}
+      </div>`;
+    const zeilen = this._belegZeilenVon(f).filter((z) => !z.weg).map((z, i) => {
+      const b = z.basis || {};
+      const p = `z.${z.zid}.`;
+      const kat = this._belegWert(fk, `${p}kat`, this._belegKatName(b.kategorie || ""));
+      const fuer = String(this._belegWert(fk, `${p}fuer`, b.fuer || ""));
+      const offen = b.offen && !(this._form[fk] && (`${p}kat` in this._form[fk] || `${p}name` in this._form[fk]));
+      const ein = (name, text, wert, klasse, extra = "") => `<label class="ent-feld ${klasse}"><span>${text}</span><input class="feld" data-key="${esc(fk)}" data-feld="${p}${name}" value="${esc(this._belegWert(fk, `${p}${name}`, wert))}" autocomplete="off" ${extra}></label>`;
+      return `<div class="beleg-zeile${offen ? " beleg-fehlt" : ""}" data-beleg-zeile="${esc(z.zid)}">
+          <div class="beleg-z-kopf"><b>Zeile ${i + 1}</b>${b.text && b.text !== b.name ? `<span class="klein">auf dem Beleg: „${esc(b.text)}“</span>` : ""}${offen ? `<span class="chip sollte">${b.offen === "bezeichnung" ? "Bezeichnung fehlt" : "Zuordnung fehlt"}</span>` : ""}<button type="button" class="link beleg-z-weg" data-aktion="beleg-zeile-weg" data-key="${esc(fk)}" data-wert="${esc(z.zid)}" title="Diese Zeile aus dem Beleg nehmen" ${busy ? "disabled" : ""}><ha-icon icon="mdi:trash-can-outline"></ha-icon>Zeile löschen</button></div>
+          <div class="beleg-z-felder">
+            ${ein("name", "Bezeichnung", b.name || "", "beleg-z-name")}
+            ${ein("menge", "Stück", this._belegZahl(b.menge ?? 1, 3), "beleg-z-zahl", `inputmode="decimal" data-beleg-rechnen="${esc(fk)}" data-beleg-teil="menge"`)}
+            ${ein("einzelpreis", "Einzelpreis (€)", this._belegZahl(b.einzelpreis), "beleg-z-zahl", `inputmode="decimal" data-beleg-rechnen="${esc(fk)}" data-beleg-teil="einzelpreis"`)}
+            ${ein("preis", "Gesamtpreis (€)", this._belegZahl(b.preis), "beleg-z-zahl", `inputmode="decimal" data-beleg-rechnen="${esc(fk)}" data-beleg-teil="preis"`)}
+            <label class="ent-feld beleg-z-kat"><span>Gehört zu (tippen zum Suchen)</span><input class="feld" data-key="${esc(fk)}" data-feld="${p}kat" data-beleg-kat="${esc(fk)}" data-pebs-x="aus" value="${esc(kat)}" placeholder="– bitte wählen –" autocomplete="off" role="combobox" aria-expanded="false"><div class="beleg-kat-liste" hidden></div></label>
+            <label class="ent-feld beleg-z-fuer"><span>Für</span><select class="feld" data-key="${esc(fk)}" data-feld="${p}fuer">${(L.personen || []).map((x) => `<option value="${esc(x.wert)}" ${fuer === x.wert ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+          </div>
+        </div>`;
+    }).join("");
+    const offenBox = (f.offen || []).length
+      ? `<div class="hinweis-box beleg-offen"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>Noch offen</b><ul>${f.offen.slice(0, 12).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${f.offen.length > 12 ? `<div class="klein">… und ${f.offen.length - 12} weitere</div>` : ""}</div></div>`
+      : f.zu ? `<div class="hinweis-box beleg-fertig"><ha-icon icon="mdi:check-circle-outline"></ha-icon><div><b>Abgeschlossen</b> ${f.von === "claude" ? "– Claude konnte alles zuordnen." : f.von === "hand" ? "– von dir geprüft." : ""} Du kannst trotzdem alles ändern.</div></div>` : "";
+    const liest = f.liest ? `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Claude liest diesen Beleg gerade neu – danach steht hier die neue Lesung.</div>` : "";
+    const mehr = [
+      f.neu_lesen ? `<button class="knopf klein flach" data-aktion="beleg-tun" data-key="${esc(fk)}" data-wert="neu_lesen" ${busy ? "disabled" : ""}><ha-icon icon="mdi:image-search-outline"></ha-icon>Claude neu lesen lassen</button>` : "",
+      f.zurueck ? `<button class="knopf klein flach" data-aktion="beleg-tun" data-key="${esc(fk)}" data-wert="zuruecksetzen" ${busy ? "disabled" : ""}><ha-icon icon="mdi:restore"></ha-icon>Zurück auf Claudes Lesung</button>` : "",
+      !f.aus ? `<button class="knopf klein flach" data-aktion="beleg-tun" data-key="${esc(fk)}" data-wert="nicht_zaehlen" ${busy ? "disabled" : ""}><ha-icon icon="mdi:eye-off-outline"></ha-icon>Kein Einkauf – nicht mitzählen</button>` : "",
+    ].join("");
+    const frage = this._belegFrage?.fk === fk ? `<div class="frage"><b>${esc(this._belegFrage.text)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="beleg-ja" data-key="${esc(fk)}">${esc(this._belegFrage.knopf)}</button><button class="knopf klein flach" data-aktion="beleg-nein">Abbrechen</button></div></div>` : "";
+    const knoepfe = busy
+      ? `<span class="klein beleg-speichert"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>`
+      : `<button class="knopf" data-aktion="beleg-speichern" data-key="${esc(fk)}" data-wert="abschliessen"><ha-icon icon="mdi:check-all"></ha-icon>Abschließen</button><button class="knopf flach" data-aktion="beleg-speichern" data-key="${esc(fk)}" data-wert="speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>${this._form[fk] || (this._belegZeilen.get(fk) || []).some((z) => z.weg || !z.basis) ? `<button class="knopf flach" data-aktion="beleg-verwerfen" data-key="${esc(fk)}"><ha-icon icon="mdi:undo"></ha-icon>Eingaben verwerfen</button>` : ""}`;
+    const bild = pfad
+      ? `<div class="beleg-bild"><div class="klein">Der Beleg:</div><div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(schl)}"></div></div>`
+      : `<div class="beleg-bild beleg-ohne"><div class="klein">Das Bild des Belegs ist hier nicht verfügbar${f.paperless_id ? " (liegt nur in Paperless – für Administratoren sichtbar)" : ""}.</div></div>`;
+    return `<div class="beleg" data-anker="beleg:${esc(fk)}" data-beleg="${esc(fk)}">
+      ${offenBox}${liest}
+      <div class="beleg-spalten">
+        ${bild}
+        <div class="beleg-form">
+          ${kopf}
+          <div class="beleg-zeilen">${zeilen || `<div class="klein">Noch keine Zeile.</div>`}</div>
+          <div class="knoepfe"><button class="knopf klein flach" data-aktion="beleg-zeile-neu" data-key="${esc(fk)}" ${busy ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon>Zeile hinzufügen</button></div>
+          ${f.mehr_zeilen ? `<div class="klein orange">Dieser Beleg hat ${f.mehr_zeilen} weitere Zeilen, die das Formular nicht zeigt – er lässt sich nur in peBs Einkäufe ändern.</div>` : ""}
+          <div class="beleg-summe" data-beleg-summe="${esc(fk)}">${this._belegSummeHtml(f)}</div>
+          <label class="ent-feld beleg-rest"><span>Nicht für die Auswertung benötigte Textbereiche (Fußtexte usw.)</span><textarea class="feld" rows="5" data-key="${esc(fk)}" data-feld="rest">${esc(this._belegWert(fk, "rest", f.rest || ""))}</textarea></label>
+          ${f.hinweis ? `<div class="klein">Claudes Notiz zum Beleg: „${esc(f.hinweis)}“</div>` : ""}
+          ${frage}
+          <div class="knoepfe beleg-knoepfe">${knoepfe}</div>
+          ${mehr ? `<div class="knoepfe beleg-mehr">${mehr}</div>` : ""}
+          ${this._hilfe("beleg", "Belegformular – so geht's", [
+            "<b>Links bzw. oben der Beleg, daneben das Formular.</b> Alles, was Claude gelesen hat, steht schon drin – du änderst nur, was nicht stimmt oder fehlt. Orange markiert ist, was noch offen ist; oben steht es als Liste.",
+            "<b>Nicht lesbare Zeile:</b> Kannst du die Bezeichnung auf dem Beleg lesen, trag sie ein. Ist sie auch dort nicht zu lesen, lass sie leer und wähl nur „Gehört zu“ – dann zählt die Zeile in dieser Kategorie mit.",
+            "<b>Kopf:</b> Belegdatum, Uhrzeit, Absender (von wem der Beleg ist), Zahlungsvermerk (bezahlt, bar bezahlt, mit Karte bezahlt, noch nicht bezahlt …), Gesamtsumme, MwSt., Netto und Brutto. MwSt., Netto und Brutto dürfen leer bleiben, wenn sie nicht auf dem Beleg stehen.",
+            "<b>Zeilen:</b> Bezeichnung, Stück, Einzelpreis und Gesamtpreis. Änderst du Stück oder Einzelpreis, rechnet das Formular den Gesamtpreis mit; änderst du den Gesamtpreis, den Einzelpreis. Bei loser Ware ist „Stück“ das Gewicht in kg bzw. die Liter. „Zeile hinzufügen“ für etwas, das fehlt, „Zeile löschen“ für etwas, das nicht auf dem Beleg steht. Unter den Zeilen steht, ob sie zusammen die Gesamtsumme ergeben.",
+            "<b>Gehört zu:</b> wohin die Zeile in der Einkaufsauswertung zählt (kein Paperless-Tag). Ins Feld tippen sucht in der Liste – sie wird beim Schreiben kürzer; antippen wählt. Gibt es nichts Passendes, legt „… neu anlegen“ ganz unten in der Liste eine eigene Kategorie mit dem getippten Namen an. <b>Für:</b> für wen es war – Familie oder eine Person.",
+            "<b>Nicht für die Auswertung benötigte Textbereiche:</b> alles Übrige vom Beleg (Kopf- und Fußtexte, Steuerblock, Hinweise). Es zählt nirgends mit und ist nur zum Nachlesen da.",
+            "<b>Speichern</b> merkt alles. <b>Abschließen</b> speichert und sagt dazu: Ich habe den Beleg verglichen. Ist danach nichts mehr offen, verschwindet der Beleg aus „Zu entscheiden“ – sonst bleibt er stehen und nennt, was noch fehlt, bis er abgeschlossen ist. Konnte Claude alles zuordnen, schließt sich ein Beleg von selbst ab.",
+            "<b>Jederzeit ändern:</b> Auch ein abgeschlossener Beleg lässt sich ändern – im Dokument unter „Beleg bearbeiten“ (oder in peBs Einkäufe im aufgeklappten Bon). Ist danach etwas offen, steht er wieder unter „Zu entscheiden“.",
+            "<b>Was du speicherst, bleibt:</b> Claude überschreibt einen von Hand gespeicherten Beleg nicht mehr. „Claude neu lesen lassen“ schickt ihn mit den Bildern noch einmal an Claude (deine Eingaben werden dann ersetzt), „Zurück auf Claudes Lesung“ holt die Fassung von vor deinem ersten Speichern zurück. „Kein Einkauf – nicht mitzählen“ nimmt den Beleg aus allen Auswertungen.",
+            "<b>Paperless:</b> Erst nach dem Abschließen bekommt das Dokument dort seine Tags – aus den Zuordnungen der Zeilen (z. B. Lotto → „Lotto“, Tanken → „Auto“ und „Tanken Benzin“) – und verlässt den Posteingang. Fehlende Tags legt der Assistent an. Die geplante Aufgabe „Paperless – Tags vergeben“ lässt Belege in Ruhe.",
+          ])}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /* Was gerade im Formular steht (auch ungespeichert): Summe der Zeilen gegen die Gesamtsumme. */
+  _belegSummeHtml(f) {
+    const fk = this._belegSchl(f);
+    let s = 0;
+    let unklar = false;
+    for (const z of this._belegZeilenVon(f)) {
+      if (z.weg) continue;
+      const b = z.basis || {};
+      const p = `z.${z.zid}.`;
+      let x = zahlLesen(this._belegWert(fk, `${p}preis`, this._belegZahl(b.preis)));
+      if (x === null) {
+        const m = zahlLesen(this._belegWert(fk, `${p}menge`, this._belegZahl(b.menge ?? 1, 3)));
+        const e = zahlLesen(this._belegWert(fk, `${p}einzelpreis`, this._belegZahl(b.einzelpreis)));
+        x = e === null ? null : (m === null ? 1 : m) * e;
+      }
+      if (x === null) continue;
+      if (Number.isNaN(x)) { unklar = true; continue; }
+      s += x;
+    }
+    const summe = zahlLesen(this._belegWert(fk, "k.summe", this._belegZahl((f.kopf || {}).summe)));
+    if (unklar) return `<span class="orange"><ha-icon icon="mdi:alert-outline"></ha-icon> In einer Zeile steht keine Zahl.</span>`;
+    if (summe === null || Number.isNaN(summe)) return `Die Zeilen ergeben <b>${esc(euro(s))}</b> – die Gesamtsumme fehlt.`;
+    const diff = Math.round((summe - s) * 100) / 100;
+    if (Math.abs(diff) <= 0.05) return `<span class="gruen"><ha-icon icon="mdi:check"></ha-icon> Die Zeilen ergeben ${esc(euro(s))} – das ist die Gesamtsumme.</span>`;
+    return `<span class="orange"><ha-icon icon="mdi:alert-outline"></ha-icon> Die Zeilen ergeben ${esc(euro(s))}, die Gesamtsumme ist ${esc(euro(summe))} – <b>${esc(euro(Math.abs(diff)))} ${diff > 0 ? "fehlen" : "zu viel"}</b>.</span>`;
+  }
+
+  /* Formular zu einem Schlüssel wiederfinden: Eintrag unter „Zu entscheiden“ oder im Dokument geholt. */
+  _belegFinden(fk) {
+    for (const x of this._entsOffen()) if (x.e.beleg && this._belegSchl(x.e.beleg) === fk) return x.e.beleg;
+    for (const v of this._belegDok.values()) if (v.form && this._belegSchl(v.form) === fk) return v.form;
+    return null;
+  }
+
+  /* Nach jedem Zeichnen: Suchen in „Gehört zu“ und Mitrechnen von Stück, Einzelpreis, Gesamtpreis – ohne Neuzeichnen,
+     damit die Schreibmarke bleibt. */
+  _belegVerdrahten(r) {
+    r.querySelectorAll("input[data-beleg-kat]").forEach((el) => {
+      const zeigen = (alle) => this._belegKatZeigen(el, alle);
+      el.addEventListener("focus", () => { el.select(); zeigen(true); });
+      el.addEventListener("input", () => zeigen(false));
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") { this._belegKatZu(el); return; }
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        const erster = el.parentElement?.querySelector(".beleg-kat-liste button");
+        if (erster) erster.click();
+      });
+      el.addEventListener("blur", () => setTimeout(() => this._belegKatZu(el), 250));
+    });
+    r.querySelectorAll("input[data-beleg-rechnen]").forEach((el) => el.addEventListener("input", () => {
+      const fk = el.dataset.belegRechnen;
+      const zeile = el.closest("[data-beleg-zeile]");
+      const teil = el.dataset.belegTeil;
+      if (zeile && teil) {
+        const f = (name) => zeile.querySelector(`input[data-beleg-teil="${name}"]`);
+        const setzen = (ziel, x, stellen) => {
+          if (!ziel || !Number.isFinite(x)) return;
+          ziel.value = this._belegZahl(x, stellen);
+          (this._form[fk] ||= {})[ziel.dataset.feld] = ziel.value;
+        };
+        const m = zahlLesen(f("menge")?.value);
+        const e = zahlLesen(f("einzelpreis")?.value);
+        const p = zahlLesen(f("preis")?.value);
+        const menge = m === null || Number.isNaN(m) || m <= 0 ? 1 : m;
+        if (teil === "preis") { if (p !== null && !Number.isNaN(p)) setzen(f("einzelpreis"), p / menge, 2); }
+        else if (e !== null && !Number.isNaN(e)) setzen(f("preis"), Math.round(menge * e * 100) / 100, 2);
+        else if (teil === "menge" && p !== null && !Number.isNaN(p)) setzen(f("einzelpreis"), p / menge, 2);
+      }
+      const form = this._belegFinden(fk);
+      const ziel = [...this.shadowRoot.querySelectorAll("[data-beleg-summe]")].filter((x) => x.dataset.belegSumme === fk);
+      if (form) for (const z of ziel) z.innerHTML = this._belegSummeHtml(form);
+    }));
+  }
+
+  _belegKatZu(el) {
+    const liste = el.parentElement?.querySelector(".beleg-kat-liste");
+    if (liste) { liste.hidden = true; liste.innerHTML = ""; }
+    el.setAttribute("aria-expanded", "false");
+  }
+
+  /* Liste unter „Gehört zu“: beim Tippen nur, was passt (Name oder Beispiele); ganz unten „… neu anlegen“. */
+  _belegKatZeigen(el, alle) {
+    const liste = el.parentElement?.querySelector(".beleg-kat-liste");
+    if (!liste) return;
+    const fk = el.dataset.belegKat;
+    const t = norm(el.value).trim();
+    const kats = this._belegListen?.kategorien || [];
+    const genau = kats.find((k) => norm(k.name) === t);
+    let treffer = alle || !t ? kats : kats.filter((k) => norm(k.name).includes(t) || norm(k.beispiele || "").includes(t));
+    if (!alle && t) treffer = [...treffer].sort((a, b) => (norm(b.name).startsWith(t) - norm(a.name).startsWith(t)) || (norm(b.name).includes(t) - norm(a.name).includes(t)));
+    const neu = el.value.trim().length >= 2 && !genau ? `<button type="button" class="beleg-kat-neu" data-kat-neu="1"><ha-icon icon="mdi:plus-circle-outline"></ha-icon>„${esc(el.value.trim())}“ neu anlegen</button>` : "";
+    liste.innerHTML = treffer.map((k) => `<button type="button" data-kat="${esc(k.wert)}" class="${genau && genau.wert === k.wert ? "an" : ""}"><b>${esc(k.name)}</b>${k.beispiele ? `<small>${esc(k.beispiele)}</small>` : k.eigen ? "<small>von dir angelegt</small>" : ""}</button>`).join("")
+      + (treffer.length ? "" : `<div class="klein">Nichts gefunden.</div>`) + neu;
+    liste.hidden = false;
+    el.setAttribute("aria-expanded", "true");
+    const an = liste.querySelector("button.an");
+    if (an && alle) liste.scrollTop = Math.max(0, an.offsetTop - 40); // springt zur gewählten
+    liste.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("mousedown", (ev) => ev.preventDefault()); // das Feld behält die Schreibmarke
+      b.addEventListener("click", async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        let name = "";
+        if (b.dataset.katNeu) name = await this._belegKatNeu(el.value.trim());
+        else name = kats.find((k) => k.wert === b.dataset.kat)?.name || "";
+        if (!name) return;
+        el.value = name;
+        (this._form[fk] ||= {})[el.dataset.feld] = name;
+        this._belegKatZu(el);
+        el.closest(".beleg-zeile")?.classList.remove("beleg-fehlt");
+      });
+    });
+  }
+
+  async _belegKatNeu(name) {
+    let r;
+    try {
+      r = (await this._hass.callWS({ type: "call_service", domain: "pebs_einkaeufe", service: "beleg", service_data: { aktion: "kategorie_neu", name }, return_response: true }))?.response;
+    } catch (err) { r = { ok: false, fehler: err?.message || String(err) }; }
+    if (!r?.ok) { this._meldung(r?.fehler || "Die Kategorie wurde nicht angelegt.", true); return ""; }
+    if (r.listen) this._belegListen = r.listen;
+    return r.name || name;
+  }
+
+  /* Eingaben einsammeln: {werte} für den Dienst oder {fehler}. */
+  _belegWerte(f) {
+    const fk = this._belegSchl(f);
+    const k = f.kopf || {};
+    const w = (feld, standard) => String(this._belegWert(fk, feld, standard) ?? "").trim();
+    const kopf = {
+      datum: w("k.datum", k.datum || ""), uhrzeit: w("k.uhrzeit", k.uhrzeit || ""), absender: w("k.absender", k.absender || ""),
+      vermerk: w("k.vermerk", k.vermerk || "bezahlt"), summe: w("k.summe", this._belegZahl(k.summe)),
+      mwst: w("k.mwst", this._belegZahl(k.mwst)), netto: w("k.netto", this._belegZahl(k.netto)), brutto: w("k.brutto", this._belegZahl(k.brutto)),
+    };
+    const kats = this._belegListen?.kategorien || [];
+    const zeilen = [];
+    let nr = 0;
+    for (const z of this._belegZeilenVon(f)) {
+      if (z.weg) continue;
+      nr += 1;
+      const b = z.basis || {};
+      const p = `z.${z.zid}.`;
+      const katText = w(`${p}kat`, this._belegKatName(b.kategorie || ""));
+      const kat = katText ? kats.find((x) => norm(x.name) === norm(katText)) : null;
+      if (katText && !kat) return { fehler: `Zeile ${nr}: „${katText}“ gibt es bei „Gehört zu“ nicht – bitte aus der Liste wählen oder dort neu anlegen.` };
+      zeilen.push({
+        key: b.key || "", name: w(`${p}name`, b.name || ""), menge: w(`${p}menge`, this._belegZahl(b.menge ?? 1, 3)),
+        einzelpreis: w(`${p}einzelpreis`, this._belegZahl(b.einzelpreis)), preis: w(`${p}preis`, this._belegZahl(b.preis)),
+        kategorie: kat ? kat.wert : "", fuer: w(`${p}fuer`, b.fuer || ""),
+      });
+    }
+    return { werte: { kopf, zeilen, rest: String(this._belegWert(fk, "rest", f.rest || "") ?? "") } };
+  }
+
+  _belegLeeren(fk) {
+    delete this._form[fk];
+    this._belegZeilen.delete(fk);
+    if (this._belegFrage?.fk === fk) this._belegFrage = null;
+  }
+
+  /* Antwort des Dienstes übernehmen: Formular im Dokument erneuern, Liste „Zu entscheiden“ neu holen. */
+  _belegAntwort(fk, r) {
+    for (const [dk, v] of this._belegDok) if (v.form && this._belegSchl(v.form) === fk && r?.beleg) this._belegDok.set(dk, { ...v, form: r.beleg });
+    if (r?.listen) this._belegListen = r.listen;
+    this._entsLaden(true);
+  }
+
+  async _belegDienst(fk, daten) {
+    const f = this._belegFinden(fk);
+    if (!f) { this._meldung("Den Beleg gibt es nicht mehr.", true); this._entsLaden(true); return null; }
+    this._belegBusy = fk;
+    this._render();
+    let r;
+    try {
+      r = (await this._hass.callWS({ type: "call_service", domain: "pebs_einkaeufe", service: "beleg", service_data: { id: f.id, ...daten }, return_response: true }))?.response;
+    } catch (err) { r = { ok: false, fehler: err?.message || String(err) }; }
+    this._belegBusy = null;
+    return r || { ok: false, fehler: "Keine Antwort von peBs Einkäufe." };
+  }
+
+  async _belegSpeichern(fk, aktion) {
+    const f = this._belegFinden(fk);
+    if (!f) { this._meldung("Den Beleg gibt es nicht mehr.", true); return; }
+    const e = this._belegWerte(f);
+    if (e.fehler) { this._meldung(e.fehler, true); return; }
+    const r = await this._belegDienst(fk, { aktion, werte: e.werte });
+    if (!r) return;
+    if (r.ok) {
+      this._belegLeeren(fk);
+      this._meldung(r.text || "Gespeichert.", false);
+      this._belegAntwort(fk, r);
+    } else this._meldung(r.fehler || "Nicht gespeichert.", true);
+    this._render();
+  }
+
+  async _belegTun(fk, aktion) {
+    const r = await this._belegDienst(fk, { aktion });
+    if (!r) return;
+    if (r.ok) {
+      this._belegLeeren(fk);
+      this._meldung(r.text || "Erledigt.");
+      this._belegAntwort(fk, r);
+    } else this._meldung(r.fehler || "Das ging nicht.", true);
+    this._render();
+  }
+
+  /* „Beleg bearbeiten“ im Dokument: Formular von peBs Einkäufe holen (auch für abgeschlossene Belege). */
+  async _belegHolen(dok) {
+    const d = this._dokumente().find((x) => x.id === dok);
+    if (!d) return;
+    this._belegDok.set(dok, { laedt: true });
+    this._render();
+    let r;
+    try {
+      r = (await this._hass.callWS({ type: "call_service", domain: "pebs_einkaeufe", service: "beleg", service_data: { aktion: "holen", dokument: d.id, ...(d.paperless_id ? { paperless_id: d.paperless_id } : {}) }, return_response: true }))?.response;
+    } catch (err) { r = { ok: false, fehler: err?.message || String(err) }; }
+    if (!this._belegDok.has(dok)) return; // inzwischen zugeklappt
+    if (r?.ok && r.beleg) {
+      if (r.listen) this._belegListen = r.listen;
+      this._belegDok.set(dok, { form: r.beleg });
+    } else this._belegDok.set(dok, { fehler: r?.fehler || "peBs Einkäufe hat zu diesem Dokument keinen Beleg." });
+    this._renderSchonend();
+  }
+
+  /* Im Dokument: Knopf „Beleg bearbeiten“ und – aufgeklappt – das Formular (ohne zweites Bild, wenn „Ansehen“ offen ist). */
+  _belegDokHtml(d) {
+    if (!d.auswertung?.einkauf || !this._hass?.services?.pebs_einkaeufe?.beleg) return "";
+    const v = this._belegDok.get(d.id);
+    const knopf = `<button class="knopf klein ${v ? "flach" : ""}" data-aktion="beleg-dok" data-dok="${esc(d.id)}"><ha-icon icon="${v ? "mdi:chevron-up" : "mdi:receipt-text-edit-outline"}"></ha-icon>${v ? "Belegformular zuklappen" : "Beleg bearbeiten"}</button>`;
+    let innen = "";
+    if (v?.laedt) innen = `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Lade das Belegformular …</div>`;
+    else if (v?.fehler) innen = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(v.fehler)}</div></div>`;
+    else if (v?.form) innen = this._belegHtml(v.form, `/api/${DOMAIN}/datei/${encodeURIComponent(d.id)}`, `belegdok:${d.id}`);
+    return `<div class="beleg-dok" data-anker="belegdok:${esc(d.id)}"><div class="knoepfe">${knopf}</div>${innen}${v?.form ? `<div class="knoepfe">${this._fussKnopf({ aktion: "beleg-dok", key: d.id, text: "Belegformular zuklappen" })}</div>` : ""}</div>`;
   }
 
   _entFormHtml(key, e) {
@@ -10781,6 +11201,37 @@ class PebsAssistentKarte extends HTMLElement {
       @media (max-width: 520px) { .ent-tab { margin-left: 0; } .ent-tab-gitter { grid-template-columns: minmax(0, 1fr) max-content; } .ent-tab-hinweis { grid-column: 1 / -1; margin: -2px 0 3px; } .ent-tab-hinweis:empty { display: none; } }
       .ent-knoepfe { margin: 6px 0 0; } .ent-knoepfe .klein ha-icon { --mdc-icon-size: 14px; }
       .bonzeile { margin: 8px 0 4px; } .bonzeile-bild { display: block; width: 100%; border: 1px solid var(--rand); border-radius: 8px; margin-top: 4px; }
+      .beleg { margin: 8px 0 4px; container-type: inline-size; }
+      .beleg-spalten { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+      .beleg-bild { min-width: 0; max-height: 60vh; overflow: auto; border: 1px solid var(--rand); border-radius: 10px; padding: 4px 6px; }
+      .beleg-bild .ent-dok { margin: 2px 0 0; } .beleg-bild.beleg-ohne { max-height: none; border-style: dashed; }
+      .beleg-form { min-width: 0; }
+      /* breit genug (Tablet quer, Rechner): Beleg links und beim Rollen immer im Bild, Formular rechts */
+      @container (min-width: 720px) {
+        .beleg-spalten { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr); }
+        .beleg-bild { position: sticky; top: 8px; max-height: calc(100vh - 90px); }
+        .beleg-bild.beleg-ohne { position: static; grid-column: 1 / -1; }
+      }
+      .beleg-kopf { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px 10px; align-items: end; }
+      .beleg-kopf .beleg-breit { grid-column: span 2; }
+      .beleg-zeilen { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .beleg-zeile { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; }
+      .beleg-zeile.beleg-fehlt { border-color: var(--orange); border-left-width: 4px; }
+      .ent-feld.beleg-fehlt .feld { border-color: var(--orange); border-width: 2px; }
+      .beleg-z-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; } .beleg-z-weg { margin-left: auto; }
+      .beleg-z-felder { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px 8px; margin-top: 2px; }
+      .beleg-z-name { grid-column: span 6; } .beleg-z-zahl { grid-column: span 2; } .beleg-z-kat { grid-column: span 4; position: relative; } .beleg-z-fuer { grid-column: span 2; }
+      .beleg-kat-liste { position: absolute; z-index: 6; left: 0; right: 0; top: 100%; max-height: 260px; overflow: auto; background: var(--card-background-color, #fff); border: 1px solid var(--rand); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.25); padding: 4px; }
+      .beleg-kat-liste button { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+      .beleg-kat-liste button:hover, .beleg-kat-liste button.an { background: var(--wash); } .beleg-kat-liste small { display: block; font-size: 11px; color: var(--ink2); }
+      .beleg-kat-liste .beleg-kat-neu { color: var(--akzent); border-top: 1px dashed var(--rand); border-radius: 0 0 8px 8px; margin-top: 2px; } .beleg-kat-liste ha-icon { --mdc-icon-size: 16px; margin-right: 4px; }
+      .beleg-summe { margin: 8px 0; font-size: 13px; } .beleg-summe ha-icon { --mdc-icon-size: 16px; }
+      .beleg-rest textarea.feld { min-height: 90px; font-size: 12px; }
+      .beleg-offen { border-left-color: var(--orange); } .beleg-offen > ha-icon { color: var(--orange); } .beleg-offen ul { margin: 2px 0 0; padding-left: 18px; }
+      .beleg-fertig { border-left-color: var(--gruen); } .beleg-fertig > ha-icon { color: var(--gruen); }
+      .beleg-knoepfe { margin-top: 10px; } .beleg-mehr { margin-top: 6px; }
+      @keyframes pebs-beleg-blinken { 50% { opacity: .35; } } .beleg-speichert { animation: pebs-beleg-blinken 1s ease-in-out infinite; }
+      .beleg-dok { margin: 8px 0; }
       .ent-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rand); align-items: start; }
       .ent-form .knoepfe, .ent-form .frage { grid-column: 1 / -1; }
       .ent-feld { display: flex; flex-direction: column; font-size: 12px; color: var(--ink2); } .ent-feld .feld { margin: 2px 0 0; color: var(--ink); } .ent-feld small { font-size: 11px; }
@@ -10958,7 +11409,8 @@ window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
     q.set(PARAM, ["entscheiden", "dokument", "paperless"].includes(auftrag.ansicht) ? auftrag.ansicht : "hochladen");
     const zurueck = auftrag.zurueck || location.pathname + location.search;
     for (const [k, v] of [["ziel", auftrag.ziel], ["gruppe", auftrag.gruppe], ["dok", auftrag.dokument], ["titel", auftrag.titel],
-      ["zurueck", pfadOk(zurueck) ? zurueck : ""], ["zurueck_text", auftrag.zurueckText], ["herkunft", auftrag.herkunft]]) {
+      ["zurueck", pfadOk(zurueck) ? zurueck : ""], ["zurueck_text", auftrag.zurueckText], ["herkunft", auftrag.herkunft],
+      ["beleg", auftrag.beleg ? "1" : ""]]) { // beleg (ab 1.106.0): im Dokument gleich das Belegformular öffnen
       if (v) q.set(`${PARAM}_${k}`, String(v).slice(0, 300));
     }
     if (auftrag.dateien?.length) this._mitgegeben = { dateien: [...auftrag.dateien], zeit: Date.now() };

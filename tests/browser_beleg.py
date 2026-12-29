@@ -1,0 +1,83 @@
+"""Belegformular (ab 1.106.0) im echten Browser – von Hand starten, nicht Teil von pytest:
+
+    python -m http.server 8765 &        # im Hauptordner des Repos
+    python tests/browser_beleg.py        # braucht playwright und Chrome/Chromium (CHROME=/pfad/zu/chrome)
+
+Die Seite tests/browser_beleg.html lädt die Karte mit einem erfundenen Home Assistant (zwei Belege unter „Zu
+entscheiden“). Geprüft wird, was sich nur im Browser zeigt: Suchen in „Gehört zu“, „neu anlegen“, Mitrechnen von Stück,
+Einzelpreis und Gesamtpreis ohne Neuzeichnen, Zeile hinzufügen, Speichern. Bilder: tests/browser_beleg_*.png (nicht
+einchecken). Alle Angaben frei erfunden.
+"""
+
+import asyncio
+import json
+import os
+
+from playwright.async_api import async_playwright
+
+SEITE = "http://127.0.0.1:8765/tests/browser_beleg.html"
+
+
+async def main() -> None:
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=os.environ.get("CHROME") or None, args=["--no-sandbox"])
+        for name, breite, hoehe in (("breit", 1180, 900), ("schmal", 400, 850)):
+            pg = await b.new_page(viewport={"width": breite, "height": hoehe})
+            fehler: list[str] = []
+            pg.on("pageerror", lambda e: fehler.append(str(e)))
+            await pg.goto(SEITE)
+            await pg.wait_for_timeout(1500)
+            await pg.evaluate("() => { window.karte._tab = 'zu_tun'; window.karte._render(); }")
+            await pg.wait_for_timeout(500)
+            info = await pg.evaluate("""() => { const r = window.karte.shadowRoot; return {
+                belege: r.querySelectorAll('.beleg').length, zeilen: r.querySelectorAll('.beleg-zeile').length,
+                spalten: getComputedStyle(r.querySelector('.beleg-spalten')).gridTemplateColumns.split(' ').length,
+                fehler: window.fehler } }""")
+            print(name, json.dumps(info, ensure_ascii=False), fehler)
+            assert info["belege"] == 1 and info["zeilen"] == 3 and not info["fehler"] and not fehler
+            assert info["spalten"] == (2 if name == "breit" else 1)  # Beleg neben bzw. über dem Formular
+            await pg.screenshot(path=f"tests/browser_beleg_{name}.png", full_page=True)
+            if name == "breit":
+                kat = "window.karte.shadowRoot.querySelectorAll('input[data-beleg-kat]')"
+                await pg.evaluate(f"() => {kat}[2].focus()")
+                await pg.keyboard.type("ker")  # „Kerzen“ steht in den Beispielen von „Haushaltsbedarf“
+                await pg.wait_for_timeout(200)
+                liste = await pg.evaluate("""() => [...window.karte.shadowRoot.querySelectorAll(
+                    '.beleg-kat-liste:not([hidden]) button')].map(b => b.textContent)""")
+                assert len(liste) == 2 and liste[0].startswith("Haushaltsbedarf") and "neu anlegen" in liste[1], liste
+                await pg.evaluate("""() => window.karte.shadowRoot.querySelector(
+                    '.beleg-kat-liste:not([hidden]) button').click()""")
+                feld = "window.karte.shadowRoot.querySelector('input[data-beleg-teil=menge]')"
+                await pg.evaluate(f"() => {{ {feld}.focus(); {feld}.select(); }}")
+                await pg.keyboard.type("3")
+                await pg.wait_for_timeout(150)
+                preis, summe, noch = await pg.evaluate(f"""() => {{ const r = window.karte.shadowRoot; return [
+                    r.querySelector('input[data-beleg-teil="preis"]').value, r.querySelector('.beleg-summe').textContent,
+                    r.activeElement === {feld}] }}""")
+                assert preis == "2,97" and "12,46" in summe and noch, (preis, summe, noch)  # gerechnet, Fokus bleibt
+                await pg.evaluate(f"() => {kat}[1].focus()")
+                await pg.keyboard.type("Zeitungen")
+                await pg.wait_for_timeout(200)
+                await pg.evaluate("""() => window.karte.shadowRoot.querySelector(
+                    '.beleg-kat-liste:not([hidden]) button[data-kat-neu]').click()""")
+                await pg.wait_for_timeout(300)
+                await pg.evaluate("() => window.karte.shadowRoot.querySelector('[data-aktion=beleg-zeile-neu]').click()")
+                await pg.wait_for_timeout(200)
+                stand = await pg.evaluate(f"""() => {{ const r = window.karte.shadowRoot; return [
+                    r.querySelectorAll('.beleg-zeile').length, {kat}[1].value, {feld}.value] }}""")
+                assert stand == [4, "Zeitungen", "3"], stand  # Eingaben überstehen das Neuzeichnen
+                await pg.evaluate("""() => window.karte.shadowRoot.querySelector(
+                    '[data-aktion="beleg-speichern"][data-wert="abschliessen"]').click()""")
+                await pg.wait_for_timeout(600)
+                daten = await pg.evaluate("""() => { const a = window.aufrufe.filter(m => m.service === 'beleg');
+                    return a[a.length - 1].service_data }""")
+                z = daten["werte"]["zeilen"]
+                assert daten["aktion"] == "abschliessen" and daten["id"] == "d1" and len(z) == 4, daten
+                assert (z[0]["menge"], z[0]["preis"], z[1]["kategorie"], z[2]["kategorie"]) == ("3", "2,97", "e_neu", "haushalt")
+                print("gespeichert:", json.dumps(daten, ensure_ascii=False)[:200], "…")
+            await pg.close()
+        await b.close()
+    print("OK")
+
+
+asyncio.run(main())

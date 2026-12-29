@@ -1852,6 +1852,20 @@
           "description": "Nur zeigen, was passieren würde."
         }
       }
+    },
+    "beleg_stand": {
+      "name": "Stand der Belege (peBs Einkäufe)",
+      "description": "Für peBs Einkäufe: meldet je Kassenbeleg, ob sein Formular offen oder abgeschlossen ist, und nach dem Abschließen die Tags aus den Kategorien – der Assistent setzt sie in Paperless.",
+      "fields": {
+        "belege": {
+          "name": "Belege",
+          "description": "Liste mit paperless_id, stand (offen oder abgeschlossen) und tags."
+        },
+        "herkunft": {
+          "name": "Herkunft",
+          "description": "Integration, die meldet."
+        }
+      }
     }
   }
 }

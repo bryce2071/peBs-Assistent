@@ -1,0 +1,57 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;background:#fafafa} ha-icon{display:inline-block;width:16px;height:16px;background:#bbb;border-radius:3px;vertical-align:middle}</style></head><body>
+<div id="platz" style="max-width:1100px;margin:auto"></div>
+<script>
+customElements.define("ha-card", class extends HTMLElement {});
+customElements.define("ha-icon", class extends HTMLElement {});
+const LISTEN = { kategorien: [
+  {wert:"milch",name:"Milch, Käse & Eier",beispiele:"Milch, Joghurt, Käse"},{wert:"obst_gemuese",name:"Obst & Gemüse",beispiele:"Obst, Gemüse"},
+  {wert:"getraenke",name:"Getränke",beispiele:"Wasser, Saft"},{wert:"lotto",name:"Lotto & Glücksspiel",beispiele:"Lotto, Rubbellose"},
+  {wert:"haushalt",name:"Haushaltsbedarf",beispiele:"Toilettenpapier, Kerzen"},{wert:"e_bastel",name:"Bastelkram",beispiele:"",eigen:true},
+  {wert:"pfand",name:"Pfand",beispiele:""},{wert:"sonstiges",name:"Sonstiges",beispiele:"alles, was nirgends passt"}],
+  personen: [{wert:"",name:"Familie"},{wert:"Anna Muster",name:"Anna Muster"},{wert:"Mia Muster",name:"Mia Muster"}],
+  vermerke: [{wert:"bezahlt",name:"bezahlt"},{wert:"bar",name:"bar bezahlt"},{wert:"karte",name:"mit Karte bezahlt"},{wert:"offen",name:"noch nicht bezahlt"}] };
+const form = (id, offen) => ({ id, paperless_id: 12, dokument: id,
+  kopf: {datum:"2026-12-29",uhrzeit:"11:42",absender:"Muster Kaufhaus",filiale:"Musterstadt",vermerk:"karte",summe:13.47,mwst:2.15,netto:11.32,brutto:13.47},
+  zeilen: [
+    {key:"a#1",nr:1,menge:2,einheit:"stk",einzelpreis:0.99,preis:1.98,name:"Muster H-Milch 3,5 %",text:"H-MILCH 3,5%",kategorie:"milch",von:"claude",fuer:"",typ:"ware",offen:""},
+    {key:"b#1",nr:2,menge:1,einheit:"stk",einzelpreis:3.99,preis:3.99,name:"",text:"(nicht lesbar)",kategorie:"",von:"",fuer:"",typ:"ware",offen:"bezeichnung"},
+    {key:"c#1",nr:3,menge:1,einheit:"stk",einzelpreis:5.5,preis:5.5,name:"Kerzen 4er",text:"KERZEN 4ER",kategorie:"",von:"",fuer:"Mia Muster",typ:"ware",offen:"zuordnung"}],
+  mehr_zeilen:0, rest:"Vielen Dank für Ihren Einkauf\nMusterstadt, Musterweg 1", hinweis:"Eine Zeile war nicht zu lesen.",
+  offen: offen ? ["Die Zeilen ergeben 11,47 €, die Gesamtsumme ist 13,47 € – 2,00 € fehlen.","Zeile 2: Die Bezeichnung fehlt.","Zeile 3 („Kerzen 4er“): Wohin gehört das?"] : [],
+  offen_arten: offen ? ["bezeichnung","summe","zuordnung"] : [], pruefung:{positionen:11.47,differenz:2,stimmt:false}, zu:"", von:"", hand:false, liest:false, aus:false, zurueck:false, neu_lesen:true });
+window.aufrufe = [];
+const hass = {
+  user: { is_admin: true, id: "u1", name: "Test" }, language: "de", locale: {language:"de"},
+  states: {}, themes: { darkMode: false },
+  services: { pebs_assistent: { daten: {}, frage: {}, beleg_suchen:{} }, pebs_einkaeufe: { assistent_offen: {}, assistent_entscheiden: {}, beleg: {} } },
+  connection: { subscribeMessage: async () => () => {}, subscribeEvents: async () => () => {} },
+  async callService() { return {}; },
+  async callWS(m) {
+    window.aufrufe.push(m);
+    if (m.type === "pebs_assistent/daten") return { zaehler: {}, dokumente: [], einstellungen: {}, zahlungen: {}, ziele: [], rezepte: [], steuer: {}, dubletten: [], anzeige: {}, version: "1.106.0" };
+    if (m.type === "call_service" && m.service === "assistent_offen") return { response: { ok: true, name: "peBs Einkäufe", meldungen: [], beleg_listen: LISTEN, gruppen: [
+      { key: "beleg", titel: "Einkäufe: Beleg prüfen", icon: "mdi:receipt", text: "Erklärung.\nZweite Zeile.", leer: "–", verworfen: [],
+        eintraege: [ { id: "beleg:d1", datum: "2026-12-29", titel: "Muster Kaufhaus – Beleg prüfen", unter: "3 Artikel · 13,47 € · 3 offen", betrag: -13.47, paperless_id: 12, dokument: "d1", beleg: form("d1", true), aktionen: [] },
+                     { id: "beleg:d2", datum: "2026-12-28", titel: "Zweiter Laden – Beleg prüfen", unter: "3 Artikel", betrag: -13.47, paperless_id: 13, dokument: "d2", beleg: form("d2", true), aktionen: [] } ] } ] } };
+    if (m.type === "call_service" && m.service === "beleg") {
+      const d = m.service_data;
+      if (d.aktion === "kategorie_neu") { LISTEN.kategorien.splice(-2, 0, { wert: "e_neu", name: d.name, beispiele: "", eigen: true }); return { response: { ok: true, id: "e_neu", name: d.name, neu: true, listen: LISTEN } }; }
+      return { response: { ok: true, text: "Gespeichert. Noch offen: Zeile 2: Die Bezeichnung fehlt.", beleg: form(d.id, true), offen: ["x"], abgeschlossen: false } };
+    }
+    if (m.type === "auth/sign_path") return { path: m.path };
+    return {};
+  },
+};
+window.fehler = [];
+window.addEventListener("error", (e) => window.fehler.push(String(e.message)));
+window.addEventListener("unhandledrejection", (e) => window.fehler.push("rej: " + String(e.reason && e.reason.stack || e.reason).slice(0,400)));
+</script>
+<script type="module" src="/custom_components/pebs_assistent/frontend/pebs-assistent-karte.js"></script>
+<script type="module">
+await customElements.whenDefined("pebs-assistent-karte");
+const el = document.createElement("pebs-assistent-karte");
+el.setConfig({});
+document.getElementById("platz").appendChild(el);
+el.hass = hass;
+window.karte = el;
+</script></body></html>

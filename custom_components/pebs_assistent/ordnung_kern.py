@@ -260,6 +260,9 @@ class Ordnung:
         o = await self.hass.async_add_executor_job(
             ordnung.analysieren, self.daten["inventar"], self._heute(), copy.deepcopy(self.daten["behalten"]),
             copy.deepcopy(self.daten["ausnahmen"]))
+        # ab 1.106.0: Kassenbelege, deren Formular in peBs Einkäufe noch offen ist, bleiben hier ganz draußen – sie
+        # sollen im Posteingang warten, ihre Tags kommen nach dem Abschließen aus den Kategorien
+        OA.ohne_belege(o, self.k.belege_offen())
         belegt = self._belegt()
         OA.auto_kuerzen(self.daten["auto"], o["befunde"], belegt)
         self.o = o

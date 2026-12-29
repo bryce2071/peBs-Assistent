@@ -37,6 +37,18 @@ German user interface.*
   änderbar), Text- und Office-Dateien. Große Fotos werden vorher verkleinert.
 - **Ablage**: Kopie in den Import-Ordner in Synology Drive (Standard `/home/Drive/HA Dokumentenimport`) und Import nach
   Paperless mit dem Tag „HA-Import“.
+- **Belegformular** (ab 1.106.0, mit peBs Einkäufe ab 1.14.0): Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken)
+  ist ein Formular, das sich jederzeit von Hand ändern lässt – Kopf (Belegdatum, Uhrzeit, Absender, Zahlungsvermerk,
+  Gesamtsumme, MwSt., Netto, Brutto), je Zeile Stück, Einzelpreis, Gesamtpreis, Bezeichnung, „Gehört zu“ (Kategorie
+  der Einkaufsauswertung: Tippen sucht in der Liste, „… neu anlegen“ legt eine eigene an) und „Für“, dazu das Feld
+  „Nicht für die Auswertung benötigte Textbereiche“. Kann Claude alles zuordnen, ist der Beleg von selbst
+  abgeschlossen; sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ mit dem Beleg daneben,
+  bis nichts mehr offen ist („Speichern“, „Abschließen“). Abgeschlossene: im Dokument „Beleg bearbeiten“. Das Formular
+  gibt es nur im Assistenten; die Werte hält peBs Einkäufe (Dienst `pebs_einkaeufe.beleg`).
+  In Paperless bekommt ein Beleg erst nach dem Abschließen seine Tags – aus den Kategorien, die peBs Einkäufe mit
+  `pebs_assistent.beleg_stand` meldet (fehlende Tags werden angelegt) – und verlässt erst dann den Posteingang; bis
+  dahin setzt der Assistent Claudes Tags aus der Auswertung nicht, lässt „Paperless aufräumen“ den Beleg aus und
+  schließt das Dokument nicht von selbst ab.
 - **Dubletten** (ab 1.87.0): Jedes neue Dokument wird nach der Texterkennung, vor der Auswertung, mit allem in Paperless
   verglichen. Dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl = Dublette: Das neue Exemplar wird
   gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive), das ältere bleibt; die Karte meldet es, ohne
@@ -843,11 +855,25 @@ Mit `art: einkauf` (ab 1.51.0, ohne `felder`) liest Claude einen ganzen Kassenze
 speichert mit `auftrag_speichern` unter `einkauf` (unter `werte` wird er auch genommen). Stimmt die Summe nicht, geht
 es einmal zurück an Claude. `aktion: stand` liefert dann je Eintrag `art: einkauf`, `einkauf` und `einkauf_pruefung` – ab 1.51.1 auch `dok`, die Kennung des Dokuments im Assistenten mit derselben Paperless-Kennung (sonst leer).
 
+### Belegformular in „Zu entscheiden“ (ab 1.106.0)
+
+Ein Eintrag aus `assistent_offen` mit dem Feld `beleg` wird als Formular gezeigt (der erste offen, weitere über „Beleg
+prüfen“), mit dem Dokument des Eintrags (`dokument`/`paperless_id`) daneben. `beleg`: `id`, `kopf` {datum, uhrzeit,
+absender, vermerk, summe, mwst, netto, brutto}, `zeilen` [{key, menge, einzelpreis, preis, name, text, kategorie, fuer,
+offen}], `rest`, `hinweis`, `offen` (Texte), `offen_arten`, `zu`, `von`, `hand`, `liest`, `zurueck`, `neu_lesen`,
+`mehr_zeilen`. Die Auswahllisten kommen einmal je Antwort im Feld `beleg_listen` {kategorien [{wert, name, beispiele,
+eigen}], personen, vermerke}. Gespeichert wird über `pebs_einkaeufe.beleg` (`aktion` speichern | abschliessen |
+zuruecksetzen | neu_lesen | nicht_zaehlen | kategorie_neu | holen, `id`, `werte` {kopf, zeilen, rest}); die Antwort
+bringt das neue Formular (`beleg`) mit. Derzeit nutzt das nur peBs Einkäufe – die Karte ruft diesen Dienst fest auf.
+`window.pebsAssistent.oeffnen(hass, { ansicht: "dokument", dokument, beleg: true })` öffnet im Dokument gleich das
+Formular.
+
 ## Dienste
 
 | Dienst | Zweck |
 |---|---|
 | `pebs_assistent.offene_dokumente` | für die Claude-Aufgabe: wartende Dokumente mit Text und Rahmendaten |
+| `pebs_assistent.beleg_stand` | ab 1.106.0, für peBs Einkäufe: `belege` [{`paperless_id`, `stand` offen/abgeschlossen, `tags`}] – merkt den Stand des Belegformulars und setzt nach dem Abschließen die Tags in Paperless (ohne `tags` ändert sich dort nichts); Antwort `ok_ids` |
 | `pebs_assistent.chat_archiv` | ab 1.100.0: Claude Chat-Archiv (nur Administratoren) – `aktion` speichern (Standard: `chat` = Kennung, `titel`, `eintraege` [{rolle nutzer/claude/hinweis, text, zeit}], `ersetzen`), `stand` (mit `chat`: Anzahl und letzte Einträge; ohne: die letzten Chats), `titel`, `loeschen` (auch die Datei in Drive), `ordner` (Ordner in Drive, leer = Standard), `drive` (jetzt nach Drive schreiben) |
 | `pebs_assistent.korrigieren` | ab 1.88.0: zurücknehmen, ändern oder weitergeben, was ein Dokument in einer anderen peBs-Integration bewirkt hat (nur Administratoren) |
 | `pebs_assistent.auswertung_speichern` | Ergebnis speichern, Paperless und Ablage aktualisieren |

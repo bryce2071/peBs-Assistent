@@ -8,3 +8,4 @@ __pycache__/
 *.csv
 daten/
 export*.json
+tests/browser_*.png

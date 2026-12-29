@@ -152,6 +152,11 @@ from .const import (
     GERAETE_ERKANNT,
     GERAETE_VERSUCHE,
     DIENST_WEITERLEITEN,
+    BELEG_DIENST,
+    BELEG_DOMAIN,
+    BELEG_TAG_VERSUCHE,
+    BELEG_WARTEN_MIN,
+    DIENST_BELEG_STAND,
     DIENST_EINKAUF_BELEGE,
     DIENST_EINKAUF_NACHHOLEN,
     DIENST_LABOR_BELEGE,
@@ -434,7 +439,9 @@ class Dokumentenimport:
                                       "paperless_eingang": {}, "rezepte": {}, "rezepte_stand": {}, "zahlungen": {},
                                       "anzeige": {}, "altbestand": {}, "pdf_schutz": {}, "weitergabe": {},
                                       "steuer": {}, "verbund": {"log": [], "links": []}, "haushalt": {},
-                                      "dubletten": {}, "doppel_entfernt": {}}  # dubletten: {liste: Meldungen „war eine Dublette“} (1.87.0)
+                                      "dubletten": {}, "doppel_entfernt": {},
+                                      # belege: Paperless-Kennung → Stand des Belegformulars in peBs Einkäufe (1.106.0)
+                                      "belege": {}}  # dubletten: {liste: Meldungen „war eine Dublette“} (1.87.0)
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -1623,8 +1630,15 @@ class Dokumentenimport:
         if name == DIENST_BELEG_SUCHEN:
             return await self._beleg_suchen(daten)
         if name == DIENST_DOKUMENT_STAND:
-            return {"ok": True, "dokumente": logik.dokument_stand(self.daten["dokumente"].values(),
-                                                                   daten.get("paperless_ids"))}
+            doks = logik.dokument_stand(self.daten["dokumente"].values(), daten.get("paperless_ids"))
+            for pid, x in doks.items():  # ab 1.106.0: offen = der Beleg wartet im Formular, noch keine Tags setzen
+                x["beleg"] = self.beleg_stand(int(pid))
+            for pid in {str(p) for p in daten.get("paperless_ids") or [] if str(p).isdigit()} - set(doks):
+                if stand := self.beleg_stand(int(pid)):
+                    doks[pid] = {"beleg": stand}
+            return {"ok": True, "dokumente": doks}
+        if name == DIENST_BELEG_STAND:
+            return await self._beleg_stand_dienst(daten)
         if name == DIENST_BONZEILE:
             try:
                 erg = await self.bonzeile(daten.get("paperless_id"), daten.get("nr"), daten.get("preise"))
@@ -2378,7 +2392,9 @@ class Dokumentenimport:
             typ = await self._name_id(pl, "document_types", p["dokumenttyp"], anlegen=True, auto=True)
             tags: list[int] = []
             unbekannt: list[str] = []
-            for name in p["tags"]:
+            # ab 1.106.0: Ein Kassenbeleg bekommt seine Tags erst nach dem Abschließen im Belegformular – aus den
+            # Kategorien von peBs Einkäufe (_beleg_tags); bis dahin bleibt er im Posteingang von Paperless
+            for name in ([] if self._beleg_wartet(dok) else p["tags"]):
                 nr = await self._name_id(pl, "tags", name, anlegen=False, auto=False)
                 if nr is None:
                     unbekannt.append(name)
@@ -2979,6 +2995,103 @@ class Dokumentenimport:
                 stand["tag"] = bezahlt  # gesetzt – nach dem Start nicht noch einmal
                 self._speichern()
 
+    # ------------------------------------------------------------ Belegformular (ab 1.106.0, peBs Einkäufe ab 1.14.0)
+
+    def _beleg_formular_da(self) -> bool:
+        return self.hass.services.has_service(BELEG_DOMAIN, BELEG_DIENST)
+
+    def beleg_stand(self, pid: int) -> str:
+        """offen | abgeschlossen | "" (kein Kassenbeleg bzw. peBs Einkäufe ohne Formular). Ein gerade ausgewerteter
+        Beleg, den peBs Einkäufe noch nicht gemeldet hat, gilt als offen."""
+        if not self._beleg_formular_da():
+            return ""
+        merk = self.daten["belege"].get(str(pid))
+        if merk:
+            return str(merk.get("stand") or "")
+        return "offen" if any(d.get("paperless_id") == pid and not d.get("duplikat") and self._beleg_wartet(d)
+                              for d in self.daten["dokumente"].values()) else ""
+
+    def _beleg_wartet(self, dok: dict[str, Any]) -> bool:
+        """Ist das Dokument ein Kassenbeleg, dessen Formular noch nicht abgeschlossen ist?"""
+        if not isinstance((dok.get("auswertung") or {}).get("einkauf"), dict) or not self._beleg_formular_da():
+            return False
+        merk = self.daten["belege"].get(str(dok.get("paperless_id") or ""))
+        if merk:
+            return merk.get("stand") != "abgeschlossen"
+        # noch nichts von peBs Einkäufe gehört: kurz nach der Auswertung ist das normal – meldet es sich gar nicht
+        # (der Beleg wurde dort kein Bon), soll das Dokument nicht für immer im Posteingang warten
+        stand = dt_util.parse_datetime(str((dok.get("auswertung") or {}).get("stand") or ""))
+        return stand is None or dt_util.now() - stand < timedelta(minutes=BELEG_WARTEN_MIN)
+
+    def belege_offen(self) -> set[int]:
+        """Paperless-Kennungen der Belege, die noch im Formular warten (die Paperless-Ordnung lässt sie in Ruhe)."""
+        if not self._beleg_formular_da():
+            return set()
+        aus = {int(pid) for pid, x in self.daten["belege"].items() if x.get("stand") == "offen" and pid.isdigit()}
+        for d in self.daten["dokumente"].values():
+            if d.get("paperless_id") and self._beleg_wartet(d):
+                aus.add(int(d["paperless_id"]))
+        return aus
+
+    async def _beleg_stand_dienst(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst beleg_stand: peBs Einkäufe meldet je Beleg, ob das Formular offen oder abgeschlossen ist, und beim
+        Abschließen die Tags aus den Kategorien. Die setzt der Assistent in Paperless (fehlende legt er an, vorher von
+        hier gesetzte, die nicht mehr passen, nimmt er weg); danach nimmt die Regel in Home Assistant das Dokument aus
+        dem Posteingang. Antwort: ok_ids = angekommen (peBs Einkäufe schickt den Rest beim nächsten Lauf wieder)."""
+        belege = logik.beleg_stand_sauber(daten.get("belege"))
+        if not belege:
+            return {"ok": False, "fehler": "Keine Belege genannt (Feld belege)."}
+        ok_ids: list[int] = []
+        fehler: list[str] = []
+        geaendert = False
+        for b in belege:
+            pid = b["paperless_id"]
+            merk = self.daten["belege"].setdefault(str(pid), {})
+            if merk.get("stand") != b["stand"]:
+                merk.update(stand=b["stand"], zeit=_iso())
+                geaendert = True
+            if b["tags"] is None or b["tags"] == merk.get("tags"):
+                ok_ids.append(pid)
+                continue
+            grund = await self._beleg_tags(pid, b["tags"], merk)
+            if grund:
+                merk["versuche"] = int(merk.get("versuche") or 0) + 1
+                fehler.append(f"#{pid}: {grund}")
+                if merk["versuche"] >= BELEG_TAG_VERSUCHE:  # nicht ewig wiederholen lassen
+                    merk.update(tags=b["tags"], fehler=grund[:200])
+                    ok_ids.append(pid)
+            else:
+                merk.pop("versuche", None)
+                merk.pop("fehler", None)
+                ok_ids.append(pid)
+            geaendert = True
+        if geaendert:
+            self._speichern()
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+        return {"ok": not fehler, "ok_ids": ok_ids, "fehler": "; ".join(fehler)[:500]}
+
+    async def _beleg_tags(self, pid: int, namen: list[str], merk: dict[str, Any]) -> str:
+        """Tags eines abgeschlossenen Belegs in Paperless setzen. Rückgabe: "" oder der Grund, warum es nicht ging."""
+        pl = self._paperless()
+        if pl is None:
+            return "Paperless-ngx ist nicht erreichbar."
+        async with self._tag_sperre:
+            try:
+                dazu: list[int] = []
+                for name in namen:
+                    nr = await self._name_id(pl, "tags", name, anlegen=True, auto=False)
+                    if nr is not None and nr not in dazu:
+                        dazu.append(nr)
+                weg = [int(n) for n in merk.get("gesetzt") or [] if int(n) not in dazu]
+                await pl.tags_setzen(pid, dazu, weg)
+            except QuellenFehler as err:
+                _LOGGER.warning("peBs Assistent: Tags des Belegs #%s nicht gesetzt: %s", pid, err)
+                return str(err)[:200]
+        merk.update(tags=list(namen), gesetzt=dazu, gesetzt_am=_iso())
+        self.hass.bus.async_fire(EREIGNIS_PAPERLESS, {"herkunft": BELEG_DOMAIN, "schluessel": "", "auftrag": "",
+                                                      "was": "tags", "anzahl": 1, "paperless_id": pid})
+        return ""
+
     def _bezahlt_stand(self, dok: dict[str, Any]) -> dict[str, Any] | None:
         """Woran der Tag „Bezahlt“ hängt: die gefundene Zahlung – sonst „Als bezahlt markieren“ bzw. ab 1.71.0 „Bar
         bezahlt“ von Hand (überwiesen oder bar, nicht „keine Zahlung nötig“). None: nicht bezahlt."""
@@ -3155,6 +3268,8 @@ class Dokumentenimport:
         ergebnis(), sonst False) und „liegt noch zum Einsortieren im Import-Ordner“ (nur, wenn Einsortieren an ist)."""
         if dok.get("abgeschlossen") or handlung_gesamt(dok) != "nein":
             return None
+        if self._beleg_wartet(dok) and not dok.get("warte_auf_neu") and dok.get("status") not in logik.STATUS_IN_ARBEIT:
+            return "beleg"  # ab 1.106.0: das Belegformular ist noch offen (peBs Einkäufe)
         if rechnung is False:
             rechnung = self.zahlung_status(dok, heute, bis)
         pfad = dok.get("drive_pfad") or ""

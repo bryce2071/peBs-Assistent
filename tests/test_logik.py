@@ -302,7 +302,7 @@ def test_nichts_zu_tun_grund():
         assert logik.nichts_zu_tun_grund(dok, stand) == "", stand  # erwartete Lastschriften kommen mit
     assert logik.nichts_zu_tun_grund(dok, "", einsortieren=True) == "einsortieren"
     assert set(logik.ZAHLUNG_NOCH_OFFEN) == {"vorschlag", "fehlt", "ueberfaellig", "teilweise", "offen"}
-    assert set(logik.NICHTS_ZU_TUN_GRUENDE) == {"arbeit", "problem", "rueckfrage", "zahlung", "einsortieren"}
+    assert set(logik.NICHTS_ZU_TUN_GRUENDE) == {"arbeit", "problem", "rueckfrage", "zahlung", "einsortieren", "beleg"}
 
 
 def test_antwort_auf_rueckfrage_pruefen():
