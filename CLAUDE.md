@@ -940,6 +940,10 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   kann; Absätze in einer Zeile. Die planmäßige Aufgabe lässt sich per `update_trigger` ändern (mit ausdrücklicher
   Zustimmung des Nutzers), die Sofort-Aufgabe (im Web angelegt) nur vom Nutzer im Editor. Ob der letzte Lauf die
   Arbeitsanweisung geholt hat, zeigt die Karte (Einstellungen; `lauf.anweisung`).
+  Ab 1.104.2 endet ein Lauf ohne Offenes mit „Erledigt – nichts offen (0 Dokumente, 0 Mails, 0 Rückfragen).“ statt nur
+  mit „–“ (Wunsch des Nutzers vom 29.12.2026: am Ende jeder Claude-Aufgabe sehen, dass sie fertig ist und was sie
+  gefunden hat – gilt für alle seine Aufgaben). Die Arbeitsanweisung steht damit bei 19.995 von 20.000 Zeichen
+  (Zählung des Tests mit „Mustermann“ und „Baden-Württemberg“) – für Neues dort erst kürzen.
 - Vorher → nachher: Die Regeln für Claude (auch das Suchen des alten Betrags in früheren Paperless-Schreiben zum
   selben Vertrag, dann in den Kontoauszügen) stehen ab 1.37.0 in `logik.VERGLEICH_ANLEITUNG` und kommen als
   `vergleich_anleitung` mit `offene_dokumente` und (bei fälligen Rückfragen) `offene_auftraege` – Änderungen dort

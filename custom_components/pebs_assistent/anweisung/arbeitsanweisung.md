@@ -14,7 +14,7 @@ Lade das Werkzeug (ToolSearch mit `select:mcp__ha-mcp__ha_call_service`). Jeder 
 
 Danach die Zahl der fälligen Rückfragen der anderen Integrationen holen (holt nichts ab, ändert nichts): `pebs_versicherungen.offene_auftraege {"nur_anzahl": true}` → anzahl_offen = versicherungen_offen; `pebs_hausanalyse.offene_auftraege {"nur_anzahl": true}` → anzahl_offen = hausanalyse_offen. Gibt es den Dienst nicht oder kommt ein Fehler: 0.
 
-- **anzahl_offen ist 0:** weiter mit Schritt 3a. Sind anzahl_offen, mails_offen, auftraege_offen, versicherungen_offen **und** hausanalyse_offen 0: planmäßiger Lauf → sofort aufhören, nichts weiter aufrufen, letzte Antwort nur „–“; Sofort-Lauf → nur Schritt 7 mit text „nichts offen“ und anzahl 0, letzte Antwort „–“.
+- **anzahl_offen ist 0:** weiter mit Schritt 3a. Sind anzahl_offen, mails_offen, auftraege_offen, versicherungen_offen **und** hausanalyse_offen 0: nichts weiter aufrufen (Sofort-Lauf: nur Schritt 7 mit text „nichts offen“, anzahl 0); letzte Antwort nur: „Erledigt – nichts offen (0 Dokumente, 0 Mails, 0 Rückfragen).“
 - Home Assistant nicht erreichbar: nach etwa einer Minute noch zweimal versuchen, dann aufhören.
 
 ## 2. Je Dokument auswerten
