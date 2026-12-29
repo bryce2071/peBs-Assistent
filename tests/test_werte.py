@@ -124,3 +124,11 @@ def test_gemerkter_stand_veraltet_nie() -> None:
     assert pruefen(date(2026, 12, 28), "2026-12-09")["stand"] == "markiert"
     dok["auswertung"]["zahlung"]["betrag"] = 25.0
     assert pruefen(date(2026, 12, 28), "2026-12-09")["betrag"] == 25.0
+
+
+def test_zahlung_stand_ohne_pruefsumme():
+    """Ab 1.109.1: hashlib gibt ab 2 KB den Hauptablauf frei – mit Rechnungen im Hintergrund stand alles 4–9 Sekunden."""
+    from pathlib import Path
+    quelle = (Path(__file__).parents[1] / "custom_components/pebs_assistent/kern.py").read_text(encoding="utf-8")
+    teil = quelle.split("def zahlung_status(")[1].split("\n    def ")[0]
+    assert "hashlib." not in teil and "marshal.dumps(" in teil

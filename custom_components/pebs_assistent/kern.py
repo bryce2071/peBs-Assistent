@@ -5098,14 +5098,16 @@ class Dokumentenimport:
         """Stand der Zahlung eines Dokuments oder einer Mail (Karte, Sensor, Übersicht) – None: es geht um kein Geld.
         ab: erster Tag der Kontoauszüge (sonst der vom letzten Abgleich).
 
-        Ab 1.103.1 wird nur neu gerechnet, was sich geändert hat: Verglichen wird ein Fingerabdruck des ganzen
-        Eintrags samt heute, bis und ab – so kann nichts veralten, auch wenn ein Eintrag irgendwo direkt geändert
+        Ab 1.103.1 wird nur neu gerechnet, was sich geändert hat: Verglichen wird der Inhalt des ganzen Eintrags (als
+        Bytes, ab 1.109.1 ohne Prüfsumme) samt heute, bis und ab – so kann nichts veralten, auch wenn ein Eintrag irgendwo direkt geändert
         wird. Vorher rechnete jede Änderung alle Dokumente und Mails neu (rund eine halbe Sekunde Stillstand)."""
         if ab is None:
             ab = self._kontoauszuege_ab()
         try:
             # Fassung 2: ohne Verweise auf gleiche Objekte – gleicher Inhalt ergibt immer dieselben Bytes
-            abdruck = hashlib.blake2b(marshal.dumps((heute.toordinal(), bis, ab, e), 2), digest_size=16).digest()
+            # Bewusst keine Prüfsumme aus hashlib (ab 1.109.1): Ab 2 KB gibt sie den Hauptablauf frei, und solange im
+            # Hintergrund etwas rechnet, dauert das Zurückholen je Eintrag bis zu 5 ms – zusammen 4–9 s Stillstand.
+            abdruck = marshal.dumps((heute.toordinal(), bis, ab, e), 2)
         except ValueError:  # etwas anderes als einfache Werte: ohne Merken rechnen
             return self._zahlung_rechnen(e, heute, bis, ab)
         wo = (bool(e.get("mail")), str(e.get("id") or ""))
@@ -5583,6 +5585,10 @@ class Dokumentenimport:
             gesucht = self._gruendlich_suchen(suche, [x for x in pruefen + mails_pruefen if x[0]["id"] == suche],
                                               buchungen, haeufig, nummern_mails, vergeben, heute, bis)
         pruefen = pruefen + mails_pruefen
+        # Sensoren und Karte rechnen während der Pausen mit diesem Stand (ab 1.109.1) – sonst rechneten beide abwechselnd
+        # alles neu, einmal mit dem alten und einmal mit dem neuen Zeitraum
+        bis = bis or str(self.daten.get("abgleich", {}).get("bis") or "")
+        self.daten["abgleich"] = {**self.daten.get("abgleich", {}), "bis": bis, "ab": ab}
         await self.zahlungen_vorrechnen(bis, ab)  # ab 1.103.2: danach reicht das Gemerkte
         abgehakt = self._vermutlich_abhaken(heute, bis, ab)  # ab 1.96.0
         ohne = [(d, r) for d, r in pruefen if not self._vollstaendig(d) and not d.get("zahlung_vorschlaege")]

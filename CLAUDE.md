@@ -1270,6 +1270,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   das Gemerkte (`_zahlung_merk`) von Hand leeren. Vorher kostete jede Änderung alle Dokumente und Mails, auf dem Gerät
   des Nutzers rund eine halbe Sekunde Stillstand („Updating state … took 0.5 seconds“). Wovon der Stand sonst noch
   abhängt, gehört in den Fingerabdruck; „doppelt“ hängt an einer zweiten Rechnung und wird nie gemerkt.
+- **Ab 1.109.1 (die eigentliche Ursache der 4–9 Sekunden):** Der Fingerabdruck war `hashlib.blake2b`. hashlib gibt ab 2 KB
+  Daten den Hauptablauf frei (GIL); rechnet im Hintergrund gerade eine andere Integration, dauert das Zurückholen je
+  Eintrag bis zu 5 ms – bei rund 840 Dokumenten und Mails 4–9 s, auch wenn sich nichts geändert hat (nachgestellt: 0,02 s
+  allein, 3 s mit Hintergrundrechnung). Jetzt werden die Bytes aus `marshal` direkt verglichen (rund 4 MB). Merksatz: In
+  Schleifen über viele Einträge im Hauptablauf nie hashlib, zlib o. Ä. auf Daten ab 2 KB. Außerdem merkt sich `_abgleichen`
+  den neuen Zeitraum (`bis`, `ab`) schon vor dem Vorrechnen. Test: `test_zahlung_stand_ohne_pruefsumme`.
 - Beim Start, an jedem neuen Tag und nach neuen Kontoauszügen ist alles neu: dann rechnet `zahlungen_vorrechnen` in
   Stücken von `VORRECHNEN_S` und die Entitäten schreiben danach (ab `VORRECHNEN_AB` Einträgen).
 - **Ab 1.104.1 (Anzeige geteilt):** Die Messung zeigte zwischen 19:15 und 19:18 Uhr vierzehn Stillstände von 3–8 Sekunden in
