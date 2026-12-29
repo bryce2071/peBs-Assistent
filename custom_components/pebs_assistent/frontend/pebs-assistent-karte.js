@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.108.0";
+const VERSION = "1.108.1";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -9876,9 +9876,10 @@ class PebsAssistentKarte extends HTMLElement {
       try {
         const r = await this._hass.callWS({ type: "call_service", domain, service: "assistent_offen", service_data: { mit_verworfen: true }, return_response: true });
         const res = r?.response;
-        if (res?.ok) aus.push({ domain, name: res.name || domain, gruppen: res.gruppen || [], meldungen: res.meldungen || [] });
-        if (res?.ok && res.beleg_listen) this._belegListen = res.beleg_listen; // ab 1.106.0: Auswahllisten des Belegformulars
-        else aus.push({ domain, name: domain, gruppen: [], fehler: res?.fehler || "keine Antwort" });
+        if (res?.ok) {
+          aus.push({ domain, name: res.name || domain, gruppen: res.gruppen || [], meldungen: res.meldungen || [] });
+          if (res.beleg_listen) this._belegListen = res.beleg_listen; // ab 1.106.0: Auswahllisten des Belegformulars
+        } else aus.push({ domain, name: domain, gruppen: [], fehler: res?.fehler || "keine Antwort" }); // ab 1.108.1 nur noch ohne Antwort
       } catch (err) {
         aus.push({ domain, name: domain, gruppen: [], fehler: err?.message || String(err) });
       }

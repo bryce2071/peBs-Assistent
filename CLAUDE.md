@@ -1439,6 +1439,11 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Bild; ab 1.108.0 mit Teiler zum Ziehen, siehe „Volle Breite und Teiler ab 1.108.0“), sonst oben. Erklärung: „Belegformular – so geht's“ im Formular, dazu „Wichtig zu wissen“ und „So
   funktioniert's“ (Zu tun) – bei Änderungen alle drei und die Karte von peBs Einkäufe mitziehen.
   Im Browser prüfen: `tests/browser_beleg.py` (mit `tests/browser_beleg.html`, erfundene Daten).
+- Ab 1.108.1 („keine Antwort“ in „Zu entscheiden“): In `_entsLaden` hing von 1.106.0 bis 1.108.0 das `else` an der
+  Abfrage nach `beleg_listen` – jede Integration ohne Auswahllisten (alle außer peBs Einkäufe) bekam zusätzlich den
+  roten Kasten „keine Antwort“, obwohl sie geantwortet hatte (dem Nutzer am 29.12.2026 bei Fahrtenbuch und
+  Claude-Aufgaben aufgefallen). Der Kasten steht nur noch bei `ok` ≠ true oder einem Fehler des Aufrufs. Test:
+  `test_keine_antwort_nur_ohne_antwort` (`tests/test_paket.py`).
 - Volle Breite und Teiler ab 1.108.0 (Wunsch des Nutzers vom 29.12.2026: am Tablet die ganze Breite des Geräts nutzen,
   vor allem für vergrößerte Belege, und die Mitte zwischen Beleg und Formular verschieben können; nur Karte):
   `ha-card` hat keine Höchstbreite mehr – nur mit Klasse `schmal` 1100 px. Knopf `data-aktion="breite"` oben rechts neben

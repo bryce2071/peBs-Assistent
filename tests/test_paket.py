@@ -245,3 +245,14 @@ def test_dubletten_alle_einblendbar():
         assert f'this._dubMehrHtml("{wo}"' in karte
         assert f'a === "{aktion}"' in karte
     assert "Diese ${sicht.length} OK" in karte
+
+
+def test_keine_antwort_nur_ohne_antwort():
+    """Ab 1.108.1: „keine Antwort“ unter „Zu entscheiden“ steht nur bei Integrationen, die wirklich nicht (mit ok)
+    antworten. In 1.106.0 bis 1.108.0 hing das „else“ an der Abfrage nach den Auswahllisten des Belegformulars – jede
+    Integration ohne solche Listen bekam zusätzlich einen roten Kasten „keine Antwort“."""
+    karte = KARTE.read_text(encoding="utf-8")
+    assert "if (res?.ok && res.beleg_listen)" not in karte
+    stelle = karte.index("if (res.beleg_listen) this._belegListen = res.beleg_listen;")
+    danach = karte[stelle:stelle + 400]
+    assert danach.index("} else aus.push(") < danach.index("catch (err)")
