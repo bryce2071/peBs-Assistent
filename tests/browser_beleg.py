@@ -5,7 +5,8 @@
 
 Die Seite tests/browser_beleg.html lädt die Karte mit einem erfundenen Home Assistant (zwei Belege unter „Zu
 entscheiden“). Geprüft wird, was sich nur im Browser zeigt: Suchen in „Gehört zu“, „neu anlegen“, Mitrechnen von Stück,
-Einzelpreis und Gesamtpreis ohne Neuzeichnen, Zeile hinzufügen, Speichern. Bilder: tests/browser_beleg_*.png (nicht
+Einzelpreis und Gesamtpreis ohne Neuzeichnen, Zeile hinzufügen, Speichern; ab 1.108.0 volle Breite und der Teiler
+zwischen Beleg und Formular. Bilder: tests/browser_beleg_*.png (nicht
 einchecken). Alle Angaben frei erfunden.
 """
 
@@ -21,7 +22,7 @@ SEITE = "http://127.0.0.1:8765/tests/browser_beleg.html"
 async def main() -> None:
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=os.environ.get("CHROME") or None, args=["--no-sandbox"])
-        for name, breite, hoehe in (("breit", 1180, 900), ("schmal", 400, 850)):
+        for name, breite, hoehe in (("breit", 1500, 900), ("schmal", 400, 850)):
             pg = await b.new_page(viewport={"width": breite, "height": hoehe})
             fehler: list[str] = []
             pg.on("pageerror", lambda e: fehler.append(str(e)))
@@ -35,9 +36,46 @@ async def main() -> None:
                 fehler: window.fehler } }""")
             print(name, json.dumps(info, ensure_ascii=False), fehler)
             assert info["belege"] == 1 and info["zeilen"] == 3 and not info["fehler"] and not fehler
-            assert info["spalten"] == (2 if name == "breit" else 1)  # Beleg neben bzw. über dem Formular
+            assert info["spalten"] == (3 if name == "breit" else 1)  # Beleg | Griff | Formular bzw. untereinander
             await pg.screenshot(path=f"tests/browser_beleg_{name}.png", full_page=True)
             if name == "breit":
+                # ab 1.108.0: volle Breite (Knopf schaltet auf schmal und zurück) und Teiler zwischen Beleg und Formular
+                mass = """() => { const r = window.karte.shadowRoot; const q = (s) => r.querySelector(s); return {
+                    karte: q('ha-card').offsetWidth, bild: q('.beleg-bild').offsetWidth, form: q('.beleg-form').offsetWidth,
+                    griff: q('.beleg-griff').getBoundingClientRect().toJSON(), teil: localStorage.getItem('pebs-assistent-beleg-teil'),
+                    breite: localStorage.getItem('pebs-assistent-breite') } }"""
+                vor = await pg.evaluate(mass)
+                assert vor["karte"] > 1100, vor  # nutzt die ganze Breite
+                await pg.evaluate("() => window.karte.shadowRoot.querySelector('[data-aktion=breite]').click()")
+                await pg.wait_for_timeout(200)
+                schmal = await pg.evaluate(mass)
+                assert schmal["karte"] == 1100 and schmal["breite"] == "schmal", schmal
+                await pg.evaluate("() => window.karte.shadowRoot.querySelector('[data-aktion=breite]').click()")
+                await pg.wait_for_timeout(200)
+                vor = await pg.evaluate(mass)
+                assert vor["karte"] > 1100 and vor["breite"] == "voll", vor
+                x, y = vor["griff"]["x"] + vor["griff"]["width"] / 2, vor["griff"]["y"] + 60
+                await pg.mouse.move(x, y)
+                await pg.mouse.down()
+                await pg.mouse.move(x + 80, y, steps=4)
+                await pg.mouse.move(x + 160, y, steps=4)
+                await pg.mouse.up()
+                await pg.wait_for_timeout(200)
+                nach = await pg.evaluate(mass)
+                assert 150 <= nach["bild"] - vor["bild"] <= 170 and 150 <= vor["form"] - nach["form"] <= 170, (vor, nach)
+                assert nach["teil"] and float(nach["teil"]) > 41, nach
+                await pg.evaluate("() => window.karte._render()")  # Neuzeichnen behält die Aufteilung
+                await pg.wait_for_timeout(200)
+                wieder = await pg.evaluate(mass)
+                assert abs(wieder["bild"] - nach["bild"]) <= 1, (nach, wieder)
+                await pg.screenshot(path="tests/browser_beleg_geteilt.png", full_page=True)
+                gx = wieder["griff"]["x"] + wieder["griff"]["width"] / 2
+                await pg.mouse.click(gx, y)
+                await pg.mouse.click(gx, y)  # Doppeltipp: zurück auf den Standard
+                await pg.wait_for_timeout(200)
+                zurueck = await pg.evaluate(mass)
+                assert abs(zurueck["bild"] - vor["bild"]) <= 1 and float(zurueck["teil"]) == 41, (vor, zurueck)
+                print("Teiler:", vor["bild"], "→", nach["bild"], "→", zurueck["bild"], "· Karte", vor["karte"])
                 kat = "window.karte.shadowRoot.querySelectorAll('input[data-beleg-kat]')"
                 await pg.evaluate(f"() => {kat}[2].focus()")
                 await pg.keyboard.type("ker")  # „Kerzen“ steht in den Beispielen von „Haushaltsbedarf“

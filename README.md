@@ -37,6 +37,10 @@ German user interface.*
   änderbar), Text- und Office-Dateien. Große Fotos werden vorher verkleinert.
 - **Ablage**: Kopie in den Import-Ordner in Synology Drive (Standard `/home/Drive/HA Dokumentenimport`) und Import nach
   Paperless mit dem Tag „HA-Import“.
+- **Volle Breite und Teiler** (ab 1.108.0): Die Karte nutzt die ganze Breite des Geräts; der Knopf mit den zwei Pfeilen
+  oben rechts schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück – je Gerät gemerkt. Im Belegformular
+  steht zwischen Beleg und Formular ein Griff: ziehen gibt dem Beleg oder dem Formular mehr Platz (je Gerät gemerkt),
+  Doppeltipp stellt zurück.
 - **Belegformular** (ab 1.106.0, mit peBs Einkäufe ab 1.14.0): Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken)
   ist ein Formular, das sich jederzeit von Hand ändern lässt – Kopf (Belegdatum, Uhrzeit, Absender, Zahlungsvermerk,
   Gesamtsumme, MwSt., Netto, Brutto), je Zeile Stück, Einzelpreis, Gesamtpreis, Bezeichnung, „Gehört zu“ (Kategorie

@@ -59,6 +59,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | ✕ zum Leeren in Eingabe- und Suchfeldern (gemeinsamer Baustein) | `✕ zum Leeren` | Karte (`PebsLeeren`) |
 | Claude Chat-Archiv (Wortlaut der Chats, Markdown in Drive, Karte im Dashboard „Sonstiges“), Chat nachträglich übernehmen | `Chat-Archiv ab`, `Chat nachträglich` | `chat_logik.py`, `chat_archiv.py`, `__init__.py`, Karte (`PebsChatArchivKarte`) |
 | Belegformular für Kassenbelege (Formular in „Zu entscheiden“ und im Dokument, Tags in Paperless erst nach dem Abschließen) | `Belegformular ab 1.106.0` | Karte (`_belegHtml`, `_belegDokHtml`), `kern.py` (`_beleg_stand_dienst`, `_beleg_tags`, `_beleg_wartet`), `logik.py` (`beleg_stand_sauber`, `EINKAUF_ANLEITUNG`), `ordnung_ablauf.py` (`ohne_belege`), `tests/browser_beleg.py` |
+| Volle Breite der Karte (Umschalter je Gerät), Teiler zwischen Beleg und Formular | `Volle Breite und Teiler ab 1.108.0` | Karte (`BREITE_SPEICHER`, `_belegGriffVerdrahten`, `_pdfsNeuZeichnen`), `tests/browser_beleg.py` |
 | Nicht lesbare Zeile eines Kassenzettels als Bild, Stand je Paperless-Dokument für andere Karten | `Bonzeile ab 1.101.0` | `bonzeile.py`, `logik.py` (`dokument_stand`), `__init__.py` (`BonzeileAnsicht`), Karte (`_entZeileHtml`) |
 
 ## Versionsnummern und Releases
@@ -1435,9 +1436,24 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Belegen ist nur der erste offen (`_belegErster`, `_belegAuf`/`_belegZu`): jedes offene Formular lädt sein Bild. Im
   aufgeklappten Dokument steht „Beleg bearbeiten“ (`_belegDokHtml`, `_belegHolen` → Dienst `beleg` mit `holen`) – auch
   für abgeschlossene. Anordnung über Container-Abfrage: ab 720 px Breite der Karte Beleg links (bleibt beim Rollen im
-  Bild), sonst oben. Erklärung: „Belegformular – so geht's“ im Formular, dazu „Wichtig zu wissen“ und „So
+  Bild; ab 1.108.0 mit Teiler zum Ziehen, siehe „Volle Breite und Teiler ab 1.108.0“), sonst oben. Erklärung: „Belegformular – so geht's“ im Formular, dazu „Wichtig zu wissen“ und „So
   funktioniert's“ (Zu tun) – bei Änderungen alle drei und die Karte von peBs Einkäufe mitziehen.
   Im Browser prüfen: `tests/browser_beleg.py` (mit `tests/browser_beleg.html`, erfundene Daten).
+- Volle Breite und Teiler ab 1.108.0 (Wunsch des Nutzers vom 29.12.2026: am Tablet die ganze Breite des Geräts nutzen,
+  vor allem für vergrößerte Belege, und die Mitte zwischen Beleg und Formular verschieben können; nur Karte):
+  `ha-card` hat keine Höchstbreite mehr – nur mit Klasse `schmal` 1100 px. Knopf `data-aktion="breite"` oben rechts neben
+  „Neu laden“, je Gerät in `localStorage` (`BREITE_SPEICHER`: „schmal“ | „voll“, Standard voll; `_merkLesen`/`_merkSetzen`).
+  Das Dashboard „Persönlicher Assistent“ ist eine Panel-Ansicht, begrenzt also selbst nicht. Teiler: `.beleg-spalten` hat ab
+  720 px drei Spalten (Beleg | `.beleg-griff` 24 px | Formular), der Anteil des Belegs steht als `--beleg-teil` im
+  `style` (aus `this._belegTeil`, `BELEG_TEIL_MIN`–`_MAX`, Standard `BELEG_TEIL_STANDARD`; je Gerät in
+  `BELEG_TEIL_SPEICHER`). `_belegGriffVerdrahten` (aus `_belegVerdrahten`): Zeigerereignisse mit `setPointerCapture`,
+  `touch-action: none`, beim Ziehen wird nur die CSS-Variable gesetzt – nie neu zeichnen (Eingaben und Schreibmarke
+  bleiben); Loslassen merkt den Wert und ruft `_pdfsNeuZeichnen` (PDFs sind auf die Breite ihres Platzes gezeichnet, Bilder
+  folgen über Prozent von selbst). Doppeltipp (selbst erkannt, kein `dblclick` – das kommt am Tablet nicht verlässlich)
+  stellt zurück, Pfeiltasten 2 %. Ohne Bild (`ohne-bild`) eine Spalte, unter 720 px kein Griff (Beleg oben). In den Tests
+  ist `ha-card` kein eigenes Element, deshalb `display: block` im CSS. Erklärt in „Belegformular – so geht's“, „Wichtig zu
+  wissen“ und „So funktioniert's“ (Zu tun). Die anderen Karten des Dashboards (FRITZ!Box, Paperless-Ordnung) und die
+  übrigen peBs-Karten haben ihre Breite noch – bei Wunsch dort ebenso (`ha-card.schmal`).
 - Paperless: `daten["belege"]` (Paperless-Kennung → stand, tags, gesetzt = Kennungen der von hier gesetzten Tags).
   peBs Einkäufe meldet mit `beleg_stand` (`logik.beleg_stand_sauber`): offen → nichts tun; abgeschlossen mit `tags` →
   `_beleg_tags` setzt sie (fehlende anlegen, früher von hier gesetzte, die nicht mehr passen, wegnehmen; fremde Tags

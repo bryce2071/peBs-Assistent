@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.107.0";
+const VERSION = "1.108.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -262,6 +262,11 @@ const MAIL_FILTER = [
   ["erledigt", "Erledigt"], ["ausgeblendet", "Ausgeblendet"],
 ];
 const DOK_JE_LAUF = 15; // so viele Dokumente wertet Claude je Lauf aus (Arbeitsanweisung)
+const BREITE_SPEICHER = "pebs-assistent-breite"; // ab 1.108.0, je Gerät: "schmal" = Karte höchstens 1100 px, sonst volle Breite
+const BELEG_TEIL_SPEICHER = "pebs-assistent-beleg-teil"; // ab 1.108.0, je Gerät: Anteil des Belegs neben dem Formular in Prozent
+const BELEG_TEIL_STANDARD = 41;
+const BELEG_TEIL_MIN = 18;
+const BELEG_TEIL_MAX = 78;
 const AUTO_ZU_SPEICHER = "pebs-assistent-auto-zu"; // Meldung „automatisch abgeschlossen“ ausgeblendet bis (Zeitpunkt)
 const DUB_ZEIGEN = 5; // so viele Meldungen „war eine Dublette“ stehen gleich da – der Rest mit „Alle N anzeigen“ (ab 1.107.0)
 const DOK_MARK_MAX = 150; // so viele Dokumente auf einmal ankreuzen – so viele zeigt die Liste (Dienste: MAX_SAMMEL)
@@ -2995,6 +3000,8 @@ class PebsAssistentKarte extends HTMLElement {
     this._verworfenAuf = new Set();
     this._entDetails = new Map(); // Details je Eintrag von Hand auf- (true) oder zugeklappt (false)
     this._entAnsicht = this._entAnsichtLesen(); // je Bereich: {auf, details} – im Browser gemerkt
+    this._schmal = this._merkLesen(BREITE_SPEICHER) === "schmal"; // ab 1.108.0: sonst volle Breite des Geräts
+    this._belegTeil = this._belegTeilSauber(this._merkLesen(BELEG_TEIL_SPEICHER)); // ab 1.108.0: Teiler zwischen Beleg und Formular
     this._dubAnsicht = new Map(); // Dubletten-Frage: beide Dokumente von Hand ein- oder ausgeblendet (ab 1.89.0)
     this._dubAlle = new Set(); // Meldungen „war eine Dublette“, bei denen alle eingeblendet sind: "dub" (eigene), "ent" (andere Integrationen) – ab 1.107.0
     this._entDokAuf = new Set(); // Einträge mit „Dokument anzeigen“ (mit offenem Formular immer)
@@ -3578,10 +3585,10 @@ class PebsAssistentKarte extends HTMLElement {
     const rollen = [...this.shadowRoot.querySelectorAll("[data-rollen]")].filter((el) => el.scrollTop > 0).map((el) => [el.dataset.rollen, el.scrollTop]);
     this._einsetzen(`
       <style>${this._css()}</style>
-      <ha-card>
+      <ha-card class="${this._schmal ? "schmal" : "voll"}">
         <div class="kopf" data-anker="kopf">
           <div><div class="titel"><ha-icon icon="${nur && this._tab === "zahlungen" ? "mdi:bank-transfer-out" : "mdi:file-document-check-outline"}"></ha-icon>${esc(titel)}</div><div class="unter">${unter}</div>${this._geladenUm ? `<div class="unter">${pebsStand(this._geladenUm)}</div>` : ""}</div>
-          <div class="knoepfe"><button class="rund" data-aktion="laden" data-pebs-ak title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
+          <div class="knoepfe"><button class="rund" data-aktion="breite" title="${this._schmal ? "Volle Breite des Geräts nutzen" : "Schmale Ansicht (höchstens 1100 Pixel breit)"}" aria-label="${this._schmal ? "Volle Breite" : "Schmale Ansicht"}"><ha-icon icon="${this._schmal ? "mdi:arrow-expand-horizontal" : "mdi:arrow-collapse-horizontal"}"></ha-icon></button><button class="rund" data-aktion="laden" data-pebs-ak title="Neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
         </div>
         ${this._kontextHtml()}
         ${this._fehler ? `<div class="meldung fehler">${esc(this._fehler)}</div>` : ""}
@@ -7543,6 +7550,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+"<b>Volle Breite (neu in 1.108):</b> Die Karte nutzt die ganze Breite des Geräts – am Tablet und am Rechner ist so mehr Platz, etwa für einen vergrößerten Beleg. Der Knopf mit den zwei Pfeilen oben rechts (neben „Neu laden“) schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück; jedes Gerät merkt sich das für sich. Im Belegformular lässt sich außerdem die Mitte zwischen Beleg und Formular verschieben (Griff dazwischen ziehen, Doppeltipp stellt zurück).",
 "<b>Belegformular (neu in 1.106):</b> Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken) ist ein Formular, das du jederzeit von Hand ändern kannst: Belegdatum, Zahlungsvermerk, Absender, Gesamtsumme, MwSt., Netto, Brutto und jede Zeile mit Stück, Einzelpreis, Gesamtpreis, Bezeichnung und „Gehört zu“ (wohin sie in der Einkaufsauswertung zählt – tippen sucht, „… neu anlegen“ legt eine Kategorie an), dazu ein großes Feld für alles, was die Auswertung nicht braucht. Kann Claude alles zuordnen, schließt sich der Beleg von selbst ab. Sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ – der Beleg links bzw. oben, das Formular daneben –, bis nichts mehr offen ist. Abgeschlossene änderst du im Dokument unter „Beleg bearbeiten“. Das Formular gibt es nur hier im Assistenten; die Werte liegen in peBs Einkäufe (ab 1.14.0).",
 "<b>Belege und Paperless (neu in 1.106):</b> Ein Kassenbeleg bekommt in Paperless erst nach dem Abschließen seine Tags – aus den Zuordnungen seiner Zeilen (z. B. Lotto → „Lotto“, Tanken → „Auto“ und „Tanken Benzin“), fehlende Tags legt der Assistent an – und verlässt erst dann den Posteingang. Bis dahin lassen ihn auch „Paperless aufräumen“ und die geplante Aufgabe „Paperless – Tags vergeben“ in Ruhe, und das Dokument schließt sich hier nicht von selbst ab.",
 "<b>Paperless räumt sich selbst auf (neu in 1.105):</b> Fehlt einem Dokument in Paperless etwas, ergänzt Claude es von selbst – Absender, Dokumenttyp, Tags, Titel. Nur was er nicht klären kann, wird eine Frage unter „Zu tun“ › „Paperless aufräumen“ und zählt dort orange mit. Der Tab „Paperless-Ordnung“ ist nur noch zum Ansehen: Zahlen, was gerade in Arbeit ist und die Liste der Importe. peBs Strom &amp; Wasser braucht es dafür nicht mehr.",
@@ -7682,7 +7690,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
-      this._hass?.services?.pebs_einkaeufe?.beleg && `<b>Beleg prüfen (neu in 1.106):</b> Unter „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ stehen Kassenbelege, bei denen Claude nicht alles zuordnen konnte – als Formular mit dem Beleg daneben. Der erste ist aufgeklappt, die anderen öffnet „Beleg prüfen“. Trag ein, was fehlt (orange markiert, oben als Liste), und tipp „Abschließen“ – ist danach nichts mehr offen, verschwindet der Beleg; sonst bleibt er, bis er abgeschlossen ist. Alles Weitere steht im Formular unter „Belegformular – so geht's“.`,
+      this._hass?.services?.pebs_einkaeufe?.beleg && `<b>Beleg prüfen (neu in 1.106):</b> Unter „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ stehen Kassenbelege, bei denen Claude nicht alles zuordnen konnte – als Formular mit dem Beleg daneben. Der erste ist aufgeklappt, die anderen öffnet „Beleg prüfen“. Trag ein, was fehlt (orange markiert, oben als Liste), und tipp „Abschließen“ – ist danach nichts mehr offen, verschwindet der Beleg; sonst bleibt er, bis er abgeschlossen ist. Stehen Beleg und Formular nebeneinander, verschiebt der Griff dazwischen die Mitte (neu in 1.108) – mehr Platz für den Beleg oder fürs Formular. Alles Weitere steht im Formular unter „Belegformular – so geht's“.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“. Unter einem Eintrag steht zugeklappt „Dazu in anderen Integrationen“, wenn andere peBs-Integrationen etwas dazu wissen (Buchung, Kassenzettel, Dokument …) – antippen klappt es auf.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“; seit 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende jedes offenen Bereichs – danach steht der zugeklappte Balken oben im Bild. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
@@ -8473,6 +8481,13 @@ class PebsAssistentKarte extends HTMLElement {
       if (this._filter === "antworten" && !this._dokumente().some((d) => this._neueAntworten(d).length)) this._filter = "alle";
       this._render();
       if (this._tab === "mails") { await this._mailsLaden(); this._render(); }
+      return;
+    }
+    if (a === "breite") { // ab 1.108.0: volle Breite des Geräts oder schmal, je Gerät gemerkt
+      this._schmal = !this._schmal;
+      this._merkSetzen(BREITE_SPEICHER, this._schmal ? "schmal" : "voll");
+      this._render();
+      setTimeout(() => this._pdfsNeuZeichnen(), 60);
       return;
     }
     if (a === "laden") {
@@ -10533,8 +10548,9 @@ class PebsAssistentKarte extends HTMLElement {
       : `<div class="beleg-bild beleg-ohne"><div class="klein">Das Bild des Belegs ist hier nicht verfügbar${f.paperless_id ? " (liegt nur in Paperless – für Administratoren sichtbar)" : ""}.</div></div>`;
     return `<div class="beleg" data-anker="beleg:${esc(fk)}" data-beleg="${esc(fk)}">
       ${offenBox}${liest}
-      <div class="beleg-spalten">
+      <div class="beleg-spalten${pfad ? "" : " ohne-bild"}" style="--beleg-teil:${this._belegTeil}%">
         ${bild}
+        ${pfad ? `<div class="beleg-griff" data-beleg-griff role="separator" aria-orientation="vertical" tabindex="0" aria-label="Aufteilung zwischen Beleg und Formular" title="Ziehen: dem Beleg oder dem Formular mehr Platz geben. Doppeltipp: zurück auf die Standard-Aufteilung."><span></span></div>` : ""}
         <div class="beleg-form">
           ${kopf}
           <div class="beleg-zeilen">${zeilen || `<div class="klein">Noch keine Zeile.</div>`}</div>
@@ -10547,6 +10563,7 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="knoepfe beleg-knoepfe">${knoepfe}</div>
           ${mehr ? `<div class="knoepfe beleg-mehr">${mehr}</div>` : ""}
           ${this._hilfe("beleg", "Belegformular – so geht's", [
+            "<b>Mehr Platz für den Beleg oder das Formular (neu in 1.108):</b> Stehen beide nebeneinander (Tablet quer, Rechner), ist dazwischen ein schmaler Griff. Zieh ihn nach rechts, bekommt der Beleg mehr Platz – etwa zum Vergrößern –, nach links das Formular. Die Aufteilung merkt sich jedes Gerät für sich; Doppeltipp auf den Griff stellt sie zurück. Die Lupen über dem Beleg vergrößern ihn zusätzlich.",
             "<b>Links bzw. oben der Beleg, daneben das Formular.</b> Alles, was Claude gelesen hat, steht schon drin – du änderst nur, was nicht stimmt oder fehlt. Orange markiert ist, was noch offen ist; oben steht es als Liste.",
             "<b>Nicht lesbare Zeile:</b> Kannst du die Bezeichnung auf dem Beleg lesen, trag sie ein. Ist sie auch dort nicht zu lesen, lass sie leer und wähl nur „Gehört zu“ – dann zählt die Zeile in dieser Kategorie mit.",
             "<b>Kopf:</b> Belegdatum, Uhrzeit, Absender (von wem der Beleg ist), Zahlungsvermerk (bezahlt, bar bezahlt, mit Karte bezahlt, noch nicht bezahlt …), Gesamtsumme, MwSt., Netto und Brutto. MwSt., Netto und Brutto dürfen leer bleiben, wenn sie nicht auf dem Beleg stehen.",
@@ -10597,9 +10614,79 @@ class PebsAssistentKarte extends HTMLElement {
     return null;
   }
 
+  /* ab 1.108.0 – je Gerät Gemerktes (Breite der Karte, Teiler im Belegformular) */
+  _merkLesen(name) { try { return window.localStorage.getItem(name) || ""; } catch (_err) { return ""; } }
+
+  _merkSetzen(name, wert) { try { window.localStorage.setItem(name, String(wert)); } catch (_err) { /* gilt dann nur, bis die Seite neu lädt */ } }
+
+  _belegTeilSauber(wert) {
+    const x = parseFloat(wert);
+    return Number.isFinite(x) ? Math.round(Math.min(BELEG_TEIL_MAX, Math.max(BELEG_TEIL_MIN, x)) * 10) / 10 : BELEG_TEIL_STANDARD;
+  }
+
+  /* PDFs sind auf die Breite ihres Platzes gezeichnet – nach geänderter Breite (Teiler, volle Breite) neu zeichnen. Bilder
+     folgen von selbst (Breite in Prozent). */
+  _pdfsNeuZeichnen(wurzel) {
+    for (const c of this._entDoks?.values() || []) {
+      if (!c?.pdf || !c.el?.parentNode || (wurzel && !wurzel.contains(c.el))) continue;
+      this._pdfZeichnen(c, c.el.parentNode);
+    }
+  }
+
+  /* Teiler zwischen Beleg und Formular: ziehen (Finger, Stift, Maus) ändert nur die CSS-Variable – kein Neuzeichnen, die
+     Eingaben und die Schreibmarke bleiben. Beim Loslassen je Gerät merken. Doppeltipp = Standard, Pfeiltasten = 2 %. */
+  _belegGriffVerdrahten(griff) {
+    const spalten = griff.closest(".beleg-spalten");
+    if (!spalten) return;
+    const setzen = (x) => { this._belegTeil = this._belegTeilSauber(x); spalten.style.setProperty("--beleg-teil", `${this._belegTeil}%`); };
+    const fertig = () => {
+      this._merkSetzen(BELEG_TEIL_SPEICHER, this._belegTeil);
+      // die anderen offenen Belegformulare gleich mitziehen
+      this.shadowRoot.querySelectorAll(".beleg-spalten").forEach((el) => el.style.setProperty("--beleg-teil", `${this._belegTeil}%`));
+      this._pdfsNeuZeichnen(this.shadowRoot);
+    };
+    let zieht = false;
+    let startX = 0;
+    let bewegt = false;
+    griff.addEventListener("pointerdown", (ev) => {
+      if (ev.button > 0) return;
+      ev.preventDefault();
+      zieht = true;
+      startX = ev.clientX;
+      bewegt = false;
+      try { griff.setPointerCapture(ev.pointerId); } catch (_err) { /* geht auch ohne */ }
+      griff.classList.add("zieht");
+    });
+    griff.addEventListener("pointermove", (ev) => {
+      if (!zieht || (!bewegt && Math.abs(ev.clientX - startX) < 4)) return;
+      bewegt = true;
+      const r = spalten.getBoundingClientRect();
+      if (r.width > 0) setzen(((ev.clientX - r.left) / r.width) * 100);
+    });
+    const ende = (ev) => {
+      if (!zieht) return;
+      zieht = false;
+      try { griff.releasePointerCapture(ev.pointerId); } catch (_err) { /* egal */ }
+      griff.classList.remove("zieht");
+      if (bewegt) { fertig(); return; }
+      // Doppeltipp (zweimal kurz hintereinander, ohne zu ziehen): zurück auf die Standard-Aufteilung
+      const jetzt = Date.now();
+      if (ev.type === "pointerup" && jetzt - (this._belegGriffTipp || 0) < 400) { this._belegGriffTipp = 0; setzen(BELEG_TEIL_STANDARD); fertig(); } else this._belegGriffTipp = jetzt;
+    };
+    griff.addEventListener("pointerup", ende);
+    griff.addEventListener("pointercancel", ende);
+    griff.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      setzen(this._belegTeil + (ev.key === "ArrowLeft" ? -2 : 2));
+      fertig();
+    });
+  }
+
   /* Nach jedem Zeichnen: Suchen in „Gehört zu“ und Mitrechnen von Stück, Einzelpreis, Gesamtpreis – ohne Neuzeichnen,
      damit die Schreibmarke bleibt. */
   _belegVerdrahten(r) {
+    r.querySelectorAll("[data-beleg-griff]").forEach((el) => this._belegGriffVerdrahten(el)); // ab 1.108.0
     r.querySelectorAll("input[data-beleg-kat]").forEach((el) => {
       const zeigen = (alle) => this._belegKatZeigen(el, alle);
       el.addEventListener("focus", () => { el.select(); zeigen(true); });
@@ -10914,7 +11001,8 @@ class PebsAssistentKarte extends HTMLElement {
         --balken: color-mix(in srgb, var(--akzent) ${dunkel ? 17 : 10}%, transparent); --balken-hover: color-mix(in srgb, var(--akzent) ${dunkel ? 24 : 16}%, transparent);
         --balken-stark: color-mix(in srgb, var(--akzent) ${dunkel ? 30 : 20}%, transparent); --balken-grau: color-mix(in srgb, var(--ink) ${dunkel ? 10 : 6}%, transparent);
         --balken-rot: color-mix(in srgb, var(--rot) ${dunkel ? 22 : 11}%, transparent); --balken-gruen: color-mix(in srgb, var(--gruen) ${dunkel ? 20 : 11}%, transparent); }
-      ha-card { padding: 12px 16px 8px; color: var(--ink); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
+      ha-card { display: block; padding: 12px 16px 8px; color: var(--ink); margin: 0 auto; box-sizing: border-box; }
+      ha-card.schmal { max-width: 1100px; } /* ab 1.108.0: sonst volle Breite des Geräts (Knopf oben rechts, je Gerät gemerkt) */
       .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
       .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
       .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 8px; }
@@ -11233,12 +11321,18 @@ class PebsAssistentKarte extends HTMLElement {
       .beleg-spalten { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
       .beleg-bild { min-width: 0; max-height: 60vh; overflow: auto; border: 1px solid var(--rand); border-radius: 10px; padding: 4px 6px; }
       .beleg-bild .ent-dok { margin: 2px 0 0; } .beleg-bild.beleg-ohne { max-height: none; border-style: dashed; }
-      .beleg-form { min-width: 0; }
+      .beleg-form { min-width: 0; } .beleg-griff { display: none; }
       /* breit genug (Tablet quer, Rechner): Beleg links und beim Rollen immer im Bild, Formular rechts */
       @container (min-width: 720px) {
-        .beleg-spalten { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr); }
+        /* ab 1.108.0: Beleg | Griff zum Ziehen | Formular – der Anteil des Belegs steht in --beleg-teil (je Gerät gemerkt) */
+        .beleg-spalten { grid-template-columns: minmax(160px, calc(var(--beleg-teil, 41%) - 12px)) 24px minmax(240px, 1fr); column-gap: 0; }
+        .beleg-spalten.ohne-bild { grid-template-columns: minmax(0, 1fr); }
         .beleg-bild { position: sticky; top: 8px; max-height: calc(100vh - 90px); }
         .beleg-bild.beleg-ohne { position: static; grid-column: 1 / -1; }
+        .beleg-griff { display: flex; justify-content: center; align-self: stretch; cursor: col-resize; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+        .beleg-griff span { position: sticky; top: 38vh; display: block; width: 6px; height: 72px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 32%, transparent); }
+        .beleg-griff:hover span, .beleg-griff:focus-visible span, .beleg-griff.zieht span { background: var(--akzent); }
+        .beleg-griff.zieht span { height: 110px; }
       }
       .beleg-kopf { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px 10px; align-items: end; }
       .beleg-kopf .beleg-breit { grid-column: span 2; }
