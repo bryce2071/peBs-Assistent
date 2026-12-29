@@ -57,8 +57,9 @@ import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -435,6 +436,7 @@ class Dokumentenimport:
         self._laufend: dict[str, Any] = {}
         # ab 1.103.1: Stand der Zahlung je Eintrag, solange sich an ihm nichts ändert (zahlung_status)
         self._zahlung_merk: dict[tuple[bool, str], tuple[bytes, dict[str, Any] | None]] = {}
+        self._ergebnis_lauf: asyncio.Task[dict[str, Any]] | None = None  # ab 1.104.1: ergebnis_geteilt
         self._abmelden: list[Callable[[], None]] = []
         self._sofort_timer: Callable[[], None] | None = None
         self._abgleich_timer: Callable[[], None] | None = None
@@ -6638,61 +6640,117 @@ class Dokumentenimport:
             self._store.async_delay_save(lambda: self.daten, 2)
         return {"ok": True, **self.anzeige_fuer(schluessel)}
 
-    def ergebnis(self) -> dict[str, Any]:
-        """Alles für die Karte."""
+    async def ergebnis_geteilt(self) -> dict[str, Any]:
+        """Alles für die Karte, in Stücken gerechnet (ab 1.104.1). Nach jeder Änderung laden alle offenen Karten auf
+        allen Geräten gleichzeitig neu – sie teilen sich eine Rechnung, solange sich dazwischen nichts geändert hat.
+        Nur lesen: Mehrere Aufrufer bekommen dasselbe Ergebnis."""
+        if (lauf := self._ergebnis_lauf) is None:
+            lauf = self._ergebnis_lauf = self.entry.async_create_background_task(
+                self.hass, self._ergebnis_rechnen(), "peBs Assistent: Anzeige")
+
+            @callback
+            def fertig() -> None:
+                """Fertig oder überholt (es hat sich etwas geändert): Der Nächste rechnet neu."""
+                if self._ergebnis_lauf is lauf:
+                    self._ergebnis_lauf = None
+
+            abmelden = async_dispatcher_connect(self.hass, SIGNAL_NEU, fertig)
+            lauf.add_done_callback(lambda _lauf: (abmelden(), fertig()))
+        try:
+            # shield: Geht ein Gerät offline, rechnet es für die anderen weiter
+            return await asyncio.shield(lauf)
+        except asyncio.CancelledError:
+            if lauf.cancelled():  # die Integration wird gerade neu geladen
+                raise HomeAssistantError("peBs Assistent wird gerade neu geladen.") from None
+            raise
+
+    async def _ergebnis_rechnen(self) -> dict[str, Any]:
+        await self.zahlungen_vorrechnen()
+        luft, rahmen, doks = _Luft(), self._anzeige_rahmen(), []
+        for dok in self._anzeige_reihe():
+            if dok["id"] in self.daten["dokumente"]:  # während der Pausen entfernt?
+                doks.append(self._dok_anzeige(dok, *rahmen))
+            await luft.holen()
+        teile = {}
+        for name, rechnen in self._anzeige_teile(rahmen[1]).items():
+            await asyncio.sleep(0)
+            teile[name] = rechnen()
+        await asyncio.sleep(0)
+        return self.ergebnis(doks, teile)
+
+    def _anzeige_teile(self, heute: date) -> dict[str, Callable[[], Any]]:
+        """Was über alle Dokumente und Mails rechnet – einzeln, damit dazwischen Luft ist."""
+        return {"mails": self.mail.fuer_zu_tun, "rechnungen": self.rechnungen_uebersicht,
+                "zahlungen": self.zahlungen_uebersicht, "zaehler": self.zaehler,
+                "steuer": lambda: self.steuer_anzeige(heute)}  # steuer ab 1.66.0: Reiter „Steuer“
+
+    def _anzeige_rahmen(self) -> tuple[str, date, dict[str, int], str]:
+        zugang = paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS) or None)
+        return ((zugang or {}).get("url") or "", dt_util.now().date(), self._paperless_reihe(),
+                str(self.daten.get("abgleich", {}).get("bis") or ""))
+
+    def _anzeige_reihe(self) -> list[dict[str, Any]]:
+        return sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "", reverse=True)
+
+    def _dok_anzeige(self, dok: dict[str, Any], pl_url: str, heute: date, reihe: dict[str, int],
+                     bis: str) -> dict[str, Any]:
+        """Ein Dokument, wie es die Karte bekommt."""
+        eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben", "sha256")}
+        eintrag["aufgaben"] = [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []]
+        ek = (dok.get("auswertung") or {}).get("einkauf")
+        if isinstance(ek, dict):  # Kassenbon (ab 1.51.0): die Positionen zeigt peBs Einkäufe – hier nur kurz
+            eintrag["auswertung"] = {**dok["auswertung"], "einkauf": {
+                "haendler": ek.get("haendler") or "", "summe": ek.get("summe"),
+                "anzahl": sum(1 for p in ek.get("positionen") or [] if (p.get("typ") or "ware") == "ware")}}
+        lab = (dok.get("auswertung") or {}).get("labor")
+        if isinstance(lab, dict):  # Laborbefund (ab 1.74.0): die Werte zeigt peBs Laborwerte – hier nur kurz
+            eintrag["auswertung"] = {**(eintrag.get("auswertung") or dok["auswertung"]), "labor": {
+                "labor": lab.get("labor") or "", "datum": lab.get("datum") or "",
+                "anzahl": len(lab.get("werte") or [])}}
+        s = dok.get("schritte") or {}
+        pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
+        if dok.get("warte_auf_neu") and dok.get("status") == "wartet":
+            status_text = "Wird neu ausgewertet"
+        elif dok.get("status") == "paperless":
+            status_text = logik.paperless_status_text(pl_stand, reihe.get(dok["id"], 0))
+        else:
+            status_text = STATUS_TEXT.get(dok.get("status") or "", dok.get("status") or "")
+        rechnung = self.zahlung_status(dok, heute, bis)
+        eintrag.update(
+            status_text=status_text,
+            paperless_stand=pl_stand or "",
+            vergleich=logik.vergleich_anzeige((dok.get("auswertung") or {}).get("vergleich")),
+            handlung=handlung_gesamt(dok),
+            frist=naechste_frist(dok),
+            frist_tage=logik.tage_bis(naechste_frist(dok), heute),
+            paperless_url=f"{pl_url}/documents/{dok['paperless_id']}/details" if pl_url and dok.get(
+                "paperless_id") else "",
+            drive_ok=bool((s.get("drive") or {}).get("ok")),
+            drive_aus=bool((s.get("drive") or {}).get("aus")),
+            paperless_ok=bool((s.get("paperless") or {}).get("ok")),
+            im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
+            rechnung=rechnung,
+            person=logik.person_von(dok),
+            steuer=self._steuer_eintrag(dok, heute),  # ab 1.66.0: Steuer-Eintrag mit Steuerjahr (None: ungeprüft)
+            # ab 1.65.0: "" = kommt bei „Alle mit „nichts zu tun“ abschließen“ mit, sonst der Grund (None: trägt
+            # nicht „nichts zu tun“ oder ist schon abgeschlossen)
+            nichts_grund=self._nichts_grund(dok, heute, bis, rechnung),
+        )
+        eintrag.pop("zahlung_abgelehnt", None)
+        if isinstance(dok.get("pdf_schutz"), dict):
+            eintrag["pdf_schutz"] = {k: v for k, v in dok["pdf_schutz"].items() if k != "sha256_vorher"}
+        return eintrag
+
+    def ergebnis(self, doks: list[dict[str, Any]] | None = None, teile: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Alles für die Karte (doks, teile: schon gerechnet von _ergebnis_rechnen)."""
         zugang = paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS) or None)
         pl_url = (zugang or {}).get("url") or ""
         heute = dt_util.now().date()
-        reihe = self._paperless_reihe()
-        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
-        doks = []
-        for dok in sorted(self.daten["dokumente"].values(), key=lambda d: d.get("hochgeladen") or "",
-                          reverse=True):
-            eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben", "sha256")}
-            eintrag["aufgaben"] = [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []]
-            ek = (dok.get("auswertung") or {}).get("einkauf")
-            if isinstance(ek, dict):  # Kassenbon (ab 1.51.0): die Positionen zeigt peBs Einkäufe – hier nur kurz
-                eintrag["auswertung"] = {**dok["auswertung"], "einkauf": {
-                    "haendler": ek.get("haendler") or "", "summe": ek.get("summe"),
-                    "anzahl": sum(1 for p in ek.get("positionen") or [] if (p.get("typ") or "ware") == "ware")}}
-            lab = (dok.get("auswertung") or {}).get("labor")
-            if isinstance(lab, dict):  # Laborbefund (ab 1.74.0): die Werte zeigt peBs Laborwerte – hier nur kurz
-                eintrag["auswertung"] = {**(eintrag.get("auswertung") or dok["auswertung"]), "labor": {
-                    "labor": lab.get("labor") or "", "datum": lab.get("datum") or "",
-                    "anzahl": len(lab.get("werte") or [])}}
-            s = dok.get("schritte") or {}
-            pl_stand = (s.get("paperless") or {}).get("stand") if dok.get("status") == "paperless" else ""
-            if dok.get("warte_auf_neu") and dok.get("status") == "wartet":
-                status_text = "Wird neu ausgewertet"
-            elif dok.get("status") == "paperless":
-                status_text = logik.paperless_status_text(pl_stand, reihe.get(dok["id"], 0))
-            else:
-                status_text = STATUS_TEXT.get(dok.get("status") or "", dok.get("status") or "")
-            rechnung = self.zahlung_status(dok, heute, bis)
-            eintrag.update(
-                status_text=status_text,
-                paperless_stand=pl_stand or "",
-                vergleich=logik.vergleich_anzeige((dok.get("auswertung") or {}).get("vergleich")),
-                handlung=handlung_gesamt(dok),
-                frist=naechste_frist(dok),
-                frist_tage=logik.tage_bis(naechste_frist(dok), heute),
-                paperless_url=f"{pl_url}/documents/{dok['paperless_id']}/details" if pl_url and dok.get(
-                    "paperless_id") else "",
-                drive_ok=bool((s.get("drive") or {}).get("ok")),
-                drive_aus=bool((s.get("drive") or {}).get("aus")),
-                paperless_ok=bool((s.get("paperless") or {}).get("ok")),
-                im_import=bool(dok.get("drive_pfad")) and ist_unter(dok.get("drive_pfad") or "", self.import_ordner),
-                rechnung=rechnung,
-                person=logik.person_von(dok),
-                steuer=self._steuer_eintrag(dok, heute),  # ab 1.66.0: Steuer-Eintrag mit Steuerjahr (None: ungeprüft)
-                # ab 1.65.0: "" = kommt bei „Alle mit „nichts zu tun“ abschließen“ mit, sonst der Grund (None: trägt
-                # nicht „nichts zu tun“ oder ist schon abgeschlossen)
-                nichts_grund=self._nichts_grund(dok, heute, bis, rechnung),
-            )
-            eintrag.pop("zahlung_abgelehnt", None)
-            if isinstance(dok.get("pdf_schutz"), dict):
-                eintrag["pdf_schutz"] = {k: v for k, v in dok["pdf_schutz"].items() if k != "sha256_vorher"}
-            doks.append(eintrag)
+        if doks is None:
+            rahmen = self._anzeige_rahmen()
+            doks = [self._dok_anzeige(dok, *rahmen) for dok in self._anzeige_reihe()]
+        if teile is None:
+            teile = {name: rechnen() for name, rechnen in self._anzeige_teile(heute).items()}
         return {
             "version": VERSION,
             "einstellungen": {
@@ -6727,7 +6785,6 @@ class Dokumentenimport:
             "pdf_passwoerter": self.schutz.anzeige(),
             "rezepte_geteilt": list(self.daten["rezepte_stand"].get("geteilt") or []),
             "postfach": self.mail.status(),
-            "mails": self.mail.fuer_zu_tun(),
             "beobachten": self.post.status(),
             "paperless_eingang": self.pl_eingang.status(),
             "dubletten": self.dubletten.anzeige(pl_url),
@@ -6737,11 +6794,8 @@ class Dokumentenimport:
             "sofort": self.sofort_status(),
             "lauf": self.daten["lauf"],
             "abgleich": self.daten["abgleich"],
-            "rechnungen": self.rechnungen_uebersicht(),
-            "zahlungen": self.zahlungen_uebersicht(),
-            "zaehler": self.zaehler(),
+            **teile,
             "dokumente": doks,
             "fragen": [self._frage_anzeige(f) for f in reversed(self._fragen())],
-            "steuer": self.steuer_anzeige(heute),  # ab 1.66.0: Reiter „Steuer“
             "verbund": self.verbund.uebersicht(),  # ab 1.69.0: Zentrale (Einstellungen)
         }

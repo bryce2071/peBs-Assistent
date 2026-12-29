@@ -243,10 +243,9 @@ async def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED,
                               "Dokumente – in den Einstellungen nur für Administratoren freigegeben.")
         return
-    if kern.zahlungen_viele():
-        await kern.zahlungen_vorrechnen()  # ab 1.103.2: in Stücken – ergebnis() braucht danach nur das Gemerkte
+    erg = await kern.ergebnis_geteilt()  # ab 1.104.1: in Stücken und einmal für alle, die gleichzeitig fragen
     # Ansicht je Benutzer: Standard von „Zu tun“ und bis wann er die Liste angesehen hat (Markierung „neu“)
-    connection.send_result(msg["id"], {**kern.ergebnis(), "anzeige": kern.anzeige_fuer(_benutzer_id(connection))})
+    connection.send_result(msg["id"], {**erg, "anzeige": kern.anzeige_fuer(_benutzer_id(connection))})
 
 
 def _benutzer_id(connection: Any) -> str:

@@ -2386,3 +2386,41 @@ async def test_abgleich_laesst_home_assistant_arbeiten(hass, paperless, webdav, 
     assert erg["ok"] and "zahlung" not in gestoppt["dok"]
     bezahlt = [k for k, x in kern.daten["dokumente"].items() if k.startswith("dtest") and x.get("zahlung")]
     assert len(bezahlt) == 29
+
+
+async def test_anzeige_wird_in_stuecken_und_nur_einmal_gerechnet(hass, paperless, webdav, monkeypatch):
+    """Ab 1.104.1: Alle Geräte, die gleichzeitig laden, teilen sich eine Rechnung; nach einer Änderung gibt es eine
+    neue, und Home Assistant kommt zwischendurch zum Zug."""
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern)
+    for i in range(20):
+        kern.daten["dokumente"][f"dtest{i}"] = {**copy.deepcopy(d), "id": f"dtest{i}"}
+    monkeypatch.setattr(kern_modul, "VORRECHNEN_S", 0.0)
+    laeufe = []
+    original = kern._ergebnis_rechnen
+
+    async def rechnen():
+        laeufe.append(1)
+        return await original()
+
+    monkeypatch.setattr(kern, "_ergebnis_rechnen", rechnen)
+    a, b = await asyncio.gather(kern.ergebnis_geteilt(), kern.ergebnis_geteilt())
+    assert a is b and len(laeufe) == 1 and a == kern.ergebnis()
+    await kern.ergebnis_geteilt()
+    assert len(laeufe) == 2  # nichts aufheben: später wird frisch gerechnet
+
+    erster = asyncio.ensure_future(kern.ergebnis_geteilt())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not erster.done()
+    kern.daten["dokumente"].pop("dtest3")
+    kern._speichern()  # meldet die Änderung
+    zweiter = await kern.ergebnis_geteilt()
+    assert len(laeufe) == 4 and "dtest3" not in [x["id"] for x in zweiter["dokumente"]]
+    assert (await erster)["dokumente"]  # rechnet trotz der Änderung zu Ende
+    abgebrochen = asyncio.ensure_future(kern.ergebnis_geteilt())
+    await asyncio.sleep(0)
+    kern._ergebnis_lauf.cancel()
+    with pytest.raises(kern_modul.HomeAssistantError):
+        await abgebrochen
+    assert kern._ergebnis_lauf is None

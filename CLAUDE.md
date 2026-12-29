@@ -1212,6 +1212,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   abhängt, gehört in den Fingerabdruck; „doppelt“ hängt an einer zweiten Rechnung und wird nie gemerkt.
 - Beim Start, an jedem neuen Tag und nach neuen Kontoauszügen ist alles neu: dann rechnet `zahlungen_vorrechnen` in
   Stücken von `VORRECHNEN_S` und die Entitäten schreiben danach (ab `VORRECHNEN_AB` Einträgen).
+- **Ab 1.104.1 (Anzeige geteilt):** Die Messung zeigte zwischen 19:15 und 19:18 Uhr vierzehn Stillstände von 3–8 Sekunden in
+  `zahlung_status`: Einmal die Karte laden (`ergebnis`) kostet auf dem Gerät rund 1,5 Sekunden, auch wenn nichts neu zu rechnen ist,
+  und nach jeder Änderung laden alle offenen Karten zugleich. Seitdem `ergebnis_geteilt` (Websocket `daten`): in Stücken
+  (`_dok_anzeige` je Dokument, `_anzeige_teile` je Übersicht) und nur einmal für alle, die gleichzeitig fragen; nach
+  `SIGNAL_NEU` rechnet der Nächste neu. Neues, das über alle Dokumente rechnet, in `_anzeige_teile` aufnehmen. `ergebnis()`
+  bleibt für Tests. Test: `test_anzeige_wird_in_stuecken_und_nur_einmal_gerechnet`.
 - **Ab 1.103.2 (Zahlungsabgleich in Stücken):** Die Messung in peBs Logs-Auswertung (`stillstand.py`) zeigte am 29.12.2026,
   gut zwei Minuten nach dem Start, 29 Sekunden Stillstand am Stück im Abgleich (die App zeigte „Verbindung getrennt“, es sah
   aus wie ein Neustart) und 10 Sekunden bei `kosten_belege`. Ursache: `zahlung_finden` für jede Rechnung gegen alle
