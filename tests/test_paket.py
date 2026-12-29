@@ -234,3 +234,14 @@ def test_arbeitsanweisung_verweist_auf_labor_anleitung():
     kurz = (ANWEISUNG / "aufgabe.md").read_text(encoding="utf-8")
     assert "labor_belege" not in kurz and "labor_nachholen" not in kurz  # nur für peBs Laborwerte, nicht für Claude
 
+
+
+def test_dubletten_alle_einblendbar():
+    """Ab 1.107.0: jede Meldung „war eine Dublette“ lässt sich einblenden; gesammelt bestätigt wird nur Sichtbares."""
+    karte = (PAKET / "frontend" / "pebs-assistent-karte.js").read_text(encoding="utf-8")
+    assert "Einstellungen › Dubletten)" not in karte  # kein Verweis mehr woandershin
+    assert "rücken nach, sobald du oben" not in karte
+    for wo, aktion in (("dub", "dub-alle"), ("ent", "entmeld-alle")):
+        assert f'this._dubMehrHtml("{wo}"' in karte
+        assert f'a === "{aktion}"' in karte
+    assert "Diese ${sicht.length} OK" in karte

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.106.0";
+const VERSION = "1.107.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -263,6 +263,7 @@ const MAIL_FILTER = [
 ];
 const DOK_JE_LAUF = 15; // so viele Dokumente wertet Claude je Lauf aus (Arbeitsanweisung)
 const AUTO_ZU_SPEICHER = "pebs-assistent-auto-zu"; // Meldung „automatisch abgeschlossen“ ausgeblendet bis (Zeitpunkt)
+const DUB_ZEIGEN = 5; // so viele Meldungen „war eine Dublette“ stehen gleich da – der Rest mit „Alle N anzeigen“ (ab 1.107.0)
 const DOK_MARK_MAX = 150; // so viele Dokumente auf einmal ankreuzen – so viele zeigt die Liste (Dienste: MAX_SAMMEL)
 const MARK_MAX = 300; // so viele Mails auf einmal ankreuzen (wie MAIL_AEHNLICHE_MAX im Dienst mail)
 const MAIL_CLAUDE = [
@@ -2995,6 +2996,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._entDetails = new Map(); // Details je Eintrag von Hand auf- (true) oder zugeklappt (false)
     this._entAnsicht = this._entAnsichtLesen(); // je Bereich: {auf, details} – im Browser gemerkt
     this._dubAnsicht = new Map(); // Dubletten-Frage: beide Dokumente von Hand ein- oder ausgeblendet (ab 1.89.0)
+    this._dubAlle = new Set(); // Meldungen „war eine Dublette“, bei denen alle eingeblendet sind: "dub" (eigene), "ent" (andere Integrationen) – ab 1.107.0
     this._entDokAuf = new Set(); // Einträge mit „Dokument anzeigen“ (mit offenem Formular immer)
     this._entDoks = new Map(); // Adresse des Dokuments → {el, pdf, zoom, seiten, bis, …} (bleibt beim Neuzeichnen)
     this._belegZeilen = new Map(); // ab 1.106.0 Belegformular: Schlüssel → Zeilen [{zid, basis, weg}]
@@ -4028,11 +4030,24 @@ class PebsAssistentKarte extends HTMLElement {
         ${m.zurueckholbar ? `<button class="knopf klein flach" data-aktion="dub-zurueck" data-wert="${esc(m.id)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${m.geloescht ? "Doch keine – zurückholen" : "Trotzdem auswerten"}</button>` : ""}</div></div>`;
   }
 
+  /* Ab 1.107.0 (Wunsch des Nutzers: jede Dublette selbst sehen, bevor er „OK“ sagt – nie „die ersten waren es, also
+     die anderen auch“): Die ersten DUB_ZEIGEN stehen da, „Alle N anzeigen“ blendet den Rest darunter ein. Der
+     Sammelknopf bestätigt nur, was zu sehen ist („Diese 5 OK“); „Alle N OK“ gibt es erst, wenn alle eingeblendet sind. */
+  _dubMehrHtml(wo, anzahl, aktion) {
+    if (anzahl <= DUB_ZEIGEN) return "";
+    const auf = this._dubAlle.has(wo);
+    return auf
+      ? `<button class="link dub-mehr" data-aktion="${aktion}" data-wert="0" aria-expanded="true"><ha-icon icon="mdi:chevron-up"></ha-icon>Nur die ersten ${DUB_ZEIGEN} zeigen</button>`
+      : `<button class="knopf klein flach dub-mehr" data-aktion="${aktion}" data-wert="1" aria-expanded="false"><ha-icon icon="mdi:chevron-down"></ha-icon>Alle ${anzahl} anzeigen – noch ${anzahl - DUB_ZEIGEN} weitere</button>`;
+  }
+
   _dublettenHtml() {
     const neu = (this._d?.dubletten || []).filter((m) => !m.gesehen);
     if (!neu.length) return "";
-    const kopf = neu.length > 1 ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="dub-ok" data-wert=""><ha-icon icon="mdi:check-all"></ha-icon>Alle ${neu.length} OK</button></div>` : "";
-    return `<div class="hinweis-box gut" data-anker="dubletten"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-liste">${neu.slice(0, 5).map((m) => this._dubletteZeileHtml(m, true)).join("")}${neu.length > 5 ? `<div class="klein">… und ${neu.length - 5} weitere (Einstellungen › Dubletten)</div>` : ""}${kopf}${this._dubletteHilfe("meldung")}</div></div>`;
+    const sicht = this._dubAlle.has("dub") ? neu : neu.slice(0, DUB_ZEIGEN);
+    const alle = sicht.length === neu.length;
+    const kopf = neu.length > 1 ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="dub-ok" data-wert="${alle ? "" : esc(sicht.map((m) => m.id).join(","))}"><ha-icon icon="mdi:check-all"></ha-icon>${alle ? `Alle ${neu.length} OK` : `Diese ${sicht.length} OK`}</button></div>` : "";
+    return `<div class="hinweis-box gut" data-anker="dubletten"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-liste">${sicht.map((m) => this._dubletteZeileHtml(m, true)).join("")}${this._dubMehrHtml("dub", neu.length, "dub-alle")}${kopf}${this._dubletteHilfe("meldung")}</div></div>`;
   }
 
   _dubletteHilfe(ort) {
@@ -4041,6 +4056,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Sicher doppelt</b> – dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl: Das neue Exemplar wird gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive). Das ältere bleibt mit Auswertung und Aufgaben, wie es ist. Du bekommst nur diese Meldung, keine Aufgabe.`,
       `<b>Unsicher</b> – fast derselbe Text mit denselben Zahlen, z. B. zweimal gescannt: Dann steht unter „Zu tun“ und am Dokument die Frage „Ist das doppelt?“. Darunter siehst du beide Dokumente nebeneinander (am Handy untereinander) und antwortest gleich dort mit Ja oder Nein. „Ja“ löscht nur das neue.`,
       `<b>Kein Doppel</b> ist ein ähnliches Schreiben mit anderem Datum, Betrag oder anderer Nummer (Monatsrechnungen) oder an eine andere Person im Haushalt.`,
+      `<b>Alle ansehen</b> (neu in 1.107): Sind es mehr als ${DUB_ZEIGEN} Meldungen, stehen zuerst die ersten ${DUB_ZEIGEN} da. „Alle … anzeigen“ blendet die übrigen darunter ein – jede mit Namen, dem vorhandenen Dokument und „Vorhandenes zeigen“. Der Sammelknopf bestätigt nur, was du siehst: „Diese ${DUB_ZEIGEN} OK“, solange nicht alle eingeblendet sind, „Alle … OK“ erst danach. So wird nie etwas abgehakt, das du nicht gesehen hast.`,
       `<b>Zurückholen</b>: Zählt nur der Text, kann z. B. eine digital unterschriebene Fassung als doppelt gelten. „Doch keine – zurückholen“ holt sie aus dem Papierkorb von Paperless, solange er sie noch hat, und lässt sie auswerten.`,
     ]);
   }
@@ -4078,13 +4094,14 @@ class PebsAssistentKarte extends HTMLElement {
           ${m.zurueck ? `<button class="knopf klein flach" data-aktion="ent-meldung" data-key="${esc(key)}" data-ent="zurueck"><ha-icon icon="mdi:undo-variant"></ha-icon>Doch keine – zurückholen</button>` : ""}`}${pfad ? this._entDokKnopf(`meldung:${key}`, m, pfad, auf) : ""}</div>
         ${auf ? `<div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="meldung:${esc(key)}"></div>` : ""}</div>`;
     };
-    const mehr = alle.length > 5 ? `<div class="klein">… und ${alle.length - 5} weitere – sie rücken nach, sobald du oben „OK“ tippst.</div>` : "";
-    const ok = alle.length > 1 ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ent-meldung" data-key="" data-ent="ok"><ha-icon icon="mdi:check-all"></ha-icon>Alle ${alle.length} OK</button></div>` : "";
-    return `<div class="hinweis-box gut" data-anker="entmeldungen"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-liste">${alle.slice(0, 5).map(zeile).join("")}${mehr}${ok}</div></div>`;
+    const sicht = this._dubAlle.has("ent") ? alle : alle.slice(0, DUB_ZEIGEN);
+    const ganz = sicht.length === alle.length;
+    const ok = alle.length > 1 ? `<div class="knoepfe"><button class="knopf klein flach" data-aktion="ent-meldung" data-key="${ganz ? "" : esc(sicht.map(({ a, m }) => `${a.domain}|${m.id}`).join("\n"))}" data-ent="ok"><ha-icon icon="mdi:check-all"></ha-icon>${ganz ? `Alle ${alle.length} OK` : `Diese ${sicht.length} OK`}</button></div>` : "";
+    return `<div class="hinweis-box gut" data-anker="entmeldungen"><ha-icon icon="mdi:content-duplicate"></ha-icon><div class="dub-liste">${sicht.map(zeile).join("")}${this._dubMehrHtml("ent", alle.length, "entmeld-alle")}${ok}</div></div>`;
   }
 
   async _entMeldungTun(key, aktion) {
-    const ziele = (this._ents || []).flatMap((a) => (a.meldungen || []).map((m) => ({ a, m }))).filter(({ a, m }) => !key || `${a.domain}|${m.id}` === key);
+    const ziele = (this._ents || []).flatMap((a) => (a.meldungen || []).map((m) => ({ a, m }))).filter(({ a, m }) => !key || String(key).split("\n").includes(`${a.domain}|${m.id}`));
     this._entsBusy = `meldung:${key}`;
     this._render();
     let text = "";
@@ -7719,7 +7736,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Liste „Zu tun“</b> (neu in 1.43): wie die Aufgaben beim Öffnen stehen – „Nach Frist“ (überfällig, nächste 7 Tage, später, ohne Frist) oder „Neueste zuerst“ (was zuletzt dazukam, oben, nach Tagen). Das gilt für deinen Home-Assistant-Benutzer auf allen Geräten; über der Liste lässt sich jederzeit umschalten, und „Als Standard“ dort merkt die gerade gezeigte.`,
       `<b>Einsortieren</b>: „Aus“ lässt alles im Import-Ordner, deine übrigen Ordner in Drive werden dann gar nicht angesehen. „Vorschlag“ nennt nach der Auswertung einen Ordner, du legst per Knopf ab (im Dokument unter „Ablage &amp; Abschluss“ oder mit „Alle einsortieren“ oben in der Liste). „Automatisch“ legt gleich ab und legt fehlende Ordner an. Auf Wunsch bekommt die Datei dabei einen Namen wie „JJJJ-MM-TT Absender – Inhalt“ – beim Einsortieren von Hand lässt sich der Name je Dokument ändern, auch wenn das hier aus ist.`,
       `<b>Direkt in Drive ablegen</b>: Ist der Schalter an, wird alles, was du in den Import-Ordner legst, ${this._beob()?.ruhe_min || 5} Minuten nach der letzten Änderung importiert. Ein Unterordner wird ein Dokument (Seiten nach Namen sortiert); was beim Einschalten schon dort liegt, bleibt liegen, ebenso Ordner mit „_“ vorne (z. B. „_Originale“, „_Unsortiert“ von peBs Ordnerstruktur).`,
-      `<b>Dubletten</b> (neu in 1.87): Dieselbe Datei oder derselbe erkannte Text wie bei einem Dokument in Paperless wird von selbst gelöscht und nur gemeldet – ohne Aufgabe. Gefragt wird nur, wenn es nicht sicher ist. Das gilt auch für Dateien im Import-Ordner, die gleich schon importiert sind (bis 1.86 kamen sie nach „_Duplikate“; was dort liegt, bleibt). Die letzten stehen unter „Dubletten“ in den Einstellungen, mit „Zurückholen“.`,
+      `<b>Dubletten</b> (neu in 1.87): Dieselbe Datei oder derselbe erkannte Text wie bei einem Dokument in Paperless wird von selbst gelöscht und nur gemeldet – ohne Aufgabe. Gefragt wird nur, wenn es nicht sicher ist. Das gilt auch für Dateien im Import-Ordner, die gleich schon importiert sind (bis 1.86 kamen sie nach „_Duplikate“; was dort liegt, bleibt). Die letzten stehen unter „Dubletten“ in den Einstellungen, mit „Zurückholen“. Bei mehr als ${DUB_ZEIGEN} Meldungen blendet „Alle … anzeigen“ jede einzelne ein; der Sammelknopf bestätigt nur, was du siehst (neu in 1.107).`,
       `<b>Datei zu groß für Paperless</b> (neu in 1.93): Paperless macht aus jeder Seite ein Bild und lehnt mehr als 179 Megapixel ab. Der Assistent verkleinert die Datei dann selbst, sendet sie neu und ersetzt danach die große Datei in Drive. Ist nur die Seite riesig (manche Scan-Apps legen sie mehrere Meter groß an), wird nur das Seitenmaß kleiner, das Bild bleibt scharf. Was gemacht wurde, steht am Dokument unter „Ablage &amp; Abschluss“.`,
       `<b>Word und Excel</b> (neu in 1.93): Kann Paperless eine Office-Datei nicht in ein PDF umwandeln, versucht es der Assistent von selbst noch bis zu zweimal – oft startet LibreOffice auf der NAS nur zu langsam.`,
       `<b>Liegen gebliebene Dateien</b> (neu in 1.93): Was beim Einschalten schon im Import-Ordner lag, holt „Doch importieren“ unter „Dateien direkt in Synology Drive ablegen“ nach.`,
@@ -9724,7 +9741,18 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
-    if (a === "dub-ok") { await this._dienst("dublette", { aktion: "gesehen", id: el.dataset.wert || "" }); await this._laden(); return; }
+    if (a === "dub-ok") {
+      // mehrere Kennungen (mit Komma) = „Diese N OK“: nur, was gerade zu sehen ist
+      for (const id of (el.dataset.wert || "").split(",")) await this._dienst("dublette", { aktion: "gesehen", id });
+      await this._laden();
+      return;
+    }
+    if (a === "dub-alle" || a === "entmeld-alle") {
+      const wo = a === "dub-alle" ? "dub" : "ent";
+      if (el.dataset.wert === "1") this._dubAlle.add(wo); else this._dubAlle.delete(wo);
+      this._render();
+      return;
+    }
     if (a === "dub-auf") { this._dubAnsicht.set(dok, el.dataset.wert === "1"); this._render(); return; }
     if (a === "dub-zurueck" || a === "dub-ja" || a === "dub-nein") {
       const r = await this._dienst("dublette", { aktion: a.slice(4), id: a === "dub-zurueck" ? el.dataset.wert : dok });
@@ -11241,7 +11269,7 @@ class PebsAssistentKarte extends HTMLElement {
       .herkunft-zeile { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
       .chip.akzent { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
       .hinweis-box.akzent { border-left-color: var(--akzent); } .hinweis-box.akzent > ha-icon { color: var(--akzent); }
-      .dub-liste, .dub-frage { min-width: 0; flex: 1; } .dub-paar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; margin: 6px 0; } .dub-seite { min-width: 0; } .dub-angaben { margin: 4px 0; } .ent-paar { margin: 6px 0; font-size: 13.5px; } .dub-seite .ent-dok-seiten { max-height: 60vh; }
+      .dub-liste, .dub-frage { min-width: 0; flex: 1; } .dub-mehr { margin: 6px 0; } .dub-paar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; margin: 6px 0; } .dub-seite { min-width: 0; } .dub-angaben { margin: 4px 0; } .ent-paar { margin: 6px 0; font-size: 13.5px; } .dub-seite .ent-dok-seiten { max-height: 60vh; }
       @media (max-width: 760px) { .dub-seite .ent-dok-seiten { max-height: 42vh; } } .dub-zeile { overflow-wrap: anywhere; } .dub-zeile + .dub-zeile { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
       .hinweis-box .knoepfe { margin-top: 6px; } .akzent-text { color: var(--akzent); font-weight: 600; } .orange-text { color: var(--orange); }
       .z-vorschlag { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; margin-top: 6px; background: var(--wash); }

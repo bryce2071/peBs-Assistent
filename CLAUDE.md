@@ -169,6 +169,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `assistent_offen` (`_entMeldungenHtml`, `_entMeldungTun`, Aktion `ent-meldung`, Gruppe „meldung“; oben in „Zu tun“,
   zählt nicht) und Feld `paar` eines Eintrags (`_entPaarHtml`: beide direkt unter der Frage, der oberste offen, Wahl in
   `_dubAnsicht` mit Schlüssel `ent:…`).
+  Ab 1.107.0 (Wunsch des Nutzers vom 29.12.2026: er muss JEDE Dublette selbst sehen, bevor er „OK“ sagt – nie von den
+  ersten auf die übrigen schließen; nicht zurückdrehen): Die Meldungen zeigen die ersten `DUB_ZEIGEN`, „Alle N anzeigen“
+  (`_dubMehrHtml`, Zustand `_dubAlle` mit „dub“ = eigene, „ent“ = andere Integrationen; Aktionen `dub-alle`,
+  `entmeld-alle`) blendet den Rest darunter ein. Der Sammelknopf bestätigt nur Sichtbares: „Diese 5 OK“ (Kennungen mit
+  Komma in `data-wert` bzw. Schlüssel mit Zeilenumbruch in `data-key`), „Alle N OK“ erst, wenn alle eingeblendet sind.
+  Kein Verweis mehr auf „Einstellungen › Dubletten“. Erklärt in „Dubletten – so geht's“ und „Wichtig zu wissen“.
+  Test: `test_dubletten_alle_einblendbar` (`tests/test_paket.py`).
 - Paperless-Eingang ab 1.35.0 (`paperless_eingang.py`, Klasse `PaperlessEingang` am Kern als `pl_eingang`): alle
   `PAPERLESS_EINGANG_S` fragt er Paperless nach Dokumenten ohne den Import-Tag (`Paperless.neue_dokumente`, Filter
   `added__gt` und `tags__id__none`, Rückfall auf `added__date__gte`), seit `beginn` (erster Start: minus
