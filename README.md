@@ -37,6 +37,11 @@ German user interface.*
   änderbar), Text- und Office-Dateien. Große Fotos werden vorher verkleinert.
 - **Ablage**: Kopie in den Import-Ordner in Synology Drive (Standard `/home/Drive/HA Dokumentenimport`) und Import nach
   Paperless mit dem Tag „HA-Import“.
+- **Jede Zeile des Belegs an ihrem Platz, Formular zugeklappt** (ab 1.109.0, mit peBs Einkäufe ab 1.15.0): Im
+  Belegformular hat jede Artikelzeile des Belegs ihre Zeile in der Reihenfolge des Belegs – eingetragen ist nur, was in
+  genau dieser Zeile zu lesen war („Preis fehlt“, „Bezeichnung fehlt“, „Zuordnung fehlt“ je Zeile). „Zeile darüber“ fügt
+  eine fehlende Zeile an der richtigen Stelle ein. Unter „Zu entscheiden“ steht das Formular zugeklappt da und nennt nur,
+  was fehlt; „Beleg prüfen“ klappt es auf.
 - **Volle Breite und Teiler** (ab 1.108.0): Die Karte nutzt die ganze Breite des Geräts; der Knopf mit den zwei Pfeilen
   oben rechts schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück – je Gerät gemerkt. Im Belegformular
   steht zwischen Beleg und Formular ein Griff: ziehen gibt dem Beleg oder dem Formular mehr Platz (je Gerät gemerkt),

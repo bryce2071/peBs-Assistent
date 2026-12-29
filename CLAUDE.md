@@ -1432,8 +1432,9 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   (die Schreibmarke bleibt): Liste unter „Gehört zu“ (`_belegKatZeigen`: filtert beim Tippen über Name und Beispiele,
   springt beim Öffnen zur gewählten, „… neu anlegen“ → `pebs_einkaeufe.beleg` mit `kategorie_neu`), Mitrechnen von
   Stück, Einzelpreis, Gesamtpreis und die Zeile „Die Zeilen ergeben …“ (`_belegVerdrahten`, `_belegSummeHtml`).
-  Gespeichert wird der Name der Kategorie und beim Einsammeln (`_belegWerte`) zur Kennung aufgelöst. Von mehreren
-  Belegen ist nur der erste offen (`_belegErster`, `_belegAuf`/`_belegZu`): jedes offene Formular lädt sein Bild. Im
+  Gespeichert wird der Name der Kategorie und beim Einsammeln (`_belegWerte`) zur Kennung aufgelöst. Bis 1.108.0 war
+  von mehreren Belegen der erste offen; ab 1.109.0 sind alle zu (`_belegAuf`), siehe „Jede Zeile an ihrem Platz und
+  zugeklappt“ unten: jedes offene Formular lädt sein Bild. Im
   aufgeklappten Dokument steht „Beleg bearbeiten“ (`_belegDokHtml`, `_belegHolen` → Dienst `beleg` mit `holen`) – auch
   für abgeschlossene. Anordnung über Container-Abfrage: ab 720 px Breite der Karte Beleg links (bleibt beim Rollen im
   Bild; ab 1.108.0 mit Teiler zum Ziehen, siehe „Volle Breite und Teiler ab 1.108.0“), sonst oben. Erklärung: „Belegformular – so geht's“ im Formular, dazu „Wichtig zu wissen“ und „So
@@ -1459,6 +1460,19 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   ist `ha-card` kein eigenes Element, deshalb `display: block` im CSS. Erklärt in „Belegformular – so geht's“, „Wichtig zu
   wissen“ und „So funktioniert's“ (Zu tun). Die anderen Karten des Dashboards (FRITZ!Box, Paperless-Ordnung) und die
   übrigen peBs-Karten haben ihre Breite noch – bei Wunsch dort ebenso (`ha-card.schmal`).
+- Jede Zeile an ihrem Platz und zugeklappt ab 1.109.0 (mit peBs Einkäufe ab 1.15.0; Wunsch des Nutzers vom 29.12.2026,
+  Anlass: ein Bon, bei dem der Text von Zeile 1 mit dem Preis von Zeile 2 und einem aus dem Dateinamen geratenen Namen in
+  einer Formularzeile stand und eine Zeile ohne lesbaren Preis ganz fehlte). **Feste Regel:** je Artikelzeile des Belegs
+  genau eine Formularzeile, in der Reihenfolge des Belegs, mit allen Feldern; eingetragen wird nur, was in genau dieser
+  Zeile zu lesen war – nichts raten, nichts aus anderen Zeilen, Dateinamen oder Titeln. `EINKAUF_ANLEITUNG` („Zeile für
+  Zeile“) sagt das Claude; `einkauf_pruefen` behält Positionen ohne Preis (`preis` 0, `preis_fehlt: true`) und ohne Text
+  (`text` „(nicht lesbar)“) – nur ganz Leeres fällt weg. Karte: `_belegHtml` zeigt je Zeile Chips aus `offen_arten`
+  („Preis fehlt“, „Bezeichnung fehlt“, „Zuordnung fehlt“), leere Preisfelder, Knopf „Zeile darüber“
+  (`beleg-zeile-neu` mit `data-wert` = Zeile, fügt davor ein; ohne `data-wert` unten anhängen) – die Nummern zählen
+  neu, die Reihenfolge geht so an `speichern`. Zugeklappt: Alle Formulare unter „Zu entscheiden“ sind zu
+  (`_belegAuf` allein entscheidet; „der erste ist offen“ gibt es nicht mehr – der Nutzer wischte beim Rollen über die
+  Felder); zugeklappt zeigt `_belegKurzHtml` nur die Liste „Noch offen“, „Beleg prüfen“ klappt auf, „Formular zuklappen“
+  steht oben und unten. Nicht wieder von selbst aufklappen. Browsertest `tests/browser_beleg.py` deckt beides ab.
 - Paperless: `daten["belege"]` (Paperless-Kennung → stand, tags, gesetzt = Kennungen der von hier gesetzten Tags).
   peBs Einkäufe meldet mit `beleg_stand` (`logik.beleg_stand_sauber`): offen → nichts tun; abgeschlossen mit `tags` →
   `_beleg_tags` setzt sie (fehlende anlegen, früher von hier gesetzte, die nicht mehr passen, wegnehmen; fremde Tags

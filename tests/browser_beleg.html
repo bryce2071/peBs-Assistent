@@ -15,10 +15,11 @@ const form = (id, offen) => ({ id, paperless_id: 12, dokument: id,
   zeilen: [
     {key:"a#1",nr:1,menge:2,einheit:"stk",einzelpreis:0.99,preis:1.98,name:"Muster H-Milch 3,5 %",text:"H-MILCH 3,5%",kategorie:"milch",von:"claude",fuer:"",typ:"ware",offen:""},
     {key:"b#1",nr:2,menge:1,einheit:"stk",einzelpreis:3.99,preis:3.99,name:"",text:"(nicht lesbar)",kategorie:"",von:"",fuer:"",typ:"ware",offen:"bezeichnung"},
-    {key:"c#1",nr:3,menge:1,einheit:"stk",einzelpreis:5.5,preis:5.5,name:"Kerzen 4er",text:"KERZEN 4ER",kategorie:"",von:"",fuer:"Mia Muster",typ:"ware",offen:"zuordnung"}],
+    {key:"c#1",nr:3,menge:1,einheit:"stk",einzelpreis:5.5,preis:5.5,name:"Kerzen 4er",text:"KERZEN 4ER",kategorie:"",von:"",fuer:"Mia Muster",typ:"ware",offen:"zuordnung",offen_arten:["zuordnung"]},
+    {key:"d#1",nr:4,menge:1,einheit:"stk",einzelpreis:null,preis:null,preis_fehlt:true,name:"Nt Spiel Set",text:"NT SPIEL SET",kategorie:"milch",von:"claude",fuer:"",typ:"ware",offen:"preis",offen_arten:["preis"]}],
   mehr_zeilen:0, rest:"Vielen Dank für Ihren Einkauf\nMusterstadt, Musterweg 1", hinweis:"Eine Zeile war nicht zu lesen.",
-  offen: offen ? ["Die Zeilen ergeben 11,47 €, die Gesamtsumme ist 13,47 € – 2,00 € fehlen.","Zeile 2: Die Bezeichnung fehlt.","Zeile 3 („Kerzen 4er“): Wohin gehört das?"] : [],
-  offen_arten: offen ? ["bezeichnung","summe","zuordnung"] : [], pruefung:{positionen:11.47,differenz:2,stimmt:false}, zu:"", von:"", hand:false, liest:false, aus:false, zurueck:false, neu_lesen:true });
+  offen: offen ? ["Die Zeilen ergeben 11,47 €, die Gesamtsumme ist 13,47 € – 2,00 € fehlen.","Zeile 2: Die Bezeichnung fehlt.","Zeile 3 („Kerzen 4er“): Wohin gehört das?","Zeile 4 („Nt Spiel Set“): Der Preis war nicht zu lesen – bitte vom Beleg ablesen."] : [],
+  offen_arten: offen ? ["bezeichnung","preis","summe","zuordnung"] : [], pruefung:{positionen:11.47,differenz:2,stimmt:false}, zu:"", von:"", hand:false, liest:false, aus:false, zurueck:false, neu_lesen:true });
 window.aufrufe = [];
 const hass = {
   user: { is_admin: true, id: "u1", name: "Test" }, language: "de", locale: {language:"de"},

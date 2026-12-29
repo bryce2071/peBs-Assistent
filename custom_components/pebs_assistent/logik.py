@@ -543,7 +543,15 @@ EINKAUF_ANLEITUNG = (
     "fehlt: zuerst Mengen („x 2“), Rabatte und Pfand. Erfinde nie eine Position, damit die Summe stimmt, auch keine "
     "„nicht lesbare“: Fehlt danach noch etwas, lass die Differenz stehen und schreib in hinweis, was vermutlich fehlt "
     "(peBs Einkäufe lässt den Bon dann mit den Bildern neu lesen). Eine Position mit text „(nicht lesbar)“ nur für "
-    "eine Zeile, die auf dem Bon steht und deren Preis du siehst, deren Text aber nicht zu lesen ist. Keine Positionen "
+    "eine Zeile, die auf dem Bon steht, deren Text aber nicht zu lesen ist. Zeile für Zeile (ab 1.109.0, feste Regel "
+    "des Nutzers): Jede gedruckte Artikelzeile ist genau eine Position an ihrer Stelle in der Reihenfolge des Belegs "
+    "– auch wenn du nur den Text oder nur den Preis lesen kannst; trag ein, was du erkennst, und lass weg, was du "
+    "nicht erkennst. text und preis einer Position stammen immer aus derselben Zeile: nie den Text einer Zeile mit "
+    "dem Preis einer anderen verbinden, nie eine Zeile auslassen, weil etwas fehlt. Preis nicht zu lesen: preis "
+    "weglassen (nicht schätzen, nicht aus der Differenz rechnen) – das Formular zeigt die Zeile dann mit leerem "
+    "Preis. Text nicht zu lesen: text „(nicht lesbar)“ und name weglassen. name nur aus dem, was auf dem Beleg "
+    "steht – nie aus Dateiname, Titel, Notiz oder einer Vermutung; lässt sich der gedruckte Text nicht deuten, "
+    "name weglassen (text bleibt, wie gedruckt). Keine Positionen "
     "sind: Zwischensumme, Summe, MwSt.-Zeilen, gegeben, Rückgeld, Bonus- oder Punkte-Infos, "
     "Kartendaten. Nie Karten-, Terminal-, TSE-, Transaktions- oder Kundennummern übernehmen. sicherheit hoch, mittel "
     "oder niedrig; hinweis: was unklar ist. Nennt der Beleg nur einen Gesamtbetrag (Quittung, Eintritt), ist das eine "
@@ -621,9 +629,15 @@ def einkauf_pruefen(roh: Any, heute: date | None = None) -> tuple[dict[str, Any]
             break
         preis = _vorzeichen_zahl(x.get("preis"))
         text = maskieren(txt(x.get("text"), 80)) or maskieren(txt(x.get("name"), 80))
-        if preis is None or not text:
+        # ab 1.109.0: jede Zeile des Belegs bleibt an ihrem Platz – ohne Preis mit preis_fehlt (peBs Einkäufe ab
+        # 1.15.0 zeigt die Preisfelder dann leer), ohne Text als „(nicht lesbar)“. Nur ganz Leeres fällt weg.
+        if preis is None and not text:
             continue
-        p: dict[str, Any] = {"text": text, "preis": round(preis, 2)}
+        if not text:
+            text = "(nicht lesbar)"
+        p: dict[str, Any] = {"text": text, "preis": round(preis, 2) if preis is not None else 0.0}
+        if preis is None:
+            p["preis_fehlt"] = True
         for feld, laenge in _EINKAUF_FELDER_TEXT.items():
             if feld != "text" and (wert := maskieren(txt(x.get(feld), laenge))):
                 p[feld] = wert

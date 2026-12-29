@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.108.1";
+const VERSION = "1.109.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -3012,8 +3012,8 @@ class PebsAssistentKarte extends HTMLElement {
     this._belegBusy = null;
     this._belegFrage = null;
     this._belegAuf = new Set(); // Einträge unter „Zu entscheiden“, deren Formular du aufgeklappt hast
-    this._belegZu = new Set(); // … bzw. zugeklappt (der erste steht sonst von selbst offen)
-    this._belegErster = null;
+    // ab 1.109.0 stehen alle Formulare zugeklappt da (Wunsch des Nutzers: sonst wischt er beim Rollen über die Felder);
+    // sichtbar ist nur, was fehlt – „Beleg prüfen“ klappt auf.
     this._belegSuche = new Map(); // ab 1.53: „Beleg suchen“ je Eintrag bzw. Zeile → {laedt} | {treffer, gesucht, hinweis, mehr} | {fehler}
     this._hochZiel = null; // Upload für einen Eintrag (z. B. Beleg zu einer Tankzahlung): {ziel, titel}
     this._abschlussFrage = null; // offene Aufgaben beim Abschließen: {dok, art: "abschliessen" | "einsortieren-abschliessen"}
@@ -7551,7 +7551,7 @@ class PebsAssistentKarte extends HTMLElement {
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
 "<b>Volle Breite (neu in 1.108):</b> Die Karte nutzt die ganze Breite des Geräts – am Tablet und am Rechner ist so mehr Platz, etwa für einen vergrößerten Beleg. Der Knopf mit den zwei Pfeilen oben rechts (neben „Neu laden“) schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück; jedes Gerät merkt sich das für sich. Im Belegformular lässt sich außerdem die Mitte zwischen Beleg und Formular verschieben (Griff dazwischen ziehen, Doppeltipp stellt zurück).",
-"<b>Belegformular (neu in 1.106):</b> Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken) ist ein Formular, das du jederzeit von Hand ändern kannst: Belegdatum, Zahlungsvermerk, Absender, Gesamtsumme, MwSt., Netto, Brutto und jede Zeile mit Stück, Einzelpreis, Gesamtpreis, Bezeichnung und „Gehört zu“ (wohin sie in der Einkaufsauswertung zählt – tippen sucht, „… neu anlegen“ legt eine Kategorie an), dazu ein großes Feld für alles, was die Auswertung nicht braucht. Kann Claude alles zuordnen, schließt sich der Beleg von selbst ab. Sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ – der Beleg links bzw. oben, das Formular daneben –, bis nichts mehr offen ist. Abgeschlossene änderst du im Dokument unter „Beleg bearbeiten“. Das Formular gibt es nur hier im Assistenten; die Werte liegen in peBs Einkäufe (ab 1.14.0).",
+"<b>Belegformular (neu in 1.106):</b> Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken) ist ein Formular, das du jederzeit von Hand ändern kannst: Belegdatum, Zahlungsvermerk, Absender, Gesamtsumme, MwSt., Netto, Brutto und jede Zeile mit Stück, Einzelpreis, Gesamtpreis, Bezeichnung und „Gehört zu“ (wohin sie in der Einkaufsauswertung zählt – tippen sucht, „… neu anlegen“ legt eine Kategorie an), dazu ein großes Feld für alles, was die Auswertung nicht braucht. Kann Claude alles zuordnen, schließt sich der Beleg von selbst ab. Sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ – zugeklappt mit der Liste, was fehlt; aufgeklappt der Beleg links bzw. oben, das Formular daneben, jede Zeile des Belegs an ihrem Platz (neu in 1.109) –, bis nichts mehr offen ist. Abgeschlossene änderst du im Dokument unter „Beleg bearbeiten“. Das Formular gibt es nur hier im Assistenten; die Werte liegen in peBs Einkäufe (ab 1.14.0).",
 "<b>Belege und Paperless (neu in 1.106):</b> Ein Kassenbeleg bekommt in Paperless erst nach dem Abschließen seine Tags – aus den Zuordnungen seiner Zeilen (z. B. Lotto → „Lotto“, Tanken → „Auto“ und „Tanken Benzin“), fehlende Tags legt der Assistent an – und verlässt erst dann den Posteingang. Bis dahin lassen ihn auch „Paperless aufräumen“ und die geplante Aufgabe „Paperless – Tags vergeben“ in Ruhe, und das Dokument schließt sich hier nicht von selbst ab.",
 "<b>Paperless räumt sich selbst auf (neu in 1.105):</b> Fehlt einem Dokument in Paperless etwas, ergänzt Claude es von selbst – Absender, Dokumenttyp, Tags, Titel. Nur was er nicht klären kann, wird eine Frage unter „Zu tun“ › „Paperless aufräumen“ und zählt dort orange mit. Der Tab „Paperless-Ordnung“ ist nur noch zum Ansehen: Zahlen, was gerade in Arbeit ist und die Liste der Importe. peBs Strom &amp; Wasser braucht es dafür nicht mehr.",
       "<b>Jeder Beleg ist ein Einkauf (neu in 1.105):</b> Nicht nur Kassenzettel aus Läden, auch Belege von Restaurant, Imbiss, Tankstelle, Eintritt oder Friseur gehen jetzt mit allen Zeilen an peBs Einkäufe. Tankbelege gehen zusätzlich wie bisher ans Fahrtenbuch. Online-Bestellungen und Rechnungen zum Überweisen bleiben draußen. Lange Bons werden bis 1000 Zeilen gelesen (vorher 200).",
@@ -7690,7 +7690,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Ein <b class="rot">rotes</b> oder <b class="gruen">grünes</b> Kästchen neben dem Dokumentnamen (z. B. „+5,00 €/Monat“): Das Dokument ändert einen Betrag – rot teurer, grün günstiger. Aufgeklappt steht ganz oben vorher → ab wann, mit Prozent und Betrag im Jahr.`,
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
-      this._hass?.services?.pebs_einkaeufe?.beleg && `<b>Beleg prüfen (neu in 1.106):</b> Unter „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ stehen Kassenbelege, bei denen Claude nicht alles zuordnen konnte – als Formular mit dem Beleg daneben. Der erste ist aufgeklappt, die anderen öffnet „Beleg prüfen“. Trag ein, was fehlt (orange markiert, oben als Liste), und tipp „Abschließen“ – ist danach nichts mehr offen, verschwindet der Beleg; sonst bleibt er, bis er abgeschlossen ist. Stehen Beleg und Formular nebeneinander, verschiebt der Griff dazwischen die Mitte (neu in 1.108) – mehr Platz für den Beleg oder fürs Formular. Alles Weitere steht im Formular unter „Belegformular – so geht's“.`,
+      this._hass?.services?.pebs_einkaeufe?.beleg && `<b>Beleg prüfen (neu in 1.106):</b> Unter „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ stehen Kassenbelege, bei denen Claude nicht alles zuordnen konnte – als Formular mit dem Beleg daneben. Jeder steht zugeklappt da und nennt nur, was fehlt, Zeile für Zeile (neu in 1.109); „Beleg prüfen“ klappt das Formular auf. Jede Zeile des Belegs hat dort ihre Zeile in der Reihenfolge des Belegs – eingetragen ist nur, was zu lesen war. Trag ein, was fehlt (orange markiert, oben als Liste), und tipp „Abschließen“ – ist danach nichts mehr offen, verschwindet der Beleg; sonst bleibt er, bis er abgeschlossen ist. Stehen Beleg und Formular nebeneinander, verschiebt der Griff dazwischen die Mitte (neu in 1.108) – mehr Platz für den Beleg oder fürs Formular. Alles Weitere steht im Formular unter „Belegformular – so geht's“.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“. Unter einem Eintrag steht zugeklappt „Dazu in anderen Integrationen“, wenn andere peBs-Integrationen etwas dazu wissen (Buchung, Kassenzettel, Dokument …) – antippen klappt es auf.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“; seit 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende jedes offenen Bereichs – danach steht der zugeklappte Balken oben im Bild. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
@@ -8397,15 +8397,19 @@ class PebsAssistentKarte extends HTMLElement {
       const f = this._belegFinden(el.dataset.key);
       if (!f) return;
       const z = this._belegZeilenVon(f);
-      if (a === "beleg-zeile-neu") z.push({ zid: `n${Date.now().toString(36)}${z.length}`, basis: null });
+      if (a === "beleg-zeile-neu") {
+        // ab 1.109.0: mit data-wert (Zeile) davor einfügen – so bleibt die Reihenfolge des Belegs; sonst unten anhängen
+        const neu = { zid: `n${Date.now().toString(36)}${z.length}`, basis: null };
+        const vor = el.dataset.wert ? z.findIndex((y) => y.zid === el.dataset.wert) : -1;
+        if (vor >= 0) z.splice(vor, 0, neu); else z.push(neu);
+      }
       else { const x = z.find((y) => y.zid === el.dataset.wert); if (x) x.weg = true; }
       this._render();
       return;
     }
     if (a === "beleg-auf") {
       const key = el.dataset.key;
-      const offen = this._belegAuf.has(key) || (this._belegErster === key && !this._belegZu.has(key));
-      if (offen) { this._belegAuf.delete(key); this._belegZu.add(key); } else { this._belegZu.delete(key); this._belegAuf.add(key); }
+      if (this._belegAuf.has(key)) this._belegAuf.delete(key); else this._belegAuf.add(key);
       this._render();
       return;
     }
@@ -9926,11 +9930,6 @@ class PebsAssistentKarte extends HTMLElement {
     let html = "";
     let anzahl = 0;
     this._entPaarErster = null;
-    // ab 1.106.0: der erste Eintrag mit Belegformular steht offen da (die anderen auf Tipp)
-    this._belegErster = null;
-    for (const a of this._ents) for (const g of a.gruppen || []) for (const e of g.eintraege || []) {
-      if (!this._belegErster && e.beleg && (!k || ((!k.ziel || k.ziel === a.domain) && (!k.gruppe || k.gruppe === g.key)))) this._belegErster = this._entSchluessel(a, g, e);
-    }
     for (const a of this._ents) {
       if (k && k.ziel && k.ziel !== a.domain) continue;
       if (a.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>${esc(a.name)}</b><div>${esc(a.fehler)}</div></div></div>`;
@@ -10377,7 +10376,9 @@ class PebsAssistentKarte extends HTMLElement {
     // (im aufgeklappten Dokument – praefix – steht dafür „Beleg bearbeiten“). Von mehreren Belegen ist der erste
     // offen, die anderen klappt „Beleg prüfen“ auf: jedes offene Formular lädt sein Bild.
     const belegDa = !verworfen && !praefix && e.beleg && typeof e.beleg === "object" ? e.beleg : null;
-    const belegOffen = !!belegDa && (this._belegAuf.has(key) || (this._belegErster === key && !this._belegZu.has(key)));
+    const belegOffen = !!belegDa && this._belegAuf.has(key); // ab 1.109.0: zugeklappt, bis du „Beleg prüfen“ tippst
+    // zugeklappt steht nur da, was fehlt (je Zeile des Belegs ein Punkt) – ohne Eingabefelder, über die man wischt
+    const belegKurz = belegDa && !belegOffen ? this._belegKurzHtml(belegDa) : "";
     const beleg = belegOffen ? belegDa : null;
     const belegKnopf = belegDa ? `<button class="knopf klein ${belegOffen ? "flach" : ""}" data-aktion="beleg-auf" data-key="${esc(key)}"><ha-icon icon="${belegOffen ? "mdi:chevron-up" : "mdi:receipt-text-edit-outline"}"></ha-icon>${belegOffen ? "Formular zuklappen" : "Beleg prüfen"}</button>` : "";
     const dokPfad = verworfen || paar ? "" : this._entDokPfad(e);
@@ -10400,6 +10401,8 @@ class PebsAssistentKarte extends HTMLElement {
         </div>
         <div class="ent-betrag">${e.betrag !== null && e.betrag !== undefined && Number.isFinite(Number(e.betrag)) ? esc(euro(e.betrag)) : ""}</div>
       </div>
+      ${belegKurz}
+      ${beleg ? `<div class="knoepfe beleg-oben">${belegKnopf}</div>` : ""}
       ${beleg ? this._belegHtml(beleg, dokPfad, `${praefix}beleg:${key}`) : ""}
       ${verworfen ? "" : this._entZeileHtml(praefix, key, e)}
       ${verworfen ? "" : this._entTabelleHtml(e)}
@@ -10493,6 +10496,14 @@ class PebsAssistentKarte extends HTMLElement {
     return w && feld in w ? w[feld] : standard;
   }
 
+  /* ab 1.109.0 – der zugeklappte Beleg: nur was fehlt, als Liste (keine Felder). */
+  _belegKurzHtml(f) {
+    const offen = Array.isArray(f.offen) ? f.offen : [];
+    if (f.liest) return `<div class="hinweis beleg-kurz"><ha-icon icon="mdi:timer-sand"></ha-icon>Claude liest diesen Beleg gerade neu.</div>`;
+    if (!offen.length) return "";
+    return `<div class="hinweis-box beleg-offen beleg-kurz"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>Noch offen</b><ul>${offen.slice(0, 8).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${offen.length > 8 ? `<div class="klein">… und ${offen.length - 8} weitere</div>` : ""}<div class="klein">„Beleg prüfen“ klappt das Formular mit dem Beleg daneben auf.</div></div></div>`;
+  }
+
   /* Das Formular. schl = Schlüssel für das Bild daneben, pfad = Adresse des Dokuments ("" = keins). */
   _belegHtml(f, pfad, schl) {
     if (!f || !f.id) return "";
@@ -10517,10 +10528,15 @@ class PebsAssistentKarte extends HTMLElement {
       const p = `z.${z.zid}.`;
       const kat = this._belegWert(fk, `${p}kat`, this._belegKatName(b.kategorie || ""));
       const fuer = String(this._belegWert(fk, `${p}fuer`, b.fuer || ""));
-      const offen = b.offen && !(this._form[fk] && (`${p}kat` in this._form[fk] || `${p}name` in this._form[fk]));
+      const getippt = this._form[fk] || {};
+      // ab 1.109.0: je Zeile alles, was fehlt (Preis, Bezeichnung, Zuordnung) – weg, sobald du das Feld anfasst
+      const fehltZ = (b.offen_arten || (b.offen ? [b.offen] : [])).filter((x) => !(x === "preis" ? (`${p}preis` in getippt || `${p}einzelpreis` in getippt) : x === "bezeichnung" ? (`${p}name` in getippt || `${p}kat` in getippt) : `${p}kat` in getippt));
+      const offen = fehltZ.length > 0;
+      const chips = fehltZ.map((x) => `<span class="chip sollte">${x === "preis" ? "Preis fehlt" : x === "bezeichnung" ? "Bezeichnung fehlt" : "Zuordnung fehlt"}</span>`).join("");
+      const neuZ = !z.basis ? `<span class="chip">von dir eingefügt</span>` : "";
       const ein = (name, text, wert, klasse, extra = "") => `<label class="ent-feld ${klasse}"><span>${text}</span><input class="feld" data-key="${esc(fk)}" data-feld="${p}${name}" value="${esc(this._belegWert(fk, `${p}${name}`, wert))}" autocomplete="off" ${extra}></label>`;
       return `<div class="beleg-zeile${offen ? " beleg-fehlt" : ""}" data-beleg-zeile="${esc(z.zid)}">
-          <div class="beleg-z-kopf"><b>Zeile ${i + 1}</b>${b.text && b.text !== b.name ? `<span class="klein">auf dem Beleg: „${esc(b.text)}“</span>` : ""}${offen ? `<span class="chip sollte">${b.offen === "bezeichnung" ? "Bezeichnung fehlt" : "Zuordnung fehlt"}</span>` : ""}<button type="button" class="link beleg-z-weg" data-aktion="beleg-zeile-weg" data-key="${esc(fk)}" data-wert="${esc(z.zid)}" title="Diese Zeile aus dem Beleg nehmen" ${busy ? "disabled" : ""}><ha-icon icon="mdi:trash-can-outline"></ha-icon>Zeile löschen</button></div>
+          <div class="beleg-z-kopf"><b>Zeile ${i + 1}</b>${b.text && b.text !== b.name ? `<span class="klein">auf dem Beleg: „${esc(b.text)}“</span>` : ""}${chips}${neuZ}<button type="button" class="link beleg-z-davor" data-aktion="beleg-zeile-neu" data-key="${esc(fk)}" data-wert="${esc(z.zid)}" title="Eine leere Zeile über dieser einfügen – für eine Zeile des Belegs, die hier fehlt" ${busy ? "disabled" : ""}><ha-icon icon="mdi:table-row-plus-before"></ha-icon>Zeile darüber</button><button type="button" class="link beleg-z-weg" data-aktion="beleg-zeile-weg" data-key="${esc(fk)}" data-wert="${esc(z.zid)}" title="Diese Zeile aus dem Beleg nehmen" ${busy ? "disabled" : ""}><ha-icon icon="mdi:trash-can-outline"></ha-icon>Zeile löschen</button></div>
           <div class="beleg-z-felder">
             ${ein("name", "Bezeichnung", b.name || "", "beleg-z-name")}
             ${ein("menge", "Stück", this._belegZahl(b.menge ?? 1, 3), "beleg-z-zahl", `inputmode="decimal" data-beleg-rechnen="${esc(fk)}" data-beleg-teil="menge"`)}
@@ -10555,7 +10571,7 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="beleg-form">
           ${kopf}
           <div class="beleg-zeilen">${zeilen || `<div class="klein">Noch keine Zeile.</div>`}</div>
-          <div class="knoepfe"><button class="knopf klein flach" data-aktion="beleg-zeile-neu" data-key="${esc(fk)}" ${busy ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon>Zeile hinzufügen</button></div>
+          <div class="knoepfe"><button class="knopf klein flach" data-aktion="beleg-zeile-neu" data-key="${esc(fk)}" ${busy ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon>Zeile unten hinzufügen</button></div>
           ${f.mehr_zeilen ? `<div class="klein orange">Dieser Beleg hat ${f.mehr_zeilen} weitere Zeilen, die das Formular nicht zeigt – er lässt sich nur in peBs Einkäufe ändern.</div>` : ""}
           <div class="beleg-summe" data-beleg-summe="${esc(fk)}">${this._belegSummeHtml(f)}</div>
           <label class="ent-feld beleg-rest"><span>Nicht für die Auswertung benötigte Textbereiche (Fußtexte usw.)</span><textarea class="feld" rows="5" data-key="${esc(fk)}" data-feld="rest">${esc(this._belegWert(fk, "rest", f.rest || ""))}</textarea></label>
@@ -10564,11 +10580,13 @@ class PebsAssistentKarte extends HTMLElement {
           <div class="knoepfe beleg-knoepfe">${knoepfe}</div>
           ${mehr ? `<div class="knoepfe beleg-mehr">${mehr}</div>` : ""}
           ${this._hilfe("beleg", "Belegformular – so geht's", [
+            "<b>Jede Zeile des Belegs hat ihre Zeile (neu in 1.109):</b> Das Formular zeigt die Zeilen in der Reihenfolge des Belegs – Zeile 1 ist die erste Artikelzeile, auch wenn Claude dort nichts oder nur einen Teil lesen konnte. Eingetragen ist nur, was in genau dieser Zeile zu lesen war; alles andere ist leer und orange markiert („Preis fehlt“, „Bezeichnung fehlt“, „Zuordnung fehlt“). Was gedruckt war, steht als „auf dem Beleg: …“ daneben. Fehlt doch einmal eine Zeile, setzt „Zeile darüber“ eine leere genau an die richtige Stelle; „Zeile unten hinzufügen“ hängt eine ans Ende. Ein fehlender Preis verhindert das Speichern nicht – der Beleg bleibt dann offen, bis er eingetragen ist.",
+            "<b>Zugeklappt (neu in 1.109):</b> Unter „Zu entscheiden“ steht jeder Beleg zugeklappt da – sichtbar ist nur die Liste, was fehlt (z. B. „Zeile 1: Der Preis war nicht zu lesen“). „Beleg prüfen“ klappt das Formular auf, „Formular zuklappen“ oben und unten wieder zu. So wischst du beim Rollen nicht über die Eingabefelder.",
             "<b>Mehr Platz für den Beleg oder das Formular (neu in 1.108):</b> Stehen beide nebeneinander (Tablet quer, Rechner), ist dazwischen ein schmaler Griff. Zieh ihn nach rechts, bekommt der Beleg mehr Platz – etwa zum Vergrößern –, nach links das Formular. Die Aufteilung merkt sich jedes Gerät für sich; Doppeltipp auf den Griff stellt sie zurück. Die Lupen über dem Beleg vergrößern ihn zusätzlich.",
             "<b>Links bzw. oben der Beleg, daneben das Formular.</b> Alles, was Claude gelesen hat, steht schon drin – du änderst nur, was nicht stimmt oder fehlt. Orange markiert ist, was noch offen ist; oben steht es als Liste.",
             "<b>Nicht lesbare Zeile:</b> Kannst du die Bezeichnung auf dem Beleg lesen, trag sie ein. Ist sie auch dort nicht zu lesen, lass sie leer und wähl nur „Gehört zu“ – dann zählt die Zeile in dieser Kategorie mit.",
             "<b>Kopf:</b> Belegdatum, Uhrzeit, Absender (von wem der Beleg ist), Zahlungsvermerk (bezahlt, bar bezahlt, mit Karte bezahlt, noch nicht bezahlt …), Gesamtsumme, MwSt., Netto und Brutto. MwSt., Netto und Brutto dürfen leer bleiben, wenn sie nicht auf dem Beleg stehen.",
-            "<b>Zeilen:</b> Bezeichnung, Stück, Einzelpreis und Gesamtpreis. Änderst du Stück oder Einzelpreis, rechnet das Formular den Gesamtpreis mit; änderst du den Gesamtpreis, den Einzelpreis. Bei loser Ware ist „Stück“ das Gewicht in kg bzw. die Liter. „Zeile hinzufügen“ für etwas, das fehlt, „Zeile löschen“ für etwas, das nicht auf dem Beleg steht. Unter den Zeilen steht, ob sie zusammen die Gesamtsumme ergeben.",
+            "<b>Zeilen:</b> Bezeichnung, Stück, Einzelpreis und Gesamtpreis. Änderst du Stück oder Einzelpreis, rechnet das Formular den Gesamtpreis mit; änderst du den Gesamtpreis, den Einzelpreis. Bei loser Ware ist „Stück“ das Gewicht in kg bzw. die Liter. „Zeile darüber“ bzw. „Zeile unten hinzufügen“ für etwas, das fehlt, „Zeile löschen“ für etwas, das nicht auf dem Beleg steht. Unter den Zeilen steht, ob sie zusammen die Gesamtsumme ergeben.",
             "<b>Gehört zu:</b> wohin die Zeile in der Einkaufsauswertung zählt (kein Paperless-Tag). Ins Feld tippen sucht in der Liste – sie wird beim Schreiben kürzer; antippen wählt. Gibt es nichts Passendes, legt „… neu anlegen“ ganz unten in der Liste eine eigene Kategorie mit dem getippten Namen an. <b>Für:</b> für wen es war – Familie oder eine Person.",
             "<b>Nicht für die Auswertung benötigte Textbereiche:</b> alles Übrige vom Beleg (Kopf- und Fußtexte, Steuerblock, Hinweise). Es zählt nirgends mit und ist nur zum Nachlesen da.",
             "<b>Speichern</b> merkt alles. <b>Abschließen</b> speichert und sagt dazu: Ich habe den Beleg verglichen. Ist danach nichts mehr offen, verschwindet der Beleg aus „Zu entscheiden“ – sonst bleibt er stehen und nennt, was noch fehlt, bis er abgeschlossen ist. Konnte Claude alles zuordnen, schließt sich ein Beleg von selbst ab.",
@@ -11341,7 +11359,7 @@ class PebsAssistentKarte extends HTMLElement {
       .beleg-zeile { border: 1px solid var(--rand); border-radius: 10px; padding: 6px 8px; }
       .beleg-zeile.beleg-fehlt { border-color: var(--orange); border-left-width: 4px; }
       .ent-feld.beleg-fehlt .feld { border-color: var(--orange); border-width: 2px; }
-      .beleg-z-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; } .beleg-z-weg { margin-left: auto; }
+      .beleg-z-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; } .beleg-z-davor { margin-left: auto; } .beleg-kurz { margin: 6px 0 0; } .beleg-kurz ul { margin: 2px 0 0; padding-left: 18px; } .beleg-oben { margin: 6px 0; }
       .beleg-z-felder { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px 8px; margin-top: 2px; }
       .beleg-z-name { grid-column: span 6; } .beleg-z-zahl { grid-column: span 2; } .beleg-z-kat { grid-column: span 4; position: relative; } .beleg-z-fuer { grid-column: span 2; }
       .beleg-kat-liste { position: absolute; z-index: 6; left: 0; right: 0; top: 100%; max-height: 260px; overflow: auto; background: var(--card-background-color, #fff); border: 1px solid var(--rand); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.25); padding: 4px; }

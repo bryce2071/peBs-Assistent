@@ -19,7 +19,7 @@ EINKAUF = {
                    {"text": "PFAND", "preis": 1.5, "typ": "pfand"},
                    {"text": "SHAMPOO", "preis": 2.45, "konto": "Drogerie/Haarshampoo", "fuer": "Pia"},
                    {"text": "COUPON", "preis": "-0,25", "typ": "rabatt"},
-                   {"text": "", "preis": 9}],
+                   {"text": "", "preis": None}],
     "sicherheit": "hoch",
 }
 BON = dict(AUSWERTUNG, art="Kassenbon", titel="Kassenbon Muster Markt 16.12.2026", aufgaben=[],
@@ -136,3 +136,17 @@ async def test_kassenzettel_lesen_und_nachholen(hass, paperless, webdav):
                          schluessel=f"p{pid}", paperless_id=pid, titel="Kassenzettel"))["ok"]
     stand = await dienst(hass, "werte_lesen", aktion="stand", herkunft="pebs_einkaeufe")
     assert next(x for x in stand["eintraege"] if x["schluessel"] == f"p{pid}")["dok"] == erg["id"]
+
+
+def test_jede_zeile_bleibt_an_ihrem_platz():
+    """Ab 1.109.0 (Wunsch des Nutzers vom 29.12.2026): Jede Zeile des Belegs ist eine Position an ihrer Stelle – auch
+    wenn nur der Text oder nur der Preis zu lesen war. Text und Preis verschiedener Zeilen kommen nie zusammen."""
+    roh = {"haendler": "Muster Markt", "datum": "2026-06-01", "summe": 20,
+           "positionen": [{"text": "NT SPIEL SET"}, {"preis": "10,00"}, {"text": "MUSTER KETCHUP", "preis": 5.19},
+                          {"text": "", "preis": None}, "x"]}
+    e, _h, p = logik.einkauf_pruefen(roh, date(2026, 12, 29))
+    assert [(x["text"], x["preis"], x.get("preis_fehlt", False)) for x in e["positionen"]] == [
+        ("NT SPIEL SET", 0.0, True), ("(nicht lesbar)", 10.0, False), ("MUSTER KETCHUP", 5.19, False)]
+    assert not p["stimmt"] and p["differenz"] == 4.81
+    regel = logik.EINKAUF_ANLEITUNG
+    assert "aus derselben Zeile" in regel and "preis weglassen" in regel.replace("\n", " ") and "Dateiname" in regel

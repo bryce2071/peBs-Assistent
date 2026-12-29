@@ -5,7 +5,8 @@
 
 Die Seite tests/browser_beleg.html lädt die Karte mit einem erfundenen Home Assistant (zwei Belege unter „Zu
 entscheiden“). Geprüft wird, was sich nur im Browser zeigt: Suchen in „Gehört zu“, „neu anlegen“, Mitrechnen von Stück,
-Einzelpreis und Gesamtpreis ohne Neuzeichnen, Zeile hinzufügen, Speichern; ab 1.108.0 volle Breite und der Teiler
+Einzelpreis und Gesamtpreis ohne Neuzeichnen, Zeile hinzufügen, Speichern; ab 1.109.0 zugeklappt mit der Liste, was
+fehlt, Hinweise je Zeile und „Zeile darüber“; ab 1.108.0 volle Breite und der Teiler
 zwischen Beleg und Formular. Bilder: tests/browser_beleg_*.png (nicht
 einchecken). Alle Angaben frei erfunden.
 """
@@ -30,12 +31,28 @@ async def main() -> None:
             await pg.wait_for_timeout(1500)
             await pg.evaluate("() => { window.karte._tab = 'zu_tun'; window.karte._render(); }")
             await pg.wait_for_timeout(500)
+            # ab 1.109.0: zugeklappt – sichtbar ist nur die Liste, was fehlt (keine Eingabefelder); „Beleg prüfen“ klappt auf
+            zu = await pg.evaluate("""() => { const r = window.karte.shadowRoot; return {
+                belege: r.querySelectorAll('.beleg').length, felder: r.querySelectorAll('.beleg-zeile input').length,
+                kurz: r.querySelectorAll('.beleg-kurz').length,
+                punkte: [...r.querySelector('.beleg-kurz').querySelectorAll('li')].map(x => x.textContent) } }""")
+            assert zu["belege"] == 0 and zu["felder"] == 0 and zu["kurz"] == 2 and len(zu["punkte"]) == 4, zu  # beide Belege zu
+            assert zu["punkte"][3].startswith("Zeile 4"), zu
+            await pg.screenshot(path=f"tests/browser_beleg_{name}_zu.png", full_page=True)
+            await pg.evaluate("() => window.karte.shadowRoot.querySelector('[data-aktion=beleg-auf]').click()")
+            await pg.wait_for_timeout(500)
             info = await pg.evaluate("""() => { const r = window.karte.shadowRoot; return {
+                chips: [...r.querySelectorAll('.beleg-zeile')].map(z => [...z.querySelectorAll('.chip')].map(c => c.textContent).join('+')),
+                preis4: r.querySelectorAll('.beleg-zeile')[3].querySelector('input[data-beleg-teil=preis]').value,
+                zuKnoepfe: r.querySelectorAll('[data-aktion=beleg-auf]').length,
                 belege: r.querySelectorAll('.beleg').length, zeilen: r.querySelectorAll('.beleg-zeile').length,
                 spalten: getComputedStyle(r.querySelector('.beleg-spalten')).gridTemplateColumns.split(' ').length,
                 fehler: window.fehler } }""")
             print(name, json.dumps(info, ensure_ascii=False), fehler)
-            assert info["belege"] == 1 and info["zeilen"] == 3 and not info["fehler"] and not fehler
+            assert info["belege"] == 1 and info["zeilen"] == 4 and not info["fehler"] and not fehler
+            # jede Zeile nennt, was ihr fehlt; der nicht gelesene Preis steht leer da; zuklappen geht oben und unten
+            assert info["chips"] == ["", "Bezeichnung fehlt", "Zuordnung fehlt", "Preis fehlt"] and info["preis4"] == "", info
+            assert info["zuKnoepfe"] == 3, info  # offener Beleg: oben und unten, der zweite (zu): einer
             assert info["spalten"] == (3 if name == "breit" else 1)  # Beleg | Griff | Formular bzw. untereinander
             await pg.screenshot(path=f"tests/browser_beleg_{name}.png", full_page=True)
             if name == "breit":
@@ -99,19 +116,30 @@ async def main() -> None:
                 await pg.evaluate("""() => window.karte.shadowRoot.querySelector(
                     '.beleg-kat-liste:not([hidden]) button[data-kat-neu]').click()""")
                 await pg.wait_for_timeout(300)
-                await pg.evaluate("() => window.karte.shadowRoot.querySelector('[data-aktion=beleg-zeile-neu]').click()")
+                await pg.evaluate("() => window.karte.shadowRoot.querySelector('[data-aktion=beleg-zeile-neu]:not([data-wert])').click()")
                 await pg.wait_for_timeout(200)
                 stand = await pg.evaluate(f"""() => {{ const r = window.karte.shadowRoot; return [
                     r.querySelectorAll('.beleg-zeile').length, {kat}[1].value, {feld}.value] }}""")
-                assert stand == [4, "Zeitungen", "3"], stand  # Eingaben überstehen das Neuzeichnen
+                assert stand == [5, "Zeitungen", "3"], stand  # Eingaben überstehen das Neuzeichnen
+                # ab 1.109.0: „Zeile darüber“ an Zeile 1 setzt eine leere Zeile an den Anfang – die bisherigen rücken nach
+                await pg.evaluate("() => window.karte.shadowRoot.querySelector('.beleg-zeile .beleg-z-davor').click()")
+                await pg.wait_for_timeout(200)
+                oben = await pg.evaluate("""() => { const z = [...window.karte.shadowRoot.querySelectorAll('.beleg-zeile')];
+                    return [z.length, z[0].querySelector('b').textContent, z[0].querySelector('input').value,
+                            z[1].querySelector('b').textContent, z[1].querySelector('input').value] }""")
+                assert oben == [6, "Zeile 1", "", "Zeile 2", "Muster H-Milch 3,5 %"], oben
+                await pg.evaluate("() => window.karte.shadowRoot.querySelector('.beleg-zeile input').focus()")
+                await pg.keyboard.type("Brötchen")
+                await pg.screenshot(path="tests/browser_beleg_zeilen.png", full_page=True)
                 await pg.evaluate("""() => window.karte.shadowRoot.querySelector(
                     '[data-aktion="beleg-speichern"][data-wert="abschliessen"]').click()""")
                 await pg.wait_for_timeout(600)
                 daten = await pg.evaluate("""() => { const a = window.aufrufe.filter(m => m.service === 'beleg');
                     return a[a.length - 1].service_data }""")
                 z = daten["werte"]["zeilen"]
-                assert daten["aktion"] == "abschliessen" and daten["id"] == "d1" and len(z) == 4, daten
-                assert (z[0]["menge"], z[0]["preis"], z[1]["kategorie"], z[2]["kategorie"]) == ("3", "2,97", "e_neu", "haushalt")
+                assert daten["aktion"] == "abschliessen" and daten["id"] == "d1" and len(z) == 6, daten
+                assert (z[0]["name"], z[0]["key"], z[1]["key"], z[4]["key"], z[4]["preis"]) == ("Brötchen", "", "a#1", "d#1", "")
+                assert (z[1]["menge"], z[1]["preis"], z[2]["kategorie"], z[3]["kategorie"]) == ("3", "2,97", "e_neu", "haushalt")
                 print("gespeichert:", json.dumps(daten, ensure_ascii=False)[:200], "…")
             await pg.close()
         await b.close()
