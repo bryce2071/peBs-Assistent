@@ -156,11 +156,17 @@ from .const import (
     DIENST_EINKAUF_NACHHOLEN,
     DIENST_LABOR_BELEGE,
     DIENST_LABOR_NACHHOLEN,
+    EINKAUF_DOKUMENTTYPEN,
     EINKAUF_DOMAIN,
     EINKAUF_KATEGORIEN,
     LABOR_DOMAIN,
     LABOR_NAMEN,
+    DIENST_ORDNUNG_BEANTWORTEN,
+    DIENST_ORDNUNG_DATEN,
+    DIENST_PAPERLESS_AUFRAEUMEN,
     DIENST_PAPERLESS_AUFTRAG,
+    DIENST_PAPERLESS_PRUEFEN,
+    DIENST_PAPERLESS_ZUSAMMENFUEHREN,
     DIENST_WERTE_LESEN,
     DIENST_PFADE,
     DIENST_NAS_BERICHT,
@@ -301,6 +307,7 @@ from . import girocode as GC
 from .dubletten import Dubletten
 from .entsperren import Entsperren
 from .mails import Mailkorb
+from .ordnung_kern import Ordnung
 from .nas import Nas, NasFehler
 from .pdf_bauen import ZusammenfuegenFehler, zusammenfuegen
 from .paperless_eingang import PaperlessEingang
@@ -466,6 +473,7 @@ class Dokumentenimport:
         self.schutz = Entsperren(self)  # PDFs mit Passwort entsperren (ab 1.57.0)
         self.termine = Termine(self)  # ab 1.60.0: Termine im Kalender für Rückfragen (prüfen, auf Wunsch verschieben)
         self.werte = Werte(self)  # ab 1.78.0: Sensoren und To-do-Liste rechnen je Änderung nur einmal
+        self.ordnung = Ordnung(self)  # ab 1.105.0: Paperless-Ordnung (vorher in peBs Strom & Wasser)
         self.verbund = Verbund(self)  # ab 1.69.0: Zentrale für Meldungen, Aufgaben und Fragen aller peBs-Integrationen
         self.chats = ChatArchiv(self)  # ab 1.100.0: Claude Chat-Archiv (Wortlaut der Chats, Kopie in Drive)
 
@@ -498,6 +506,7 @@ class Dokumentenimport:
         self.start = await async_start_daten_lesen(self.hass)
         await self.schutz.async_laden()
         await self.chats.async_laden()
+        await self.ordnung.async_laden()
 
     def _direkte_umstellen(self) -> None:
         """1.35.0 führte direkt in Paperless angekommene Dokumente als Duplikat (in Paperless nichts ändern). Ab 1.36.0
@@ -539,6 +548,7 @@ class Dokumentenimport:
         self._abmelden.append(async_call_later(self.hass, 60, self.pl_eingang.pruefen))
         self.mail.starten()  # Postfach: alle 10 Minuten und bei jeder neuen Mail laut IMAP-Integration
         self._abmelden += self.verbund.starten()  # peBs-Verbund: Einträge der Integrationen holen (ab 1.69.0)
+        self._abmelden += self.ordnung.starten()
         self.chats.starten()  # Chat-Archiv: was in Drive fehlt, alle 15 Minuten nachholen (ab 1.100.0)
         # E-Rezepte aus dem Teilen-Menü der Home-Assistant-App (andere Freigaben bleiben unberührt)
         if self.opt.get(CONF_REZEPTE_TEILEN):
@@ -552,6 +562,7 @@ class Dokumentenimport:
         self.post.stoppen()
         self.mail.stoppen()
         self.chats.stoppen()
+        self.ordnung.stoppen()
         if self._sofort_timer:
             self._sofort_timer()
             self._sofort_timer = None
@@ -1586,6 +1597,23 @@ class Dokumentenimport:
             return await self._offene_auftraege(daten)
         if name == DIENST_AUFTRAG_SPEICHERN:
             return await self._auftrag_speichern_pruefen(daten)
+        if name == DIENST_ORDNUNG_DATEN:
+            return self.ordnung.karte(txt(daten.get("bereich"), 20))
+        if name == DIENST_ORDNUNG_BEANTWORTEN:
+            return self.ordnung.beantworten(txt(daten.get("hinweis_id"), 60), txt(daten.get("antwort"), 30),
+                                            daten.get("notiz"), daten.get("spaeter"))
+        if name == DIENST_PAPERLESS_PRUEFEN:
+            try:
+                return await self.ordnung.pruefen()
+            except QuellenFehler as err:
+                return {"ok": False, "fehler": str(err)}
+        if name == DIENST_PAPERLESS_AUFRAEUMEN:
+            return await self.ordnung.aufraeumen(daten)
+        if name == DIENST_PAPERLESS_ZUSAMMENFUEHREN:
+            von = daten.get("von")
+            return await self.ordnung.zusammenfuehren(
+                txt(daten.get("art"), 20), [str(x) for x in (von if isinstance(von, list) else [von] if von else [])],
+                txt(daten.get("nach"), 128), wahr(daten.get("probelauf")))
         if name == DIENST_PAPERLESS_AUFTRAG:
             return await self.aufraeumen.dienst(daten)
         if name == DIENST_WERTE_LESEN:
@@ -1711,7 +1739,9 @@ class Dokumentenimport:
         if pl is None:
             return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
         herkunft = txt(daten.get("herkunft"), 60) or EINKAUF_DOMAIN
-        typname = txt(daten.get("dokumenttyp"), 80) or "Kassenzettel"
+        # ab 1.105.0: jeder Beleg zählt – auch Quittungen und Tankbelege, wenn es diese Dokumenttypen gibt
+        namen = [txt(daten.get("dokumenttyp"), 80)] if txt(daten.get("dokumenttyp"), 80) else list(EINKAUF_DOKUMENTTYPEN)
+        typname = ", ".join(namen)
         try:
             maximal = max(1, min(20, int(daten.get("max") or 6)))
         except (TypeError, ValueError):
@@ -1721,11 +1751,19 @@ class Dokumentenimport:
                      if d.get("paperless_id") and isinstance((d.get("auswertung") or {}).get("einkauf"), dict)}
         try:
             typen = await self._namen("document_types", pl)
-            nr = next((v for k, v in typen.items() if k.strip().lower() == typname.lower()), None)
-            if nr is None:
+            klein = {n.lower() for n in namen}
+            nummern = [v for k, v in typen.items() if k.strip().lower() in klein]
+            if not nummern:
                 return {"ok": True, "gefunden": 0, "neu": [], "rest": 0, "dokumenttyp": typname,
                         "hinweis": f"In Paperless gibt es den Dokumenttyp „{typname}“ nicht."}
-            gesamt, liste = await pl.liste(filter={"document_type__id": nr}, seite=1, anzahl=100)
+            gesamt, liste = 0, []
+            for nr in nummern:
+                for seite in range(1, 51):  # bis 1.104.1 nur die ersten 100
+                    zahl, teil = await pl.liste(filter={"document_type__id": nr}, seite=seite, anzahl=100)
+                    liste += teil
+                    if seite * 100 >= zahl or not teil:
+                        break
+                gesamt += int(zahl)
         except QuellenFehler as err:
             return {"ok": False, "fehler": str(err)}
         # schon beauftragt (offen oder beantwortet) zählt wie bekannt
@@ -3868,6 +3906,8 @@ class Dokumentenimport:
             erg["hinweise"] = [*(erg.get("hinweise") or []), erledigt_hinweis]
         if erg.get("ok") and a is not None and a.get("antwort_an") and a.get("status") == "beantwortet":
             erg["uebergeben"] = await self._antwort_geben(a, str(daten.get("antwort") or ""))
+        if erg.get("ok") and a is not None and a.get("paperless") and plan is None:
+            self.ordnung.bald()  # nichts einzutragen – gleich neu prüfen, ob eine Frage bleibt
         if not erg.get("ok") or a is None or dok is None or plan is None:
             return erg
         a.update(paperless_plan=plan, paperless_hinweise=hinweise, paperless_stand="laeuft")
@@ -6539,6 +6579,7 @@ class Dokumentenimport:
                                        and not d.get("abgeschlossen")),
             **self._rezepte_zaehler(),
             **self.mail.zaehler(),
+            "paperless_offen": self.ordnung.offen,  # ab 1.105.0
         }
 
     def _claude_zaehler(self, auftraege: list[dict[str, Any]]) -> dict[str, Any]:

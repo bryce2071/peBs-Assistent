@@ -550,8 +550,8 @@
           "description": "Add e-prescriptions shared to Home Assistant from the Home Assistant app to the prescription list (without access code)."
         },
         "alte_abschliessen": {
-          "name": "Close old documents automatically",
-          "description": "Close documents with nothing to do that are dated more than 90 days ago, 30 minutes after the evaluation."
+          "name": "Close finished documents automatically",
+          "description": "Close documents with nothing to do 30 minutes after the evaluation."
         },
         "textebene": {
           "name": "Add the text layer to scans",
@@ -1758,6 +1758,98 @@
         "preise": {
           "name": "Amounts",
           "description": "Amounts of all lines from top to bottom."
+        }
+      }
+    },
+    "ordnung_daten": {
+      "name": "Paperless order: data",
+      "description": "Numbers, questions and running work (read only, response only).",
+      "fields": {
+        "bereich": {
+          "name": "Section",
+          "description": "importe: all documents by import time. Empty: everything else."
+        }
+      }
+    },
+    "ordnung_beantworten": {
+      "name": "Paperless order: answer",
+      "description": "Answer, postpone or annotate a question.",
+      "fields": {
+        "hinweis_id": {
+          "name": "Question",
+          "description": "ID of the question."
+        },
+        "antwort": {
+          "name": "Answer",
+          "description": "offen, zu_pruefen, zu_klaeren, wartet, spaeter, erledigt, hat_sich_erledigt, abgelehnt, ignoriert or notiz."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Free text."
+        },
+        "spaeter": {
+          "name": "Later",
+          "description": "Day YYYY-MM-DD for “spaeter”."
+        }
+      }
+    },
+    "paperless_pruefen": {
+      "name": "Check Paperless",
+      "description": "Read Paperless again; whatever is missing goes to Claude automatically."
+    },
+    "paperless_aufraeumen": {
+      "name": "Paperless: unused tags and exceptions",
+      "description": "Administrators only: check, delete, keep or restore unused tags and types; exclude or include documents.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "pruefen, loeschen, behalten, nicht_behalten, wiederherstellen, ausnehmen or einbeziehen."
+        },
+        "art": {
+          "name": "Kind",
+          "description": "tag or typ."
+        },
+        "id": {
+          "name": "ID",
+          "description": "ID in Paperless."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name for the message."
+        },
+        "alle": {
+          "name": "All",
+          "description": "All unused at once."
+        },
+        "befund": {
+          "name": "Finding",
+          "description": "For ausnehmen and einbeziehen."
+        },
+        "dokumente": {
+          "name": "Documents",
+          "description": "Paperless IDs."
+        }
+      }
+    },
+    "paperless_zusammenfuehren": {
+      "name": "Paperless: merge",
+      "description": "Administrators only: merge nearly identical tags, types or correspondents.",
+      "fields": {
+        "art": {
+          "name": "Kind",
+          "description": "korrespondent, typ or tag."
+        },
+        "von": {
+          "name": "From",
+          "description": "Names or #IDs to merge."
+        },
+        "nach": {
+          "name": "Into",
+          "description": "Name or #ID that stays."
+        },
+        "probelauf": {
+          "name": "Dry run",
+          "description": "Only show what would happen."
         }
       }
     }

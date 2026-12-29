@@ -433,9 +433,9 @@ async def test_alte_ohne_aufgabe_schliessen_sich_ab(hass, paperless, webdav):
 
     assert kern._alte_abschliessen(jetzt) == 0  # gerade erst ausgewertet
     spaeter = jetzt + timedelta(hours=1)
-    assert kern._alte_abschliessen(spaeter) == 1
+    assert kern._alte_abschliessen(spaeter) == 3  # ab 1.105.0 jedes ohne Aufgabe, egal wie alt
     assert alt["abgeschlossen"] and alt["auto_zu"] == alt["abgeschlossen"]
-    assert not any(d.get("abgeschlossen") for d in (neu, aufgabe, ohne))
+    assert neu["abgeschlossen"] and ohne["abgeschlossen"] and not aufgabe.get("abgeschlossen")
 
     assert (await dienst(hass, "abschliessen", ids=[alt["id"]], wieder_oeffnen=True))["ok"]
     assert kern._alte_abschliessen(spaeter) == 0 and not alt["abgeschlossen"]

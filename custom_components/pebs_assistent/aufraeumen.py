@@ -100,6 +100,8 @@ class Aufraeumen:
         for teil in R.teile_bilden(was, dokumente, gruppen):
             a = self.kern.auftrag_neu(R.auftrag_text(teil), wann, zeitpunkt)
             a["paperless"] = teil
+            if daten.get("auto"):  # ab 1.105.0: von selbst erteilt (ordnung_kern) – niemand hat gefragt
+                a["auto"] = True
             f["auftraege"].append(a)
             neu.append(a)
         del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
@@ -265,6 +267,8 @@ class Aufraeumen:
             _LOGGER.info("peBs Assistent: Paperless aufgeräumt (%s): %s Dokument(e) geändert",
                          a["paperless"].get("was"), len(erg["geaendert"]))
             self._melden(f, a, len(erg["geaendert"]))
+        else:
+            self.kern.ordnung.bald()
 
     async def _tags_selbst(self, pl: Paperless, a: dict[str, Any], erg: dict[str, Any]) -> None:
         """Ab 1.104.0: Neue Tags, denen kein vorhandener ähnelt, gleich anlegen und setzen (``R.tag_selbst``). Klappt es

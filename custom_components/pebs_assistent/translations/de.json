@@ -550,8 +550,8 @@
           "description": "In der Home-Assistant-App an Home Assistant geteilte E-Rezepte in die Rezeptliste übernehmen (ohne Zugangscode)."
         },
         "alte_abschliessen": {
-          "name": "Alte Dokumente selbst abschließen",
-          "description": "Dokumente mit „nichts zu tun“, deren Datum mehr als 90 Tage zurückliegt, 30 Minuten nach der Auswertung von selbst abschließen."
+          "name": "Dokumente ohne Aufgabe selbst abschließen",
+          "description": "Dokumente mit „nichts zu tun“ 30 Minuten nach der Auswertung von selbst abschließen."
         },
         "textebene": {
           "name": "Textebene bei Scans nachtragen",
@@ -1758,6 +1758,98 @@
         "preise": {
           "name": "Beträge",
           "description": "Beträge aller Zeilen von oben nach unten."
+        }
+      }
+    },
+    "ordnung_daten": {
+      "name": "Paperless-Ordnung: Daten",
+      "description": "Zahlen, Fragen und laufende Arbeiten der Paperless-Ordnung (nur lesen, nur Antwort).",
+      "fields": {
+        "bereich": {
+          "name": "Bereich",
+          "description": "importe: Liste aller Dokumente nach Importzeit. Leer: alles andere."
+        }
+      }
+    },
+    "ordnung_beantworten": {
+      "name": "Paperless-Ordnung: Frage beantworten",
+      "description": "Eine Frage unter „Paperless aufräumen“ abhaken, zurückstellen oder mit einer Notiz versehen.",
+      "fields": {
+        "hinweis_id": {
+          "name": "Frage",
+          "description": "Kennung der Frage."
+        },
+        "antwort": {
+          "name": "Antwort",
+          "description": "offen, zu_pruefen, zu_klaeren, wartet, spaeter, erledigt, hat_sich_erledigt, abgelehnt, ignoriert oder notiz."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Freier Text."
+        },
+        "spaeter": {
+          "name": "Später",
+          "description": "Tag JJJJ-MM-TT für „spaeter“."
+        }
+      }
+    },
+    "paperless_pruefen": {
+      "name": "Paperless prüfen",
+      "description": "Paperless neu lesen; was fehlt, geht von selbst an Claude."
+    },
+    "paperless_aufraeumen": {
+      "name": "Paperless: unbenutzte Tags und „So lassen“",
+      "description": "Nur Administratoren: unbenutzte Tags und Typen prüfen, löschen, behalten, wiederherstellen; Dokumente aus einem Befund ausnehmen oder wieder einbeziehen.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "pruefen, loeschen, behalten, nicht_behalten, wiederherstellen, ausnehmen oder einbeziehen."
+        },
+        "art": {
+          "name": "Art",
+          "description": "tag oder typ."
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung in Paperless."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name für die Rückmeldung."
+        },
+        "alle": {
+          "name": "Alle",
+          "description": "Alle unbenutzten auf einmal."
+        },
+        "befund": {
+          "name": "Befund",
+          "description": "Für ausnehmen und einbeziehen."
+        },
+        "dokumente": {
+          "name": "Dokumente",
+          "description": "Paperless-Kennungen."
+        }
+      }
+    },
+    "paperless_zusammenfuehren": {
+      "name": "Paperless: zusammenführen",
+      "description": "Nur Administratoren: fast gleiche Tags, Typen oder Korrespondenten zusammenführen.",
+      "fields": {
+        "art": {
+          "name": "Art",
+          "description": "korrespondent, typ oder tag."
+        },
+        "von": {
+          "name": "Von",
+          "description": "Namen oder #Kennungen, die aufgehen."
+        },
+        "nach": {
+          "name": "Nach",
+          "description": "Name oder #Kennung, die bleibt."
+        },
+        "probelauf": {
+          "name": "Probelauf",
+          "description": "Nur zeigen, was passieren würde."
         }
       }
     }

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.104.2";
+const VERSION = "1.105.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -2971,6 +2971,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._fortschritt = [];
     this._signiert = new Map();
     this._erledigtAuf = false;
+    this._ploAuf = false; // ab 1.105.0: „Paperless aufräumen“ aufgeklappt, obwohl nichts Dringendes offen ist
     this._spaeterAuf = false; // ab 1.61.0: Bereich „Zurückgestellt“ unter „Zu tun“
     this._spaeterForm = null; // ab 1.61.0: offene Tag-Auswahl für „später …“ ({key, tag, zurueck})
     this._statusZurueck = null; // ab 1.59.0: was „Rückgängig“ in der Meldung zurücksetzt ({daten, text})
@@ -3059,6 +3060,7 @@ class PebsAssistentKarte extends HTMLElement {
     this._hass = hass;
     const dunkel = !!hass.themes?.darkMode;
     if (dunkel !== this._dunkel) { this._dunkel = dunkel; if (this._d) this._render(); }
+    if (this._plo?.isConnected) this._plo.hass = hass;
     if (erst) { this._laden(); this._abonnieren(); }
   }
 
@@ -3093,6 +3095,15 @@ class PebsAssistentKarte extends HTMLElement {
   /* Adresse mit ?pebs=… (Sprung aus einer anderen peBs-Karte): worum es geht und wohin „zurück“ führt. */
   _kontextLesen() {
     const q = new URLSearchParams(location.search);
+    // ab 1.105.0: Sprung zu „Paperless aufräumen“ (?pebs=paperless bzw. ein Hinweis der Paperless-Ordnung)
+    const plo = q.get(PARAM) === "paperless" || (q.get("pebs_hinweis") || "").startsWith("ordnung_") ? location.pathname + location.search : "";
+    if (plo && plo !== this._ploSprung && !this._nurTab()) {
+      this._ploAuf = true;
+      this._tab = "zu_tun";
+      this._zielSetzen('[data-anker="plo"]', "oben", 4000);
+      if (this._hass) this._render();
+    }
+    this._ploSprung = plo;
     const art = q.get(PARAM);
     const gueltig = ["hochladen", "entscheiden", "dokument"].includes(art);
     const schluessel = gueltig ? location.pathname + location.search : "";
@@ -3170,6 +3181,11 @@ class PebsAssistentKarte extends HTMLElement {
      Suchfelder (data-feld-bleibt) bleiben beim Neuzeichnen stehen (_einsetzen) – dort darf die Liste darunter neu. */
   _renderSchonend() {
     const aktiv = this.shadowRoot.activeElement;
+    if (aktiv && aktiv === this._plo && ["INPUT", "TEXTAREA", "SELECT"].includes(aktiv.shadowRoot?.activeElement?.tagName)) {
+      this._spaeter = true; // ab 1.105.0: in „Paperless aufräumen“ wird gerade getippt
+      aktiv.shadowRoot.activeElement.addEventListener("blur", () => setTimeout(() => this._renderSchonend(), 300), { once: true });
+      return;
+    }
     if (aktiv && ["INPUT", "TEXTAREA", "SELECT"].includes(aktiv.tagName) && aktiv.type !== "checkbox" && !aktiv.dataset?.feldBleibt) {
       this._spaeter = true;
       return;
@@ -3343,7 +3359,7 @@ class PebsAssistentKarte extends HTMLElement {
   // Ohne „Von Hand zuordnen“ aus peBs Paperless-Ordnung (ab 1.44.0, Feld hand): das sind keine Fragen an Claude –
   // Ergebnis und Rückgängig stehen dort unter dem Befund.
   /* „Von Hand zuordnen“ (hand) und „Werte lesen“ (lesen, ab 1.48.0) gehören zu ihrer Integration, nicht in „Zu tun“. */
-  _rfEintraege() { return [...this._eintraege(), ...(this._d?.fragen || []).map((f) => ({ ...f, frage: true, auftraege: (f.auftraege || []).filter((x) => !x.hand && !x.lesen) }))]; }
+  _rfEintraege() { return [...this._eintraege(), ...(this._d?.fragen || []).map((f) => ({ ...f, frage: true, auftraege: (f.auftraege || []).filter((x) => !x.hand && !x.lesen && !x.auto) }))]; }
 
   /* Rückfrage noch nicht erledigt: Claude ist noch dran, die Antwort (bzw. „nicht beantwortet“) ist ungelesen – oder sie
      ist gerade aufgeklappt (dann bleibt sie stehen, bis sie wieder zu ist). */
@@ -3563,7 +3579,7 @@ class PebsAssistentKarte extends HTMLElement {
         ${this._d ? `${nur ? "" : `<div class="tabs" data-anker="tabs">${TABS.map(([k, n, i]) => {
           // „Zu tun“ zählt auch alle Fragen an Claude (ab 1.95.0 auch, solange Claude dran ist), bis die Antwort gesehen ist
           const zu = this._d.zahlungen || {};
-          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.length : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) + (zu.ohne_buchung || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
+          const zahl = k === "zu_tun" ? offen.length + this._entsOffen().length + this._rezepteZuTun().length + this._rueckfragen().oben.length + this._ploN() : k === "zahlungen" ? (zu.anzahl || 0) + (zu.zu_bestaetigen || 0) + (zu.buchung_fehlt || 0) + (zu.ohne_buchung || 0) : k === "dokumente" ? this._dokumente().filter((d) => !d.abgeschlossen).length : k === "mails" ? z.mails_neu || 0 : k === "rezepte" ? z.rezepte_offen || 0 : 0;
           const titelZahl = k === "zu_tun" ? this._zuTunTeile(offen).map((t) => t.text).join(", ") : k === "zahlungen" ? [zu.anzahl ? `${zu.anzahl} zu überweisen` : "", zu.zu_bestaetigen ? `${zu.zu_bestaetigen} zu bestätigen` : "", zu.buchung_fehlt ? `${zu.buchung_fehlt} als bezahlt markiert, Buchung fehlt` : "", zu.ohne_buchung ? `${zu.ohne_buchung} ohne Buchung` : ""].filter(Boolean).join(", ") : "";
           return `<button class="tab ${this._tab === k ? "an" : ""}" data-aktion="tab" data-wert="${k}"${titelZahl ? ` title="${esc(titelZahl)}"` : ""}><ha-icon icon="${i}"></ha-icon><span>${n}</span>${zahl ? `<span class="zahl">${zahl}</span>` : ""}</button>`;
         }).join("")}</div>`}
@@ -3764,8 +3780,9 @@ class PebsAssistentKarte extends HTMLElement {
     // Offene Rezepte ohne eigene Aufgabe (geteilt, von Hand) – die übrigen stehen als Aufgabe „Rezept einlösen“ unten
     const rezepte = this._rezepteZuTun();
     if (rezepte.length) html += `<h3 data-anker="rezepte-zu-tun"><ha-icon icon="mdi:pill"></ha-icon>Rezepte einlösen<span class="zahl">${rezepte.length}</span></h3>${rezepte.map((r) => this._rezeptZuTunHtml(r)).join("")}`;
+    html += this._ploHtml();
     const aufgabenKopf = `<h3 data-anker="aufgaben"><ha-icon icon="mdi:format-list-checks"></ha-icon>Aufgaben${offen.length ? `<span class="zahl">${offen.length}</span>` : ""}</h3>`;
-    if (!offen.length) html += this._entsOffen().length || rf.oben.length || rezepte.length ? `${aufgabenKopf}<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
+    if (!offen.length) html += this._entsOffen().length || rf.oben.length || rezepte.length || this._ploN() ? `${aufgabenKopf}<div class="leer klein">Keine offenen Aufgaben.</div>` : `<div class="leer"><ha-icon icon="mdi:check-decagram-outline"></ha-icon><div>Nichts zu tun.</div></div>`;
     else if (this._ansicht() === "eingang") html += aufgabenKopf + this._sortierungHtml(offen) + this._nachEingangHtml(offen);
     else {
       html += aufgabenKopf + this._sortierungHtml(offen);
@@ -3813,15 +3830,45 @@ class PebsAssistentKarte extends HTMLElement {
   /* Über den Aufgaben: Ansicht wählen (nach Frist | neueste zuerst), wie viele neu sind und „Als Standard“, wenn die
      gezeigte Ansicht nicht die gespeicherte ist – nach dem Speichern bleibt es kurz mit „✓ Gespeichert“ stehen. */
   /* Ab 1.53: woraus die Zahl am Reiter „Zu tun“ besteht – zum Springen oben im Reiter und als Hinweis am Reiter. */
+  /* Ab 1.105.0: alles, was in Paperless zu entscheiden ist (eigene Karte pebs-paperless-ordnung-karte.js,
+     Teil „aufgaben“) – als ein Element eingebaut, das über das Neuzeichnen hinweg bestehen bleibt. */
+  _ploDa() {
+    return !this._nurTab() && !!this._hass?.services?.[DOMAIN]?.ordnung_daten && !!customElements.get("pebs-paperless-ordnung-karte")?.AUFGABEN;
+  }
+
+  _ploN() { return this._ploDa() ? Number(this._d?.zaehler?.paperless_offen) || 0 : 0; }
+
+  _ploHtml() {
+    if (!this._ploDa()) return "";
+    const n = this._ploN();
+    const platz = '<div data-plo></div>';
+    if (n) return `<h3 data-anker="plo"><ha-icon icon="mdi:broom"></ha-icon>Paperless aufräumen<span class="zahl">${n}</span></h3>${platz}`;
+    return this._bereichKnopf({ aktion: "plo-auf", anker: "plo", auf: this._ploAuf, icon: "mdi:broom", text: "Paperless aufräumen – keine Fragen", grau: true })
+      + (this._ploAuf ? platz + this._fussKnopf({ aktion: "plo-auf", text: "„Paperless aufräumen“ zuklappen", grau: true }) : "");
+  }
+
+  _ploEinsetzen() {
+    const platz = this.shadowRoot?.querySelector("[data-plo]");
+    if (!platz) return;
+    if (!this._plo) {
+      this._plo = document.createElement("pebs-paperless-ordnung-karte");
+      this._plo.setConfig({ type: "custom:pebs-paperless-ordnung-karte", teil: "aufgaben" });
+    }
+    platz.appendChild(this._plo);
+    this._plo.hass = this._hass;
+  }
+
   _zuTunTeile(offen) {
     const ne = this._entsOffen().length;
     const rf = this._rueckfragen().oben.length; // ab 1.95.0: alle Fragen an Claude, bis die Antwort gesehen ist
     const rz = this._rezepteZuTun().length;
+    const pl = this._ploN();
     const neu = offen.filter((x) => this._istNeu(x.a, this._neuGrenze())).length;
     return [
       ne && { aktion: "ents-zeigen", n: ne, name: "Zu entscheiden", icon: "mdi:scale-balance", text: `${ne} zu entscheiden` },
       rf && { aktion: "rueckfragen-zeigen", n: rf, name: "Fragen an Claude", icon: "mdi:chat-question-outline", text: `${rf} ${rf === 1 ? "Frage" : "Fragen"} an Claude (${this._rfTitel()})` },
       rz && { aktion: "rezepte-zeigen", n: rz, name: "Rezepte einlösen", icon: "mdi:pill", text: `${rz} ${rz === 1 ? "Rezept" : "Rezepte"} einlösen` },
+      pl && { aktion: "plo-zeigen", n: pl, name: "Paperless aufräumen", icon: "mdi:broom", text: `${pl} in Paperless aufzuräumen` },
       offen.length && { aktion: "aufgaben-zeigen", n: offen.length, name: "Aufgaben", icon: "mdi:format-list-checks", text: `${offen.length} ${offen.length === 1 ? "Aufgabe" : "Aufgaben"}`, neu },
     ].filter(Boolean);
   }
@@ -3940,7 +3987,7 @@ class PebsAssistentKarte extends HTMLElement {
     let weg = "";
     try { weg = localStorage.getItem(AUTO_ZU_SPEICHER) || ""; } catch (_err) { /* ohne Speicher bleibt die Meldung stehen */ }
     if (!n || this._autoZuListe().every((d) => d.auto_zu <= weg)) return "";
-    return `<div class="hinweis-box gut" data-anker="auto-zu"><ha-icon icon="mdi:archive-check-outline"></ha-icon><div><div>${n === 1 ? "1 altes Dokument" : `${n} alte Dokumente`} ohne Aufgabe automatisch abgeschlossen.</div><div class="knoepfe"><button class="knopf klein flach" data-aktion="filter" data-wert="abgeschlossen">Ansehen</button><button class="knopf klein flach" data-aktion="auto-zu-zurueck"><ha-icon icon="mdi:undo-variant"></ha-icon>${n === 1 ? "Zurückholen" : "Alle zurückholen"}</button><button class="knopf klein flach" data-aktion="auto-zu-weg">Ausblenden</button></div></div></div>`;
+    return `<div class="hinweis-box gut" data-anker="auto-zu"><ha-icon icon="mdi:archive-check-outline"></ha-icon><div><div>${n === 1 ? "1 Dokument" : `${n} Dokumente`} ohne Aufgabe automatisch abgeschlossen.</div><div class="knoepfe"><button class="knopf klein flach" data-aktion="filter" data-wert="abgeschlossen">Ansehen</button><button class="knopf klein flach" data-aktion="auto-zu-zurueck"><ha-icon icon="mdi:undo-variant"></ha-icon>${n === 1 ? "Zurückholen" : "Alle zurückholen"}</button><button class="knopf klein flach" data-aktion="auto-zu-weg">Ausblenden</button></div></div></div>`;
   }
 
   /* Die Dokumente der Auswahl in der Reihenfolge der Liste (Rechnungen nach Stand und Fälligkeit). */
@@ -6077,8 +6124,8 @@ class PebsAssistentKarte extends HTMLElement {
       <div class="klein">Import-Ordner: ${esc(e.import_ordner)} · Ablage unter: ${esc(e.ablage_wurzel)}</div>
 
       <h4 data-anker="e:alte"><ha-icon icon="mdi:archive-check-outline"></ha-icon> Alte Dokumente</h4>
-      <label class="schalter"><input type="checkbox" name="alte-abschliessen" ${e.alte_abschliessen ? "checked" : ""}><span>Alte Dokumente ohne Aufgabe automatisch abschließen</span></label>
-      <div class="klein">Alt heißt: Das Datum des Dokuments liegt mehr als ${e.alt_tage || 90} Tage zurück. Es bleibt unter „Abgeschlossen“ und in der Suche.</div>
+      <label class="schalter"><input type="checkbox" name="alte-abschliessen" ${e.alte_abschliessen ? "checked" : ""}><span>Dokumente ohne Aufgabe automatisch abschließen</span></label>
+      <div class="klein">Ist nichts zu tun, zu klären oder zu bezahlen, kommt es etwa eine halbe Stunde nach der Auswertung von selbst unter „Abgeschlossen“. In der Suche bleibt es.</div>
 
       ${this._beobachtenHtml()}
 
@@ -7468,7 +7515,9 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
-      "<b>Paperless-Ordnung legt fehlende Tags selbst an (neu in 1.104):</b> Passt kein vorhandener Tag (z. B. für Lotto auf einem Kassenbon), legt der Assistent ihn an und setzt ihn gleich. Gibt es schon einen ähnlichen, fragt er vorher. „Rückgängig“ steht beim Auftrag im Reiter Paperless-Ordnung.",
+"<b>Paperless räumt sich selbst auf (neu in 1.105):</b> Fehlt einem Dokument in Paperless etwas, ergänzt Claude es von selbst – Absender, Dokumenttyp, Tags, Titel. Nur was er nicht klären kann, wird eine Frage unter „Zu tun“ › „Paperless aufräumen“ und zählt dort orange mit. Der Tab „Paperless-Ordnung“ ist nur noch zum Ansehen: Zahlen, was gerade in Arbeit ist und die Liste der Importe. peBs Strom &amp; Wasser braucht es dafür nicht mehr.",
+      "<b>Jeder Beleg ist ein Einkauf (neu in 1.105):</b> Nicht nur Kassenzettel aus Läden, auch Belege von Restaurant, Imbiss, Tankstelle, Eintritt oder Friseur gehen jetzt mit allen Zeilen an peBs Einkäufe. Tankbelege gehen zusätzlich wie bisher ans Fahrtenbuch. Online-Bestellungen und Rechnungen zum Überweisen bleiben draußen. Lange Bons werden bis 1000 Zeilen gelesen (vorher 200).",
+      "<b>Paperless-Ordnung legt fehlende Tags selbst an (neu in 1.104):</b> Passt kein vorhandener Tag (z. B. für Lotto auf einem Kassenbon), legt der Assistent ihn an und setzt ihn gleich. Gibt es schon einen ähnlichen, fragt er vorher. „Rückgängig“ steht beim Auftrag unter „Zu tun“ › „Paperless aufräumen“ › „Erledigt“.",
       "<b>Was steht drauf? (neu in 1.103):</b> Bei Dokumenten ohne erkannten Text steht im aufgeklappten Eintrag das Bild und direkt darunter ein Feld für das, was du abliest – ein Zählerstand (geht an peBs Strom &amp; Wasser) oder freier Text. „Speichern und abhaken“ erledigt die Aufgabe, Claude wertet das Dokument mit deinen Angaben neu aus.",
       "<b>Nicht lesbare Bonzeilen (neu in 1.101):</b> Unter „Zu entscheiden“ steht bei jeder Zeile eines Kassenzettels, die Claude nicht lesen konnte, welche Zeile es ist („Zeile 3 von 5“), darunter das Bild genau dieser Zeile. Über „Zeile eintragen …“ gibst du Bezeichnung, Stückzahl, Einzelpreis und Kategorie ein. Vorher liest Claude den Bon einmal von selbst mit den Bildern nach.",
       "<b>Claude Chat-Archiv (neu in 1.100):</b> Claude sichert jeden Chat nach jeder Antwort im vollen Wortlaut – deine Nachricht und die Antwort. Lesen, durchsuchen, kopieren und löschen im Dashboard „Sonstiges“, Tab „Claude Chat-Archiv“; dazu je Chat eine Textdatei in Synology Drive (Ordner dort unter „Ordner in Synology Drive“ einstellbar). So kannst du Chatfenster gleich schließen. Ab 1.100.1 lesen alle Benutzer mit; löschen und den Ordner ändern nur Administratoren.",
@@ -7698,7 +7747,7 @@ class PebsAssistentKarte extends HTMLElement {
       this._d?.einstellungen?.einsortieren !== "aus" && `<b>Alle einsortieren</b> (oben in der Liste, solange Dokumente mit Ordner-Vorschlag im Import-Ordner liegen): Liste prüfen, einzelne abwählen, dann in einem Rutsch einsortieren – auf Wunsch gleich abgeschlossen, wenn nichts mehr zu tun ist (offene Aufgaben werden dabei nie abgehakt). <b>Vorschläge holen</b> lässt Claude die Dokumente ohne Ordner-Vorschlag noch einmal ansehen.`,
       `<b>Ausnahmen und Altersgrenzen</b> (neu in 1.70): Nennt ein Schreiben eine Ausnahme, die für die Person gilt – etwa „Kinder unter 18 sind von Zuzahlungen befreit“ –, legt Claude dafür keine Aufgabe an; das Dokument steht bei „nichts zu tun“, der Grund unter „Was ist zu tun?“. Dafür braucht Claude das Alter: Einstellungen › „Haushalt – Geburtsdaten“. Ist unklar, ob eine Bedingung zutrifft, beginnt die Aufgabe mit „Nur falls …“. Ergibt eine <b>Rückfrage</b>, dass eine Aufgabe nicht nötig ist, schlägt Claude für sie „nichts zu tun“ vor (nicht „erledigt“ – das hieße, du hättest sie getan); nach „Übernehmen“ steht auch das Dokument bei „nichts zu tun“ und kommt bei „Alle abschließen“ mit.`,
       `<b>Mehrere markieren</b> (neu in 1.82): Vor jedem Dokument steht ein Kästchen. Sobald eins angekreuzt ist, erscheint unten eine Leiste für alle markierten: <b>Abschließen</b> (aus der Liste nehmen, mit „Rückgängig“; bei offenen Aufgaben mit der Frage, ob sie abgehakt werden), <b>Ablegen …</b> (alle in einen Ordner – auch schon einsortierte – oder „Wie Claude vorschlägt“, jedes in seinen Ordner), <b>Neu auswerten</b> und unter <b>Mehr …</b> die Person („Für“), Erneut versuchen (bei Problemen) und Entfernen (fragt nach, auf Wunsch auch in Paperless und Drive). „Alle markieren“ über der Liste kreuzt alle an, die gerade zu sehen sind – erst suchen oder filtern, dann alle markieren. Es gilt nur, was zu sehen ist: Ändert sich Suche oder Filter, fallen die Kreuze der ausgeblendeten Dokumente weg.`,
-      `<b>Alte Dokumente schließen sich selbst ab</b> (neu in 1.94): Liegt das Datum eines Dokuments mehr als ${this._d?.einstellungen?.alt_tage || 90} Tage zurück und ist nichts zu tun, kommt es etwa eine halbe Stunde nach der Auswertung von selbst unter „Abgeschlossen“. Oben in der Liste steht dann, wie viele es waren – mit <b>Ansehen</b> und <b>Alle zurückholen</b>. In der Liste bleibt, was noch einen Blick braucht (offene Zahlung, Problem, neue Antwort, noch nicht einsortiert), was kein Datum hat und was du zurückgeholt hast oder neu auswerten lässt. Rechnungen ohne Buchung zählen im Reiter Zahlungen weiter mit. Abschalten: Einstellungen › „Alte Dokumente“.`,
+      `<b>Dokumente ohne Aufgabe schließen sich selbst ab</b> (seit 1.105 jedes, vorher nur ab 90 Tage alte): Ist nichts zu tun, kommt ein Dokument etwa eine halbe Stunde nach der Auswertung von selbst unter „Abgeschlossen“. Oben in der Liste steht dann, wie viele es waren – mit <b>Ansehen</b> und <b>Alle zurückholen</b>. In der Liste bleibt, was noch einen Blick braucht (offene Zahlung, Problem, neue Antwort, noch nicht einsortiert), was kein Datum hat und was du zurückgeholt hast oder neu auswerten lässt. Rechnungen ohne Buchung zählen im Reiter Zahlungen weiter mit. Abschalten: Einstellungen › „Alte Dokumente“.`,
       `<b>Alle mit „nichts zu tun“ abschließen</b> (neu in 1.65): Tragen Dokumente „nichts zu tun“, steht oben in der Liste, wie viele es sind. <b>Alle abschließen …</b> zeigt sie zum Prüfen – einzelne abwählen, dann mit „N Dokumente abschließen“ in einem Rutsch aus der Liste nehmen. Sie stehen danach unter „Abgeschlossen“ und in der Suche, mit Auswertung und Antworten; in Paperless und Drive ändert sich nichts (was im Import-Ordner liegt, bleibt dort), eine erwartete Lastschrift wird weiter gesucht. Direkt danach holt <b>Rückgängig</b> in der Meldung oben alle zurück, später „Wieder in die Liste“ im Dokument. Mit Suche oder im Filter „Im Import-Ordner“ gilt es nur für die Dokumente dieser Auswahl. Nicht dabei ist, was noch einen Blick braucht – das steht beim Abwählen darunter: eine Zahlung, die noch offen oder zu bestätigen ist, eine neue Antwort oder laufende Rückfrage an Claude, etwas „zu entscheiden“, ein Problem, ein Dokument in Arbeit und, solange Einsortieren an ist, was noch im Import-Ordner liegt (dafür „Alle einsortieren“ mit „danach abschließen“).`,
       `„Neu auswerten“ lässt Claude das Dokument noch einmal ansehen (ein abgeschlossenes kommt dabei zurück in die Liste), „Erneut versuchen“ wiederholt fehlgeschlagene Schritte.`,
       `„Entfernen“ löscht den Eintrag samt Auswertung, Aufgaben und Antworten aus der Liste – zum bloßen Wegräumen besser „Abschließen“. In Paperless oder Drive wird nur gelöscht, wenn du das dabei ankreuzt.`,
@@ -7710,6 +7759,7 @@ class PebsAssistentKarte extends HTMLElement {
   _verdrahten() {
     const r = this.shadowRoot;
     this._entDoksEinsetzen();
+    this._ploEinsetzen();
     r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => {
       // Nur das innerste Element mit data-aktion handelt (ab 1.62.2) – ein Chip im Kopf eines Eintrags springt, ohne
       // dass der Kopf dabei auf- oder zuklappt.
@@ -9436,6 +9486,12 @@ class PebsAssistentKarte extends HTMLElement {
       this._ladenBald();
       return;
     }
+    if (a === "plo-auf" || a === "plo-zeigen") {
+      if (a === "plo-auf") this._ploAuf = !this._ploAuf;
+      this._zielSetzen('[data-anker="plo"]', a === "plo-zeigen" ? "oben" : undefined);
+      this._render();
+      return;
+    }
     if (a === "spaeter-auf") {
       this._spaeterAuf = !this._spaeterAuf;
       this._zielSetzen('[data-anker="aufklapp:spaeter"]'); // auch beim Zuklappen (Knopf am Ende) wie bei „Erledigt“
@@ -10899,7 +10955,7 @@ window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
     try { ort = await this.ort(hass); } catch (_err) { return false; }
     if (!ort || !pfadOk(ort.pfad) || ort.darf === false) return false;
     const q = new URLSearchParams();
-    q.set(PARAM, ["entscheiden", "dokument"].includes(auftrag.ansicht) ? auftrag.ansicht : "hochladen");
+    q.set(PARAM, ["entscheiden", "dokument", "paperless"].includes(auftrag.ansicht) ? auftrag.ansicht : "hochladen");
     const zurueck = auftrag.zurueck || location.pathname + location.search;
     for (const [k, v] of [["ziel", auftrag.ziel], ["gruppe", auftrag.gruppe], ["dok", auftrag.dokument], ["titel", auftrag.titel],
       ["zurueck", pfadOk(zurueck) ? zurueck : ""], ["zurueck_text", auftrag.zurueckText], ["herkunft", auftrag.herkunft]]) {

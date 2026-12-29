@@ -113,6 +113,8 @@ class InArbeitSensor(_Basis):
             "naechste_frist": frist, "einsortieren": self._kern.einsortieren, "version": VERSION,
             "rueckfragen": z["rueckfragen"], "antworten_neu": z["antworten_neu"],
             # ab 1.95.0: Fragen an Claude, bis die Antwort gesehen ist – gesamt und je Ort/Eintrag (peBs Menü-Zahlen)
+            # ab 1.105.0: offene Fragen unter „Paperless aufräumen“ und Zeit der letzten Prüfung
+            "paperless_offen": z["paperless_offen"], "paperless_stand": self._kern.ordnung.daten["zeit"] or None,
             "claude_offen": z["claude_offen"], "claude_orte": z["claude_orte"],
             "claude_schluessel": z["claude_schluessel"],
             "claude_reiter": z["claude_reiter"],

@@ -6,13 +6,14 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.104.2"
+VERSION = "1.105.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
 STATIC_URL = "/pebs_assistent_dateien"
 KARTE_DATEI = "pebs-assistent-karte.js"
 KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
+ORDNUNG_KARTE_URL = f"{STATIC_URL}/pebs-paperless-ordnung-karte.js?v={VERSION}"  # ab 1.105.0
 HOCHLADEN_URL = "/api/pebs_assistent/hochladen"
 DATEI_URL = "/api/pebs_assistent/datei"
 VORSCHAU_URL = "/api/pebs_assistent/vorschau"
@@ -172,6 +173,8 @@ KOSTEN_DOMAIN = "pebs_kostenaufstellung"
 KOSTEN_GRUPPEN = "gruppen"
 # peBs Einkäufe (ab 1.51.0): Kategorien für das Feld „einkauf“ eines Kassenbons (Positionen für den Preisvergleich)
 EINKAUF_DOMAIN = "pebs_einkaeufe"
+# ab 1.105.0: in diesen Dokumenttypen sucht einkauf_nachholen nach älteren Belegen
+EINKAUF_DOKUMENTTYPEN = ("Kassenzettel", "Kassenbon", "Quittung", "Beleg", "Tankquittung", "Tankbeleg")
 EINKAUF_KATEGORIEN = "kategorien"
 # peBs Laborwerte (ab 1.74.0): bekannte Werte für das Feld „labor“ eines Laborbefunds (Claude schreibt sie gleich)
 LABOR_DOMAIN = "pebs_laborwerte"
@@ -400,6 +403,11 @@ DIENST_PDF_PASSWORT = "pdf_passwort"
 DIENST_ENTSPERREN = "entsperren"
 # Paperless aufräumen lassen (ab 1.39.0): Knopf in peBs Paperless-Ordnung → Auftrag an Claude, die Integration trägt ein
 DIENST_PAPERLESS_AUFTRAG = "paperless_auftrag"
+DIENST_ORDNUNG_DATEN = "ordnung_daten"  # ab 1.105.0: Paperless-Ordnung (vorher in peBs Strom & Wasser)
+DIENST_ORDNUNG_BEANTWORTEN = "ordnung_beantworten"
+DIENST_PAPERLESS_PRUEFEN = "paperless_pruefen"
+DIENST_PAPERLESS_AUFRAEUMEN = "paperless_aufraeumen"
+DIENST_PAPERLESS_ZUSAMMENFUEHREN = "paperless_zusammenfuehren"
 EREIGNIS_PAPERLESS = "pebs_assistent_paperless_geaendert"  # nach jeder Änderung in Paperless durch einen Auftrag
 # (ab 1.54.0 auch nach „überall löschen“: was „loeschen“, paperless_id)
 # Werte lesen lassen (ab 1.48.0): andere peBs-Integrationen geben Dokumente, deren Werte die Texterkennung nicht lesen
@@ -417,6 +425,7 @@ GERAETE_ERKANNT = "geraete_erkannt"  # ab 1.88.0: Geräte aus Dokumenten (anlege
 GERAETE_VERSUCHE = 20
 NUR_ADMIN = (DIENST_IMPORTIEREN, DIENST_POSTFACH_LESEN, DIENST_NAS_BERICHTE, DIENST_NAS_BERICHT,
              DIENST_PAPERLESS_LISTE, DIENST_PAPERLESS_AENDERN, DIENST_PAPERLESS_TITEL,
+             DIENST_PAPERLESS_AUFRAEUMEN, DIENST_PAPERLESS_ZUSAMMENFUEHREN,
              DIENST_PAPERLESS_AUFTRAG, DIENST_WERTE_LESEN, DIENST_EINKAUF_NACHHOLEN, DIENST_LABOR_NACHHOLEN,
              DIENST_BELEG_SUCHEN,
              DIENST_UEBERALL_LOESCHEN, DIENST_DUBLETTE, DIENST_ALTBESTAND, DIENST_PDF_PASSWORT, DIENST_ENTSPERREN,
@@ -426,8 +435,9 @@ NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIE
                DIENST_PAPERLESS_SUCHEN, DIENST_KONTOAUSZUG_SUCHEN, DIENST_CLAUDE_STATUS, DIENST_ORDNER,
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
                DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_LABOR_BELEGE, DIENST_BELEG_SUCHEN,
-               DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG, DIENST_DOKUMENT_STAND, DIENST_BONZEILE)
-ALT_TAGE = 90  # so alt (Datum des Dokuments) muss es sein, damit es ohne Aufgabe von selbst abgeschlossen wird
+               DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG, DIENST_DOKUMENT_STAND, DIENST_BONZEILE,
+               DIENST_ORDNUNG_DATEN)
+ALT_TAGE = 0  # so alt (Datum) muss es sein, um sich ohne Aufgabe selbst abzuschließen; 0 = jedes (bis 1.104: 90 Tage)
 ALT_WARTEN_S = 30 * 60  # so lange nach der Auswertung: Zahlungsabgleich und Weitergabe sind dann durch
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“
 MAX_ABSCHLUSS = 5000  # Dokumente je „abschliessen“ – nur ein Zeitpunkt je Dokument (ab 1.65.0, vorher MAX_SAMMEL)

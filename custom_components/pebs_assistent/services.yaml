@@ -1430,3 +1430,77 @@ bonzeile:
       example: "[0.99, 2.49, 1.29]"
       selector:
         object:
+
+ordnung_daten:
+  fields:
+    bereich:
+      example: "importe"
+      selector:
+        text:
+
+ordnung_beantworten:
+  fields:
+    hinweis_id:
+      example: "ordnung_leer"
+      selector:
+        text:
+    antwort:
+      example: "erledigt"
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+    spaeter:
+      example: "2027-01-15"
+      selector:
+        text:
+
+paperless_pruefen:
+
+paperless_aufraeumen:
+  fields:
+    aktion:
+      example: "pruefen"
+      selector:
+        text:
+    art:
+      example: "tag"
+      selector:
+        text:
+    id:
+      example: "12"
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    alle:
+      selector:
+        boolean:
+    befund:
+      example: "ordnung_ohne_korr"
+      selector:
+        text:
+    dokumente:
+      example: "[12, 34]"
+      selector:
+        object:
+
+paperless_zusammenfuehren:
+  fields:
+    art:
+      example: "tag"
+      selector:
+        text:
+    von:
+      example: "['#12']"
+      selector:
+        object:
+    nach:
+      example: "#7"
+      selector:
+        text:
+    probelauf:
+      selector:
+        boolean:

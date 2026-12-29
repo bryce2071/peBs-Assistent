@@ -42,6 +42,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | E-Mails: ähnliche, Auswahl, mehrere markieren | `Ähnliche Mails`, `Alle in dieser Auswahl`, `Mehrere Mails` | `mails.py`, `postfach.py`, Karte |
 | E-Mails für Dexcom | `Integrationen mit eigener Mail-Auswertung` | `const.py`, `mails.py`, `mail_logik.py` |
 | Mehrere Dokumente markieren | `Mehrere Dokumente` | `kern.py`, Karte |
+| Paperless-Ordnung (Übersicht, von selbst aufräumen, Fragen, Karte) | `Paperless-Ordnung ab` | `ordnung_kern.py`, `ordnung_ablauf.py`, `ordnung.py`, `zusammenfuehren.py`, `hinweise.py`, `frontend/pebs-paperless-ordnung-karte.js` |
 | Paperless aufräumen, von Hand zuordnen | `Paperless aufräumen`, `Von Hand zuordnen` | `aufraeumen.py`, `paperless_regeln.py`, `kern.py` |
 | Kalender, Termine verschieben | `Termine im Kalender` | `termine.py`, `termin_logik.py` |
 | Steuer | `Steuer ab` | `steuer_logik.py`, `kern.py`, Karte |
@@ -746,7 +747,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   wird übernommen, was passt) und trägt im Hintergrund ein (`ausfuehren`; Ergebnis in `paperless_ergebnis` mit
   `merken` je Dokument für Rückgängig). Claude braucht dafür keinen neuen Dienst – nur `offene_auftraege` und
   `auftrag_speichern`; die Regeln kommen mit den Daten (`anleitung`), in der Arbeitsanweisung steht nur ein Satz in
-  Schritt 4. Ereignis `pebs_assistent_paperless_geaendert` nach jeder Änderung (peBs Strom & Wasser liest dann neu);
+  Schritt 4. Ereignis `pebs_assistent_paperless_geaendert` nach jeder Änderung (`ordnung_kern` prüft dann neu);
   die Karte in Strom & Wasser liest Aufträge und Ergebnisse über `pebs_assistent/fragen` (Schlüssel `pl-<Befund>`).
   Ändern sich Dienst, Felder oder Ergebnis, im Repo peBs-ha-strom-wasser-analysen (Karte Paperless-Ordnung,
   `koordinator.py`) mitziehen.
@@ -761,7 +762,25 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   „Einen Tag für Lotto gibt es nicht“): `paperless_regeln.tag_selbst` (nichts Ähnliches vorhanden) → `Aufraeumen._tags_selbst`
   legt an und setzt; Vorschlag dann `erledigt`, `von_selbst`. Bei Ähnlichem bleibt es beim „Übernehmen“. Dokumenttypen
   weiter nur als Vorschlag. Regeln für Claude: `_NEUE_TAGS`. Die geplante Aufgabe
-  „Paperless – Tags vergeben“ legt weiter keine an (Stand 29.12.2026, Freigabe des Nutzers steht aus).
+  „Paperless – Tags vergeben“ darf seit 29.12.2026 ebenfalls Themen-Tags anlegen, ohne Obergrenze (Freigabe des Nutzers).
+- Paperless-Ordnung ab 1.105.0 (vorher in peBs Strom & Wasser bis 1.34; Wunsch des Nutzers vom 29.12.2026). Seine Regeln,
+  nicht zurückdrehen: In der Paperless-Ansicht gibt es NICHTS zu entscheiden – keine Knöpfe, nur Zahlen, „Gerade in Arbeit“
+  (blinkt) und die Liste der Importe. Claude räumt von selbst auf. Solange an einem Dokument gearbeitet wird, ist es keine
+  Frage. Nur was Claude nicht klären konnte, kommt als Frage unter „Zu tun“ › „Paperless aufräumen“; alles andere gleich unter
+  „Erledigt“. Ein Dokument im Posteingang steht nur dort, mit allem, was fehlt, auch dem Titel (`ordnung.analysieren`: `rest`).
+  Beides gehört in EINE Integration, weil das eine ohne das andere keinen Sinn hat.
+  - `ordnung.py`/`zusammenfuehren.py` (früher `aufraeumen.py` dort) = Befunde bzw. Schreiben in Paperless, unverändert
+    übernommen; `hinweise.py` gleich wie in den anderen peBs-Integrationen. `ordnung_ablauf.py` (ohne HA): `faellig` (was
+    Claude jetzt bekommt, je Dokument und Befund einmal, höchstens `AUTO_JE_TAG`), `teilen` (Fragen | in Arbeit), `fertig`.
+  - `ordnung_kern.py` (`kern.ordnung`, Store `pebs_assistent.ordnung`): `pruefen` → `_abschliessen` („So lassen“ gilt sofort,
+    außer im Posteingang; Fertiges gilt als gelesen) → `_rechnen` → `_selbst` (Aufträge mit `auto: True`, zählen nicht als
+    Frage an Claude). Anstoß: Ereignis, Zähler des Posteingangs, `_takt` alle 5 Minuten, solange etwas läuft, sonst 6 Stunden.
+    `_umziehen` holt einmal die Angaben aus dem Speicher von peBs Strom & Wasser.
+  - Karte `pebs-paperless-ordnung-karte.js`: eigener Tab = nur ansehen; mit `teil: "aufgaben"` baut die Karte des Assistenten
+    sie in „Zu tun“ ein (`_ploHtml`, `_ploEinsetzen` – ein Element, das das Neuzeichnen übersteht). Sprung `?pebs=paperless`.
+    Zahl: `zaehler().paperless_offen`, Sensor-Attribut `paperless_offen` (peBs Menü-Zahlen zählt es unter „Zu tun“).
+  - Tests: `test_ordnung_ablauf.py`, `test_ordnung*.py`, `test_unbenutzt.py`, `test_zusammenfuehren.py`.
+- Fertiges schließt sich selbst ab, ab 1.105.0 egal wie alt (`ALT_TAGE` 0; vorher 90 Tage) – derselbe Wunsch.
 - Von Hand zuordnen ab 1.44.0: `paperless_auftrag` mit aktion `zuordnen` (`Aufraeumen._zuordnen`; was korrespondent|
   dokumenttyp, `dokumente`, Feld `korrespondent` bzw. `dokumenttyp` = „#Kennung“ aus der Liste oder Name – gefunden
   über `logik.name_finden`, neu nur mit `anlegen` und „Automatisch“ –, dazu herkunft/schluessel wie bei `neu`). Kein
@@ -1188,6 +1207,34 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   paperless_id, titel, absender, art, datum, zusammenfassung und eckdaten; Antwort ok, id, neu, text, pfad, parameter –
   danach Sprung zu `<pfad>?<parameter>=<id>&<parameter>_form=1`. Ändern sich Felder oder Antwort, dort
   (`logik.dokument_uebernehmen`) mitziehen.
+
+## Paperless-Posteingang: Regel und Tag-Vergabe in Home Assistant (seit 14.12.2026, nicht in diesem Repo)
+
+- Wunsch des Nutzers (14.12.2026): Paperless soll Dokumente selbst ablegen und aus dem Posteingang nehmen; im
+  Posteingang bleibt nur, was sich nicht automatisch zuordnen lässt. Umgesetzt außerhalb dieser Integration – beim
+  Arbeiten an der Paperless-Ordnung nichts davon doppelt bauen:
+  - Automation „Paperless: zugeordnete Dokumente aus dem Posteingang nehmen“ (bei jeder Änderung des Sensors
+    „Dokumente im Posteingang“ der Paperless-ngx-Integration und alle 30 Minuten, nicht in den ersten 3 Minuten nach
+    einem Neustart) löst seit 26.12.2026 das Ereignis `pebs_paperless_posteingang` aus; darauf hört
+    `pyscript/paperless_ordnung.py` (Dienst `pyscript.paperless_ordnung_posteingang`). Regel: Der Posteingangs-Tag
+    fällt weg, sobald Korrespondent, Dokumenttyp und mindestens ein inhaltlicher Tag gesetzt sind (`_ToDo`,
+    `HA-Import` und `Bezahlt` zählen nicht). Betrachtet werden nur Dokumente, die seit dem Start dazukamen oder damals
+    im Posteingang lagen; legt der Nutzer ein Dokument selbst zurück, bleibt es dort. Entfernt nur den
+    Posteingangs-Tag (`bulk_edit` mit `modify_tags`), überschreibt keine Tags. Zustand:
+    `pyscript/paperless_posteingang.json`; zurücklegen: `pyscript.paperless_ordnung_posteingang_zurueck`.
+  - Ein Paperless-Workflow ging dafür nicht: Workflow-Filter prüfen nur bestimmte Korrespondenten bzw. Typen, nicht
+    „irgendeiner gesetzt“.
+  - Geplante Claude-Aufgabe „Paperless – Tags vergeben“ (täglich 07:13 und 20:13): gibt Posteingangs-Dokumenten ohne
+    inhaltlichen Tag 1–3 Tags (`pyscript.paperless_ordnung_tags_setzen`), legt fehlende Themen-Tags
+    an (seit 29.12.2026, ohne Obergrenze), entfernt nichts.
+  - In Paperless stehen Korrespondenten und Dokumenttypen seit 14.12.2026 auf Zuweisung „Automatisch“, Tags bewusst
+    nicht (sonst hängt Paperless an Importe des peBs Assistenten eigene Tags). Neue Korrespondenten und Typen deshalb
+    mit „Automatisch“ anlegen (wie „… neu anlegen“ ab 1.16.0).
+- Dokumente bleiben immer in Paperless; es fällt nur der Posteingangs-Tag weg. Nur bestätigte Doppel → Papierkorb.
+- Weitere Hilfsdienste für Claude im Chat in derselben Datei (Präfix `pyscript.paperless_ordnung_`): `liste`, `text`,
+  `lesen` (nur lesen), `tags_setzen`, `tags_entfernen`, `tag_anlegen`, `papierkorb`, `zuordnung_automatisch`,
+  `rueckgaengig`, `pruefen`; Protokoll `pyscript/paperless_ordnung_protokoll.json`. Den Paperless-Schlüssel nehmen sie
+  aus der Paperless-ngx-Integration von Home Assistant.
 
 ## Zeitgeber erst nach dem Start (ab 1.78.0, gemeinsamer Baustein)
 

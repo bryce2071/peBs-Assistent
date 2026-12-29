@@ -609,7 +609,13 @@ German user interface.*
   Ab 1.34.0 setzt `pebs_assistent.paperless_titel` je Dokument einen eigenen, sprechenden Titel (Absender, Art,
   Zeitraum) – für den Befund „Titel sieht aus wie ein Dateiname“; die Liste dazu liefert peBs Strom & Wasser mit
   `daten` und `bereich: ordnung` (`dokumente` je Befund), den Text liest Claude mit `paperless_liste` und `ids`.
-- **Paperless aufräumen lassen** (ab 1.39.0): In der Karte Paperless-Ordnung (peBs Strom & Wasser) hat jeder passende
+- **Paperless-Ordnung** (ab 1.105.0, vorher in peBs Strom & Wasser): Fehlt einem Dokument in Paperless etwas – Absender,
+  Dokumenttyp, Tags, Titel –, ergänzt Claude es von selbst. Nur was er nicht klären kann, wird eine Frage unter „Zu tun“ ›
+  „Paperless aufräumen“; Fertiges steht dort zugeklappt unter „Erledigt“, mit „Rückgängig“. Die eigene Karte
+  `type: custom:pebs-paperless-ordnung-karte` ist nur zum Ansehen: Zahlen, was gerade in Arbeit ist und die Liste der
+  Importe. Dienste: `ordnung_daten`, `ordnung_beantworten`, `paperless_pruefen`, `paperless_aufraeumen`,
+  `paperless_zusammenfuehren`.
+- **Paperless aufräumen lassen** (ab 1.39.0): In der Paperless-Ordnung hat jeder passende
   Befund einen Knopf – Tags vergeben, Korrespondenten bzw. Dokumenttypen zuordnen, sprechende Titel, Datum prüfen,
   Posteingang abarbeiten, mögliche Doppel prüfen. Er ruft `pebs_assistent.paperless_auftrag` auf; der Auftrag wird wie
   eine Frage aus einer anderen Karte gespeichert (je 20 Dokumente ein Teil) und von der Claude-Aufgabe erledigt:

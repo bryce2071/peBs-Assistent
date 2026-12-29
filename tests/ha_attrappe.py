@@ -412,6 +412,15 @@ def async_call_later(hass: FakeHass, verzoegerung: float, aktion: Callable[..., 
     return abbrechen
 
 
+def _parse_datetime(wert: str) -> Any:
+    from datetime import datetime  # noqa: PLC0415
+
+    try:
+        return datetime.fromisoformat(str(wert).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def async_dispatcher_send(hass: FakeHass, signal: str, *argumente: Any) -> None:
     for rueckruf in list(hass.signale.get(signal, [])):
         rueckruf(*argumente)
@@ -658,7 +667,9 @@ def installieren() -> None:
     _modul("homeassistant.helpers.dispatcher", async_dispatcher_send=async_dispatcher_send,
            async_dispatcher_connect=async_dispatcher_connect)
     _modul("homeassistant.helpers.start", async_at_started=lambda hass, aktion: (aktion(hass), lambda: None)[1])
-    _modul("homeassistant.helpers.event", async_call_later=async_call_later,
+    _modul("homeassistant.helpers.entity_registry",
+           async_get=lambda hass: types.SimpleNamespace(entities={}))
+    _modul("homeassistant.helpers.event", async_track_state_change_event=lambda *_a: (lambda: None), async_call_later=async_call_later,
            async_track_time_interval=async_track_time_interval)
     _modul("homeassistant.helpers.storage", Store=Store)
     _modul("homeassistant.helpers.device_registry", DeviceInfo=DeviceInfo, DeviceEntryType=DeviceEntryType)
@@ -667,4 +678,4 @@ def installieren() -> None:
            TextSelectorConfig=_konfig, TextSelectorType=TextSelectorType, SelectSelector=_Selektor,
            SelectSelectorConfig=_konfig, SelectOptionDict=_konfig, SelectSelectorMode=SelectSelectorMode)
     _modul("homeassistant.util")
-    _modul("homeassistant.util.dt", utcnow=UHR.utcnow, now=UHR.now)
+    _modul("homeassistant.util.dt", parse_datetime=_parse_datetime, utcnow=UHR.utcnow, now=UHR.now)

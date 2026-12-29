@@ -512,14 +512,15 @@ def kosten_beleg(dok: dict[str, Any], status: dict[str, Any] | None) -> dict[str
 
 # ---------------------------------------------------------------- Kassenzettel für peBs Einkäufe (ab 1.51.0)
 
-EINKAUF_MAX_POSITIONEN = 200
+EINKAUF_MAX_POSITIONEN = 1000  # bis 1.104.1: 200
 EINKAUF_TOLERANZ = 0.05  # € – darüber stimmt die Summe der Positionen nicht
 
 EINKAUF_ANLEITUNG = (
-    "einkauf (nur bei einem Kassenbon bzw. Kassenzettel eines Ladens – Supermarkt, Discounter, Drogerie, Bäckerei, "
-    "Metzgerei, Getränke-, Bau-, Tier-, Elektro- oder Modemarkt, Apotheke ohne Rezept; auch ein digitaler Bon (eBon) "
-    "als PDF. Nicht bei Tankquittungen, Restaurant-, Café- oder Imbissrechnungen, Online-Bestellungen und Rechnungen "
-    "mit Rechnungsnummer): Lies jede Zeile des Bons in seiner Reihenfolge und setz einkauf = {haendler, filiale, "
+    "einkauf (bei jedem Beleg über etwas, das vor Ort bezahlt wurde – egal wo und wofür: Supermarkt, Drogerie, "
+    "Bäckerei, Bau- oder Modemarkt, Apotheke, Restaurant, Café, Imbiss, Bar, Nachtlokal, Tankstelle, Friseur, Parkhaus, "
+    "Eintritt (Schwimmbad, Kino, Freizeitpark, Hüpfburg) und alles andere; Kassenbon, Quittung, Bewirtungsbeleg oder "
+    "eBon als PDF, auch wenn eine Rechnungsnummer daraufsteht. Nicht bei Online-Bestellungen, Rechnungen, die noch "
+    "überwiesen oder abgebucht werden, und reinen Kartenbelegen ohne Ware, wenn der Bon dazu auch da ist): Lies jede Zeile des Bons in seiner Reihenfolge und setz einkauf = {haendler, filiale, "
     "datum, uhrzeit, summe, zahlung, positionen, sicherheit, hinweis}. haendler: Kette oder Laden ohne Rechtsform "
     "(„REWE“, „Lidl“, „dm“, „Bäckerei Muster“), filiale: Ort kurz; datum JJJJ-MM-TT und uhrzeit HH:MM vom Bon; summe: "
     "der zu zahlende Endbetrag als Zahl (12.34). zahlung: Liste {art, betrag} mit art „karte“ (Girocard/EC, "
@@ -545,7 +546,11 @@ EINKAUF_ANLEITUNG = (
     "eine Zeile, die auf dem Bon steht und deren Preis du siehst, deren Text aber nicht zu lesen ist. Keine Positionen "
     "sind: Zwischensumme, Summe, MwSt.-Zeilen, gegeben, Rückgeld, Bonus- oder Punkte-Infos, "
     "Kartendaten. Nie Karten-, Terminal-, TSE-, Transaktions- oder Kundennummern übernehmen. sicherheit hoch, mittel "
-    "oder niedrig; hinweis: was unklar ist. Für den Kassenbon sonst: art „Kassenbon“, paperless.dokumenttyp "
+    "oder niedrig; hinweis: was unklar ist. Nennt der Beleg nur einen Gesamtbetrag (Quittung, Eintritt), ist das eine "
+    "Position mit dem, wofür bezahlt wurde. Restaurant: jede Speise und jedes Getränk mit kategorie „restaurant“, "
+    "Trinkgeld ebenso; Kraftstoff: menge in Litern (einheit „l“), kategorie „tanken“ – Waren aus dem Tankstellen-Shop "
+    "in ihrer eigenen Kategorie. Eine Tankquittung bleibt dabei eine: Titel „Tankquittung …“, ziel Fahrtenbuch und "
+    "kosten wie sonst, einkauf nur zusätzlich. Für den Kassenbon sonst: art „Kassenbon“, paperless.dokumenttyp "
     "„Kassenzettel“, handlung „nein“ ohne Aufgaben (nur bei Garantie „Garantie bis …“ als „sollte“), kein Feld "
     "zahlung (der Bon wird über peBs Einkäufe der Buchung zugeordnet)."
 )
@@ -557,7 +562,7 @@ EINKAUF_LESEN_ANLEITUNG = (
     "select:mcp__ha-mcp__ha_get_camera_image), entity_id = bild; die Bilder gehen vor. 2. Lies den Bon genau nach "
     "einkauf_anleitung (Liste der kategorien in einkauf_kategorien, Kategorien im Konto in einkauf_konto, Personen in "
     "haushalt). 3. Speichern: auftrag_speichern mit einkauf (das ganze Objekt) und antwort (1–2 Sätze: Laden, Datum, "
-    "Zahl der Positionen, ob die Summe stimmt – ohne Beträge und Nummern). Ist es gar kein Kassenbon oder nicht "
+    "Zahl der Positionen, ob die Summe stimmt – ohne Beträge und Nummern). Ist es gar kein Beleg über einen Kauf vor Ort oder nicht "
     "lesbar: einkauf weglassen und das in antwort sagen. Zeigt ein Bild nur „Platz … ist frei“ (Home Assistant hat "
     "neu gestartet), erst offene_auftraege erneut holen."
 )
@@ -1489,7 +1494,7 @@ def rueckfrage_zaehlt(a: dict[str, Any], grenze: str = "", fehler: bool = True) 
     Antwort ist ungelesen – mit ``fehler`` auch „nicht beantwortet“, ungelesen und nicht vor ``grenze`` gestellt (wie
     _rfAktuell in der Karte). „Werte lesen“ (lesen) und von Hand eingetragene Aufräum-Aufträge (hand) zählen nicht –
     die hat niemand in ein Claude-Feld geschrieben."""
-    if a.get("lesen") or a.get("hand"):
+    if a.get("lesen") or a.get("hand") or a.get("auto"):  # auto: Paperless-Ordnung von selbst (ab 1.105.0)
         return False
     st = a.get("status")
     if st in RUECKFRAGE_OFFEN:
@@ -1545,7 +1550,10 @@ def nichts_zu_tun_grund(dok: dict[str, Any], zahlung_stand: str = "", einsortier
 
 def alt_ohne_aufgabe(dok: dict[str, Any], heute: date, tage: int) -> bool:
     """Ab 1.94.0: Ist das Dokument laut Auswertung älter als ``tage`` Tage und noch nie von selbst abgeschlossen oder
-    zurückgeholt worden? Ob nichts mehr zu tun ist, prüft nichts_zu_tun_grund. Ohne Datum bleibt es in der Liste."""
+    zurückgeholt worden? Ob nichts mehr zu tun ist, prüft nichts_zu_tun_grund. Ohne Datum bleibt es in der Liste.
+    tage 0 (ab 1.105.0): jedes Dokument, egal wie alt und auch ohne Datum."""
+    if tage <= 0:
+        return bool(dok.get("auswertung")) and not dok.get("auto_zu") and not dok.get("auto_zu_nein")
     alter = tage_bis((dok.get("auswertung") or {}).get("datum"), heute)
     return alter is not None and alter < -tage and not dok.get("auto_zu") and not dok.get("auto_zu_nein")
 

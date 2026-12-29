@@ -14,7 +14,8 @@ def test_versionen_gleich():
     manifest = json.loads((PAKET / "manifest.json").read_text())["version"]
     const = re.search(r'^VERSION = "([^"]+)"', (PAKET / "const.py").read_text(), re.M).group(1)
     js = re.search(r'const VERSION = "([^"]+)"', KARTE.read_text()).group(1)
-    assert manifest == const == js
+    js2 = re.search(r'const VERSION = "([^"]+)"', (KARTE.parent / "pebs-paperless-ordnung-karte.js").read_text()).group(1)
+    assert manifest == const == js == js2
 
 
 def test_dienste_angemeldet_und_uebersetzt():
