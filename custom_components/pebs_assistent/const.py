@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.103.0"
+VERSION = "1.103.1"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -474,3 +474,8 @@ PAPERLESS_LISTE_MAX = 100  # Dokumente je Seite beim Aufräumen (paperless_liste
 PAPERLESS_TEXT_MAX = 2000  # Zeichen vom Textanfang je Dokument in paperless_liste
 PAPERLESS_AENDERN_MAX = 100  # Dokumente je Aufruf von paperless_aendern
 PAPERLESS_OHNE = ("korrespondent", "dokumenttyp", "tags")  # Filter „ohne …“ in paperless_liste
+
+# Stand der Zahlungen merken und in Stücken vorrechnen (ab 1.103.1, kern.zahlung_status)
+ZAHLUNG_MERK_MAX = 20000
+VORRECHNEN_S = 0.02  # so lange höchstens am Stück
+VORRECHNEN_AB = 100  # Einträge

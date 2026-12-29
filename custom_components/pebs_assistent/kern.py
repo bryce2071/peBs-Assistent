@@ -43,12 +43,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+import copy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
 import hashlib
 import json
 import logging
+import marshal
 import os
 import re
 import time
@@ -263,7 +265,10 @@ from .const import (
     TEXTEBENE_VERSUCHE,
     TEXTEBENE_WIEDERHOLEN_S,
     VERSION,
+    VORRECHNEN_AB,
+    VORRECHNEN_S,
     WEITERGABE_WIEDERHOLEN_S,
+    ZAHLUNG_MERK_MAX,
     ZIELE_AUSWERTUNG,
     ZIELE_SOFORT,
     ZU_TUN_ANSICHTEN,
@@ -415,6 +420,8 @@ class Dokumentenimport:
         self.start = StartDaten()
         self._sem = asyncio.Semaphore(1)
         self._laufend: dict[str, Any] = {}
+        # ab 1.103.1: Stand der Zahlung je Eintrag, solange sich an ihm nichts ändert (zahlung_status)
+        self._zahlung_merk: dict[tuple[bool, str], tuple[bytes, dict[str, Any] | None]] = {}
         self._abmelden: list[Callable[[], None]] = []
         self._sofort_timer: Callable[[], None] | None = None
         self._abgleich_timer: Callable[[], None] | None = None
@@ -4917,13 +4924,58 @@ class Dokumentenimport:
 
     def zahlung_status(self, e: dict[str, Any], heute: date, bis: str, ab: str | None = None) -> dict[str, Any] | None:
         """Stand der Zahlung eines Dokuments oder einer Mail (Karte, Sensor, Übersicht) – None: es geht um kein Geld.
-        ab: erster Tag der Kontoauszüge (sonst der vom letzten Abgleich)."""
+        ab: erster Tag der Kontoauszüge (sonst der vom letzten Abgleich).
+
+        Ab 1.103.1 wird nur neu gerechnet, was sich geändert hat: Verglichen wird ein Fingerabdruck des ganzen
+        Eintrags samt heute, bis und ab – so kann nichts veralten, auch wenn ein Eintrag irgendwo direkt geändert
+        wird. Vorher rechnete jede Änderung alle Dokumente und Mails neu (rund eine halbe Sekunde Stillstand)."""
+        if ab is None:
+            ab = self._kontoauszuege_ab()
+        try:
+            # Fassung 2: ohne Verweise auf gleiche Objekte – gleicher Inhalt ergibt immer dieselben Bytes
+            abdruck = hashlib.blake2b(marshal.dumps((heute.toordinal(), bis, ab, e), 2), digest_size=16).digest()
+        except ValueError:  # etwas anderes als einfache Werte: ohne Merken rechnen
+            return self._zahlung_rechnen(e, heute, bis, ab)
+        wo = (bool(e.get("mail")), str(e.get("id") or ""))
+        merk = self._zahlung_merk.get(wo)
+        if merk is None or merk[0] != abdruck:
+            st = self._zahlung_rechnen(e, heute, bis, ab)
+            if st and st.get("stand") == "doppelt":  # hängt auch an der anderen Rechnung – immer frisch
+                self._zahlung_merk.pop(wo, None)
+                return st
+            if len(self._zahlung_merk) > ZAHLUNG_MERK_MAX:  # gelöschte Einträge nicht ewig behalten
+                self._zahlung_merk.clear()
+            merk = self._zahlung_merk[wo] = (abdruck, st)
+        return None if merk[1] is None else {
+            k: copy.deepcopy(v) if isinstance(v, (dict, list)) else v for k, v in merk[1].items()}
+
+    def zahlung_grundlage(self) -> tuple[str, str, str]:
+        """Woran der Stand aller Zahlungen zugleich hängt: Tag und Zeitraum der Kontoauszüge."""
+        return (dt_util.now().date().isoformat(), str(self.daten.get("abgleich", {}).get("bis") or ""),
+                self._kontoauszuege_ab())
+
+    def zahlungen_viele(self) -> bool:
+        return len(self.daten["dokumente"]) + len(self.mail.daten["mails"]) > VORRECHNEN_AB
+
+    async def zahlungen_vorrechnen(self) -> None:
+        """Nach dem Start und an jedem neuen Tag ist alles neu zu rechnen: in kleinen Stücken, damit Home Assistant
+        dazwischen weiterarbeitet. Danach kommen Sensoren und Karte mit dem Gemerkten aus (ab 1.103.1)."""
+        heute = dt_util.now().date()
+        bis = str(self.daten.get("abgleich", {}).get("bis") or "")
+        beginn = time.perf_counter()
+        for e in [*self.daten["dokumente"].values(), *self.mail.daten["mails"].values()]:
+            self.zahlung_status(e, heute, bis)
+            if time.perf_counter() - beginn > VORRECHNEN_S:
+                await asyncio.sleep(0)
+                beginn = time.perf_counter()
+
+    def _zahlung_rechnen(self, e: dict[str, Any], heute: date, bis: str, ab: str) -> dict[str, Any] | None:
         if not e.get("auswertung") or e.get("warte_auf_neu") or e.get("frage"):
             return None
         if e.get("mail") and not self._mail_zahlbar(e):
             return None
         st = logik.rechnung_status(e, logik.rechnung_oder_aufgabe(e), heute, bis,
-                                   self._kontoauszuege_ab() if ab is None else ab)
+                                   ab)
         if st and st.get("stand") == "doppelt":  # ab 1.63.0: die behaltene Rechnung dazu (Karte: Text und Sprung)
             st["doppelt_zu"] = self._doppelt_zu(e, heute, bis)
         return st

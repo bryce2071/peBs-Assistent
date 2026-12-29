@@ -17,6 +17,21 @@ from custom_components.pebs_assistent.const import SIGNAL_NEU
 class Kern:
     def __init__(self, hass: Any) -> None:
         self.hass, self.stand, self.gerechnet = hass, 0, 0
+        self.tag, self.vorgerechnet, self.entry = "a", 0, self
+
+    def zahlung_grundlage(self) -> str:
+        return self.tag
+
+    def zahlungen_viele(self) -> bool:
+        return True
+
+    async def zahlungen_vorrechnen(self) -> None:
+        self.vorgerechnet += 1
+        await asyncio.sleep(0)
+
+    def async_create_background_task(self, _hass: Any, ziel: Any, _name: str) -> asyncio.Task[Any]:
+        self.aufgabe = asyncio.get_running_loop().create_task(ziel)
+        return self.aufgabe
 
     def zaehler(self) -> dict[str, int]:
         self.gerechnet += 1
@@ -65,3 +80,47 @@ def test_abmelden_raeumt_auf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert a.hass.spaeter == []
     a.aendern(3)
     assert a.gesehen == [1, 1, 1]
+
+
+def test_neuer_tag_erst_vorrechnen(tmp_path: Path) -> None:
+    async def lauf() -> None:
+        a = _aufbau(tmp_path)
+        a.k.tag = "b"
+        a.aendern(1)
+        a.aendern(2)  # kommt während des Vorrechnens dazu
+        assert a.gesehen == []
+        await a.k.aufgabe
+        assert a.gesehen == [2, 2, 2] and a.k.vorgerechnet == 1 and a.k.gerechnet == 1
+        a.aendern(3)
+        assert a.gesehen[-1] == 3 and a.k.vorgerechnet == 1
+
+    asyncio.run(lauf())
+
+
+def test_gemerkter_stand_veraltet_nie() -> None:
+    """zahlung_status merkt sich den Stand je Eintrag – jede direkte Änderung, ein neuer Tag oder neue Kontoauszüge
+    ergeben sofort das, was frisch gerechnet herauskommt; die Rückgabe zu ändern, ändert nichts am Gemerkten."""
+    from datetime import date  # noqa: PLC0415
+
+    from custom_components.pebs_assistent.kern import Dokumentenimport  # noqa: PLC0415
+
+    k = Dokumentenimport.__new__(Dokumentenimport)
+    k._zahlung_merk, k.daten = {}, {"abgleich": {"ab": "2024-01-01"}}
+    dok = {"id": "d1", "hochgeladen": "2026-12-01T10:00:00+01:00",
+           "aufgaben": [{"id": "a1", "text": "Rechnung über 20 € überweisen", "bis": "2026-12-20", "stufe": "muss"}],
+           "auswertung": {"art": "Rechnung", "titel": "Rechnung", "absender": "Muster GmbH", "datum": "2026-12-01",
+                          "zahlung": {"betrag": 20.0, "faellig": "2026-12-20", "art": "ueberweisung"}}}
+
+    def pruefen(tag: date, bis: str) -> Any:
+        st = k.zahlung_status(dok, tag, bis)
+        assert st == k.zahlung_status(dok, tag, bis) == k._zahlung_rechnen(dok, tag, bis, "2024-01-01")
+        return st
+
+    offen = pruefen(date(2026, 12, 10), "2026-12-09")
+    offen["stand"] = "verändert"
+    assert pruefen(date(2026, 12, 10), "2026-12-09")["stand"] == "offen"
+    assert pruefen(date(2026, 12, 28), "2026-12-09")["stand"] == "ueberfaellig"
+    dok["aufgaben"][0]["erledigt"] = "2026-12-27T10:00:00+01:00"
+    assert pruefen(date(2026, 12, 28), "2026-12-09")["stand"] == "markiert"
+    dok["auswertung"]["zahlung"]["betrag"] = 25.0
+    assert pruefen(date(2026, 12, 28), "2026-12-09")["betrag"] == 25.0

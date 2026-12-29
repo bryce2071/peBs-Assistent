@@ -655,6 +655,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DokConfigEntry) -> bool:
     await kern.async_laden()
     entry.runtime_data = kern
     entry.async_on_unload(kern.async_stop)
+    await kern.zahlungen_vorrechnen()  # ab 1.103.1: in Stücken, bevor die Sensoren alles auf einmal brauchen
     await _karte_anmelden(hass)
     entry.async_on_unload(lambda: _karte_abmelden(hass))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

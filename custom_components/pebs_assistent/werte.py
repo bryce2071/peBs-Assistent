@@ -29,6 +29,8 @@ class Werte:
         self._abmelden: Callable[[], None] | None = None
         self._timer: Callable[[], None] | None = None
         self._zuletzt = float("-inf")
+        self._grundlage: Any = None  # Tag und Kontoauszüge, für die schon vorgerechnet ist (ab 1.103.1)
+        self._rechnet = False
 
     # ------------------------------------------------------------ Werte (je Änderung einmal gerechnet)
 
@@ -53,6 +55,7 @@ class Werte:
         """Eine Entität schreibt ab jetzt bei Änderungen ihren Zustand. Die Rückgabe meldet sie ab."""
         if not self._hoerer:
             self._merk.clear()
+            self._grundlage = self._k.zahlung_grundlage()  # beim Einrichten schon vorgerechnet
             self._abmelden = async_dispatcher_connect(self._k.hass, SIGNAL_NEU, self._geaendert)
         self._hoerer.append(hoerer)
 
@@ -89,7 +92,24 @@ class Werte:
     @callback
     def _schreiben(self, _jetzt: Any = None) -> None:
         self._timer = None
+        if self._rechnet:
+            return  # das Vorrechnen schreibt danach selbst, mit dem neuesten Stand
+        grundlage = self._k.zahlung_grundlage()
+        vorher, self._grundlage = self._grundlage, grundlage
+        # neuer Tag oder neue Kontoauszüge: Der Stand jeder Zahlung ist neu zu rechnen – in Stücken statt am Stück
+        if grundlage != vorher and self._k.zahlungen_viele():  # bei wenigen Einträgen lohnt das Aufteilen nicht
+            self._rechnet = True
+            self._k.entry.async_create_background_task(self._k.hass, self._vorrechnen(), "peBs Assistent: Zahlungen")
+            return
         self._merk.clear()  # neuer Tag, zurückgestellte Aufgaben: nie mit alten Werten schreiben
         for hoerer in list(self._hoerer):
             hoerer()
         self._zuletzt = time.monotonic()
+
+    async def _vorrechnen(self) -> None:
+        try:
+            await self._k.zahlungen_vorrechnen()
+        finally:
+            self._rechnet = False
+            if self._hoerer:
+                self._schreiben()

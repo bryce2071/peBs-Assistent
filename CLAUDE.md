@@ -70,7 +70,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   - `custom_components/pebs_assistent/frontend/pebs-assistent-karte.js` (`VERSION`)
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
-- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Arbeiten gleichzeitig andere Sitzungen über dieselbe MCP-Verbindung mit Home Assistant, starten sie nach ihren Updates ebenfalls neu – vor Prüfungen im Supervisor-Log nachsehen („Restarting homeassistant“; im Log des ha_mcp-Add-ons zeigt `check_config` kurz davor, über welche Verbindung der Neustart kam).
+- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-assistent/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten. Arbeiten gleichzeitig andere Sitzungen über dieselbe MCP-Verbindung mit Home Assistant, starten sie nach ihren Updates ebenfalls neu – vor Prüfungen im Supervisor-Log nachsehen („Restarting homeassistant“; im Log des ha_mcp-Add-ons zeigt `check_config` kurz davor, über welche Verbindung der Neustart kam). Den Neustart selbst nicht auslösen, sondern in die Neustart-Zentrale eintragen (`pebs_logs_auswertung.neustart`, Regeln in der CLAUDE.md von peBs-ha-logs-auswertung).
 - Pushen andere Sitzungen gleichzeitig (am 09.12.2026 dreimal hintereinander): vor dem Push `git fetch`, auf `origin/main` neu aufsetzen und die eigene Nummer über das neueste Release hinaus erhöhen – eine Nummer, die nicht höher als das letzte Release ist, lehnt die Action ab. Antwortet die MCP-Verbindung zu Home Assistant mit „Bad Gateway“, startet Home Assistant meist gerade neu: ein bis zwei Minuten warten, mit `ha_get_hacs_info` nachsehen, was schon installiert ist, erst dann wiederholen.
 - Startet die Action „Release“ nach dem Push nicht (am 07.12.2026 bei 1.5.0: Push angekommen, nach 7 Minuten noch kein
   Lauf), über ihren Auslöser `workflow_dispatch` starten: `gh workflow run release.yml -R bryce2071/peBs-ha-assistent --ref
@@ -1200,6 +1200,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   höchstens alle `PAUSE_S` Sekunden geschrieben) und melden sich mit `werte.anmelden` statt am Signal an. Neue
   Entitäten ebenso – nie `kern.zaehler()` o. Ä. direkt aus einer Eigenschaft. Karte und Dienste rechnen frisch. In den
   Tests ist die Pause aus (`tests/conftest.py`). Zurückgegebene Listen und Dicts nicht ändern.
+- **Ab 1.103.1 (Hänger beseitigt, Wunsch des Nutzers vom 29.12.2026):** `kern.zahlung_status` rechnet nur neu, was sich
+  geändert hat. Verglichen wird ein Fingerabdruck des ganzen Eintrags samt Tag, `bis` und `ab` – deshalb muss niemand
+  das Gemerkte (`_zahlung_merk`) von Hand leeren. Vorher kostete jede Änderung alle Dokumente und Mails, auf dem Gerät
+  des Nutzers rund eine halbe Sekunde Stillstand („Updating state … took 0.5 seconds“). Wovon der Stand sonst noch
+  abhängt, gehört in den Fingerabdruck; „doppelt“ hängt an einer zweiten Rechnung und wird nie gemerkt.
+- Beim Start, an jedem neuen Tag und nach neuen Kontoauszügen ist alles neu: dann rechnet `zahlungen_vorrechnen` in
+  Stücken von `VORRECHNEN_S` und die Entitäten schreiben danach (ab `VORRECHNEN_AB` Einträgen).
 
 ## Zahlen vom Menü bis zum Eintrag (ab 1.84.0, Regel für alle peBs-Karten)
 
