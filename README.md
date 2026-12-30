@@ -778,6 +778,11 @@ Passwort kann die Karte nicht zeigen – sie sagt das dann ausdrücklich, statt 
 bietet sie Administratoren dort „Entsperren und neu einlesen“ an (Dienst `pebs_assistent.entsperren`) bzw. „Passwort
 hinterlegen“, solange keins hinterlegt ist.
 
+Ab 1.111.0 darf eine Gruppe `oben: true` tragen: Die Karte zeigt sie dann als Allererstes in „Zu tun“ – noch vor
+„Hier:“ und allen Hinweisen, mit ihrem eigenen Balken, nicht unter „Zu entscheiden“. Gedacht für Weniges, das sofort
+gesehen werden soll – Nutzer: peBs FRITZ!Box-Infos ab 1.11.0 (Gruppe `ab`, Nachrichten auf dem Anrufbeantworter mit dem
+gesprochenen Text im `hinweis`, `datei` „Nachricht anhören“ und der Aktion „In der FRITZ!Box löschen“ mit `frage`).
+
 Ab 1.91.0: `paar` je Eintrag (beide Dokumente direkt unter der Frage „Ist das doppelt?“) und `meldungen` neben `gruppen`
 (von selbst aussortierte Dubletten mit „OK“ und „Zurückholen“) – Aufbau in [docs/verbund.md](docs/verbund.md), „Dubletten“.
 

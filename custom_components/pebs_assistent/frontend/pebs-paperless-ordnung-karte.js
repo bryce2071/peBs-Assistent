@@ -7,7 +7,7 @@
  * Daten: Dienst pebs_assistent.ordnung_daten; Regeln, was Frage ist und was läuft: ordnung_ablauf.py.
  */
 
-const VERSION = "1.110.1";
+const VERSION = "1.111.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "Paperless-Ordnung";
 const ASSISTENT = "pebs_assistent";

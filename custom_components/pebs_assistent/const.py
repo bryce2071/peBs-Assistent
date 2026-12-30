@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.110.1"
+VERSION = "1.111.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)

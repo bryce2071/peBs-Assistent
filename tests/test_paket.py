@@ -256,3 +256,14 @@ def test_keine_antwort_nur_ohne_antwort():
     stelle = karte.index("if (res.beleg_listen) this._belegListen = res.beleg_listen;")
     danach = karte[stelle:stelle + 400]
     assert danach.index("} else aus.push(") < danach.index("catch (err)")
+
+
+def test_gruppe_oben_steht_zuerst():
+    """Ab 1.111.0: Bereiche mit `oben` stehen in „Zu tun“ als Allererstes, die anderen unter „Zu entscheiden“."""
+    karte = (PAKET / "frontend" / "pebs-assistent-karte.js").read_text(encoding="utf-8")
+    anfang = karte.index("  _zuTunHtml() {")
+    teil = karte[anfang:karte.index("\n  }\n", anfang)]
+    oben, hier, rest = (teil.index(x) for x in ('this._entsHtml(null, "oben")', "this._zuTunUebersicht(offen)",
+                                                'this._entsHtml(null, "rest")'))
+    assert oben < hier < rest
+    assert 'if (!k && teil && (teil === "oben") !== !!g.oben) continue;' in karte

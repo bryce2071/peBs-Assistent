@@ -1018,6 +1018,13 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `frontend/pdfjs` (Version `PDFJS_VERSION`, README dort) und wird erst beim ersten Dokument geladen. peBs
   Krankenkassenleistungen (ab 1.14.0, Dokumente unter Hinweisen) lädt es von hier (`/pebs_assistent_dateien/pdfjs/`,
   dort `PDFJS_STAND` = `PDFJS_VERSION`) – ändern sich Pfad, Dateinamen oder Version, dort mitziehen.
+- Ganz oben ab 1.111.0 (Karte; Wunsch des Nutzers vom 30.12.2026: Nachrichten auf dem Anrufbeantworter sollen im
+  Persönlichen Assistenten „immer ganz oben als Erstes“ stehen – Text zum Lesen, daneben Anhören und Löschen): Eine Gruppe
+  aus `assistent_offen` mit `oben: true` zeichnet `_entsHtml(null, "oben")` am Anfang von `_zuTunHtml` (vor Dubletten,
+  Meldungen, „Hier:“), die übrigen `_entsHtml(null, "rest")` unter „Zu entscheiden“ (dessen Zahl nennt nur sie; „N zu
+  entscheiden“ in „Hier:“ und am Reiter zählt alle). Sprung aus einer anderen Karte (`k`) unverändert. Nutzer: peBs
+  FRITZ!Box-Infos ab 1.11.0, Gruppe `ab` – ändert sich das Feld, dort (`kern._assistent_offen`, `logik.ab_gruppe`)
+  mitziehen. README „Für andere peBs-Karten“. Test: `test_gruppe_oben_steht_zuerst` (`tests/test_paket.py`).
 - Ab 1.55.0 (Karte): Feld `tabelle` eines Eintrags in „Zu entscheiden“ (`_entTabelleHtml`, Zeilen name, wert, einheit,
   hinweis, blass, unsicher; `tabelle_titel`) – immer offen unter dem Hinweis, nicht bei Verworfenem; Raster mit drei
   Spalten, unter 520 px der Hinweis in eigener Zeile. Mit offenem Formular (`auf`) fällt ein Hauptknopf ohne Formular

@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.110.1";
+const VERSION = "1.111.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -3835,13 +3835,13 @@ class PebsAssistentKarte extends HTMLElement {
     const rf = this._rueckfragen();
     // Ab 1.58.1: oben, was zu keinem Bereich gehört (Übersicht zum Hinspringen, Hinweise) – stand ein Hinweis zwischen
     // „Zu entscheiden“ und „Rückfragen an Claude“, sah er aus wie das Ende von „Kosten zuordnen“.
-    let html = this._dublettenHtml() + this._entMeldungenHtml() + this._zuTunUebersicht(offen);
+    let html = this._entsHtml(null, "oben") + this._dublettenHtml() + this._entMeldungenHtml() + this._zuTunUebersicht(offen);
     if (wartend.length) html += `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>${wartend.length} ${wartend.length === 1 ? "Dokument wird" : "Dokumente werden"} noch ausgewertet – ${this._sofortSatz()}</div>`;
     const zuBestaetigen = this._eintraege().filter((d) => d.rechnung?.stand === "vorschlag");
     if (zuBestaetigen.length) html += `<div class="hinweis zahlung"><ha-icon icon="mdi:bank-transfer"></ha-icon><div>${zuBestaetigen.length === 1 ? "Für eine Rechnung wurde eine mögliche Zahlung gefunden" : `Für ${zuBestaetigen.length} Rechnungen wurden mögliche Zahlungen gefunden`} – bitte bestätigen: ${zuBestaetigen.slice(0, 5).map((d) => `<button class="link" data-aktion="zeige" data-dok="${esc(d.id)}">${esc(this._titelVon(d))}</button>`).join(" · ")}${zuBestaetigen.length > 5 ? ` · <button class="link" data-aktion="tab" data-wert="zahlungen">alle ${zuBestaetigen.length}</button>` : ""}</div></div>`;
     const fehlt = this._eintraege().filter((d) => d.rechnung?.stand === "fehlt");
     if (fehlt.length) html += `<div class="hinweis zahlung fehlt"><ha-icon icon="mdi:bank-remove"></ha-icon><div>${fehlt.length === 1 ? `Für „${esc(this._titelVon(fehlt[0]))}“ fehlt die Buchung` : `Für ${fehlt.length} als bezahlt markierte Rechnungen fehlen die Buchungen`} in den Kontoauszügen – <button class="link" data-aktion="tab" data-wert="zahlungen">im Reiter Zahlungen ansehen</button></div></div>`;
-    html += this._entsHtml(null);
+    html += this._entsHtml(null, "rest");
     // Ab 1.58: die vier Bereiche (Zu entscheiden, Rückfragen an Claude, Rezepte einlösen, Aufgaben) als h3 mit
     // kräftigem Balken, Gruppen darin als h4 mit hellem Balken, zugeklappte Bereiche als Balken-Knopf (_bereichKnopf).
     // Jede Rückfrage als eigener Eintrag – zu Dokumenten, Mails und aus anderen Karten
@@ -7744,6 +7744,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Dieselben Aufgaben stehen in der To-do-Liste „Zu tun“ des peBs Assistenten – abhaken, Frist ändern oder umbenennen geht auch dort.`,
       `Pfeil rechts oder Dokumentname klappt das ganze Dokument auf: Zusammenfassung, Eckdaten, Ablage und Rückfrage an Claude. Aufgabe und Dokument stehen dann zusammen in einem kräftigen Rahmen und gleiten sanft ins Bild. Unter der Auswertung stehen dort <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – etwa um die Aufgabe in peBs Familienaufgaben jemandem aus der Familie zu geben.`,
       this._hass?.services?.pebs_einkaeufe?.beleg && `<b>Beleg prüfen (neu in 1.106):</b> Unter „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ stehen Kassenbelege, bei denen Claude nicht alles zuordnen konnte – als Formular mit dem Beleg daneben. Jeder steht zugeklappt da und nennt nur, was fehlt, Zeile für Zeile (neu in 1.109); „Beleg prüfen“ klappt das Formular auf. Jede Zeile des Belegs hat dort ihre Zeile in der Reihenfolge des Belegs – eingetragen ist nur, was zu lesen war. Trag ein, was fehlt (orange markiert, oben als Liste), und tipp „Abschließen“ – ist danach nichts mehr offen, verschwindet der Beleg; sonst bleibt er, bis er abgeschlossen ist. Stehen Beleg und Formular nebeneinander, verschiebt der Griff dazwischen die Mitte (neu in 1.108) – mehr Platz für den Beleg oder fürs Formular. Alles Weitere steht im Formular unter „Belegformular – so geht's“.`,
+      this._anbieter().length && `<b>Ganz oben (neu in 1.111.0):</b> Manche Integrationen stellen einen Bereich an den Anfang von „Zu tun“ – noch vor „Hier:“ und allen Hinweisen. So stehen die <b>Nachrichten auf dem Anrufbeantworter</b> (peBs FRITZ!Box-Infos ab 1.11.0) immer als Erstes da: mit dem gesprochenen Text zum Lesen, „Nachricht anhören“ und „In der FRITZ!Box löschen“. Sie zählen bei „zu entscheiden“ mit; die Zahl im Balken „Zu entscheiden“ nennt nur die Bereiche darunter.`,
       this._anbieter().length && `<b>Zu entscheiden</b> (oben): Einträge anderer peBs-Integrationen, z. B. vom Fahrtenbuch oder der Kostenaufstellung (Gruppe und Kategorie wählen). „Als Tankung eintragen“ fragt nur, was fehlt (meist km-Stand, bei Kontozahlungen auch Liter); „Kein Tankbeleg“ bzw. „Verwerfen“ nimmt den Eintrag weg – unter „Verworfen“ lässt er sich wiederherstellen. Zum Beleg einer Zahlung: „Beleg hochladen“. Unter einem Eintrag steht zugeklappt „Dazu in anderen Integrationen“, wenn andere peBs-Integrationen etwas dazu wissen (Buchung, Kassenzettel, Dokument …) – antippen klappt es auf.`,
       this._anbieter().length && `<b>Bereiche zuklappen (neu in 1.46):</b> Ein Bereich unter „Zu entscheiden“ mit mehr als ${ENT_ZU_AB} Einträgen ist zugeklappt – so bist du schnell beim nächsten. Den ganzen Balken antippen klappt auf oder zu; rechts darin steht, was ein Tipp tut – „zuklappen“ bzw. „aufklappen“; seit 1.58.2 steht „… zuklappen“ zusätzlich rechtsbündig am Ende jedes offenen Bereichs – danach steht der zugeklappte Balken oben im Bild. Was du wählst, merkt sich dieser Browser je Bereich.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Hat eine Zahlung unter „Zu entscheiden“ keine Datei – etwa eine Buchung bei „Kosten zuordnen“, eine Tankzahlung oder eine Gutschrift –, sucht „Beleg suchen“ in Paperless nach Dokumenten mit dem Betrag (auch „1.234,56“ und „1234,56“) oder einer Nummer aus dem Buchungstext (Steuer-, Rechnungs-, Kunden- oder Vertragsnummer), von gut einem Jahr vor bis zwei Monate nach der Zahlung. Die besten Treffer stehen darunter – mit Grund („Betrag … · Nummer …“) und der Stelle im Text; „Dokument anzeigen“ zeigt sie gleich hier. Kleinere Beträge als 5 € stehen auf zu vielen Belegen – dann wird nur nach Nummern gesucht. Nur für Administratoren; geändert wird dabei nichts.`,
@@ -9978,16 +9979,20 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   /* Abschnitt „Zu entscheiden“ – im Sprung (k) nur die gewünschte Gruppe. */
-  _entsHtml(k) {
-    if (this._ents === null) return this._anbieter().length ? `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Lade Entscheidungen …</div>` : "";
+  /* teil (ab 1.111.0, nur ohne Sprung k): "oben" = nur Bereiche, die die Integration mit `oben: true` schickt – sie
+     stehen als Allererstes in „Zu tun“, noch vor Übersicht und Hinweisen (Wunsch des Nutzers vom 30.12.2026 für die
+     Nachrichten auf dem Anrufbeantworter); "rest" = alle anderen unter „Zu entscheiden“. */
+  _entsHtml(k, teil) {
+    if (this._ents === null) return teil === "oben" ? "" : this._anbieter().length ? `<div class="hinweis"><ha-icon icon="mdi:timer-sand"></ha-icon>Lade Entscheidungen …</div>` : "";
     let html = "";
     let anzahl = 0;
-    this._entPaarErster = null;
+    if (teil !== "rest") this._entPaarErster = null;
     for (const a of this._ents) {
       if (k && k.ziel && k.ziel !== a.domain) continue;
       if (a.fehler) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>${esc(a.name)}</b><div>${esc(a.fehler)}</div></div></div>`;
       for (const g of a.gruppen || []) {
         if (k && k.gruppe && k.gruppe !== g.key) continue;
+        if (!k && teil && (teil === "oben") !== !!g.oben) continue;
         const liste = g.eintraege || [];
         const weg = g.verworfen || [];
         if (!liste.length && !k) continue;
@@ -10019,6 +10024,7 @@ class PebsAssistentKarte extends HTMLElement {
       const zurueck = k.zurueck && this._entGruppe(k.ziel, k.gruppe)?.eintraege?.length > 2 ? `<div class="knoepfe"><button class="knopf klein" data-aktion="zurueck"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${esc(k.zurueckText || "Zurück")}</span></button></div>` : "";
       return html + zurueck;
     }
+    if (teil === "oben") return html ? `<div class="ents ents-oben" data-anker="ents-oben">${html}</div>` : "";
     return html ? `<div class="ents" data-anker="ents"><h3><ha-icon icon="mdi:scale-balance"></ha-icon>Zu entscheiden${anzahl ? `<span class="zahl">${anzahl}</span>` : ""}</h3>${html}</div>` : "";
   }
 
