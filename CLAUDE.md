@@ -1499,3 +1499,18 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Aufgabentext anzupassen.
 - Ändern sich Felder des Formulars oder der Dienste `beleg`/`beleg_stand`: im Repo peBs-ha-einkaeufe (`beleg.py`,
   `kern._belege_melden`, `kern._beleg_dienst`) mitziehen. Tests: `tests/test_beleg.py`.
+
+## Auswahllisten von A bis Z (gemeinsamer Baustein, ab 1.110.0)
+
+- Regel für alle peBs-Karten (Wunsch des Nutzers vom 30.12.2026): alle Pull-Down-Felder alphabetisch von A bis Z – deutsch
+  sortiert, Groß/klein egal, Umlaute beim Grundbuchstaben, Zahlen nach ihrem Wert.
+- Baustein `PebsAz` (steht vor „✕ zum Leeren“, in allen peBs-Karten gleich – Änderungen überall mitziehen), eingebunden mit
+  `PebsAz.anbinden(…)` direkt nach `PebsLeeren.anbinden(…)`. Er sortiert nach jedem Zeichnen jede `<datalist>` und jedes
+  `<select>` mit dem Attribut `data-pebs-az`; die Auswahl bleibt erhalten. Oben bleiben Einträge mit leerem Wert („alle“,
+  „automatisch“, „bitte wählen“), unten Einträge zum Neuanlegen (Wert beginnt mit „+“ oder „__“, oder ist „-“).
+- Kein `data-pebs-az` bekommen Listen mit eigener Reihenfolge: Zeiträume, Jahre, Sortierung, Zustand, Einheiten, Stufen,
+  Ja/Nein. Eine `<datalist>` mit eigener Reihenfolge bekommt `data-pebs-az="aus"`.
+- Hier gekennzeichnet – `pebs-assistent-karte.js`: `class="vt-wahl"`, `class="feld" name="m-ziel"`, `class="feld" name="postfach"`, `class="feld" data-key="${esc(fk)}" data-feld="${p}fuer"`.
+- Neue Auswahllisten mit Namen (Personen, Kategorien, Konten, Gruppen …) immer mit `data-pebs-az` anlegen. Vorbild für
+  Sortieren schon beim Erzeugen: peBs Geräteverwaltung (`az`, `azPaare`). Erklärt zugeklappt in der Hilfe der Karte
+  („Auswahllisten von A bis Z“).

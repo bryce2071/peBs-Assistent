@@ -70,7 +70,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.109.1";
+const VERSION = "1.110.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -1231,6 +1231,57 @@ const pebsStand = (zeit) => {
   return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
 };
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ Auswahllisten von A bis Z (gleich in allen peBs-Karten)
+// Regel des Nutzers (30.12.2026): Auswahllisten sind alphabetisch von A bis Z sortiert – deutsch, Groß/klein egal, Umlaute
+// beim Grundbuchstaben, Zahlen nach ihrem Wert. Sortiert werden alle <datalist> (Vorschläge beim Tippen) und jedes
+// <select> mit dem Attribut data-pebs-az. Oben bleiben Einträge mit leerem Wert („alle“, „automatisch“, „bitte wählen“),
+// unten Einträge zum Neuanlegen (Wert beginnt mit „+“ oder „__“, oder ist „-“). Die Auswahl bleibt erhalten. Kein
+// data-pebs-az bekommen Listen mit eigener Reihenfolge: Zeiträume, Jahre, Sortierung, Zustand, Einheiten, Stufen.
+// Eine <datalist> mit eigener Reihenfolge bekommt data-pebs-az="aus".
+// Einbinden: PebsAz.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsAz {
+  static vergleich(a, b) {
+    return String(a ?? "").localeCompare(String(b ?? ""), "de", { sensitivity: "base", numeric: true });
+  }
+
+  static ordnen(wurzel) {
+    for (const liste of wurzel.querySelectorAll("select[data-pebs-az], datalist")) {
+      if (liste.getAttribute("data-pebs-az") === "aus") continue;
+      const wahl = liste.tagName === "SELECT";
+      const vorher = wahl ? liste.value : null;
+      let bewegt = false;
+      for (const eltern of [liste, ...liste.querySelectorAll("optgroup")]) {
+        const alt = [...eltern.children].filter((o) => o.tagName === "OPTION");
+        if (alt.length < 2) continue;
+        const neu = alt.map((o, i) => {
+          const wert = o.hasAttribute("value") ? o.getAttribute("value") : o.textContent.trim();
+          const rang = !wahl ? 1 : wert === "" ? 0 : /^(\+|__)|^-$/.test(wert) ? 2 : 1;
+          return { o, i, rang, text: (wahl ? o.textContent : wert || o.textContent).trim() };
+        }).sort((a, b) => a.rang - b.rang || (a.rang === 1 ? PebsAz.vergleich(a.text, b.text) : 0) || a.i - b.i).map((x) => x.o);
+        if (neu.every((o, i) => o === alt[i])) continue;
+        const platz = alt.map((o) => { const p = document.createComment(""); eltern.replaceChild(p, o); return p; });
+        platz.forEach((p, i) => eltern.replaceChild(neu[i], p));
+        bewegt = true;
+      }
+      if (bewegt && wahl && liste.value !== vorher) liste.value = vorher;
+    }
+  }
+
+  static anbinden(wurzel) {
+    if (!wurzel || PebsAz.gebunden.has(wurzel) || typeof MutationObserver === "undefined") return;
+    PebsAz.gebunden.add(wurzel);
+    const beobachter = new MutationObserver(() => lauf());
+    const lauf = () => {
+      beobachter.disconnect(); // das eigene Umsortieren nicht wieder beobachten
+      try { PebsAz.ordnen(wurzel); } catch (_e) { /* eine Liste, die sich nicht sortieren lässt, bleibt, wie sie ist */ }
+      beobachter.observe(wurzel, { childList: true, subtree: true });
+    };
+    lauf();
+  }
+}
+PebsAz.gebunden = new WeakSet();
+// ------------------------------------------------------------------ Ende „Auswahllisten von A bis Z“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -2966,6 +3017,7 @@ class PebsAssistentKarte extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._mk = new PebsMarkieren(this.shadowRoot);
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
     PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
     this._tab = null;
     this._filter = "alle";
@@ -5777,7 +5829,7 @@ class PebsAssistentKarte extends HTMLElement {
   }
 
   _korrekturWahl(d, domain, eintrag, tun, titel, wahl, aktuell) {
-    return `<select class="vt-wahl" data-tun="${tun}" data-dok="${esc(d.id)}" data-domain="${esc(domain)}" data-eintrag="${esc(eintrag || "")}" aria-label="${esc(titel)}"><option value="">${esc(titel)}</option>${wahl.filter((o) => String(o.wert) !== String(aktuell || "")).map((o) => `<option value="${esc(o.wert)}">${esc(o.name)}</option>`).join("")}</select>`;
+    return `<select data-pebs-az class="vt-wahl" data-tun="${tun}" data-dok="${esc(d.id)}" data-domain="${esc(domain)}" data-eintrag="${esc(eintrag || "")}" aria-label="${esc(titel)}"><option value="">${esc(titel)}</option>${wahl.filter((o) => String(o.wert) !== String(aktuell || "")).map((o) => `<option value="${esc(o.wert)}">${esc(o.name)}</option>`).join("")}</select>`;
   }
 
   async _korrigieren(dok, domain, aktion, eintrag = "", wert = "") {
@@ -6791,7 +6843,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (f === "entfernen") return `<div class="frage"><b>${mails} aus der Liste nehmen?</b><div class="klein">Im Postfach bleiben sie, wie sie sind; hier kommen sie nicht wieder.</div>${weg}${ja("Aus der Liste nehmen", "mdi:playlist-remove", "rot-voll")}</div>`;
     const w = this._mailWahlVon({ id: "*mark" });
     const ziele = this._mailZiele();
-    return `<div class="frage abschluss"><b>${mails} als Dokument übernehmen?</b><div class="klein">Je Mail, was Claude vorschlägt, sonst die Dokument-Anhänge, sonst der Mailtext als PDF.</div>${ziele.length > 1 ? `<div class="ms-ziel"><span class="klein">Ziel</span><select class="feld" name="m-ziel" data-mail="*mark">${ziele.map((z) => `<option value="${esc(z.wert)}" ${w.ziel === z.wert ? "selected" : ""}>${esc(z.name)}</option>`).join("")}</select></div>` : ""}${ja("Übernehmen", "mdi:file-move-outline")}</div>`;
+    return `<div class="frage abschluss"><b>${mails} als Dokument übernehmen?</b><div class="klein">Je Mail, was Claude vorschlägt, sonst die Dokument-Anhänge, sonst der Mailtext als PDF.</div>${ziele.length > 1 ? `<div class="ms-ziel"><span class="klein">Ziel</span><select data-pebs-az class="feld" name="m-ziel" data-mail="*mark">${ziele.map((z) => `<option value="${esc(z.wert)}" ${w.ziel === z.wert ? "selected" : ""}>${esc(z.name)}</option>`).join("")}</select></div>` : ""}${ja("Übernehmen", "mdi:file-move-outline")}</div>`;
   }
 
   /* Aktion für alle angekreuzten ausführen (el: der Knopf, zeigt „Wird ausgeführt …“). */
@@ -6995,7 +7047,7 @@ class PebsAssistentKarte extends HTMLElement {
     const ziele = this._mailZiele();
     const ziel = ziele.find((z) => z.wert === w.ziel) || ziele[ziele.length - 1];
     html += `<div class="ms-teil"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon>Für alle angehakten</div>`;
-    if (ziele.length > 1) html += `<div class="ms-ziel"><span class="klein">Als Dokument mit Ziel</span><select class="feld" name="m-ziel" data-mail="*auswahl">${ziele.map((z) => `<option value="${esc(z.wert)}" ${ziel?.wert === z.wert ? "selected" : ""}>${esc(z.name)}</option>`).join("")}</select></div>`;
+    if (ziele.length > 1) html += `<div class="ms-ziel"><span class="klein">Als Dokument mit Ziel</span><select data-pebs-az class="feld" name="m-ziel" data-mail="*auswahl">${ziele.map((z) => `<option value="${esc(z.wert)}" ${ziel?.wert === z.wert ? "selected" : ""}>${esc(z.name)}</option>`).join("")}</select></div>`;
     const knopf = (aktion, icon, text, klasse = "") => `<button class="knopf klein ${klasse}" data-aktion="msammel-frage" data-wert="${aktion}" ${this._mSammelGesperrt(aktion, st, label) ? "disabled" : ""}><ha-icon icon="${icon}"></ha-icon>${text}</button>`;
     html += `<div class="knoepfe">${knopf("erledigt", "mdi:check", "Alle erledigt", "flach")}${knopf("uebernehmen", "mdi:file-move-outline", ziel && ziel.wert !== "dokument" ? `Alle an ${esc(ziel.name)}` : "Alle als Dokument", "flach")}${knopf("loeschen", "mdi:trash-can-outline", "Alle im Postfach löschen", "flach rot")}${knopf("spam", "mdi:alert-octagon-outline", "Alle in den Spam", "flach rot")}</div>`;
     if (s.frage) {
@@ -7395,7 +7447,7 @@ class PebsAssistentKarte extends HTMLElement {
     const vorschlag = (m.ziel_vorschlag || [])[0];
     const optionen = ziele.map((z) => `<option value="${esc(z.wert)}" ${w.ziel === z.wert ? "selected" : ""}>${esc(z.name)}${z.wert === vorschlag ? " – Vorschlag von Claude" : ""}</option>`).join("");
     const mailZiel = ziele.find((z) => z.wert === w.ziel)?.mail;
-    html += `<div class="m-form"><select class="feld" name="m-ziel" data-mail="${esc(m.id)}">${optionen}</select>`;
+    html += `<div class="m-form"><select data-pebs-az class="feld" name="m-ziel" data-mail="${esc(m.id)}">${optionen}</select>`;
     if (!mailZiel) {
       html += (m.anhaenge || []).map((x) => `<label class="schalter ${x.dokument ? "" : "aus"}"><input type="checkbox" name="m-anhang" data-mail="${esc(m.id)}" value="${x.nr}" ${w.anhaenge.has(x.nr) ? "checked" : ""} ${x.dokument ? "" : "disabled"}><span><ha-icon icon="mdi:paperclip"></ha-icon> ${esc(x.name)} <small>${groesse(x.groesse || 0)}${x.dokument ? "" : " – nicht als Dokument"}${(m.uebernehmen || []).includes(x.name) ? " – Vorschlag von Claude" : ""}</small></span></label>`).join("");
       html += `<label class="schalter"><input type="checkbox" name="m-pdf" data-mail="${esc(m.id)}" ${w.mail_pdf ? "checked" : ""}><span><ha-icon icon="mdi:file-pdf-box"></ha-icon> Mailtext als PDF${(m.uebernehmen || []).includes("mail") ? " <small>– Vorschlag von Claude</small>" : ""}</span></label>`;
@@ -7506,7 +7558,7 @@ class PebsAssistentKarte extends HTMLElement {
     const faecher = pf.postfaecher || [];
     let html = `<h4 data-anker="e:postfach"><ha-icon icon="mdi:email-sync-outline"></ha-icon> E-Mail-Postfach</h4>`;
     if (!faecher.length && !pf.an) return html + `<div class="klein">Dafür zuerst die IMAP-Integration einrichten (Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → IMAP; bei Gmail mit App-Passwort). Ihr Zugang wird hier mitbenutzt.</div>`;
-    html += `<select class="feld" name="postfach"><option value="" ${pf.an ? "" : "selected"}>Aus – keine Mails</option>${faecher.map((f) => `<option value="${esc(f.wert)}" ${pf.quelle === f.wert ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>`;
+    html += `<select data-pebs-az class="feld" name="postfach"><option value="" ${pf.an ? "" : "selected"}>Aus – keine Mails</option>${faecher.map((f) => `<option value="${esc(f.wert)}" ${pf.quelle === f.wert ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>`;
     if (!pf.an) return html + `<div class="klein">Der Assistent liest nur: Im Postfach wird nichts als gelesen markiert, verschoben oder gelöscht – außer du legst eine Mail per Knopf in Gmail ab, löschst sie oder verschiebst sie in den Spam-Ordner.</div>`;
     if (!pf.eintrag_da) html += `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Die gewählte IMAP-Integration gibt es nicht mehr – bitte ein Postfach wählen.</div></div>`;
     html += `<div class="kacheln">
@@ -7617,6 +7669,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Neu in 1.39 – Paperless aufräumen lassen:</b> In der Karte <b>Paperless-Ordnung</b> (peBs Strom &amp; Wasser) hat jeder passende Befund einen Knopf, mit dem Claude die Arbeit erledigt – Tags vergeben, Korrespondenten oder Dokumenttypen zuordnen, sprechende Titel, Datum prüfen, Posteingang abarbeiten, mögliche Doppel prüfen. Das kommt als Auftrag hierher (je 20 Dokumente ein Teil, unter „Zu tun“ › „Rückfragen an Claude“) und wird von derselben Claude-Aufgabe erledigt. Claude entscheidet nur; eintragen tut der Assistent selbst und geprüft: nur Dokumente des Auftrags, vorhandene Namen (neue Korrespondenten mit „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs- und Sondertags nie. Neue Tags oder Dokumenttypen und das Löschen von Doppeln schlägt Claude nur vor – umgesetzt wird erst mit „Übernehmen“ in der Paperless-Ordnung (Doppel kommen in den Papierkorb von Paperless, vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument; mit Archivnummer oder vom Assistenten geführte Dokumente werden nie gelöscht). „Rückgängig“ nimmt alles zurück, was seitdem niemand von Hand geändert hat, und holt gelöschte Doppel aus dem Papierkorb.`,
       `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
+      `<b>Auswahllisten von A bis Z (neu in 1.110):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.`,
       `<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.`,
       `<b>Zuletzt aktualisiert (neu in 1.92):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.`,
       `<b>Neu laden und Neu auswerten:</b> Drückst du das ⟳ oben, dreht es sich mit pulsierendem Ring, bis Dokumente und Entscheidungen neu geladen sind – danach kurz ein grünes ✓. „Neu auswerten“ an einem Dokument dreht sein ⟳ mit Lichtstreifen, bis die neue Auswertung angefordert ist („Angefordert“ mit ✓, sonst rot mit dem Grund).`,
@@ -10543,7 +10596,7 @@ class PebsAssistentKarte extends HTMLElement {
             ${ein("einzelpreis", "Einzelpreis (€)", this._belegZahl(b.einzelpreis), "beleg-z-zahl", `inputmode="decimal" data-beleg-rechnen="${esc(fk)}" data-beleg-teil="einzelpreis"`)}
             ${ein("preis", "Gesamtpreis (€)", this._belegZahl(b.preis), "beleg-z-zahl", `inputmode="decimal" data-beleg-rechnen="${esc(fk)}" data-beleg-teil="preis"`)}
             <label class="ent-feld beleg-z-kat"><span>Gehört zu (tippen zum Suchen)</span><input class="feld" data-key="${esc(fk)}" data-feld="${p}kat" data-beleg-kat="${esc(fk)}" data-pebs-x="aus" value="${esc(kat)}" placeholder="– bitte wählen –" autocomplete="off" role="combobox" aria-expanded="false"><div class="beleg-kat-liste" hidden></div></label>
-            <label class="ent-feld beleg-z-fuer"><span>Für</span><select class="feld" data-key="${esc(fk)}" data-feld="${p}fuer">${(L.personen || []).map((x) => `<option value="${esc(x.wert)}" ${fuer === x.wert ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+            <label class="ent-feld beleg-z-fuer"><span>Für</span><select data-pebs-az class="feld" data-key="${esc(fk)}" data-feld="${p}fuer">${(L.personen || []).map((x) => `<option value="${esc(x.wert)}" ${fuer === x.wert ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
           </div>
         </div>`;
     }).join("");
@@ -11675,6 +11728,7 @@ class PebsChatArchivKarte extends HTMLElement {
     PebsPosition.anbinden(this.shadowRoot); // Position halten (gemeinsamer Baustein)
     this._mk = new PebsMarkieren(this.shadowRoot); // Text markieren und kopieren
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren im Suchfeld
+    PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
     PebsAktualisieren.anbinden(this.shadowRoot); // animierter Aktualisieren-Knopf
     this._caDaten = null; // Antwort von chats (Liste, Ordner)
     this._caSuche = "";
