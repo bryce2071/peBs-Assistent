@@ -1538,3 +1538,15 @@ def test_rueckfrage_zaehlt_und_ort():
     o = logik.ort_schluessel
     assert o("/dashboard-finanzen/kontoauszuege?pebs_suche=x#oben") == "dashboard-finanzen/kontoauszuege"
     assert o("/pebs-news") == "pebs-news/" and o("lovelace/1/mehr") == "lovelace/1" and o("") == "" and o(None) == ""
+
+
+def test_aehnlich_vorpruefung_aendert_nichts():
+    """Ab 1.110.1: Die schnelle Vorprüfung sortiert nur aus, was auch der volle Vergleich ablehnt."""
+    from difflib import SequenceMatcher
+    worte = ["stadtwerke", "stadtwerk", "stadwerke", "musterstadt", "musterstaedter", "wasserwerke", "bau", "bauer", "baeuer",
+             "energie", "energien", "genergie", "eiregne", "technik", "technika", "versicherung", "versicherungen"]
+    for a in worte:
+        for b in worte:
+            for grenze in (0.8, 0.88):
+                voll = a == b or (len(a) >= 5 and len(b) >= 5 and SequenceMatcher(None, a, b).ratio() >= grenze)
+                assert logik._aehnlich(a, b, grenze) is voll, (a, b, grenze)

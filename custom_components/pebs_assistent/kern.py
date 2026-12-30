@@ -5518,11 +5518,8 @@ class Dokumentenimport:
             await luft.holen()
             if self._eintrag(dok["id"]) is not dok or self._vollstaendig(dok) or self._doppelt(dok):
                 continue  # inzwischen entfernt oder von Hand erledigt
-            eigene = set(self._zahlung_ids(dok))
-            fremde = {n for k, v in nummern.items() if k != dok["id"] for n in v}
-            erg = logik.zahlung_finden(r, buchungen, vergeben=vergeben - eigene,
-                                       abgelehnt=set(dok.get("zahlung_abgelehnt") or []), haeufig=haeufig,
-                                       fremde_nummern=fremde, dok_id=dok["id"], heute=heute)
+            if (erg := await self._zahlung_im_hintergrund(dok, r, buchungen, vergeben, nummern, haeufig, heute)) is None:
+                continue
             if erg["stand"] in ("bezahlt", "teilweise"):
                 neu_belege += self._zahlung_setzen(dok, r, erg["buchungen"], grund=erg.get("grund") or "",
                                                    hinweis=erg.get("hinweis") or "",
@@ -5551,11 +5548,8 @@ class Dokumentenimport:
             await luft.holen()
             if self._eintrag(m["id"]) is not m or self._vollstaendig(m) or self._doppelt(m):
                 continue
-            eigene = set(self._zahlung_ids(m))
-            fremde = {n for k, v in nummern_mails.items() if k != m["id"] for n in v}
-            erg = logik.zahlung_finden(r, buchungen, vergeben=vergeben - eigene,
-                                       abgelehnt=set(m.get("zahlung_abgelehnt") or []), haeufig=haeufig,
-                                       fremde_nummern=fremde, dok_id=m["id"], heute=heute)
+            if (erg := await self._zahlung_im_hintergrund(m, r, buchungen, vergeben, nummern_mails, haeufig, heute)) is None:
+                continue
             if erg["stand"] in ("bezahlt", "teilweise"):
                 neu_belege += self._zahlung_setzen(m, r, erg["buchungen"], grund=erg.get("grund") or "",
                                                    hinweis=erg.get("hinweis") or "",
@@ -5623,6 +5617,26 @@ class Dokumentenimport:
         return {"ok": True, "geprueft": len(pruefen), "bezahlt": bezahlt, "teilweise": teilweise,
                 "vorschlaege": vorschlaege, "unklar": vorschlaege, "bis": bis, "text": ", ".join(teile),
                 **({"suche": gesucht} if suche else {})}
+
+    async def _zahlung_im_hintergrund(self, e: dict[str, Any], r: dict[str, Any], buchungen: list[dict[str, Any]],
+                               vergeben: set[str], nummern: dict[str, set[str]], haeufig: set[str], heute: date
+                               ) -> dict[str, Any] | None:
+        """Ab 1.110.1: logik.zahlung_finden für einen Eintrag im Hintergrund – eine einzige Rechnung gegen alle Buchungen
+        hielt Home Assistant sonst 1 bis 2 Sekunden an. Der Hintergrund bekommt nur Kopien bzw. Listen dieses Abgleichs.
+        None: Der Eintrag wurde inzwischen entfernt, bezahlt, aussortiert oder ein Vorschlag verworfen – nichts tun."""
+        eid, eigene, nein = e["id"], set(self._zahlung_ids(e)), set(e.get("zahlung_abgelehnt") or [])
+        frei = vergeben - eigene
+
+        def rechnen() -> dict[str, Any]:
+            fremde = {n for k, v in nummern.items() if k != eid for n in v}
+            return logik.zahlung_finden(r, buchungen, vergeben=frei, abgelehnt=nein, haeufig=haeufig,
+                                        fremde_nummern=fremde, dok_id=eid, heute=heute)
+
+        erg = await self.hass.async_add_executor_job(rechnen)
+        if self._eintrag(eid) is not e or self._vollstaendig(e) or self._doppelt(e) \
+                or set(self._zahlung_ids(e)) != eigene or set(e.get("zahlung_abgelehnt") or []) != nein:
+            return None
+        return erg
 
     def _gruendlich_suchen(self, eid: str, eintrag: list[tuple[dict[str, Any], dict[str, Any]]],
                            buchungen: list[dict[str, Any]], haeufig: set[str], nummern: dict[str, set[str]],

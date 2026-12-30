@@ -6,6 +6,7 @@ import copy
 import io
 import os
 from pathlib import Path
+import threading
 
 from PIL import Image
 import pytest
@@ -2424,3 +2425,43 @@ async def test_anzeige_wird_in_stuecken_und_nur_einmal_gerechnet(hass, paperless
     with pytest.raises(kern_modul.HomeAssistantError):
         await abgebrochen
     assert kern._ergebnis_lauf is None
+
+
+async def test_abgleich_rechnet_im_hintergrund(hass, paperless, webdav, monkeypatch):
+    """Ab 1.110.1: Die Suche nach der Zahlung läuft in einem eigenen Thread. Was in dieser Zeit entfernt oder verworfen
+    wird, fasst der Abgleich nicht mehr an."""
+    kern = await einrichten(hass, paperless, webdav)
+    FakeKontoauszuege(hass, [buchung(i, "2026-12-05", -100.0 - i, f"Firma{i} Musterstadt", f"Rechnung RE{70000 + i}")
+                             for i in range(1, 4)])
+    d = await ausgewertet(hass, kern)
+    for i in range(1, 4):
+        aus = {**copy.deepcopy(d["auswertung"]), "titel": f"Rechnung {i}", "absender": f"Firma{i} Musterstadt",
+               "zahlung": {"betrag": 100.0 + i, "empfaenger": f"Firma{i} Musterstadt", "art": "ueberweisung",
+                           "referenz": f"RE{70000 + i}"},
+               "eckdaten": [{"name": "Rechnungsnummer", "wert": f"RE{70000 + i}"}]}
+        kern.daten["dokumente"][f"dtest{i}"] = {**copy.deepcopy(d), "id": f"dtest{i}", "auswertung": aus, "aufgaben": [],
+                                                "zahlungsreferenzen": [], "paperless_id": 9000 + i}
+        kern.daten["dokumente"][f"dtest{i}"].pop("zahlung", None)
+    haupt, faeden = threading.get_ident(), {}
+    original = kern_modul.logik.zahlung_finden
+
+    def finden(*args, **kwargs):
+        faeden[kwargs["dok_id"]] = threading.get_ident()
+        return original(*args, **kwargs)
+
+    async def im_thread(funktion, *args):
+        erg = await asyncio.get_running_loop().run_in_executor(None, funktion, *args)
+        if "dtest1" in faeden and "dtest1" in kern.daten["dokumente"]:
+            entfernt.append(kern.daten["dokumente"].pop("dtest1"))
+        if "dtest2" in faeden:  # inzwischen von Hand „Nein, das ist sie nicht“
+            kern.daten["dokumente"]["dtest2"]["zahlung_abgelehnt"] = ["fg:2"]
+        return erg
+
+    entfernt = []
+    monkeypatch.setattr(kern_modul.logik, "zahlung_finden", finden)
+    monkeypatch.setattr(hass, "async_add_executor_job", im_thread)
+    assert (await kern._zahlungen_abgleichen())["ok"]
+    assert {"dtest1", "dtest2", "dtest3"} <= set(faeden) and haupt not in faeden.values()
+    assert entfernt and "zahlung" not in entfernt[0]
+    assert "zahlung" not in kern.daten["dokumente"]["dtest2"]
+    assert kern.daten["dokumente"]["dtest3"]["zahlung"]["vollstaendig"]

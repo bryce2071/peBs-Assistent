@@ -1284,6 +1284,12 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   (`_dok_anzeige` je Dokument, `_anzeige_teile` je Übersicht) und nur einmal für alle, die gleichzeitig fragen; nach
   `SIGNAL_NEU` rechnet der Nächste neu. Neues, das über alle Dokumente rechnet, in `_anzeige_teile` aufnehmen. `ergebnis()`
   bleibt für Tests. Test: `test_anzeige_wird_in_stuecken_und_nur_einmal_gerechnet`.
+- **Ab 1.110.1 (Abgleich im Hintergrund):** Nach 1.103.2 blieben am 30.12.2026 nach jedem Start 10–15 Stillstände von 1–2 s: Schon
+  eine Rechnung gegen alle Buchungen dauert so lange, dazwischen gibt es keine Pause. Jetzt läuft `logik.zahlung_finden` je Eintrag
+  im Hintergrund (`_zahlung_im_hintergrund`; prüft danach, ob der Eintrag noch derselbe ist, sonst None = nichts tun). `_aehnlich`
+  ist gemerkt (`lru_cache`) und sortiert über Länge und gemeinsame Buchstaben vor. Nachgemessen mit erfundenen Daten (800 Rechnungen,
+  10.000 Buchungen): gleiches Ergebnis, 32 → 16 s insgesamt, typische längste Pausen 0,2 → 0,05 s. Tests:
+  `test_abgleich_rechnet_im_hintergrund`, `test_aehnlich_vorpruefung_aendert_nichts`.
 - **Ab 1.103.2 (Zahlungsabgleich in Stücken):** Die Messung in peBs Logs-Auswertung (`stillstand.py`) zeigte am 29.12.2026,
   gut zwei Minuten nach dem Start, 29 Sekunden Stillstand am Stück im Abgleich (die App zeigte „Verbindung getrennt“, es sah
   aus wie ein Neustart) und 10 Sekunden bei `kosten_belege`. Ursache: `zahlung_finden` für jede Rechnung gegen alle

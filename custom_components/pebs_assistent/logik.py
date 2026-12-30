@@ -12,6 +12,7 @@ import base64
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 import io
 import json
 import math
@@ -2782,8 +2783,19 @@ def empfaenger_suchwoerter(name: Any, anzahl: int = 2) -> str:
     return " ".join(list(dict.fromkeys(reihe))[:anzahl])
 
 
+@lru_cache(maxsize=50_000)
 def _aehnlich(a: str, b: str, grenze: float) -> bool:
-    return a == b or (len(a) >= 5 and len(b) >= 5 and SequenceMatcher(None, a, b).ratio() >= grenze)
+    """Ab 1.110.1 gemerkt (dieselben Wörter stehen in vielen Buchungen) und mit Vorprüfung: Aus Länge und gemeinsamen
+    Buchstaben folgt, wie ähnlich zwei Wörter höchstens sein können (wie real_quick_ratio und quick_ratio). Liegt das
+    unter der Grenze, braucht es den teuren Vergleich nicht."""
+    if a == b:
+        return True
+    lang = len(a) + len(b)
+    if len(a) < 5 or len(b) < 5 or 2.0 * min(len(a), len(b)) / lang < grenze:
+        return False
+    if 2.0 * sum(min(a.count(z), b.count(z)) for z in set(a)) / lang < grenze:
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= grenze
 
 
 def _empfaenger_passt(woerter: tuple[set[str], set[str]], b: dict[str, Any]) -> tuple[bool, bool]:
