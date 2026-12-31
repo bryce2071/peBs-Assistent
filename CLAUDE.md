@@ -84,6 +84,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 ## Erklärungen in der Karte
 
 - Jede neue oder geänderte Funktion auch in den zugeklappten Erklärungen der Karte beschreiben – „Wichtig zu wissen“ (`_hilfeAllgemein`), „So funktioniert's“ des betroffenen Reiters (`_hilfeTab`) und, wo eine Funktion einen eigenen Kasten hat, dort (z. B. `_hilfe("pdf-passwort", …)`, `_hilfe("steuer-box", …)`, `_hilfe("verteilung", …)`) –, damit man sie später nachlesen kann.
+- Seit 1.112.0 stehen „Wichtig zu wissen“ und „So funktioniert's“ nur noch hinter dem Fragezeichen über der Karte, die Einstellungen hinter dem Zahnrad (siehe „Fragezeichen und Zahnrad“ am Ende) – nicht wieder in einen Reiter bauen.
 - Auf jeder beteiligten Seite: Nutzt eine Funktion eine andere peBs-Integration oder springt sie hierher (Hochladen, „Zu entscheiden“, Weitergeben), auch dort in deren Karte erklären.
 - Baustein `_hilfe(key, titel, punkte, nachsatz)`: `<details class="pebs-hilfe" data-hilfe="…">`, leere Punkte fallen weg; Aufgeklapptes bleibt beim Neuzeichnen offen (`_hilfeOffen`). Eingebaut am 7.12.2026 (1.6.0).
 
@@ -1528,3 +1529,41 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Neue Auswahllisten mit Namen (Personen, Kategorien, Konten, Gruppen …) immer mit `data-pebs-az` anlegen. Vorbild für
   Sortieren schon beim Erzeugen: peBs Geräteverwaltung (`az`, `azPaare`). Erklärt zugeklappt in der Hilfe der Karte
   („Auswahllisten von A bis Z“).
+
+## Fragezeichen und Zahnrad (ab 1.112.0, gemeinsamer Baustein `PebsLeiste`)
+
+- Regel des Nutzers für alle peBs-Karten (30.12.2026, Muster: peBs FRITZ!Box-Infos 1.14.0): Erklärungen stehen nur hinter
+  einem Fragezeichen, Einstellungen nur hinter einem Zahnrad – beide rechts außen in einer schmalen Zeile über der Karte.
+  Der Bereich geht direkt darunter auf: Erklärungen grün umrandet, Einstellungen blau (`#1976d2`), Kopf- und Fußzeile in
+  der Rahmenfarbe, beide schließen auf ganzer Breite; Abschnitte als Balken.
+- Bausteine `PebsKlappen` und `PebsLeiste` (unverändert aus peBs Familienaufgaben 1.25.0, Stand wie peBs-ha-youtube
+  1.26.5) stehen in beiden Kartendateien (in `pebs-assistent-karte.js` nach „Auswahllisten von A bis Z“, in
+  `pebs-paperless-ordnung-karte.js` vor „✕ zum Leeren“). `PebsKlappen.anbinden(shadowRoot)` in jeder Karte – gilt für
+  jedes `<details>`; keine eigenen Pfeile mehr (`pebs-hilfe-pfeil`, `ca-pfeil` entfernt).
+- Hauptkarte (`PebsAssistentKarte`): `_render()` ruft nach `_einsetzen(…)` `_plZeichnen()`. `hilfe` = [„Zum Reiter „…““,
+  `_hilfeTab(tab)`], [„Allgemein“, `_hilfeAllgemein()`]; `einst` = `_einstellungenHtml()` (in try/catch), `einstHilfe` =
+  `_hilfeTab("einstellungen")`. Ohne `schonen`: Der blaue Bereich wird bei jedem `_render` neu gesetzt und wie der Rest
+  in `_verdrahten` gebunden; während in ein Feld getippt wird, zeichnet `_renderSchonend` ohnehin nicht neu.
+  `neu` setzt vor `_render()` `this._ruhe = { liste: [], fokus: "" }` – sonst hielte das eigene Position-Halten
+  (`_ruhigVorher`) die Karte fest und der neue Bereich läge über dem Bild.
+- Den Reiter „Einstellungen“ gibt es nicht mehr (nicht in `TABS`). `_einstOeffnen(anker)` öffnet den blauen Bereich und
+  rollt zu dessen Anfang bzw. gleitet zum Abschnitt (`data-anker="e:…"` wie bisher); dorthin führen `data-aktion="tab"
+  data-wert="einstellungen"` (alle bisherigen Links), `_zuPdfPasswort()` und `tab: einstellungen` in der
+  Kartenkonfiguration (`_einstAuf`). In „Zu überweisen“ (`nur_tab`) springen sie wie bisher in den Assistenten.
+  „Als Standard“ erkennt die Einstellungen an `el.closest("#pl-einst-inhalt")`.
+- „Zu überweisen“ (`PebsZahlungenKarte`): nur Fragezeichen („Zu dieser Karte“), keine eigenen Einstellungen.
+- Chat-Archiv (`PebsChatArchivKarte`): `_caLeiste()` (in `_caKopfZeichnen`) – `hilfe` = `_caHilfeHtml()`, `einst` =
+  Inhalt von `_caEinstellungenHtml()` ohne `<details>`-Rahmen („Ordner in Synology Drive“), `schonen: true` (die Karte
+  zeichnet nur Teile neu und fängt Klicks an der Wurzel ab). Beides steht nicht mehr unter der Liste.
+- Paperless-Ordnung: als eigene Karte Fragezeichen mit „Wichtig zu wissen“; eingebettet im Assistenten (`_nurAufgaben`)
+  bleibt „So funktioniert's“ im Kasten (eigener Schattenbaum) und es gibt keine Zeile.
+- `pebsEinstellungenPlatz()` = `PebsLeiste.platz(this)` und `pebsVersion` in allen vier Karten („peBs Menü-Zahlen“ hängt
+  dort seine Schalter ein).
+- Bewusst an Ort und Stelle geblieben: die kurzen „so geht's“-Erklärungen einzelner Kästen (`_hilfe("ablesen" | "person" |
+  "ablage" | "verteilung" | "haushalt" | "pdf-passwort" | "steuer-box" | "m-sammel" | "beleg", …)`) – sie gehören zu
+  einem Kasten, der nur bei geöffnetem Dokument bzw. in den Einstellungen zu sehen ist. Offen, ob der Nutzer auch sie
+  hinter dem Fragezeichen will (31.12.2026 gefragt).
+- Geprüft am 31.12.2026 im Test-Browser (echtes Chrome, `tests/browser_beleg.html` mit erfundenen Daten): alle 6 Reiter
+  mit Erklärungen, Einstellungen öffnen, „Als Standard“ speichert, `_zuPdfPasswort`, `_einstOeffnen` rollt nach oben,
+  Zu überweisen, Chat-Archiv, Paperless-Ordnung. Nicht geprüft: Einstellungen mit echten Daten (Postfach, Haushalt,
+  Anweisung), eingebettete Paperless-Ordnung, Handy; im echten Home Assistant vom Nutzer noch nicht angesehen.
