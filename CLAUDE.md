@@ -1580,3 +1580,17 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   mit Erklärungen, Einstellungen öffnen, „Als Standard“ speichert, `_zuPdfPasswort`, `_einstOeffnen` rollt nach oben,
   Zu überweisen, Chat-Archiv, Paperless-Ordnung. Nicht geprüft: Einstellungen mit echten Daten (Postfach, Haushalt,
   Anweisung), eingebettete Paperless-Ordnung, Handy; im echten Home Assistant vom Nutzer noch nicht angesehen.
+
+## Sprung direkt zum Eintrag (ab 1.114.0)
+
+- Wunsch des Nutzers vom 31.12.2026: Alle Fragen und Entscheidungen der peBs-Karten zentral hier; ein Tipp in der
+  anderen Karte springt nicht nur zur Übersicht oder zur Gruppe, sondern genau zum Eintrag.
+- `window.pebsAssistent.oeffnen(hass, { ansicht: "entscheiden", ziel: DOMAIN, gruppe, eintrag: <id> })` setzt
+  `pebs_eintrag`. Karte: `_kontextLesen` (Feld `eintrag`), `_kontextEintragKey`/`_kontextEintrag`, in `_entsLaden`
+  einmal `_zielSetzen` auf `[data-anker="ent:<domain>|<gruppe>|<id>"]`, in `_entHtml` die Klasse `ziel` (umrandet),
+  in `_kontextHtml` die Zeile „… ist unten umrandet“ bzw. „… nicht mehr offen“.
+- Die `id` ist die des Eintrags aus `assistent_offen` der Integration – sie muss über Neuladen hinweg gleich bleiben.
+- Was bleibt in den Karten (Entscheidung des Nutzers, 31.12.2026/1.1.2027): Korrekturen und reines Eintragen;
+  Bestellliste, Ordnerstruktur, Portainer-Updates, YourLoops, Urlaubsmodus, Familienaufgaben, Warmwasser,
+  Logs-Auswertung (samt Neustart-Zentrale) und Update-Überwachung bleiben ganz, wie sie sind.
+- In der Karte erklärt unter „Wichtig zu wissen“ („Sprung direkt zur Entscheidung“).

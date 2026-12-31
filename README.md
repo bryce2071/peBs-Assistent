@@ -759,6 +759,13 @@ Gesprungen wird zur ersten Karte des Assistenten (Websocket `pebs_assistent/ort`
 Mit `ansicht: "dokument"` und `dokument: "d…"` klappt der Assistent ein Dokument auf – so öffnet peBs Kontoauszüge
 die Rechnung zu einer Buchung.
 
+Ab 1.114.0 springt `ansicht: "entscheiden"` mit `eintrag: "<id des Eintrags>"` (zusammen mit `ziel` und `gruppe`)
+direkt zu diesem einen Eintrag (`pebs_eintrag`): Die Gruppe steht wie bisher da, der Eintrag ist umrandet und rollt
+ins Bild, sobald die Einträge geladen sind; steht er nicht mehr unter den offenen, sagt der Kasten oben „nicht mehr
+offen – schon entschieden oder erledigt“. Regel seit 31.12.2026: Fragen und Entscheidungen der peBs-Karten stehen nur
+noch hier; in der eigenen Karte bleibt eine Markierung, deren Tipp mit `eintrag` hierher springt, und was hier
+entschieden ist, verschwindet dort (bleiben dürfen Korrekturen und reines Eintragen).
+
 **Entscheidungen** liefert eine Integration über `<domain>.assistent_offen` (Antwort `{ok, name, gruppen: [{key,
 titel, icon, text, leer, eintraege, verworfen}]}`, je Eintrag `id`, `datum`, `titel`, `unter`, `betrag`, `hinweis`,
 `paperless_id`, `bild`/`datei` (zu `datei` auf Wunsch `datei_text` und `datei_icon` für den Knopf, sonst „Beleg

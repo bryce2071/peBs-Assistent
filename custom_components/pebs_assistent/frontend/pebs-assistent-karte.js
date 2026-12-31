@@ -42,6 +42,8 @@
  * Optionen: tab (zu_tun | zahlungen | mails | dokumente | rezepte | einstellungen), nur_tab (nur dieser Reiter), titel.
  *
  * Zentrale Stelle für andere peBs-Karten:
+ * - ab 1.114.0: oeffnen(hass, {ansicht: "entscheiden", ziel, gruppe, eintrag}) springt direkt zu diesem Eintrag
+ *   (?pebs_eintrag=…): umrandet und ins Bild gerollt, sobald die Einträge geladen sind.
  * - window.pebsAssistent.oeffnen(hass, {ansicht: "hochladen" | "entscheiden" | "dokument", ziel, gruppe, dokument, titel,
  *   zurueck, zurueckText, herkunft, dateien}) springt hierher (Adresse mit ?pebs=…); oben steht dann, worum es geht, und
  *   ein Link zurück. „dokument“ klappt ein Dokument auf (z. B. die Rechnung zu einer Buchung in peBs Kontoauszüge).
@@ -70,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.113.0";
+const VERSION = "1.114.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -3468,6 +3470,7 @@ class PebsAssistentKarte extends HTMLElement {
       art, schluessel, ziel: kurz("pebs_ziel", 40), gruppe: kurz("pebs_gruppe", 40), titel: kurz("pebs_titel", 120),
       zurueck: pfadOk(zurueck) ? zurueck : "", zurueckText: kurz("pebs_zurueck_text", 80), herkunft: kurz("pebs_herkunft", 120), alle: false,
       dok: kurz("pebs_dok", 40),
+      eintrag: kurz("pebs_eintrag", 200), eintragGezeigt: false, // ab 1.114.0: Sprung direkt zu einem Eintrag
     };
     if (art === "dokument" && q.get("pebs_beleg") && this._kontext.dok && this._hass) setTimeout(() => { if (!this._belegDok.has(this._kontext?.dok)) this._belegHolen(this._kontext.dok); }, 600); // ab 1.106.0
     this._hochZiel = null;
@@ -7937,6 +7940,7 @@ class PebsAssistentKarte extends HTMLElement {
     const e = this._d?.einstellungen || {};
     const plan = (e.plan || []).join(" und ");
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+"<b>Sprung direkt zur Entscheidung (neu in 1.114):</b> Tippst du in einer anderen peBs-Karte auf eine Markierung oder einen Hinweis, landest du hier nicht mehr nur beim Bereich, sondern genau beim betroffenen Eintrag: Er ist umrandet und rollt ins Bild. Ist er inzwischen entschieden, steht das oben im Kasten. „Zurück zu …“ führt zur Ausgangsseite. Was du hier abhakst, verschwindet auch in der Karte, aus der du kommst.",
 "<b>Kleines Fragezeichen am Kasten (neu in 1.113):</b> Kästen mit eigener Erklärung – „Was steht drauf?“, „Verarbeitet und weitergeleitet an“, „Für“, „Steuer“, „Ablage &amp; Abschluss“, GiroCode, Belegformular, Dubletten, „Paperless aufräumen“, die Bereiche in „Zu entscheiden“, die Sammelaktion bei den Mails und in den Einstellungen „Haushalt“, „PDFs mit Passwort“ und „Dubletten“ – haben rechts in ihrer Überschrift ein kleines grünes <b>Fragezeichen</b>. Tippen öffnet die Erklärung grün umrandet direkt unter der Überschrift, ein zweiter Tipp oder „Zuklappen“ schließt sie. Die Zeilen „… – so geht's“ gibt es dafür nicht mehr. Das Fragezeichen über der Karte erklärt weiter die Karte und den Reiter.",
 "<b>Fragezeichen und Zahnrad (neu in 1.112):</b> „Wichtig zu wissen“ und „So funktioniert's“ stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – zuerst die Erklärung zum gerade offenen Reiter, darunter die allgemeine. Der Reiter „Einstellungen“ ist weg: Die Einstellungen stehen hinter dem <b>Zahnrad</b> daneben im blauen Bereich, zusammen mit den Schaltern „Im Menü mitzählen“. Links und Knöpfe, die früher zum Reiter sprangen, öffnen diesen Bereich. Beide Bereiche schließt du oben oder unten an der farbigen Zeile. Die Erklärung eines einzelnen Kastens steht seit 1.113 hinter dem kleinen Fragezeichen am Kasten. Genauso in „Zu überweisen“, im Chat-Archiv und in der Paperless-Ordnung.",
 "<b>Auf- und Zuklappen (neu in 1.112):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“.",
@@ -10238,7 +10242,10 @@ class PebsAssistentKarte extends HTMLElement {
     const name = this._ents?.find((a) => a.domain === k.ziel)?.name || this._zielName(k.ziel) || "";
     const hk = g?.text ? this._hilfeK(`ent-${k.ziel}-${g.key}`, "Woher kommen die Einträge?", absaetze(g.text)) : { knopf: "", text: "" };
     return `<div class="kontext ${n === 0 ? "fertig" : ""}" data-anker="kontext"><div class="k-titel"><ha-icon icon="${esc(g?.icon || "mdi:scale-balance")}"></ha-icon><b>${esc(g?.titel || "Entscheidungen")}</b>${n ? `<span class="zahl">${n}</span>` : ""}${name ? `<small>${esc(name)}</small>` : ""}${hk.knopf}</div>${hk.text}
-      <div class="k-text"><b>Hier triffst du die Entscheidungen.</b> ${g ? this._entWieText(g) : this._ents ? "Dazu gibt es gerade nichts." : "Lade …"}</div>
+      <div class="k-text"><b>${k.eintrag ? "Hier triffst du die Entscheidung." : "Hier triffst du die Entscheidungen."}</b> ${g ? this._entWieText(g) : this._ents ? "Dazu gibt es gerade nichts." : "Lade …"}</div>
+      ${k.eintrag && this._ents ? (this._kontextEintrag()
+        ? `<div class="k-text"><ha-icon icon="mdi:arrow-down-bold-circle-outline"></ha-icon> Der Eintrag, von dem du kommst, ist unten umrandet.</div>`
+        : `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> Der Eintrag, von dem du kommst, ist nicht mehr offen – schon entschieden oder erledigt.</div>`) : ""}
       ${n === 0 ? `<div class="k-text gruen"><ha-icon icon="mdi:check-decagram-outline"></ha-icon> ${esc(g.leer || "Alles entschieden.")}</div>` : ""}
       <div class="knoepfe">${zurueck}${k.alle ? "" : `<button class="knopf klein flach" data-aktion="kontext-alle">Alle Aufgaben zeigen</button>`}</div></div>`;
   }
@@ -10294,7 +10301,30 @@ class PebsAssistentKarte extends HTMLElement {
     this._entsZeit = Date.now();
     this._entsLaeuft = false;
     if (this._entsNochmal) { this._entsNochmal = false; this._entsLaden(true); return; }
+    // ab 1.114.0: Sprung direkt zu einem Eintrag – sobald die Einträge da sind, einmal dorthin rollen
+    const k = this._kontext;
+    if (k?.art === "entscheiden" && k.eintrag && !k.eintragGezeigt && !k.alle) {
+      k.eintragGezeigt = true;
+      if (this._kontextEintrag()) {
+        this._zielSetzen(`[data-anker="ent:${CSS.escape(this._kontextEintragKey())}"]`, "oben", 4000);
+        this._render();
+        return;
+      }
+    }
     this._renderSchonend();
+  }
+
+  /* Sprung direkt zu einem Eintrag (ab 1.114.0): Schlüssel und Eintrag, auf den der Sprung zeigt. */
+  _kontextEintragKey() {
+    const k = this._kontext;
+    return k?.art === "entscheiden" && k.eintrag ? `${k.ziel}|${k.gruppe}|${k.eintrag}` : "";
+  }
+
+  _kontextEintrag() {
+    const key = this._kontextEintragKey();
+    if (!key) return null;
+    const t = this._entFinden(key);
+    return t && (t.g.eintraege || []).includes(t.e) ? t : null;
   }
 
   _entsOffen() {
@@ -10794,7 +10824,8 @@ class PebsAssistentKarte extends HTMLElement {
     const dokKnopf = dokPfad && !auf && !belegDa ? this._entDokKnopf(key, e, dokPfad, dokAuf) : "";
     const suche = !verworfen && !paar && !dokPfad && !(Array.isArray(e.details) && e.details.length) && this._belegSucheMoeglich(e)
       ? this._belegSucheTeile(key, e, `${e.titel || ""} ${e.unter || ""} ${e.hinweis || ""}`) : null;
-    return `<div class="ent ${auf ? "auf" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
+    const sprungZiel = !praefix && !verworfen && key === this._kontextEintragKey(); // ab 1.114.0
+    return `<div class="ent ${auf ? "auf" : ""} ${sprungZiel ? "ziel" : ""} ${verworfen ? "verworfen" : ""} ${art ? `ent-${art}` : ""}" data-anker="${praefix}${verworfen ? "weg" : "ent"}:${esc(key)}">
       <div class="ent-zeile">
         ${bild ? `<img class="ent-bild" src="${esc(bild)}" alt="" loading="lazy" data-aktion="${dokPfad && !auf ? "ent-dok" : "ent-ansehen"}" data-key="${esc(key)}" title="Beleg anzeigen">` : ""}
         ${art ? `<ha-icon class="ent-art" icon="${art === "vorschlag" ? "mdi:lightbulb-on-outline" : "mdi:filter-check-outline"}"></ha-icon>` : tag ? `<div class="ent-datum"><b>${esc(kurzDatum(tag))}</b><span>${esc(tag.slice(0, 4))}</span></div>` : ""}
@@ -11735,6 +11766,7 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-d-angaben { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--ink2); margin-top: 2px; } .ent-d-angaben i { font-style: normal; color: var(--ink); }
       .ent-d-knoepfe { margin: 4px 0 0; } .ent-d-knoepfe .knopf.klein { padding: 4px 8px; } .ent-d-knoepfe ha-icon { --mdc-icon-size: 14px; }
       .ent { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+      .ent.ziel { border-color: var(--akzent); box-shadow: 0 0 0 3px var(--akzent), 0 0 0 7px color-mix(in srgb, var(--akzent) 18%, transparent); margin: 10px 0; }
       .ent.verworfen { opacity: .75; border-style: dashed; }
       .ent.ent-vorschlag { border-color: color-mix(in srgb, var(--orange) 55%, var(--rand)); background: color-mix(in srgb, var(--orange) 7%, transparent); }
       .ent.ent-regel { opacity: 1; }
@@ -11971,7 +12003,7 @@ window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
     const zurueck = auftrag.zurueck || location.pathname + location.search;
     for (const [k, v] of [["ziel", auftrag.ziel], ["gruppe", auftrag.gruppe], ["dok", auftrag.dokument], ["titel", auftrag.titel],
       ["zurueck", pfadOk(zurueck) ? zurueck : ""], ["zurueck_text", auftrag.zurueckText], ["herkunft", auftrag.herkunft],
-      ["beleg", auftrag.beleg ? "1" : ""]]) { // beleg (ab 1.106.0): im Dokument gleich das Belegformular öffnen
+      ["beleg", auftrag.beleg ? "1" : ""], ["eintrag", auftrag.eintrag]]) { // eintrag (ab 1.114.0): direkt zu diesem Eintrag der Gruppe // beleg (ab 1.106.0): im Dokument gleich das Belegformular öffnen
       if (v) q.set(`${PARAM}_${k}`, String(v).slice(0, 300));
     }
     if (auftrag.dateien?.length) this._mitgegeben = { dateien: [...auftrag.dateien], zeit: Date.now() };
