@@ -7,7 +7,7 @@
  * Daten: Dienst pebs_assistent.ordnung_daten; Regeln, was Frage ist und was läuft: ordnung_ablauf.py.
  */
 
-const VERSION = "1.112.0";
+const VERSION = "1.113.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "Paperless-Ordnung";
 const ASSISTENT = "pebs_assistent";
@@ -3153,7 +3153,6 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
             <div class="unter">${pebsStand(d?.stand)}${d?.fehler ? ` · <span class="warn">${esc(d.fehler)}</span>` : ""}</div></div>
           <div class="knoepfe"><button class="knopf" data-aktion="aktualisieren" data-pebs-ak title="Paperless neu lesen"><ha-icon icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button></div>
         </div>`}
-        ${d && teil ? this._hilfeAllgemein() : ""}
         <div class="meldung" hidden></div>
         <div class="inhalt">${inhalt}</div>
         <div class="tooltip" hidden></div>
@@ -3192,8 +3191,10 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     }
   }
 
-  _hilfeAllgemein() {
-    if (this._nurAufgaben) return this._hilfe("plo", "So funktioniert's", [
+  /* ab 1.113.0: Die Erklärung zu „Paperless aufräumen“ zeigt der Assistent hinter dem kleinen Fragezeichen an seiner
+     Überschrift (dort _ploHtml) – hier nur die Punkte. */
+  static hilfePunkte() {
+    return [
       "<b>Claude zuerst, du nur bei Fragen (neu in 1.105):</b> Kommt ein Dokument nach Paperless, ergänzt Claude von selbst Absender, Dokumenttyp, Tags und Titel. Fehlende Tags legt er selbst an. Hier steht nur, was er nicht klären konnte – oder was du freigeben musst, etwa Kopien löschen, einen neuen Dokumenttyp oder einen Tag, zu dem es schon einen ähnlichen gibt.",
       "<b>Ein Dokument, eine Stelle:</b> Solange es im Posteingang liegt, steht es nur dort – mit allem, was fehlt. Was gerade in Arbeit ist, siehst du im Tab Paperless-Ordnung.",
       "<b>Erledigt</b> (unten, zugeklappt): alles, was Claude von selbst gemacht hat, je Auftrag mit den Dokumenten und „Rückgängig“. Dort steht auch, was er bewusst so gelassen hat; „Wieder zeigen“ holt es zurück.",
@@ -3201,7 +3202,10 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
       "<b>Von Hand zuordnen:</b> Dokumente ankreuzen, Absender oder Dokumenttyp suchen oder neu anlegen, „Zuordnen“. Nichts wird überschrieben.",
       "<b>Zusammenführen und Löschen:</b> Fast gleiche Namen und unbenutzte Tags löscht Claude nie von selbst. Vor jedem Schritt wird geprüft und gefragt.",
       "Ändern dürfen in Paperless nur Administratoren von Home Assistant.",
-    ]);
+    ];
+  }
+
+  _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
       "<b>Fragezeichen (neu in 1.112):</b> Diese Erklärungen stehen jetzt hinter dem Fragezeichen rechts über der Karte. Aufklappbare Zeilen zeigen rechts einen Doppelpfeil und haben unten die Zeile „Zuklappen“.",
       "<b>Nur ansehen (neu in 1.105):</b> Hier gibt es nichts mehr zu entscheiden. Claude räumt Paperless von selbst auf. Kann er etwas nicht klären, kommt die Frage im Persönlichen Assistenten unter „Zu tun“ › „Paperless aufräumen“.",

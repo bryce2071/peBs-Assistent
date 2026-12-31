@@ -83,7 +83,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 
 ## Erklärungen in der Karte
 
-- Jede neue oder geänderte Funktion auch in den zugeklappten Erklärungen der Karte beschreiben – „Wichtig zu wissen“ (`_hilfeAllgemein`), „So funktioniert's“ des betroffenen Reiters (`_hilfeTab`) und, wo eine Funktion einen eigenen Kasten hat, dort (z. B. `_hilfe("pdf-passwort", …)`, `_hilfe("steuer-box", …)`, `_hilfe("verteilung", …)`) –, damit man sie später nachlesen kann.
+- Jede neue oder geänderte Funktion auch in den zugeklappten Erklärungen der Karte beschreiben – „Wichtig zu wissen“ (`_hilfeAllgemein`), „So funktioniert's“ des betroffenen Reiters (`_hilfeTab`) und, wo eine Funktion einen eigenen Kasten hat, hinter dessen kleinem Fragezeichen (`_hilfeK(…)`, ab 1.113.0 – siehe „Fragezeichen und Zahnrad“) –, damit man sie später nachlesen kann.
 - Seit 1.112.0 stehen „Wichtig zu wissen“ und „So funktioniert's“ nur noch hinter dem Fragezeichen über der Karte, die Einstellungen hinter dem Zahnrad (siehe „Fragezeichen und Zahnrad“ am Ende) – nicht wieder in einen Reiter bauen.
 - Auf jeder beteiligten Seite: Nutzt eine Funktion eine andere peBs-Integration oder springt sie hierher (Hochladen, „Zu entscheiden“, Weitergeben), auch dort in deren Karte erklären.
 - Baustein `_hilfe(key, titel, punkte, nachsatz)`: `<details class="pebs-hilfe" data-hilfe="…">`, leere Punkte fallen weg; Aufgeklapptes bleibt beim Neuzeichnen offen (`_hilfeOffen`). Eingebaut am 7.12.2026 (1.6.0).
@@ -1559,10 +1559,23 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   bleibt „So funktioniert's“ im Kasten (eigener Schattenbaum) und es gibt keine Zeile.
 - `pebsEinstellungenPlatz()` = `PebsLeiste.platz(this)` und `pebsVersion` in allen vier Karten („peBs Menü-Zahlen“ hängt
   dort seine Schalter ein).
-- Bewusst an Ort und Stelle geblieben: die kurzen „so geht's“-Erklärungen einzelner Kästen (`_hilfe("ablesen" | "person" |
-  "ablage" | "verteilung" | "haushalt" | "pdf-passwort" | "steuer-box" | "m-sammel" | "beleg", …)`) – sie gehören zu
-  einem Kasten, der nur bei geöffnetem Dokument bzw. in den Einstellungen zu sehen ist. Offen, ob der Nutzer auch sie
-  hinter dem Fragezeichen will (31.12.2026 gefragt).
+- Kleines Fragezeichen am Kasten (ab 1.113.0, Wunsch des Nutzers vom 31.12.2026 – gilt für alle peBs-Karten, wo ein
+  einzelner Kasten eine eigene Erklärung hat): keine Zeile „… – so geht's“ mehr, sondern ein kleines grünes Fragezeichen
+  rechts in der Überschrift des Kastens (Tippfläche 40 px; offen gefüllt, zu nur Umriss). Die Erklärung geht grün umrandet
+  direkt unter der Überschrift auf, ein zweiter Tipp oder die Zeile „Zuklappen“ schließt sie. Baustein in der Karte:
+  `_hilfeK(key, titel, punkte, nachsatz)` → `{ knopf, text }`, Zustand `_hkOffen`, Aktion `hk` (zeichnet neu), Stil
+  `.hk-knopf`, `.hk-text`, `.hk-zu`, `.hk-zeile`. Wo Überschrift und Erklärung an verschiedenen Stellen entstehen, stehen
+  die Platzhalter `HK_KNOPF`/`HK_TEXT` im HTML und `_hkEin(html, hk)` setzt sie ein (ohne `hk` fallen sie weg).
+  Schlüssel je Dokument (`person:<id>`, `ablesen:<id>`, `verteilung:<id>`, `steuer-box:<id>`, `ablage:<id>`,
+  `giro:<id>`, `beleg:<Bon>`), sonst fest (`haushalt`, `pdf-passwort`, `m-sammel`, `plo`, `dubletten-<Ort>`,
+  `ent-<Domain>-<Gruppe>`). Kein Knopf im Knopf: in `h4.ent-kopf` (kein `<button>`) handelt das innerste `data-aktion`;
+  bei „Paperless aufräumen“ ohne Fragen (Balken ist ein Knopf) steht das Fragezeichen in einer eigenen kleinen Zeile
+  darunter. Die Punkte zu „Paperless aufräumen“ liefert `PebsPaperlessOrdnungKarte.hilfePunkte()` (statisch) – die
+  eingebettete Karte zeigt selbst keine Erklärung mehr. Neue Kästen mit Erklärung genauso bauen, nicht mit `_hilfe(…)`;
+  `_hilfe` ist nur noch für „Wichtig zu wissen“ und „So funktioniert's“ hinter dem Fragezeichen über der Karte.
+  Geprüft am 31.12.2026 im Test-Browser mit erfundenen Daten (Dokument mit allen Kästen, Dubletten, „Zu entscheiden“,
+  Einstellungen, Handy-Breite, Belegformular-Test); GiroCode, Sammelaktion der Mails und „Paperless aufräumen“ nur am
+  Code geprüft.
 - Geprüft am 31.12.2026 im Test-Browser (echtes Chrome, `tests/browser_beleg.html` mit erfundenen Daten): alle 6 Reiter
   mit Erklärungen, Einstellungen öffnen, „Als Standard“ speichert, `_zuPdfPasswort`, `_einstOeffnen` rollt nach oben,
   Zu überweisen, Chat-Archiv, Paperless-Ordnung. Nicht geprüft: Einstellungen mit echten Daten (Postfach, Haushalt,
