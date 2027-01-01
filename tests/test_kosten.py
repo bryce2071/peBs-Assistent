@@ -128,9 +128,7 @@ async def test_person_von_hand(hass, paperless, webdav):
 
 
 def test_fuer_wen_gesundheits_dokumente():
-    """Ab 1.116.0: „Für wen ist das Dokument?“ – nur Gesundheits-Dokumente ohne Person, nur die letzten 90 Tage."""
-    heute = date(2027, 1, 1)
-
+    """Ab 1.116.0: „Für wen ist das Dokument?“ – nur Gesundheits-Dokumente ohne Person, ab dem festen Stichtag."""
     def dok(i, art, **mehr):
         return {"id": f"d{i}", "hochgeladen": "2026-12-20T10:00:00+01:00",
                 "auswertung": {"art": art, "titel": f"Titel {i}", "absender": "Praxis Muster", "datum": "2026-12-19"},
@@ -144,12 +142,12 @@ def test_fuer_wen_gesundheits_dokumente():
     doks[-1]["auswertung"]["labor"] = {"werte": []}
     doks.append(dok(9, "Physiotherapie-Rechnung"))
     doks[-1]["auswertung"]["ziel"] = ["krankenkasse"]
-    e = logik.person_frage_eintraege(doks, ["Anna", "Ben"], heute, {"krankenkasse"}, labor_da=True)
+    e = logik.person_frage_eintraege(doks, ["Anna", "Ben"], {"krankenkasse"}, labor_da=True)
     assert [x["id"] for x in e] == ["d1"]
     assert [o["wert"] for o in e[0]["felder"][0]["optionen"]] == ["", "Anna", "Ben"] and e[0]["dokument"] == "d1"
     # ohne die anderen Integrationen fragt der Assistent auch danach
-    assert {x["id"] for x in logik.person_frage_eintraege(doks, ["Anna"], heute)} == {"d1", "d8", "d9"}
-    assert logik.person_frage_eintraege(doks, [], heute) == []
+    assert {x["id"] for x in logik.person_frage_eintraege(doks, ["Anna"])} == {"d1", "d8", "d9"}
+    assert logik.person_frage_eintraege(doks, []) == []
     assert logik.person_frage_gruppe(e)["key"] == "person"
 
 
@@ -180,4 +178,17 @@ def test_fuer_wen_nicht_bei_kochrezept_und_packungsfoto():
 
     doks = [dok(1, "Kochrezept"), dok(2, "Foto einer Medikamentenpackung"), dok(3, "Foto Medikament", packung={"name": "X"}),
             dok(4, "Rezept"), dok(5, "Backrezept")]
-    assert [e["id"] for e in logik.person_frage_eintraege(doks, ["Anna"], date(2027, 1, 1))] == ["d4"]
+    assert [e["id"] for e in logik.person_frage_eintraege(doks, ["Anna"])] == ["d4"]
+
+
+def test_fuer_wen_bleibt_bis_zur_antwort():
+    """Ab 1.118.2: Es zählt das Hochladen, nicht das Datum auf dem Dokument; unbeantwortet verfällt nichts."""
+    def dok(i, hochgeladen):
+        return {"id": i, "hochgeladen": hochgeladen, "auswertung": {"art": "Arztrechnung", "titel": "T", "datum": "2000-05-01"}}
+
+    doks = [dok("alt", "2026-10-02T23:00:00+02:00"), dok("stichtag", "2026-10-03T08:00:00+02:00"),
+            dok("neu", "2027-01-01T20:00:00+01:00")]
+    assert {e["id"] for e in logik.person_frage_eintraege(doks, ["Anna"])} == {"stichtag", "neu"}
+    assert "03.10.2026" in logik.person_frage_gruppe([])["text"]
+    doks[2]["fuer_hand"] = ""  # beantwortet: für niemand Bestimmtes
+    assert [e["id"] for e in logik.person_frage_eintraege(doks, ["Anna"])] == ["stichtag"]

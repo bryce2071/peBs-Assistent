@@ -1622,8 +1622,9 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Gruppe `person` („Für wen ist das Dokument?“): `logik.person_frage_eintraege` – ausgewertete Dokumente, keine Mails,
   ohne Person (`person_von` leer und kein `fuer_hand`; „niemand Bestimmtes“ = `fuer_hand: ""` ist eine Antwort),
   `logik.gesundheit_dokument` (Wortteile in `art` und `paperless.dokumenttyp`, nicht im Titel; nicht bei
-  „versicherung“, „beitrag“, „tierarzt“, „steuer“), hochgeladen in den letzten `PERSON_FRAGE_TAGE` = 90 Tagen
-  (sonst käme beim ersten Mal der ganze Altbestand). Ohne Personen in Home Assistant keine Einträge.
+  „versicherung“, „beitrag“, „tierarzt“, „steuer“), hochgeladen ab dem festen Stichtag `PERSON_FRAGE_AB` = 2026-10-03
+  (davor liegt der Altbestand). Ab 1.118.2 fest statt gleitender 90 Tage (Ja des Nutzers vom 1.1.2027): eine Frage
+  bleibt stehen, bis sie beantwortet ist; es zählt `hochgeladen`, nicht das Datum auf dem Dokument. Ohne Personen in Home Assistant keine Einträge.
 - Ab 1.118.1 nicht: Koch-/Backrezepte und Packungsfotos (`_GESUND_NICHT` „packung“, „etikett“; `auswertung.packung`) –
   die erste echte Liste hatte ein Kochrezept und drei Fotos derselben Packung; nach Person und Menge der Packungen
   fragt peBs Medikamente (Gruppe `packungen`, ebenfalls unter „Zu entscheiden“).

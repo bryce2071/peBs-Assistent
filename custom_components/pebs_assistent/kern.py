@@ -4372,7 +4372,7 @@ class Dokumentenimport:
         hat = self.hass.services.has_service
         ohne = {ZIEL_KRANKENKASSE} if hat("pebs_kk_leistungen", "assistent_entscheiden") else set()
         eintraege = logik.person_frage_eintraege(
-            self.daten["dokumente"].values(), self._haushalt(), dt_util.now().date(), ohne,
+            self.daten["dokumente"].values(), self._haushalt(), ohne,
             labor_da=hat(LABOR_DOMAIN, "assistent_entscheiden"))
         return {"ok": True, "name": NAME, "gruppen": self.lernen.gruppen([logik.person_frage_gruppe(eintraege)])}
 

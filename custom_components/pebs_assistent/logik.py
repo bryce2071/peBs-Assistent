@@ -381,7 +381,10 @@ def person_von(dok: dict[str, Any]) -> dict[str, str]:
 # ---------------------------------------------------------------- „Für wen ist das Dokument?“ (ab 1.116.0)
 
 PERSON_GRUPPE = "person"
-PERSON_FRAGE_TAGE = 90  # nur Dokumente der letzten Tage – sonst käme beim ersten Mal der ganze Altbestand
+# Fester Stichtag (ab 1.118.2; vorher „die letzten 90 Tage“ – da verschwand eine Frage unbeantwortet): Was seitdem
+# hochgeladen wurde, bleibt als Frage stehen, bis es beantwortet ist; nach dem Altbestand davor wird nicht gefragt.
+# Es zählt der Tag des Hochladens, nicht das Datum auf dem Dokument.
+PERSON_FRAGE_AB = "2026-10-03"
 # Wortteile in Art bzw. Dokumenttyp, an denen ein Gesundheits-Dokument zu erkennen ist (klein, ohne Umlaute)
 _GESUND_TEILE = ("arzt", "aerzt", "praxis", "klinik", "krankenhaus", "rezept", "befund", "apotheke", "physio", "therap",
                  "heilpraktik", "heilmittel", "hilfsmittel", "zahn", "optiker", "brille", "impf", "reha", "patient",
@@ -411,22 +414,21 @@ def gesundheit_dokument(dok: dict[str, Any]) -> bool:
     return any(t in text for t in _GESUND_TEILE)
 
 
-def person_frage_eintraege(dokumente: Any, haushalt: list[str], heute: date, ohne_ziele: set[str] | None = None,
+def person_frage_eintraege(dokumente: Any, haushalt: list[str], ohne_ziele: set[str] | None = None,
                            labor_da: bool = False) -> list[dict[str, Any]]:
-    """Einträge der Gruppe „Für wen ist das Dokument?“: ausgewertete Gesundheits-Dokumente der letzten
-    PERSON_FRAGE_TAGE Tage, bei denen Claude keine Person erkannt hat und noch niemand von Hand gewählt hat (auch
+    """Einträge der Gruppe „Für wen ist das Dokument?“: ausgewertete Gesundheits-Dokumente, die seit
+    PERSON_FRAGE_AB hochgeladen wurden und bei denen Claude keine Person erkannt hat und noch niemand von Hand gewählt hat (auch
     „niemand Bestimmtes“ ist eine Antwort). Nicht: Dokumente, nach denen eine andere Integration selbst fragt –
     ohne_ziele (z. B. Krankenkasse) bzw. Laborbefunde, wenn peBs Laborwerte da ist. Ohne Personen im Haushalt nichts."""
     if not haushalt:
         return []
-    ab = (heute - timedelta(days=PERSON_FRAGE_TAGE)).isoformat()
     optionen = [{"wert": "", "name": "Bitte wählen …"}, *({"wert": n, "name": n} for n in haushalt)]
     aus = []
     for dok in dokumente:
         a = dok.get("auswertung") or {}
         if not a or dok.get("mail") or isinstance(dok.get("fuer_hand"), str) or person_von(dok)["name"]:
             continue
-        if str(dok.get("hochgeladen") or "")[:10] < ab or not gesundheit_dokument(dok):
+        if str(dok.get("hochgeladen") or "")[:10] < PERSON_FRAGE_AB or not gesundheit_dokument(dok):
             continue
         if set(a.get("ziel") or []) & (ohne_ziele or set()) or (labor_da and a.get("labor")):
             continue
@@ -452,9 +454,9 @@ def person_frage_eintraege(dokumente: Any, haushalt: list[str], heute: date, ohn
 
 def person_frage_gruppe(eintraege: list[dict[str, Any]]) -> dict[str, Any]:
     return {"key": PERSON_GRUPPE, "titel": "Für wen ist das Dokument?", "icon": "mdi:account-question-outline",
-            "text": "Gesundheits-Dokumente (Arztrechnung, Rezept, Befund, Verordnung …), die in den letzten "
-                    f"{PERSON_FRAGE_TAGE} Tagen in den Assistenten kamen und bei denen Claude keine Person erkannt hat. "
-                    "Nach älteren wird nicht gefragt.\n„Person wählen …“ trägt "
+            "text": "Gesundheits-Dokumente (Arztrechnung, Rezept, Befund, Verordnung …), bei denen Claude keine "
+                    "Person erkannt hat. Jede Frage bleibt stehen, bis du sie beantwortet hast. Es zählt, wann du das "
+                    f"Dokument hochgeladen hast (ab {datum_de(PERSON_FRAGE_AB)}), nicht das Datum darauf.\n„Person wählen …“ trägt "
                     "sie am Dokument ein; sie gilt dann überall (Kostenaufstellung, Garantien). „Für niemand "
                     "Bestimmtes“ beendet die Frage ohne Person.\nÄndern lässt sich das jederzeit am Dokument unter "
                     "„Für wen“. Nach Laborbefunden fragt peBs Laborwerte, nach Unterlagen der Krankenkasse peBs "
