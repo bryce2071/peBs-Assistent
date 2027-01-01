@@ -2483,3 +2483,26 @@ async def test_aufgabe_stimmt_nicht_und_eigene_antwort(hass, paperless, webdav):
     assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="eigen:mache ich später"))["ok"]
     assert a["status"] == "offen" and a["spaeter"] and a["eigen"] == "mache ich später"
     assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="offen"))["ok"] and "eigen" not in a
+
+
+async def test_lernt_aus_aufgaben_und_fragt_nach(hass, paperless, webdav):
+    """Ab 1.118.0: Antworten auf Aufgaben bleiben als Wissen, Claude bekommt sie mit; Unklares wird einmal gefragt."""
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    a = d["aufgaben"][0]
+    r = await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="eigen:Blaubeerkuchen")
+    assert "kenne ich noch nicht" in r["text"] and a["status"] == "zu_klaeren"
+    g = (await dienst(hass, "assistent_offen"))["gruppen"][-1]
+    assert g["key"] == "antworten" and "Blaubeerkuchen" in g["eintraege"][0]["titel"]
+    r = await dienst(hass, "assistent_entscheiden", gruppe="antworten", id=g["eintraege"][0]["id"], aktion="falsch")
+    assert r["ok"] and a["status"] == "falsch" and a["eigen"] == "Blaubeerkuchen" and a["erledigt"]
+    assert all(x["key"] != "antworten" for x in (await dienst(hass, "assistent_offen"))["gruppen"])
+    # dieselbe Aufgabe desselben Absenders in einem anderen Dokument zeigt die frühere Antwort
+    neu = {**d, "id": "d-anders", "aufgaben": [{**a, "id": "x", "erledigt": None, "status": "offen"}]}
+    w = kern.aufgaben_gelernt(neu, [dict(neu["aufgaben"][0])])[0]["wissen"]
+    assert "Blaubeerkuchen" in w["satz"]
+    assert "wissen" not in kern.aufgaben_gelernt(d, [{**a, "erledigt": None}])[0]
+    assert kern.lernen.fuer_claude()["eintraege"][0]["status"] == "falsch"
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="offen"))["ok"]
+    assert kern.daten["lernen"]["wissen"] == []  # zurückgenommen
+    kern_modul.HW.GELERNT.clear()

@@ -7,7 +7,7 @@
  * Daten: Dienst pebs_assistent.ordnung_daten; Regeln, was Frage ist und was läuft: ordnung_ablauf.py.
  */
 
-const VERSION = "1.117.0";
+const VERSION = "1.118.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "Paperless-Ordnung";
 const ASSISTENT = "pebs_assistent";
@@ -124,6 +124,8 @@ const datum = (iso) => {
 };
 const monat = (ym) => { const [j, m] = String(ym).split("-"); return `${["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"][Number(m) - 1] || m} ${String(j).slice(2)}`; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Was du früher zur selben Sache geantwortet hast (lernen.py)
+const wissenHtml = (x) => (x?.wissen?.satz ? `<p class="pebs-wissen"><ha-icon icon="mdi:school-outline"></ha-icon><span>${esc(x.wissen.satz)}</span></p>` : "");
 
 // ------------------------------------------------------------------ Position halten (gleich in allen peBs-Karten)
 // Was man antippt, bleibt beim Neuzeichnen der Karte genau an seiner Stelle auf dem Bildschirm – auch wenn sie kurz
@@ -3706,7 +3708,7 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     const { s, st, zu } = this._hStand(h);
     const vb = s.verbund;
     const marke = !zu ? "" : vb ? `${STATUS_NAME[st] || st} in ${vb.von_name || vb.von}${vb.zeit ? ` am ${datum(vb.zeit)}` : ""}` : `${STATUS_NAME[st] || st}${s.zeit ? ` am ${datum(s.zeit)}` : ""}${s.von === "claude" ? " · von Claude" : ""}`;
-    return `<div class="chips h-chips">${[
+    return `${wissenHtml(h)}<div class="chips h-chips">${[
       s.wieder ? `<span class="chip wieder"><ha-icon icon="mdi:alarm"></ha-icon>wieder da</span>` : "",
       st === "spaeter" ? `<span class="chip spaeter"><ha-icon icon="mdi:alarm-snooze"></ha-icon>kommt ${esc(tagText(s.spaeter))} wieder</span><button class="link klein-link" data-aktion="h-zurueckholen" data-id="${esc(h.id)}" data-spaeter="${esc(s.spaeter)}">jetzt zurückholen</button>` : "",
       marke ? `<span class="chip ${st === "erledigt" ? "gut" : ""}">${esc(marke)}</span>` : "",
@@ -5094,6 +5096,8 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
       .chip.spaeter { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); }
       .chip.wieder { background: var(--akzent); color: var(--text-primary-color, #fff); border-color: var(--akzent); font-weight: 600; }
       .klein-link { font-size: 11px; text-decoration: underline; }
+      .pebs-wissen { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 1.4; background: color-mix(in srgb, var(--info-color, #039be5) 10%, transparent); border: 1px solid color-mix(in srgb, var(--info-color, #039be5) 40%, transparent); }
+      .pebs-wissen ha-icon { --mdc-icon-size: 18px; flex: none; color: var(--info-color, #039be5); }
       .st-wahl { border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 11px; padding: 0 4px; height: 20px; cursor: pointer; }
       .st-wahl option, .st-wahl optgroup { color: initial; }
       .st-wahl.st-zu_pruefen { color: ${this._dunkel ? "#f5c542" : "#8a6100"}; border-color: color-mix(in srgb, #f2a600 60%, transparent); font-weight: 600; }

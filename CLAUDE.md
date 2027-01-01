@@ -1652,8 +1652,7 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Karte: `AUFGABE_STATUS` mit „stimmt nicht“; `select.st-wahl` trägt `data-pebs-aw-neu` (Neues über das Suchfeld von
   `PebsAuswahl`), `_hStatusWahl` schickt dann `eigen:<Text>`; `statusWahl(st, spaeter, eigen)` zeigt die Gruppe „eigene
   Antworten“ aus `EIGENE_ANTWORTEN` (gesammelt aus den Hinweisen, die eine tragen – keine eigene Liste im Speicher).
-- Bewusst nicht wie in der Hausanalyse: kein „Wissen“ (frühere Falschmeldungen stufen nichts zurück) und keine Nachfrage
-  im Assistenten nach der Bedeutung einer unverstandenen Antwort – sie steht auf „zu klären“.
+- Seit 1.118.0 wird daraus gelernt und nach Unklarem gefragt (nächster Abschnitt) – bis dahin bewusst nicht.
 - Test: `tests/test_stimmt_nicht.py`. Karte nur mit `node --check` geprüft, nicht im Bild.
 - Im Assistenten zusätzlich für die Aufgaben unter „Zu tun“ (ab 1.117.0): `logik.AUFGABE_STATUS` mit `falsch` (auch in
   `AUFGABE_ABSCHLUSS` und `AUFGABE_NICHT_GEMACHT` – bei Rechnungen wie „keine Zahlung nötig“; Claude darf es nicht
@@ -1661,3 +1660,25 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
   „später“ ohne Tag = 30 Tage), der Text steht als `eigen` an der Aufgabe, bis der Zustand wechselt. Karte:
   `statusWahl(st, a)` liest `a.eigen`. Paperless-Ordnung: `ordnung_beantworten` nimmt denselben Wert. Test:
   `tests/test_kern.py::test_aufgabe_stimmt_nicht_und_eigene_antwort`.
+
+## Aus Antworten lernen, nach unklaren fragen (ab 1.118.0)
+
+- Wunsch des Nutzers (1.1.2027): Die Karten sollen immer aus seinen Antworten lernen, und bei unklaren eigenen Antworten
+  soll der Persönliche Assistent nachfragen – in allen eigenen Integrationen mit „Stand“/„Zustand“.
+- `lernen.py` (gleich in Krankenkassenleistungen, Kontoauszüge, Strom & Wasser, Versicherungen, Google Play,
+  Update-Überwachung, Logs-Auswertung, Assistent – Änderungen überall mitziehen; Vorlage Hausanalyse 1.28.0/1.30.0):
+  Speicher `daten["lernen"]` = `wissen` (Antworten von Hand mit „stimmt nicht“, Notiz oder eigenem Text, höchstens 300) und
+  `eigene` (Bedeutungen). Dieselbe Sache = Kennung ohne Datum (`spur`) oder gleicher Titel ohne Zahlen (`titel_spur`, nur zum
+  Anzeigen). Ab zweimal „stimmt nicht“ zur selben Kennung: mittlere Stufe → Info, wichtige nie. Wird eine Antwort ersetzt
+  oder zurückgenommen, fällt ihr Eintrag weg (`@lernend`).
+- Unklar (`hinweise.deuten` leer) → Gruppe `antworten` in `assistent_offen` („Was bedeutet deine Antwort …?“, nur wenn es
+  etwas zu fragen gibt); die Wahl gilt für alle gleichen Antworten, steht in `hinweise.GELERNT` und geht als Ereignis
+  `pebs_antwort_bedeutung` an die anderen peBs-Integrationen – jede Frage nur einmal.
+- Hier: Gemerkt wird nur, was über den Dienst `aufgabe` kommt (`kern._aufgabe_von_hand`), nicht, was Claude, Abgleich oder
+  Automatik über `aufgabe_aendern` ändern. Dieselbe Sache = Text der Aufgabe und Absender (`aufgabe_titel`); angezeigt über
+  `aufgaben_gelernt` (Dokumente, Mails) und `ordnung_kern._teilen` (Paperless aufräumen, Kennung `ordnung:<id>`). Claude bekommt
+  `frueher_geantwortet` mit `offene_dokumente` und `offene_auftraege` (erklärt sich selbst, die Arbeitsanweisung bleibt gleich).
+  Die Frage steht in `assistent_offen` des Assistenten selbst. Karte: `_aufgabeHtml`; Meldung aus `text` der Antwort.
+- Karte: `wissenHtml` (blauer Kasten `.pebs-wissen`, Feld `wissen.satz`). Erklärt unter „Wichtig zu wissen“ („Lernt aus deinen
+  Antworten“) samt Aufbewahrung. Neue Integrationen mit Hinweisen: `lernen.py` ebenso einbauen.
+- Test: `tests/test_lernen.py`.

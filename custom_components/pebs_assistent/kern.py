@@ -65,6 +65,7 @@ from homeassistant.util import dt as dt_util
 
 from . import bonzeile, dateien, logik, textebene, zu_gross
 from . import hinweise as HW
+from . import lernen as LN
 from .altbestand import Altbestand
 from .chat_archiv import ChatArchiv
 from .aufraeumen import Aufraeumen
@@ -447,6 +448,10 @@ class Dokumentenimport:
                                       "dubletten": {}, "doppel_entfernt": {},
                                       # belege: Paperless-Kennung → Stand des Belegformulars in peBs Einkäufe (1.106.0)
                                       "belege": {}}  # dubletten: {liste: Meldungen „war eine Dublette“} (1.87.0)
+        # ab 1.118.0: lernt aus deinen Antworten und fragt nach unklaren (lernen.py)
+        self.daten["lernen"] = LN.leer()
+        self.lernen = LN.Lernen(hass, DOMAIN, NAME, lambda: self.daten, self._eigene_neu_setzen, lambda: self._speichern(),
+                                betroffen=self._mit_eigener_antwort)
         self._rezept_sync = False  # Rezepte und Aufgaben „Rezept einlösen“ gleichen sich gerade ab (keine Schleife)
         self._spaeter_tag = ""  # ab 1.61.0: Tag des letzten Takts – zurückgestellte Aufgaben kommen mit dem nächsten
         self._anweisung: dict[str, str] | None = None  # kurzer Text und Arbeitsanweisung aus dem Paket
@@ -542,6 +547,7 @@ class Dokumentenimport:
                 s["abgelaufen"] = str(s.get("gesendet") or dok.get("hochgeladen") or "")
 
     async def async_start(self) -> None:
+        self._abmelden.append(self.lernen.start())
         self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_S)))
         # nach dem Start: liegengebliebene Schritte fortsetzen, wenn Paperless und WebDAV geladen sind
         self._abmelden.append(async_call_later(self.hass, 45, self._takt))
@@ -1564,7 +1570,7 @@ class Dokumentenimport:
         if name == DIENST_LAUF:
             return self._lauf(daten)
         if name == DIENST_AUFGABE:
-            return self.aufgabe_aendern(daten)
+            return self._aufgabe_von_hand(daten)
         if name == DIENST_NEU_AUSWERTEN:
             return self._neu_auswerten(daten)
         if name == DIENST_ABLEGEN:
@@ -1704,6 +1710,8 @@ class Dokumentenimport:
         if name == DIENST_ASSISTENT_OFFEN:  # ab 1.116.0
             return self._eigene_entscheidungen()
         if name == DIENST_ASSISTENT_ENTSCHEIDEN:
+            if str(daten.get("gruppe") or "") == LN.GRUPPE:  # ab 1.118.0: „Was bedeutet deine Antwort …?“
+                return await self.lernen.entscheiden(str(daten.get("id") or ""), str(daten.get("aktion") or ""))
             return self._eigene_entscheiden(daten)
         if name == DIENST_PERSON:
             if daten.get("ids") not in (None, "", []):
@@ -2039,6 +2047,8 @@ class Dokumentenimport:
         }
         if wartend or mails_wartend:  # Schritt 2r (ab 1.66.0): steuerlich wichtig? – Steuerliste, Tag und Feld
             antwort["steuer_anleitung"] = SL.STEUER_ANLEITUNG
+            if wissen := self.lernen.fuer_claude():  # ab 1.118.0: deine früheren Antworten auf Aufgaben
+                antwort["frueher_geantwortet"] = wissen
         if wartend and (kosten := await self._kosten_gruppen()):  # Schritt 2p: Zuordnung für peBs Kostenaufstellung
             antwort["kosten_gruppen"] = kosten
             antwort["kosten_anleitung"] = logik.KOSTEN_ANLEITUNG
@@ -2783,6 +2793,54 @@ class Dokumentenimport:
             self._tags_abgleichen_planen(dok["id"])
         return {"ok": True, "handlung": handlung_gesamt(dok), "status": logik.aufgabe_status(aufgabe),
                 "spaeter": aufgabe.get("spaeter") if logik.aufgabe_spaeter(aufgabe, heute) else ""}
+
+    # ------------------------------------------------------------ Aus Antworten lernen (ab 1.118.0, lernen.py)
+
+    @staticmethod
+    def aufgabe_titel(dok: dict[str, Any], aufgabe: dict[str, Any]) -> str:
+        """Woran dieselbe Sache wiedererkannt wird: Text der Aufgabe und Absender."""
+        absender = (dok.get("auswertung") or {}).get("absender") or dok.get("von_name") or ""
+        return f"{aufgabe.get('text') or ''}{f' – {absender}' if absender else ''}"
+
+    def _aufgabe_von_hand(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Dienst aufgabe (Karte): wie ``aufgabe_aendern``, dazu merken, was du geantwortet hast. Was Claude, der Abgleich
+        oder die Automatik ändern, geht an ``aufgabe_aendern`` direkt und zählt nicht als deine Antwort."""
+        erg = self.aufgabe_aendern(daten)
+        if not erg.get("ok"):
+            return erg
+        if {"status", "erledigt", "notiz"} & set(daten):
+            dok = self._eintrag(daten.get("id")) or {}
+            a = next((x for x in dok.get("aufgaben") or [] if x.get("id") == daten.get("aufgabe")), {})
+            self.lernen.antwort_merken(f"{dok.get('id')}:{a.get('id')}", self.aufgabe_titel(dok, a), {
+                "status": logik.aufgabe_status(a), "eigen": a.get("eigen") or "", "zeit": _iso(),
+                "notiz": a.get("notiz") if "notiz" in daten else ""})
+            self._store.async_delay_save(lambda: self.daten, 2)
+        if text := LN.verstanden(daten.get("status")):
+            erg["text"] = text
+        return erg
+
+    def aufgaben_gelernt(self, dok: dict[str, Any], aufgaben: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Für die Karte: an offene Aufgaben schreiben, was du früher zur selben Sache geantwortet hast."""
+        if not self.lernen.lern["wissen"]:
+            return aufgaben
+        for a in aufgaben:
+            if not a.get("erledigt"):
+                hid = f"{dok.get('id')}:{a.get('id')}"
+                eigene = next((w.get("zeit") for w in self.lernen.lern["wissen"] if w.get("id") == hid), "")
+                if w := self.lernen.frueher(hid, self.aufgabe_titel(dok, a), eigene):
+                    a["wissen"] = w
+        return aufgaben
+
+    def _mit_eigener_antwort(self, k: str) -> list[str]:
+        aus = [f"{a['dok']}:{a['id']}" for a in self.aufgaben_liste() if LN.schluessel(a.get("eigen")) == k]
+        return aus + [f"ordnung:{i}" for i, a in self.ordnung.daten["antworten"].items()
+                      if isinstance(a, dict) and LN.schluessel(a.get("eigen")) == k]
+
+    async def _eigene_neu_setzen(self, hid: str, wert: str) -> dict[str, Any]:
+        vorn, _, rest = hid.partition(":")
+        if vorn == "ordnung":
+            return self.ordnung.beantworten(rest, wert, None, None)
+        return self._aufgabe_von_hand({"id": vorn, "aufgabe": rest, "status": wert})
 
     @callback
     def _alte_abschliessen(self, jetzt: datetime) -> int:
@@ -3885,6 +3943,8 @@ class Dokumentenimport:
             # ab 1.66.0: Steuerliste – Fragen dazu beantworten, steuer eines Dokuments auf Wunsch ändern
             antwort["steuer_anleitung"] = SL.STEUER_ANLEITUNG
             antwort["steuer_uebersicht"] = SL.uebersicht(self.steuer_jahre())
+            if wissen := self.lernen.fuer_claude():
+                antwort["frueher_geantwortet"] = wissen
             if kalender := self.termine.fuer_claude():  # ab 1.60.0: Termine prüfen und auf Wunsch verschieben
                 antwort.update(termine_anleitung=TL.TERMINE_ANLEITUNG, termine_kalender=kalender)
         if not faellig:
@@ -4314,7 +4374,7 @@ class Dokumentenimport:
         eintraege = logik.person_frage_eintraege(
             self.daten["dokumente"].values(), self._haushalt(), dt_util.now().date(), ohne,
             labor_da=hat(LABOR_DOMAIN, "assistent_entscheiden"))
-        return {"ok": True, "name": NAME, "gruppen": [logik.person_frage_gruppe(eintraege)]}
+        return {"ok": True, "name": NAME, "gruppen": self.lernen.gruppen([logik.person_frage_gruppe(eintraege)])}
 
     def _eigene_entscheiden(self, daten: dict[str, Any]) -> dict[str, Any]:
         if str(daten.get("gruppe") or "") != logik.PERSON_GRUPPE:
@@ -6925,7 +6985,8 @@ class Dokumentenimport:
                      bis: str) -> dict[str, Any]:
         """Ein Dokument, wie es die Karte bekommt."""
         eintrag = {k: v for k, v in dok.items() if k not in ("lokal", "schritte", "aufgaben", "sha256")}
-        eintrag["aufgaben"] = [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []]
+        eintrag["aufgaben"] = self.aufgaben_gelernt(
+            dok, [{**a, "status": logik.aufgabe_status(a)} for a in dok.get("aufgaben") or []])
         ek = (dok.get("auswertung") or {}).get("einkauf")
         if isinstance(ek, dict):  # Kassenbon (ab 1.51.0): die Positionen zeigt peBs Einkäufe – hier nur kurz
             eintrag["auswertung"] = {**dok["auswertung"], "einkauf": {

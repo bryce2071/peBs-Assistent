@@ -1412,7 +1412,8 @@ class Mailkorb:
             kategorie_name=ML.KATEGORIEN.get(m.get("kategorie") or "", ""),
             auswertung=a or None, handlung=handlung_gesamt(m), frist=naechste_frist(m),
             frist_tage=logik.tage_bis(naechste_frist(m), heute),
-            aufgaben=[{**x, "status": logik.aufgabe_status(x)} for x in m.get("aufgaben") or []],
+            aufgaben=self.k.aufgaben_gelernt(
+                m, [{**x, "status": logik.aufgabe_status(x)} for x in m.get("aufgaben") or []]),
             vergleich=logik.vergleich_anzeige(a.get("vergleich")),
             dokumente=[{**d, "titel": dok_titel.get(d.get("id")) or d.get("name"),
                         "da": d.get("id") in self.k.daten["dokumente"]} for d in m.get("dokumente") or []],

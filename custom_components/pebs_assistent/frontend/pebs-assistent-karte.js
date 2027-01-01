@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.117.0";
+const VERSION = "1.118.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -330,6 +330,8 @@ const NEU_LADEN_S = 60; // zurück zur Liste: ältere Daten erst neu holen (Stan
 const NEU_TITEL = "Seit deinem letzten Blick auf diese Liste dazugekommen";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Was du früher zur selben Sache geantwortet hast (lernen.py)
+const wissenHtml = (x) => (x?.wissen?.satz ? `<p class="pebs-wissen"><ha-icon icon="mdi:school-outline"></ha-icon><span>${esc(x.wissen.satz)}</span></p>` : "");
 /* ab 1.62.2: Anfangs- und End-Tag eines Knopfs, der auch im Kopf eines Eintrags (button.d-kopf) stehen kann. Dort als
    <span role="button">: Ein <button> im <button> beendet der Browser den Kopf schon vor dem inneren Knopf – der Rest der
    Kopfzeile, der Pfeil und das Aufgeklappte rutschen aus dem Rahmen (sah aus wie „Rahmen geht nicht ganz herum“).
@@ -4372,6 +4374,7 @@ class PebsAssistentKarte extends HTMLElement {
         <div class="a-text">
           <div>${esc(a.text)}</div>
           ${a.notiz ? `<div class="a-notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon><span>${esc(a.notiz)}</span></div>` : ""}
+          ${a.erledigt ? "" : wissenHtml(a)}
           ${mitDok && a.system === "weiterleiten" && !a.erledigt && !zurueck ? this._weiterleitenKnoepfe(a, d) : ""}
           <div class="chips">
             ${istNeu ? `<span class="chip neu-eingang" title="${NEU_TITEL}"><ha-icon icon="mdi:creation"></ha-icon>neu</span>` : ""}
@@ -8286,6 +8289,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
       `<b>Auswahllisten von A bis Z (neu in 1.110):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.`,
+      `<b>Lernt aus deinen Antworten (neu in 1.118):</b> Jede Antwort mit „stimmt nicht“, mit Notiz oder mit eigenem Text wird gemerkt. Kommt dieselbe Sache wieder, steht an jeder Aufgabe unter „Zu tun“ und bei „Paperless aufräumen“ im blauen Kasten, was du damals geantwortet hast. Auch Claude bekommt deine letzten Antworten mit und soll Gleiches nicht noch einmal vorschlagen. Gespeichert bleiben die letzten 300 Antworten; nimmst du eine zurück, ist sie auch hier weg.<br><b>Unklare Antworten:</b> Versteht die Karte eine eigene Antwort nicht, steht der Eintrag auf „zu klären“, und der Persönliche Assistent fragt unter „Zu entscheiden“ einmal, was sie bedeutet. Das gilt danach in allen peBs-Karten.`,
       `<b>„Stimmt nicht“ und eigene Antworten (neu in 1.117):</b> In der Auswahl „Zustand“ einer Aufgabe gibt es unter „abschließen“ jetzt <b>stimmt nicht</b> – für Aufgaben, die falsch sind (etwa weil das Dokument falsch gelesen wurde). Die Aufgabe ist damit abgeschlossen, ohne dass etwas zu tun war; bei einer Rechnung zählt das wie „keine Zahlung nötig“. Schreib in die Notiz, was wirklich war. Über das Suchfeld der Liste („Suchen oder neu …“) kannst du auch eine <b>eigene Antwort</b> eintippen, z. B. „ist längst bezahlt“: Der Assistent liest daraus den passenden Zustand (erledigt, stimmt nicht, später …); erkennt er nichts, steht die Aufgabe auf „zu klären“. Dein Text steht danach unter „eigene Antworten“ in der Liste, solange eine Aufgabe ihn trägt. Dasselbe gilt für die Fragen unter „Paperless aufräumen“ und in den anderen peBs-Karten mit „Zustand“ (Krankenkasse, Kontoauszüge, Strom &amp; Wasser, Versicherungen, Google Play, Update-Überwachung, Logs). Gespeichert bleibt die Antwort so lange wie die Aufgabe selbst.`,
       `<b>Zustand als helles Feld mit Liste (neu in 1.115):</b> Der Zustand eines Eintrags ist kein Auswahlfeld des Geräts mehr, sondern ein helles Feld mit dem jetzigen Zustand und einem Pfeil – so wie „Gerätekategorie“ in der Geräteverwaltung und „Stand“ in der Hausanalyse. Antippen klappt direkt darunter die Liste auf: der jetzige Zustand ist blau hinterlegt, oben grenzt ein Suchfeld die Liste ein (die Tastatur geht erst auf, wenn du hineintippst). Eine Zeile antippen speichert sofort wie bisher; noch einmal aufs Feld tippen klappt die Liste ohne Änderung zu.`,
       `<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.`,
@@ -8557,7 +8561,7 @@ class PebsAssistentKarte extends HTMLElement {
       else if (r2 && neu !== vorher) {
         // Ab 1.59.0 mit Meldung: Ein Abschluss nimmt die Aufgabe aus der Liste – „Rückgängig“ holt den alten Zustand
         this._statusZurueck = { daten: { ...ziel, ...zurueck }, text: zurueck.spaeter ? `Wieder zurückgestellt – kommt ${tagText(zurueck.spaeter)} wieder.` : `Wieder „${STATUS_NAME[vorher] || vorher}“.` };
-        const text = neu.startsWith("eigen:") ? `Eigene Antwort gespeichert: „${neu.slice(6)}“.` : STATUS_ABSCHLUSS.includes(neu) ? `Abgeschlossen: „${STATUS_NAME[neu]}“.` : `Zustand: „${STATUS_NAME[neu] || neu}“.`;
+        const text = neu.startsWith("eigen:") ? r2.text || `Eigene Antwort gespeichert: „${neu.slice(6)}“.` : STATUS_ABSCHLUSS.includes(neu) ? `Abgeschlossen: „${STATUS_NAME[neu]}“.` : `Zustand: „${STATUS_NAME[neu] || neu}“.`;
         this._meldung(text, false, { name: "status-zurueck", dok: ziel.id, text: "Rückgängig" });
       }
       this._ladenBald();
@@ -11940,6 +11944,8 @@ class PebsAssistentKarte extends HTMLElement {
       .auf-block > .aufgabe { border-bottom: 0; }
       .einbettung { margin: 0 0 8px 32px; } .auf-block .einbettung .dok.auf { border-color: var(--rand); box-shadow: none; }
       .a-notiz { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--ink2); margin-top: 2px; } .a-notiz ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .pebs-wissen { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 1.4; background: color-mix(in srgb, var(--info-color, #039be5) 10%, transparent); border: 1px solid color-mix(in srgb, var(--info-color, #039be5) 40%, transparent); }
+      .pebs-wissen ha-icon { --mdc-icon-size: 18px; flex: none; color: var(--info-color, #039be5); }
       .st-wahl { border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 11px; padding: 0 4px; height: 20px; cursor: pointer; }
       .st-wahl option { color: initial; }
       .st-wahl.st-zu_pruefen { color: var(--gelb); border-color: color-mix(in srgb, var(--gelb) 60%, transparent); font-weight: 600; }

@@ -23,6 +23,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import hinweise, ordnung, ordnung_ablauf as OA, zusammenfuehren
+from . import lernen as LN
 from .const import DOMAIN, EREIGNIS_PAPERLESS, SIGNAL_NEU
 from .nach_start import async_call_later, async_track_time_interval
 from .quellen import Paperless, QuellenFehler
@@ -278,6 +279,9 @@ class Ordnung:
         self.daten["antworten"].update(neu)
         self.sicht = {"fragen": fragen, "arbeit": arbeit,
                       "hinweise": OA.hinweise_bauen(fragen, self.daten["antworten"], self._heute())}
+        for h in self.sicht["hinweise"]:  # ab 1.118.0: was du früher dazu geantwortet hast
+            if w := self.k.lernen.frueher(f"ordnung:{h['id']}", h["titel"], (h["antwort"] or {}).get("zeit")):
+                h["wissen"] = w
         self._speichern()
         if vorher != (self.offen, self.sicht):
             async_dispatcher_send(self.hass, SIGNAL_NEU)
@@ -386,11 +390,13 @@ class Ordnung:
             antworten.pop(hid, None)
         else:
             antworten[hid] = neu
+        h = next((x for x in self.sicht["hinweise"] if x["id"] == hid), {})
+        self.k.lernen.antwort_merken(f"ordnung:{hid}", h.get("titel") or "Paperless aufräumen", neu)  # ab 1.118.0
         self._teilen()
         st = hinweise.stand(antworten.get(hid), heute)
         return {"ok": True, "hinweis": hid, "antwort": antworten.get(hid), "status": st["status"],
                 "spaeter": st.get("spaeter", ""),
-                "text": hinweise.text(st) if antwort != "notiz" else "Notiz gespeichert.",
+                "text": LN.verstanden(antwort) or (hinweise.text(st) if antwort != "notiz" else "Notiz gespeichert."),
                 "vorher": {"status": vor["status"], "spaeter": vor.get("spaeter", "")}}
 
     # ------------------------------------------------------------ Knöpfe unter „Paperless aufräumen“
