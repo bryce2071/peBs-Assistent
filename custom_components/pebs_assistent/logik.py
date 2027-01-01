@@ -387,7 +387,10 @@ _GESUND_TEILE = ("arzt", "aerzt", "praxis", "klinik", "krankenhaus", "rezept", "
                  "heilpraktik", "heilmittel", "hilfsmittel", "zahn", "optiker", "brille", "impf", "reha", "patient",
                  "entlass", "ueberweisung", "krankmeldung", "arbeitsunfaehig", "diagnos", "medikament", "verordnung",
                  "heil- und kostenplan", "kostenplan", "kieferorthop", "hoergeraet", "sehhilfe")
-_GESUND_NICHT = ("versicherung", "beitrag", "tierarzt", "tieraerzt", "steuer")
+# ab 1.118.1 auch nicht: Koch- und Backrezepte; Fotos von Packungen und Etiketten – nach deren Person und Menge fragt
+# peBs Medikamente („Packungen in den Bestand“, ebenfalls unter „Zu entscheiden“)
+_GESUND_NICHT = ("versicherung", "beitrag", "tierarzt", "tieraerzt", "steuer", "kochrezept", "backrezept", "rezeptidee",
+                 "rezeptheft", "rezeptkarte", "kochbuch", "packung", "etikett")
 
 
 def _klein_ascii(s: Any) -> str:
@@ -427,6 +430,8 @@ def person_frage_eintraege(dokumente: Any, haushalt: list[str], heute: date, ohn
             continue
         if set(a.get("ziel") or []) & (ohne_ziele or set()) or (labor_da and a.get("labor")):
             continue
+        if isinstance(a.get("packung"), dict):  # ab 1.118.1: Packungsfoto – danach fragt peBs Medikamente
+            continue
         eintrag = {
             "id": str(dok.get("id") or ""), "datum": str(a.get("datum") or dok.get("hochgeladen") or "")[:10] or None,
             "titel": txt(a.get("titel"), 120) or "Dokument",
@@ -447,8 +452,9 @@ def person_frage_eintraege(dokumente: Any, haushalt: list[str], heute: date, ohn
 
 def person_frage_gruppe(eintraege: list[dict[str, Any]]) -> dict[str, Any]:
     return {"key": PERSON_GRUPPE, "titel": "Für wen ist das Dokument?", "icon": "mdi:account-question-outline",
-            "text": "Gesundheits-Dokumente (Arztrechnung, Rezept, Befund, Verordnung …) der letzten "
-                    f"{PERSON_FRAGE_TAGE} Tage, bei denen Claude keine Person erkannt hat.\n„Person wählen …“ trägt "
+            "text": "Gesundheits-Dokumente (Arztrechnung, Rezept, Befund, Verordnung …), die in den letzten "
+                    f"{PERSON_FRAGE_TAGE} Tagen in den Assistenten kamen und bei denen Claude keine Person erkannt hat. "
+                    "Nach älteren wird nicht gefragt.\n„Person wählen …“ trägt "
                     "sie am Dokument ein; sie gilt dann überall (Kostenaufstellung, Garantien). „Für niemand "
                     "Bestimmtes“ beendet die Frage ohne Person.\nÄndern lässt sich das jederzeit am Dokument unter "
                     "„Für wen“. Nach Laborbefunden fragt peBs Laborwerte, nach Unterlagen der Krankenkasse peBs "

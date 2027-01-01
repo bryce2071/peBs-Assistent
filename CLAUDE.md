@@ -1624,6 +1624,9 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
   `logik.gesundheit_dokument` (Wortteile in `art` und `paperless.dokumenttyp`, nicht im Titel; nicht bei
   „versicherung“, „beitrag“, „tierarzt“, „steuer“), hochgeladen in den letzten `PERSON_FRAGE_TAGE` = 90 Tagen
   (sonst käme beim ersten Mal der ganze Altbestand). Ohne Personen in Home Assistant keine Einträge.
+- Ab 1.118.1 nicht: Koch-/Backrezepte und Packungsfotos (`_GESUND_NICHT` „packung“, „etikett“; `auswertung.packung`) –
+  die erste echte Liste hatte ein Kochrezept und drei Fotos derselben Packung; nach Person und Menge der Packungen
+  fragt peBs Medikamente (Gruppe `packungen`, ebenfalls unter „Zu entscheiden“).
 - Jede Frage nur einmal: Dokumente mit Ziel `krankenkasse` nicht, wenn peBs Krankenkassenleistungen selbst fragt;
   Laborbefunde (`auswertung.labor`) nicht, wenn peBs Laborwerte selbst fragt (`kern._eigene_entscheidungen`).
 - Aktionen: `person` (Formular, Auswahl aus dem Haushalt) und `niemand` → beide über `_person_setzen` (wie der

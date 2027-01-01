@@ -171,3 +171,13 @@ async def test_fuer_wen_im_assistenten(hass, paperless, webdav):
     assert (await dienst(hass, "person", id=erg["id"], automatisch=True))["ok"]
     r = await dienst(hass, "assistent_entscheiden", gruppe="person", id=erg["id"], aktion="niemand")
     assert r["ok"] and (await dienst(hass, "assistent_offen"))["gruppen"][0]["eintraege"] == []
+
+
+def test_fuer_wen_nicht_bei_kochrezept_und_packungsfoto():
+    """Ab 1.118.1: Ein Kochrezept ist kein Gesundheits-Dokument; nach Packungsfotos fragt peBs Medikamente."""
+    def dok(i, art, **aus):
+        return {"id": f"d{i}", "hochgeladen": "2026-12-20T10:00:00+01:00", "auswertung": {"art": art, "titel": "T", **aus}}
+
+    doks = [dok(1, "Kochrezept"), dok(2, "Foto einer Medikamentenpackung"), dok(3, "Foto Medikament", packung={"name": "X"}),
+            dok(4, "Rezept"), dok(5, "Backrezept")]
+    assert [e["id"] for e in logik.person_frage_eintraege(doks, ["Anna"], date(2027, 1, 1))] == ["d4"]
