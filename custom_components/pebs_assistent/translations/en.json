@@ -154,7 +154,8 @@
         "erledigt": "done",
         "hat_sich_erledigt": "nothing to do",
         "abgelehnt": "no – not doing it",
-        "ignoriert": "ignored"
+        "ignoriert": "ignored",
+        "falsch": "not true"
       }
     },
     "auftrag_wann": {

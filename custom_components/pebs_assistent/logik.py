@@ -2136,17 +2136,18 @@ def fremd_zeile(quelle: str, ids: list[str]) -> str:
 # alle Abschlüsse überall gleich (nicht mehr offen, nicht unter „Zu tun“, Mail und Dokument lassen sich ablegen). Wo es
 # darauf ankommt, ob wirklich etwas getan wurde (Zahlung, Rezept eingelöst, Kostenaufstellung): aufgabe_gemacht.
 AUFGABE_STATUS = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt", "hat_sich_erledigt", "abgelehnt",
-                  "ignoriert")
+                  "ignoriert", "falsch")  # ab 1.117.0 „stimmt nicht“: die Aufgabe war falsch
 AUFGABE_STATUS_TEXT = {"offen": "offen", "zu_pruefen": "zu prüfen", "zu_klaeren": "zu klären",
                        "wartet": "wartet auf Antwort", "erledigt": "erledigt", "hat_sich_erledigt": "nichts zu tun",
-                       "abgelehnt": "nein – mache ich nicht", "ignoriert": "ignoriert"}
-AUFGABE_ABSCHLUSS = ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert")  # schließen die Aufgabe ab
-AUFGABE_NICHT_GEMACHT = ("hat_sich_erledigt", "abgelehnt", "ignoriert")  # abgeschlossen, ohne dass etwas getan wurde
+                       "abgelehnt": "nein – mache ich nicht", "ignoriert": "ignoriert",
+                       "falsch": "stimmt nicht"}
+AUFGABE_ABSCHLUSS = ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert", "falsch")  # schließen die Aufgabe ab
+AUFGABE_NICHT_GEMACHT = ("hat_sich_erledigt", "abgelehnt", "ignoriert", "falsch")  # abgeschlossen, ohne dass etwas getan wurde
 # Was die Claude-Aufgabe vorschlagen darf (Arbeitsanweisung). Ab 1.70.0 auch „hat sich erledigt“ – für eine Aufgabe,
 # die laut Rückfrage nicht nötig ist (AUFGABEN_ANLEITUNG); es bleibt ein Vorschlag, den der Nutzer übernimmt.
 # „Nein – mache ich nicht“ und „ignoriert“ entscheidet weiter nur er.
 AUFGABE_STATUS_CLAUDE = ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt", "hat_sich_erledigt")
-_STATUS_ALIAS = {"wartet_auf_antwort": "wartet", "warten": "wartet", "klaeren": "zu_klaeren",
+_STATUS_ALIAS = {"stimmt_nicht": "falsch", "wartet_auf_antwort": "wartet", "warten": "wartet", "klaeren": "zu_klaeren",
                  "pruefen": "zu_pruefen", "done": "erledigt", "open": "offen",
                  "nicht_noetig": "hat_sich_erledigt", "nicht_mehr_noetig": "hat_sich_erledigt",
                  "nichts_zu_tun": "hat_sich_erledigt", "nichts_mehr_zu_tun": "hat_sich_erledigt",  # Anzeige ab 1.72.1

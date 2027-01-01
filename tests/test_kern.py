@@ -2465,3 +2465,21 @@ async def test_abgleich_rechnet_im_hintergrund(hass, paperless, webdav, monkeypa
     assert entfernt and "zahlung" not in entfernt[0]
     assert "zahlung" not in kern.daten["dokumente"]["dtest2"]
     assert kern.daten["dokumente"]["dtest3"]["zahlung"]["vollstaendig"]
+
+
+@pytest.mark.asyncio
+async def test_aufgabe_stimmt_nicht_und_eigene_antwort(hass, paperless, webdav):
+    """Ab 1.117.0: „stimmt nicht“ schließt ohne Tun ab; eine eigene Antwort wird gedeutet und bleibt an der Aufgabe."""
+    kern = await einrichten(hass, paperless, webdav)
+    d = await ausgewertet(hass, kern, auswertung=NUR_ZAHLUNG)
+    a = d["aufgaben"][0]
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="falsch"))["ok"]
+    assert a["status"] == "falsch" and a["erledigt"] and not kern_modul.logik.aufgabe_gemacht(a)
+    assert kern_modul.logik.aufgabe_status(a) == "falsch" and kern_modul.logik.status_sauber("stimmt nicht") == "falsch"
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="eigen:ist längst bezahlt"))["ok"]
+    assert a["status"] == "erledigt" and a["eigen"] == "ist längst bezahlt" and a["erledigt"]
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="eigen:Blaubeerkuchen"))["ok"]
+    assert a["status"] == "zu_klaeren" and a["eigen"] == "Blaubeerkuchen" and not a["erledigt"]
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="eigen:mache ich später"))["ok"]
+    assert a["status"] == "offen" and a["spaeter"] and a["eigen"] == "mache ich später"
+    assert (await dienst(hass, "aufgabe", id=d["id"], aufgabe=a["id"], status="offen"))["ok"] and "eigen" not in a

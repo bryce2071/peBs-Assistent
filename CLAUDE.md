@@ -1637,3 +1637,27 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Nur der gemeinsame Baustein ist ersetzt (gleich in allen Karten damit): kann jetzt auch `<input list>` und „neu
   anlegen“ (`data-pebs-aw-neu`), gebraucht in Geräteverwaltung und Medikamente. Hier ändert sich nichts Sichtbares.
 - Entscheidung des Nutzers (1.1.2027): In dieser Karte bleibt es beim Zustand – die übrigen Auswahlfelder nicht umbauen.
+
+## „Stimmt nicht“ und eigene Antworten (ab 1.117.0)
+
+- Wunsch des Nutzers (1.1.2027): „stimmt nicht“ und eigene Antworten nicht nur in der Hausanalyse, sondern in jeder
+  Karte mit „Stand“/„Zustand“. In einem Rutsch eingebaut in Krankenkassenleistungen, Kontoauszüge, Strom & Wasser,
+  Versicherungen, Google Play, Update-Überwachung und Logs-Auswertung (Vorlage: peBs Hausanalyse Live 1.28.0).
+- `hinweise.py` (Block gleich in allen diesen Integrationen – Änderungen überall mitziehen): Zustand `falsch`
+  („stimmt nicht“, Alias `stimmt_nicht`; Abschluss ohne Tun; Verbund: ignoriert). Eigene Antwort = Dienst-Wert
+  `eigen:<Text>` (höchstens 60 Zeichen): `deuten` (Muster `DEUTUNG`, Reihenfolge zählt) → Zustand, sonst „zu klären“;
+  „später“ ohne Tag = 30 Tage. Der Text steht als `eigen` an der Antwort und im Stand (`stand()`).
+- Dienstschema: Der Zustand nimmt zusätzlich `eigen:…` (`vol.Match`). Mit Assistent: `assistent.py` – `FORM_ZUSTAND`
+  mit `falsch`, Feld `eigene_antwort` (geht vor dem Zustand).
+- Karte: `AUFGABE_STATUS` mit „stimmt nicht“; `select.st-wahl` trägt `data-pebs-aw-neu` (Neues über das Suchfeld von
+  `PebsAuswahl`), `_hStatusWahl` schickt dann `eigen:<Text>`; `statusWahl(st, spaeter, eigen)` zeigt die Gruppe „eigene
+  Antworten“ aus `EIGENE_ANTWORTEN` (gesammelt aus den Hinweisen, die eine tragen – keine eigene Liste im Speicher).
+- Bewusst nicht wie in der Hausanalyse: kein „Wissen“ (frühere Falschmeldungen stufen nichts zurück) und keine Nachfrage
+  im Assistenten nach der Bedeutung einer unverstandenen Antwort – sie steht auf „zu klären“.
+- Test: `tests/test_stimmt_nicht.py`. Karte nur mit `node --check` geprüft, nicht im Bild.
+- Im Assistenten zusätzlich für die Aufgaben unter „Zu tun“ (ab 1.117.0): `logik.AUFGABE_STATUS` mit `falsch` (auch in
+  `AUFGABE_ABSCHLUSS` und `AUFGABE_NICHT_GEMACHT` – bei Rechnungen wie „keine Zahlung nötig“; Claude darf es nicht
+  vorschlagen). `kern.aufgabe_aendern` nimmt `status: eigen:<Text>` (gedeutet über `hinweise.deuten`, sonst „zu klären“,
+  „später“ ohne Tag = 30 Tage), der Text steht als `eigen` an der Aufgabe, bis der Zustand wechselt. Karte:
+  `statusWahl(st, a)` liest `a.eigen`. Paperless-Ordnung: `ordnung_beantworten` nimmt denselben Wert. Test:
+  `tests/test_kern.py::test_aufgabe_stimmt_nicht_und_eigene_antwort`.

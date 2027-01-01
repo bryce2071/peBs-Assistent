@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.116.1";
+const VERSION = "1.117.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -216,15 +216,25 @@ const ordnerName = (pfad) => String(pfad || "").split("/").filter(Boolean).pop()
 const statusIcon = (d) => (d.status === "paperless" && d.paperless_stand === "wartet" ? "mdi:tray-full" : STATUS_ICON[d.status] || "mdi:circle-small");
 // Zustände einer Aufgabe. Ab 1.59.0 drei Abschlüsse, bei denen nichts getan wurde: abgeschlossen ist eine Aufgabe an
 // a.erledigt (Zeitpunkt), a.status sagt, wie – erledigt, nichts zu tun, nein – mache ich nicht, ignoriert.
-const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"], ["hat_sich_erledigt", "nichts zu tun"], ["abgelehnt", "nein – mache ich nicht"], ["ignoriert", "ignoriert"]];
+const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"], ["hat_sich_erledigt", "nichts zu tun"], ["abgelehnt", "nein – mache ich nicht"], ["ignoriert", "ignoriert"], ["falsch", "stimmt nicht"]];
 const STATUS_NAME = Object.fromEntries(AUFGABE_STATUS);
-const STATUS_ABSCHLUSS = ["erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert"];
-const STATUS_OHNE_TUN = { hat_sich_erledigt: "mdi:minus-circle-outline", abgelehnt: "mdi:close-circle-outline", ignoriert: "mdi:cancel" }; // Symbol im Kreis links
+const STATUS_ABSCHLUSS = ["erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert", "falsch"];
+const STATUS_OHNE_TUN = { hat_sich_erledigt: "mdi:minus-circle-outline", abgelehnt: "mdi:close-circle-outline", ignoriert: "mdi:cancel", falsch: "mdi:alert-remove-outline" }; // Symbol im Kreis links
 // Auswahl in jeder Aufgabe: was noch zu tun ist (ab 1.61.0 mit „später …“), darunter die Abschlüsse
-const statusWahl = (st, a = null) => [
-  ["noch zu tun", [...AUFGABE_STATUS.filter(([k]) => !STATUS_ABSCHLUSS.includes(k)), ["spaeter", st === "spaeter" && a?.spaeter ? `später – ab ${kurzDatum(a.spaeter)}` : "später …"]]],
-  ["abschließen", AUFGABE_STATUS.filter(([k]) => STATUS_ABSCHLUSS.includes(k))],
-].map(([titel, liste]) => `<optgroup label="${titel}">${liste.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("")}</optgroup>`).join("");
+// Ab 1.117.0: „stimmt nicht“ und eigene Antworten (Wert „eigen:<Text>“, gesammelt aus den Aufgaben, die eine tragen)
+const EIGENE_ANTWORTEN = new Set();
+const stEsc = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const statusWahl = (st, a = null) => {
+  const eigen = a && a.eigen ? String(a.eigen) : "";
+  if (eigen) EIGENE_ANTWORTEN.add(eigen);
+  const eigene = [...EIGENE_ANTWORTEN].sort((x, y) => x.localeCompare(y, "de")).map((t) => [`eigen:${t}`, t]);
+  const wahl = eigen && st !== "spaeter" ? `eigen:${eigen}` : st;
+  return [
+    ["noch zu tun", [...AUFGABE_STATUS.filter(([k]) => !STATUS_ABSCHLUSS.includes(k)), ["spaeter", st === "spaeter" && a?.spaeter ? `später – ab ${kurzDatum(a.spaeter)}` : "später …"]]],
+    ["abschließen", AUFGABE_STATUS.filter(([k]) => STATUS_ABSCHLUSS.includes(k))],
+    ...(eigene.length ? [["eigene Antworten", eigene]] : []),
+  ].map(([titel, liste]) => `<optgroup label="${titel}">${liste.map(([k, n]) => `<option value="${stEsc(k)}" ${k === wahl ? "selected" : ""}>${stEsc(n)}</option>`).join("")}</optgroup>`).join("");
+};
 // Ab 1.61.0: „später“ – zurückgestellt bis zu einem Tag (a.spaeter, JJJJ-MM-TT). Bis dahin steht die Aufgabe nur unter
 // „Zurückgestellt“; ab dem Tag ist sie wieder da und „neu“ (der Assistent setzt ihren Eingang auf den Beginn des Tages).
 const spaeterAktiv = (a) => !!(a && !a.erledigt && !a.geloescht && a.spaeter && tageBis(a.spaeter) > 0);
@@ -4373,7 +4383,7 @@ class PebsAssistentKarte extends HTMLElement {
             ${mitDok ? `<button class="link" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}"><ha-icon icon="${d.mail ? "mdi:email-outline" : "mdi:file-document-outline"}"></ha-icon>${esc(this._titelVon(d))}</button>${this._vergleichChip(d)}` : ""}
             ${mitDok && d.herkunft?.pfad ? `<button class="chip herkunft" data-aktion="ort" data-pfad="${esc(d.herkunft.pfad)}" title="Zurück, wo hochgeladen wurde"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(d.herkunft.text)}</button>` : ""}
             ${zurueck ? `<span class="chip spaeter" title="Zurückgestellt – bis dahin nicht unter „Zu tun“"><ha-icon icon="mdi:alarm-snooze"></ha-icon>kommt ${esc(tagText(a.spaeter))} wieder</span><button class="link" data-aktion="spaeter-weg" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-wert="${esc(a.spaeter)}">jetzt zurückholen</button>` : ""}
-            <select class="st-wahl st-${st}" data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-vorher="${esc(st)}" data-spaeter="${esc(zurueck ? a.spaeter : "")}" title="Zustand ändern">${statusWahl(st, a)}</select>
+            <select class="st-wahl st-${st}" data-pebs-aw-neu data-dok="${esc(d.id)}" data-aufgabe="${esc(a.id)}" data-vorher="${esc(st)}" data-spaeter="${esc(zurueck ? a.spaeter : "")}" title="Zustand ändern">${statusWahl(st, a)}</select>
           </div>
         </div>
         ${mitDok ? `<button class="mini pfeil-a" data-aktion="aufgabe-auf" data-key="${esc(schluessel)}" data-dok="${esc(d.id)}" title="${auf ? "Zuklappen" : "Dokument aufklappen"}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>` : ""}
@@ -8276,6 +8286,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Speichern</b> (Token, „Zu entscheiden“): Der Knopf blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Ist ein Eintrag danach erledigt, verschwindet er aus der Liste.`,
       `<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach.`,
       `<b>Auswahllisten von A bis Z (neu in 1.110):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.`,
+      `<b>„Stimmt nicht“ und eigene Antworten (neu in 1.117):</b> In der Auswahl „Zustand“ einer Aufgabe gibt es unter „abschließen“ jetzt <b>stimmt nicht</b> – für Aufgaben, die falsch sind (etwa weil das Dokument falsch gelesen wurde). Die Aufgabe ist damit abgeschlossen, ohne dass etwas zu tun war; bei einer Rechnung zählt das wie „keine Zahlung nötig“. Schreib in die Notiz, was wirklich war. Über das Suchfeld der Liste („Suchen oder neu …“) kannst du auch eine <b>eigene Antwort</b> eintippen, z. B. „ist längst bezahlt“: Der Assistent liest daraus den passenden Zustand (erledigt, stimmt nicht, später …); erkennt er nichts, steht die Aufgabe auf „zu klären“. Dein Text steht danach unter „eigene Antworten“ in der Liste, solange eine Aufgabe ihn trägt. Dasselbe gilt für die Fragen unter „Paperless aufräumen“ und in den anderen peBs-Karten mit „Zustand“ (Krankenkasse, Kontoauszüge, Strom &amp; Wasser, Versicherungen, Google Play, Update-Überwachung, Logs). Gespeichert bleibt die Antwort so lange wie die Aufgabe selbst.`,
       `<b>Zustand als helles Feld mit Liste (neu in 1.115):</b> Der Zustand eines Eintrags ist kein Auswahlfeld des Geräts mehr, sondern ein helles Feld mit dem jetzigen Zustand und einem Pfeil – so wie „Gerätekategorie“ in der Geräteverwaltung und „Stand“ in der Hausanalyse. Antippen klappt direkt darunter die Liste auf: der jetzige Zustand ist blau hinterlegt, oben grenzt ein Suchfeld die Liste ein (die Tastatur geht erst auf, wenn du hineintippst). Eine Zeile antippen speichert sofort wie bisher; noch einmal aufs Feld tippen klappt die Liste ohne Änderung zu.`,
       `<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.`,
       `<b>Zuletzt aktualisiert (neu in 1.92):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.`,
@@ -8529,7 +8540,8 @@ class PebsAssistentKarte extends HTMLElement {
     r.querySelectorAll("select.st-wahl").forEach((el) => el.addEventListener("change", async () => {
       const ziel = { id: el.dataset.dok, aufgabe: el.dataset.aufgabe };
       const vorher = el.dataset.vorher || "offen";
-      const neu = el.value;
+      const wahl = el.selectedOptions && el.selectedOptions[0];
+      const neu = wahl && wahl.hasAttribute("data-pebs-aw-eigen") ? `eigen:${el.value.trim()}` : el.value; // neu eingetippt = eigene Antwort
       el.blur();
       // Was „Rückgängig“ wiederherstellt: zurückgestellt bis …, sonst der Zustand davor
       const zurueck = vorher === "spaeter" && el.dataset.spaeter ? { spaeter: el.dataset.spaeter } : { status: vorher };
@@ -8545,7 +8557,7 @@ class PebsAssistentKarte extends HTMLElement {
       else if (r2 && neu !== vorher) {
         // Ab 1.59.0 mit Meldung: Ein Abschluss nimmt die Aufgabe aus der Liste – „Rückgängig“ holt den alten Zustand
         this._statusZurueck = { daten: { ...ziel, ...zurueck }, text: zurueck.spaeter ? `Wieder zurückgestellt – kommt ${tagText(zurueck.spaeter)} wieder.` : `Wieder „${STATUS_NAME[vorher] || vorher}“.` };
-        const text = STATUS_ABSCHLUSS.includes(neu) ? `Abgeschlossen: „${STATUS_NAME[neu]}“.` : `Zustand: „${STATUS_NAME[neu] || neu}“.`;
+        const text = neu.startsWith("eigen:") ? `Eigene Antwort gespeichert: „${neu.slice(6)}“.` : STATUS_ABSCHLUSS.includes(neu) ? `Abgeschlossen: „${STATUS_NAME[neu]}“.` : `Zustand: „${STATUS_NAME[neu] || neu}“.`;
         this._meldung(text, false, { name: "status-zurueck", dok: ziel.id, text: "Rückgängig" });
       }
       this._ladenBald();

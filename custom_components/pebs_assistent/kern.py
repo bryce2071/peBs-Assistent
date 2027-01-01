@@ -64,6 +64,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import bonzeile, dateien, logik, textebene, zu_gross
+from . import hinweise as HW
 from .altbestand import Altbestand
 from .chat_archiv import ChatArchiv
 from .aufraeumen import Aufraeumen
@@ -1611,7 +1612,7 @@ class Dokumentenimport:
         if name == DIENST_ORDNUNG_DATEN:
             return self.ordnung.karte(txt(daten.get("bereich"), 20))
         if name == DIENST_ORDNUNG_BEANTWORTEN:
-            return self.ordnung.beantworten(txt(daten.get("hinweis_id"), 60), txt(daten.get("antwort"), 30),
+            return self.ordnung.beantworten(txt(daten.get("hinweis_id"), 60), txt(daten.get("antwort"), 90),
                                             daten.get("notiz"), daten.get("spaeter"))
         if name == DIENST_PAPERLESS_PRUEFEN:
             try:
@@ -2687,9 +2688,17 @@ class Dokumentenimport:
         status = None
         if "status" in daten:  # offen, zu_pruefen, zu_klaeren, wartet – abgeschlossen: erledigt und ab 1.59.0
             status = logik.status_sauber(daten.get("status"))  # hat_sich_erledigt, abgelehnt, ignoriert
+            eigen = HW.eigen_text(daten.get("status"))  # ab 1.117.0: eigene Antwort „eigen:<Text>“
+            if eigen:  # gedeutet (erledigt, stimmt nicht, später …), sonst „zu klären“
+                status = HW.deuten(eigen) or "zu_klaeren"
+                if status == "spaeter":
+                    status = "offen"
+                    if not daten.get("spaeter"):
+                        daten = {**daten, "spaeter": (dt_util.now().date() + timedelta(
+                            days=HW.EIGEN_SPAETER_TAGE)).isoformat()}
             if status is None:
                 return {"ok": False, "fehler": "Unbekannter Zustand (offen, zu_pruefen, zu_klaeren, wartet, erledigt, "
-                                              "hat_sich_erledigt, abgelehnt, ignoriert)."}
+                                              "hat_sich_erledigt, abgelehnt, ignoriert, falsch)."}
         heute = dt_util.now().date()
         spaeter = None
         if "spaeter" in daten:  # ab 1.61.0: zurückstellen bis zu einem Tag („“ = gleich wieder unter „Zu tun“)
@@ -2711,6 +2720,10 @@ class Dokumentenimport:
         if status is not None:
             war = logik.aufgabe_status(aufgabe)
             aufgabe["status"] = status
+            if HW.eigen_text(daten.get("status")):  # der eigene Text bleibt an der Aufgabe, bis der Zustand wechselt
+                aufgabe["eigen"] = HW.eigen_text(daten.get("status"))
+            else:
+                aufgabe.pop("eigen", None)
             # Abgeschlossen – mit oder ohne Tun – ist sie am Zeitpunkt in „erledigt“. Ein Wechsel zwischen den
             # Abschlüssen behält ihn; nur „erledigt“ nach „ignoriert“ usw. heißt: jetzt getan (zählt etwa als Tag der
             # Zahlung, ab dem die Buchung gesucht wird)
