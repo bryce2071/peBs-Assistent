@@ -378,6 +378,85 @@ def person_von(dok: dict[str, Any]) -> dict[str, str]:
     return {"name": name, "von": "claude" if name else ""}
 
 
+# ---------------------------------------------------------------- „Für wen ist das Dokument?“ (ab 1.116.0)
+
+PERSON_GRUPPE = "person"
+PERSON_FRAGE_TAGE = 90  # nur Dokumente der letzten Tage – sonst käme beim ersten Mal der ganze Altbestand
+# Wortteile in Art bzw. Dokumenttyp, an denen ein Gesundheits-Dokument zu erkennen ist (klein, ohne Umlaute)
+_GESUND_TEILE = ("arzt", "aerzt", "praxis", "klinik", "krankenhaus", "rezept", "befund", "apotheke", "physio", "therap",
+                 "heilpraktik", "heilmittel", "hilfsmittel", "zahn", "optiker", "brille", "impf", "reha", "patient",
+                 "entlass", "ueberweisung", "krankmeldung", "arbeitsunfaehig", "diagnos", "medikament", "verordnung",
+                 "heil- und kostenplan", "kostenplan", "kieferorthop", "hoergeraet", "sehhilfe")
+_GESUND_NICHT = ("versicherung", "beitrag", "tierarzt", "tieraerzt", "steuer")
+
+
+def _klein_ascii(s: Any) -> str:
+    t = str(s or "").lower()
+    for von, nach in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(von, nach)
+    return t
+
+
+def gesundheit_dokument(dok: dict[str, Any]) -> bool:
+    """Ist das ein Gesundheits-Dokument, bei dem die Person zählt (Arztrechnung, Rezept, Befund, Verordnung …)?
+    Nach Art und Paperless-Dokumenttyp der Auswertung – nicht nach dem Titel; Versicherungs- und Tierarzt-Schreiben
+    nicht."""
+    aus = dok.get("auswertung") or {}
+    text = _klein_ascii(f"{aus.get('art') or ''} {(aus.get('paperless') or {}).get('dokumenttyp') or ''}")
+    if not text.strip() or any(t in text for t in _GESUND_NICHT):
+        return False
+    return any(t in text for t in _GESUND_TEILE)
+
+
+def person_frage_eintraege(dokumente: Any, haushalt: list[str], heute: date, ohne_ziele: set[str] | None = None,
+                           labor_da: bool = False) -> list[dict[str, Any]]:
+    """Einträge der Gruppe „Für wen ist das Dokument?“: ausgewertete Gesundheits-Dokumente der letzten
+    PERSON_FRAGE_TAGE Tage, bei denen Claude keine Person erkannt hat und noch niemand von Hand gewählt hat (auch
+    „niemand Bestimmtes“ ist eine Antwort). Nicht: Dokumente, nach denen eine andere Integration selbst fragt –
+    ohne_ziele (z. B. Krankenkasse) bzw. Laborbefunde, wenn peBs Laborwerte da ist. Ohne Personen im Haushalt nichts."""
+    if not haushalt:
+        return []
+    ab = (heute - timedelta(days=PERSON_FRAGE_TAGE)).isoformat()
+    optionen = [{"wert": "", "name": "Bitte wählen …"}, *({"wert": n, "name": n} for n in haushalt)]
+    aus = []
+    for dok in dokumente:
+        a = dok.get("auswertung") or {}
+        if not a or dok.get("mail") or isinstance(dok.get("fuer_hand"), str) or person_von(dok)["name"]:
+            continue
+        if str(dok.get("hochgeladen") or "")[:10] < ab or not gesundheit_dokument(dok):
+            continue
+        if set(a.get("ziel") or []) & (ohne_ziele or set()) or (labor_da and a.get("labor")):
+            continue
+        eintrag = {
+            "id": str(dok.get("id") or ""), "datum": str(a.get("datum") or dok.get("hochgeladen") or "")[:10] or None,
+            "titel": txt(a.get("titel"), 120) or "Dokument",
+            "unter": " · ".join(x for x in (txt(a.get("art"), 60), txt(a.get("absender"), 100)) if x),
+            "hinweis": "Für wen ist dieses Dokument? Claude konnte es nicht erkennen. Die Person gilt danach überall – "
+                       "in der Kostenaufstellung, bei Garantien und im Dokument selbst.",
+            "dokument": str(dok.get("id") or ""),
+            "felder": [{"key": "person", "name": "Person", "typ": "auswahl", "pflicht": True, "wert": "",
+                        "optionen": optionen}],
+            "aktionen": [{"key": "person", "name": "Person wählen …", "icon": "mdi:account-check-outline",
+                          "formular": True, "haupt": True},
+                         {"key": "niemand", "name": "Für niemand Bestimmtes", "icon": "mdi:account-off-outline"}]}
+        if dok.get("paperless_id"):
+            eintrag["paperless_id"] = dok["paperless_id"]
+        aus.append(eintrag)
+    return sorted(aus, key=lambda e: e["datum"] or "", reverse=True)
+
+
+def person_frage_gruppe(eintraege: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"key": PERSON_GRUPPE, "titel": "Für wen ist das Dokument?", "icon": "mdi:account-question-outline",
+            "text": "Gesundheits-Dokumente (Arztrechnung, Rezept, Befund, Verordnung …) der letzten "
+                    f"{PERSON_FRAGE_TAGE} Tage, bei denen Claude keine Person erkannt hat.\n„Person wählen …“ trägt "
+                    "sie am Dokument ein; sie gilt dann überall (Kostenaufstellung, Garantien). „Für niemand "
+                    "Bestimmtes“ beendet die Frage ohne Person.\nÄndern lässt sich das jederzeit am Dokument unter "
+                    "„Für wen“. Nach Laborbefunden fragt peBs Laborwerte, nach Unterlagen der Krankenkasse peBs "
+                    "Krankenkassenleistungen – jede Frage steht nur einmal da.",
+            "leer": "Bei allen Gesundheits-Dokumenten ist klar, für wen sie sind.", "eintraege": eintraege,
+            "verworfen": []}
+
+
 # ---------------------------------------------------------------- Haushalt: Geburtsdaten und Alter (ab 1.70.0)
 
 GEBURT_MAX_JAHRE = 120  # älter ist ein Tippfehler

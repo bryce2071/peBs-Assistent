@@ -125,3 +125,49 @@ async def test_person_von_hand(hass, paperless, webdav):
     # Fehler
     assert not (await dienst(hass, "person", id="dgibtsnicht", person="Ben"))["ok"]
     assert not (await dienst(hass, "person", id=erg["id"]))["ok"]
+
+
+def test_fuer_wen_gesundheits_dokumente():
+    """Ab 1.116.0: „Für wen ist das Dokument?“ – nur Gesundheits-Dokumente ohne Person, nur die letzten 90 Tage."""
+    heute = date(2027, 1, 1)
+
+    def dok(i, art, **mehr):
+        return {"id": f"d{i}", "hochgeladen": "2026-12-20T10:00:00+01:00",
+                "auswertung": {"art": art, "titel": f"Titel {i}", "absender": "Praxis Muster", "datum": "2026-12-19"},
+                **mehr}
+
+    doks = [dok(1, "Arztrechnung"), dok(2, "Rechnung"), dok(3, "Zahnzusatzversicherung Beitragsanpassung"),
+            dok(4, "Rezept", fuer_hand=""), dok(5, "Befund", hochgeladen="2026-08-01T10:00:00+02:00"),
+            dok(6, "Tierarztrechnung"), dok(7, "Verordnung")]
+    doks[6]["auswertung"]["fuer"] = "Anna"
+    doks.append(dok(8, "Laborbefund"))
+    doks[-1]["auswertung"]["labor"] = {"werte": []}
+    doks.append(dok(9, "Physiotherapie-Rechnung"))
+    doks[-1]["auswertung"]["ziel"] = ["krankenkasse"]
+    e = logik.person_frage_eintraege(doks, ["Anna", "Ben"], heute, {"krankenkasse"}, labor_da=True)
+    assert [x["id"] for x in e] == ["d1"]
+    assert [o["wert"] for o in e[0]["felder"][0]["optionen"]] == ["", "Anna", "Ben"] and e[0]["dokument"] == "d1"
+    # ohne die anderen Integrationen fragt der Assistent auch danach
+    assert {x["id"] for x in logik.person_frage_eintraege(doks, ["Anna"], heute)} == {"d1", "d8", "d9"}
+    assert logik.person_frage_eintraege(doks, [], heute) == []
+    assert logik.person_frage_gruppe(e)["key"] == "person"
+
+
+@pytest.mark.asyncio
+async def test_fuer_wen_im_assistenten(hass, paperless, webdav):
+    kern = await einrichten(hass, paperless, webdav)
+    erg = await kern.async_hochladen(PDF, "Rechnung.pdf", von="Anna")
+    await fertig(kern)
+    aw = dict(AUSWERTUNG, art="Arztrechnung", fuer="")
+    assert (await dienst(hass, "auswertung_speichern", id=erg["id"], auswertung=aw))["ok"]
+    g = (await dienst(hass, "assistent_offen"))["gruppen"][0]
+    assert g["key"] == "person" and [e["id"] for e in g["eintraege"]] == [erg["id"]]
+    assert not (await dienst(hass, "assistent_entscheiden", gruppe="person", id=erg["id"], aktion="person", werte={}))["ok"]
+    assert not (await dienst(hass, "assistent_entscheiden", gruppe="person", id=erg["id"], aktion="person",
+                             werte={"person": "Fremder"}))["ok"]
+    r = await dienst(hass, "assistent_entscheiden", gruppe="person", id=erg["id"], aktion="person", werte={"person": "Pia"})
+    assert r["ok"] and r["text"] == "Für Pia."
+    assert (await dienst(hass, "assistent_offen"))["gruppen"][0]["eintraege"] == []
+    assert (await dienst(hass, "person", id=erg["id"], automatisch=True))["ok"]
+    r = await dienst(hass, "assistent_entscheiden", gruppe="person", id=erg["id"], aktion="niemand")
+    assert r["ok"] and (await dienst(hass, "assistent_offen"))["gruppen"][0]["eintraege"] == []

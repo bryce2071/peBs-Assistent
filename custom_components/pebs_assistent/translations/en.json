@@ -1866,6 +1866,38 @@
           "description": "The reporting integration."
         }
       }
+    },
+    "assistent_offen": {
+      "name": "Own decisions",
+      "description": "Returns the assistant's own entries for “To decide”: health documents without a recognised person.",
+      "fields": {
+        "mit_verworfen": {
+          "name": "Include discarded",
+          "description": "Also return discarded entries"
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Save own decision",
+      "description": "Answer to one of the assistant's own entries under “To decide”.",
+      "fields": {
+        "gruppe": {
+          "name": "Group",
+          "description": "Key of the group"
+        },
+        "id": {
+          "name": "Entry",
+          "description": "Id of the entry"
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "person or niemand"
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Form fields"
+        }
+      }
     }
   }
 }

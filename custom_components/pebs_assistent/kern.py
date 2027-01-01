@@ -139,6 +139,8 @@ from .const import (
     DIENST_PAPERLESS_UEBERNEHMEN,
     DIENST_ABLESEN,
     DIENST_PERSON,
+    DIENST_ASSISTENT_OFFEN,
+    DIENST_ASSISTENT_ENTSCHEIDEN,
     DIENST_STEUER,
     DIENST_STEUER_NACHTRAGEN,
     DIENST_VERBUND_STATUS,
@@ -165,6 +167,8 @@ from .const import (
     EINKAUF_DOMAIN,
     EINKAUF_KATEGORIEN,
     LABOR_DOMAIN,
+    NAME,
+    ZIEL_KRANKENKASSE,
     LABOR_NAMEN,
     DIENST_ORDNUNG_BEANTWORTEN,
     DIENST_ORDNUNG_DATEN,
@@ -1696,6 +1700,10 @@ class Dokumentenimport:
             return await self._labor_nachholen(daten)
         if name == DIENST_ABLESEN:
             return self._ablesen(daten)
+        if name == DIENST_ASSISTENT_OFFEN:  # ab 1.116.0
+            return self._eigene_entscheidungen()
+        if name == DIENST_ASSISTENT_ENTSCHEIDEN:
+            return self._eigene_entscheiden(daten)
         if name == DIENST_PERSON:
             if daten.get("ids") not in (None, "", []):
                 return await self._viele(daten, self._person_setzen)
@@ -4282,6 +4290,38 @@ class Dokumentenimport:
         if z is not None:
             z.update(status="fehler" if fehler else "ok", fehler=fehler)
             self._speichern(dok)
+
+    def _eigene_entscheidungen(self) -> dict[str, Any]:
+        """Ab 1.116.0 (Wunsch des Nutzers vom 1.1.2027): eigene Gruppe unter „Zu entscheiden“ – „Für wen ist das
+        Dokument?“ bei Gesundheits-Dokumenten ohne Person. Gleiche Form wie assistent_offen der anderen Integrationen;
+        die Karte liest sie wie deren Gruppen. Nach Laborbefunden und Krankenkassen-Unterlagen fragen deren
+        Integrationen selbst (jede Frage nur einmal)."""
+        hat = self.hass.services.has_service
+        ohne = {ZIEL_KRANKENKASSE} if hat("pebs_kk_leistungen", "assistent_entscheiden") else set()
+        eintraege = logik.person_frage_eintraege(
+            self.daten["dokumente"].values(), self._haushalt(), dt_util.now().date(), ohne,
+            labor_da=hat(LABOR_DOMAIN, "assistent_entscheiden"))
+        return {"ok": True, "name": NAME, "gruppen": [logik.person_frage_gruppe(eintraege)]}
+
+    def _eigene_entscheiden(self, daten: dict[str, Any]) -> dict[str, Any]:
+        if str(daten.get("gruppe") or "") != logik.PERSON_GRUPPE:
+            return {"ok": False, "fehler": "Unbekannte Gruppe."}
+        aktion = str(daten.get("aktion") or "").strip().lower()
+        werte = daten.get("werte") if isinstance(daten.get("werte"), dict) else {}
+        if aktion == "person":
+            person = txt(werte.get("person"), 60)
+            if not person:
+                return {"ok": False, "fehler": "Bitte eine Person wählen."}
+            if person not in self._haushalt():
+                return {"ok": False, "fehler": f"„{person}“ ist keine Person in Home Assistant."}
+        elif aktion == "niemand":
+            person = ""
+        else:
+            return {"ok": False, "fehler": "Unbekannte Aktion (person, niemand)."}
+        erg = self._person_setzen({"id": daten.get("id"), "person": person})
+        if not erg.get("ok"):
+            return {"ok": False, "fehler": erg.get("fehler") or "Nicht gespeichert."}
+        return {"ok": True, "text": erg.get("text") or "Gespeichert."}
 
     @callback
     def _person_setzen(self, daten: dict[str, Any]) -> dict[str, Any]:

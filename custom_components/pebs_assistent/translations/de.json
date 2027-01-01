@@ -1866,6 +1866,38 @@
           "description": "Integration, die meldet."
         }
       }
+    },
+    "assistent_offen": {
+      "name": "Eigene Entscheidungen",
+      "description": "Liefert die eigenen Einträge für „Zu entscheiden“: Gesundheits-Dokumente, bei denen keine Person erkannt wurde.",
+      "fields": {
+        "mit_verworfen": {
+          "name": "Mit Verworfenen",
+          "description": "Auch verworfene Einträge liefern"
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Eigene Entscheidung speichern",
+      "description": "Antwort auf einen eigenen Eintrag unter „Zu entscheiden“.",
+      "fields": {
+        "gruppe": {
+          "name": "Gruppe",
+          "description": "Schlüssel der Gruppe"
+        },
+        "id": {
+          "name": "Eintrag",
+          "description": "Kennung des Eintrags"
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "person oder niemand"
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Felder des Formulars"
+        }
+      }
     }
   }
 }

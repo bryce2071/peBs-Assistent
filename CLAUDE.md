@@ -1611,3 +1611,23 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   bewusst nur der Zustand; die übrigen Felder (Zeitraum, Sortierung, Filter …) sind normale Auswahlfelder geblieben.
 - Hilfe: „Wichtig zu wissen“ (Punkt „Zustand als helles Feld mit Liste“). Geprüft am 1.1.2027 nur der Baustein allein im
   Test-Browser (Handybreite), nicht diese Karte im Bild.
+
+## „Für wen ist das Dokument?“ – eigene Gruppe unter „Zu entscheiden“ (ab 1.116.0)
+
+Wunsch des Nutzers vom 1.1.2027: die Frage „Für wen?“ überall im Persönlichen Assistenten, wo es Sinn macht – beim
+Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für niemand Bestimmtes).
+
+- Der Assistent bietet jetzt selbst `pebs_assistent.assistent_offen` / `assistent_entscheiden` an (gleiche Form wie
+  bei den anderen Integrationen); die Karte liest sie mit (`_anbieter()` schließt die eigene Domain nicht mehr aus).
+- Gruppe `person` („Für wen ist das Dokument?“): `logik.person_frage_eintraege` – ausgewertete Dokumente, keine Mails,
+  ohne Person (`person_von` leer und kein `fuer_hand`; „niemand Bestimmtes“ = `fuer_hand: ""` ist eine Antwort),
+  `logik.gesundheit_dokument` (Wortteile in `art` und `paperless.dokumenttyp`, nicht im Titel; nicht bei
+  „versicherung“, „beitrag“, „tierarzt“, „steuer“), hochgeladen in den letzten `PERSON_FRAGE_TAGE` = 90 Tagen
+  (sonst käme beim ersten Mal der ganze Altbestand). Ohne Personen in Home Assistant keine Einträge.
+- Jede Frage nur einmal: Dokumente mit Ziel `krankenkasse` nicht, wenn peBs Krankenkassenleistungen selbst fragt;
+  Laborbefunde (`auswertung.labor`) nicht, wenn peBs Laborwerte selbst fragt (`kern._eigene_entscheidungen`).
+- Aktionen: `person` (Formular, Auswahl aus dem Haushalt) und `niemand` → beide über `_person_setzen` (wie der
+  Dienst `person`); die Person gilt danach überall (Kostenaufstellung, Garantieliste). Ändern am Dokument („Für wen“).
+- Verwandte Fragen der anderen: Medikamente `rezepte` (ab 1.31.0), Gehaltsabrechnungen `person` (ab 1.22.0),
+  Krankenkasse `person`, Laborwerte `person`, Versicherungen Befund `daten_person`.
+- Tests: `tests/test_kosten.py::test_fuer_wen_gesundheits_dokumente` und `::test_fuer_wen_im_assistenten`.
