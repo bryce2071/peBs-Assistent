@@ -1631,3 +1631,9 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Verwandte Fragen der anderen: Medikamente `rezepte` (ab 1.31.0), Gehaltsabrechnungen `person` (ab 1.22.0),
   Krankenkasse `person`, Laborwerte `person`, Versicherungen Befund `daten_person`.
 - Tests: `tests/test_kosten.py::test_fuer_wen_gesundheits_dokumente` und `::test_fuer_wen_im_assistenten`.
+
+## `PebsAuswahl` Fassung 2 (ab 1.116.1)
+
+- Nur der gemeinsame Baustein ist ersetzt (gleich in allen Karten damit): kann jetzt auch `<input list>` und „neu
+  anlegen“ (`data-pebs-aw-neu`), gebraucht in Geräteverwaltung und Medikamente. Hier ändert sich nichts Sichtbares.
+- Entscheidung des Nutzers (1.1.2027): In dieser Karte bleibt es beim Zustand – die übrigen Auswahlfelder nicht umbauen.
