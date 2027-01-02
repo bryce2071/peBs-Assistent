@@ -27,3 +27,18 @@ async def test_paperless_dokument_nur_fuer_administratoren(hass, paperless, webd
     assert (await ansicht.get(admin, "1" * 13)).kwargs["status"] == 404
     paperless.laden_fehler.add(4711)
     assert (await ansicht.get(admin, "4711")).kwargs["status"] == 502
+
+
+async def test_dokument_aus_der_liste_fuer_alle_die_sie_sehen_duerfen(hass, paperless, webdav):
+    """Ab 1.122.0 (gemeinsame Ansicht): was in der Liste steht, gibt es auch ohne Administrator – sonst nichts."""
+    kern = await einrichten(hass, paperless, webdav, {"nur_admins": False})
+    paperless.direkt(4711, "Rechnung Muster", datei=b"%PDF-1.7 muster")
+    paperless.direkt(4712, "Anderes Muster", datei=b"%PDF-1.7 anderes")
+    kern.daten["dokumente"]["dmuster"] = {"id": "dmuster", "paperless_id": 4711}
+    ansicht = PaperlessAnsicht(hass)
+    gast = {"hass_user": SimpleNamespace(is_admin=False)}
+    assert (await ansicht.get(gast, "4711")).kwargs["body"] == b"%PDF-1.7 muster"
+    assert (await ansicht.get(gast, "4712")).kwargs["status"] == 403
+    assert (await ansicht.get({}, "4711")).kwargs["status"] == 403
+    kern.opt["nur_admins"] = True
+    assert (await ansicht.get(gast, "4711")).kwargs["status"] == 403

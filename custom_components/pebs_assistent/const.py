@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.121.0"
+VERSION = "1.122.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -16,6 +16,7 @@ KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
 ORDNUNG_KARTE_URL = f"{STATIC_URL}/pebs-paperless-ordnung-karte.js?v={VERSION}"  # ab 1.105.0
 HOCHLADEN_URL = "/api/pebs_assistent/hochladen"
 DRUCKEN_URL = "/api/pebs_assistent/drucken"
+BILD_URL = "/api/pebs_assistent/bild"  # fremdes Bild für die gemeinsame Ansicht (ab 1.122.0)
 DATEI_URL = "/api/pebs_assistent/datei"
 VORSCHAU_URL = "/api/pebs_assistent/vorschau"
 # ab 1.46.0: Dokument aus Paperless über seine Kennung (Einträge anderer Integrationen unter „Zu entscheiden“)

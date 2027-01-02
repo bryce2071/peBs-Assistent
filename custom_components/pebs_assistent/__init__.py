@@ -36,6 +36,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 import voluptuous as vol
 from aiohttp import web
 from homeassistant.components import frontend, websocket_api
@@ -45,12 +46,13 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession, async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
 
-from . import dateien, drucken, logik
+from . import bild, dateien, drucken, logik
 from .const import (
+    BILD_URL,
     CONF_NUR_ADMINS,
     DATEI_URL,
     DRUCKEN_URL,
@@ -163,6 +165,7 @@ from .const import (
     WS_ORT,
 )
 from .kern import Dokumentenimport, sofort_pfad
+from .mails import oeffentliche_adresse
 from .quellen import QuellenFehler
 
 PLATFORMS = [Platform.SENSOR, Platform.TODO, Platform.IMAGE]
@@ -239,6 +242,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
     hass.http.register_view(DruckenAnsicht(hass))
+    hass.http.register_view(BildAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
     hass.http.register_view(PaperlessAnsicht(hass))
     hass.http.register_view(BonzeileAnsicht(hass))
@@ -622,6 +626,43 @@ class DruckenAnsicht(HomeAssistantView):
         return self.json(erg)
 
 
+class BildAnsicht(HomeAssistantView):
+    """Ab 1.122.0: POST {"url": …} holt ein fremdes Bild für die gemeinsame Ansicht (bild.py) – nur https, nur Bilder, nie
+    aus dem eigenen Netz. Gespeichert wird nichts."""
+
+    url = BILD_URL
+    name = "api:pebs_assistent:bild"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._sitzung: Any = None
+
+    async def post(self, request: web.Request) -> web.Response:
+        kern = _geladen(self.hass)
+        if kern is None or not _darf(kern, request.get("hass_user")):
+            return web.Response(status=403, text="Nicht erlaubt")
+        try:
+            daten = await request.json()
+        except ValueError:
+            daten = None
+        url = daten.get("url") if isinstance(daten, dict) else None
+        if not isinstance(url, str) or not 0 < len(url) <= 4000:
+            return web.Response(status=400, text="Adresse fehlt")
+        if self._sitzung is None:  # eigene Sitzung ohne Cookies; Home Assistant schließt sie beim Beenden
+            self._sitzung = async_create_clientsession(self.hass, cookie_jar=aiohttp.DummyCookieJar())
+
+        async def oeffentlich(name: str) -> bool:
+            return await self.hass.async_add_executor_job(oeffentliche_adresse, name)
+
+        try:
+            inhalt, typ = await bild.holen(self._sitzung, url, oeffentlich)
+        except bild.BildFehler as err:
+            return web.Response(status=502, text=str(err))
+        return web.Response(body=inhalt, content_type=typ, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 class VorschauAnsicht(HomeAssistantView):
     """GET: Vorschaubild der ersten Seite aus Paperless."""
 
@@ -651,7 +692,8 @@ class VorschauAnsicht(HomeAssistantView):
 class PaperlessAnsicht(HomeAssistantView):
     """GET: Dokument aus Paperless über seine Kennung – für Einträge anderer peBs-Integrationen unter „Zu entscheiden“
     (z. B. eine Gehaltsabrechnung, deren Beträge sich nicht lesen ließen), die nicht in der Liste des Assistenten
-    stehen. Nur für Administratoren: jede Kennung ist erreichbar, nicht nur die eigenen Dokumente."""
+    stehen. Jede Kennung nur für Administratoren; was in der Liste steht, darf jeder ansehen, der die Liste sehen darf
+    (ab 1.122.0 – dieselbe Datei gibt ihm auch DateiAnsicht)."""
 
     url = PAPERLESS_DATEI_URL + "/{pid}"
     name = "api:pebs_assistent:paperless"
@@ -663,7 +705,8 @@ class PaperlessAnsicht(HomeAssistantView):
     async def get(self, request: web.Request, pid: str) -> web.StreamResponse:
         kern = _geladen(self.hass)
         benutzer = request.get("hass_user")
-        if kern is None or not (benutzer and benutzer.is_admin):
+        if kern is None or not benutzer or not (benutzer.is_admin or (_darf(kern, benutzer) and any(
+                str(d.get("paperless_id") or "") == pid for d in kern.daten["dokumente"].values()))):
             return web.Response(status=403, text="Nicht erlaubt")
         if not pid.isdigit() or len(pid) > 12:
             return web.Response(status=404, text="Dokument nicht gefunden")

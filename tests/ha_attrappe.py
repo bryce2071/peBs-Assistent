@@ -663,7 +663,8 @@ def installieren() -> None:
     _modul("homeassistant.helpers.config_validation",
            config_entry_only_config_schema=lambda domain: {"nur_eintraege": domain})
     _modul("homeassistant.helpers.typing", ConfigType=dict)
-    _modul("homeassistant.helpers.aiohttp_client", async_get_clientsession=async_get_clientsession)
+    _modul("homeassistant.helpers.aiohttp_client", async_get_clientsession=async_get_clientsession,
+           async_create_clientsession=async_get_clientsession)
     _modul("homeassistant.helpers.dispatcher", async_dispatcher_send=async_dispatcher_send,
            async_dispatcher_connect=async_dispatcher_connect)
     _modul("homeassistant.helpers.start", async_at_started=lambda hass, aktion: (aktion(hass), lambda: None)[1])

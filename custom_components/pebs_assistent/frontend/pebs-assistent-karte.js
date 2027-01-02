@@ -72,8 +72,10 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.121.0";
+const VERSION = "1.122.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
+/* Merkmal für die gemeinsame Ansicht (Ansehen, Zoomen, Drucken) an einem Link, Knopf oder Bild */
+const ansehenMerkmal = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
 const entPaperless = (e) => [e.paperless_id, ...(Array.isArray(e.dokumente) ? e.dokumente : [])].map(Number).filter((n) => n > 0);
@@ -87,8 +89,6 @@ const PDFJS_BASIS = new URL("./pdfjs/", import.meta.url).href;
 const ENT_DOK_MERKEN = 4;
 const ENT_DOK_ZOOM = [0.5, 0.75, 1, 1.5, 2, 3, 4, 5]; // Stufen der Knöpfe; mit zwei Fingern stufenlos dazwischen
 const DOK_PIXEL_MAX = 16e6; // größere Zeichenflächen lassen Handys leer
-// Druckseite: A4 mit 300 dpi und rundum 4 mm Rand
-const DRUCK = { b: 2480, h: 3508, rand: 47 };
 // Stil der Vorschau und des Vergleichs – auch für „Paperless aufräumen“ (eigene Karte in dieser eingebettet)
 const DOK_STIL = `
       .ent-dok { margin: 8px 0 4px; min-height: 60px; }
@@ -4520,7 +4520,7 @@ class PebsAssistentKarte extends HTMLElement {
     const nurSeiten = this._stapel.every((s) => BILD.test(s.name) || /\.pdf$/i.test(s.name));
     const seiten = this._stapel.map((s, i) => `
       <div class="seite">
-        ${s.vorschau ? `<img src="${s.vorschau}" alt="">` : `<ha-icon icon="${/\.pdf$/i.test(s.name) ? "mdi:file-pdf-box" : "mdi:file-outline"}"></ha-icon>`}
+        ${s.vorschau ? `<img src="${s.vorschau}" alt="" title="Antippen: groß ansehen"${ansehenMerkmal({ titel: s.name })}>` : `<ha-icon icon="${/\.pdf$/i.test(s.name) ? "mdi:file-pdf-box" : "mdi:file-outline"}"></ha-icon>`}
         <div class="s-name">${n > 1 ? `${i + 1}. ` : ""}${esc(s.name)}<small>${groesse(s.datei.size)}</small></div>
         <div class="s-knoepfe">
           ${i > 0 ? `<button class="mini" data-aktion="hoch" data-nr="${i}" title="nach vorne"><ha-icon icon="mdi:arrow-up"></ha-icon></button>` : ""}
@@ -5861,7 +5861,7 @@ class PebsAssistentKarte extends HTMLElement {
     let html = `<div class="auftrag ${neu ? "neu" : ""}" data-anker="auftrag:${esc(x.id)}"><div class="q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div>${esc(x.text).replace(/\n/g, "<br>")}</div><div class="klein">${esc(stand)}</div></div></div>`;
     if (x.antwort) {
       const pl = e.paperless_url;
-      const quellen = (x.quellen || []).map((q) => (pl ? `<a href="${esc(pl)}/documents/${Number(q.paperless_id)}/details" target="_blank" rel="noopener">${esc(q.titel || `Paperless #${q.paperless_id}`)}</a>` : esc(q.titel || `Paperless #${q.paperless_id}`))).join(" · ");
+      const quellen = (x.quellen || []).map((q) => (pl ? `<a href="${esc(pl)}/documents/${Number(q.paperless_id)}/details" target="_blank" rel="noopener"${ansehenMerkmal({ paperless_id: Number(q.paperless_id), titel: q.titel || `Paperless #${q.paperless_id}`, link: `${pl}/documents/${Number(q.paperless_id)}/details` })}>${esc(q.titel || `Paperless #${q.paperless_id}`)}</a>` : esc(q.titel || `Paperless #${q.paperless_id}`))).join(" · ");
       const vorschlaege = (x.vorschlaege || []).map((v, i) => `<div class="vorschlag"><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon><div><div>„${esc(v.aufgabe_text)}“ → <b>${esc(STATUS_NAME[v.status] || v.status)}</b>${v.notiz ? ` – ${esc(v.notiz)}` : ""}</div>${v.uebernommen ? `<div class="klein gruen">übernommen ${esc(zeit(v.uebernommen))}</div>` : `<button class="knopf klein" data-aktion="uebernehmen" data-auftrag="${esc(x.id)}" data-nr="${i}"><ha-icon icon="mdi:check"></ha-icon>Übernehmen</button>`}</div></div>`).join("");
       const vg = x.vergleich && d && !d.frage ? `<div class="klein gruen">Vorher → nachher oben im Dokument eingetragen.</div>` : "";
       // Aufräum-Auftrag aus peBs Paperless-Ordnung (ab 1.39.0): Stand des Eintragens; Details, Vorschläge und
@@ -8430,6 +8430,7 @@ class PebsAssistentKarte extends HTMLElement {
 "<b>Dokument neu laden (neu in 1.121):</b> Lädt eine Vorschau, steht „Neu laden“ daneben: Das lädt nur dieses eine Dokument neu – alles andere bleibt offen und an seiner Stelle. Ist es schon zu sehen, macht das der Knopf ⟳ rechts in der Leiste darüber. Meist brauchst du ihn nicht: Kommt 20 Sekunden lang nichts an, bricht die Karte den hängenden Abruf ab und versucht es von selbst noch einmal (dann 40, zuletzt 90 Sekunden) und schreibt dazu, woran es hing – „Anmelden“ (Home Assistant), „Abholen“ (Paperless bzw. die Verbindung) oder „Öffnen“ (das PDF auf diesem Gerät). Bei großen Dateien siehst du, wie viel schon da ist.",
       "<b>Mit zwei Fingern vergrößern (neu in 1.120):</b> In jeder Dokument-Vorschau zwei Finger auseinander = größer, zusammen = kleiner. Ein Finger verschiebt. Die Knöpfe Plus und Minus bleiben; am Rechner geht auch Strg und Mausrad.",
       "<b>Drucken (neu in 1.120):</b> Der Knopf „Drucken“ über jeder Vorschau schickt das Dokument direkt an den Drucker, den Home Assistant kennt (Integration IPP) – auch aus der Handy-App und von unterwegs. Schwarzweiß ist voreingestellt; Farbe, Seiten und Exemplare wählst du vorher. Gespeichert wird nichts.",
+      "<b>Ansehen und drucken in allen Karten (neu in 1.122):</b> Auch in den anderen peBs-Karten öffnet ein Tipp auf ein Dokument oder Foto jetzt eine große Ansicht – mit Plus und Minus, zwei Fingern und „Drucken“. Das Kreuz oben rechts oder die Zurück-Taste schließt sie, du bist dann wieder genau an derselben Stelle. Dokumente aus Paperless öffnen dort nicht mehr gleich im neuen Fenster; das geht weiter mit „In Paperless“ in der Ansicht. Beim Drucken mehrerer Seiten hält „Anhalten“ den Rest auf.",
       "<b>Doppel nebeneinander (neu in 1.120):</b> Unter „Paperless aufräumen“ › „Mögliche Doppel“ öffnet der Doppelpfeil rechts beide Dokumente. „Dieses behalten“ links oder rechts entscheidet sofort, das andere geht in den Papierkorb von Paperless. „Rückgängig“ steht danach in der Meldung und unter „Erledigt“.",
 "<b>Volle Breite (neu in 1.108):</b> Die Karte nutzt die ganze Breite des Geräts – am Tablet und am Rechner ist so mehr Platz, etwa für einen vergrößerten Beleg. Der Knopf mit den zwei Pfeilen oben rechts (neben „Neu laden“) schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück; jedes Gerät merkt sich das für sich. Im Belegformular lässt sich außerdem die Mitte zwischen Beleg und Formular verschieben (Griff dazwischen ziehen, Doppeltipp stellt zurück).",
 "<b>Belegformular (neu in 1.106):</b> Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken) ist ein Formular, das du jederzeit von Hand ändern kannst: Belegdatum, Zahlungsvermerk, Absender, Gesamtsumme, MwSt., Netto, Brutto und jede Zeile mit Stück, Einzelpreis, Gesamtpreis, Bezeichnung und „Gehört zu“ (wohin sie in der Einkaufsauswertung zählt – tippen sucht, „… neu anlegen“ legt eine Kategorie an), dazu ein großes Feld für alles, was die Auswertung nicht braucht. Kann Claude alles zuordnen, schließt sich der Beleg von selbst ab. Sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ – zugeklappt mit der Liste, was fehlt; aufgeklappt der Beleg links bzw. oben, das Formular daneben, jede Zeile des Belegs an ihrem Platz (neu in 1.109) –, bis nichts mehr offen ist. Abgeschlossene änderst du im Dokument unter „Beleg bearbeiten“. Das Formular gibt es nur hier im Assistenten; die Werte liegen in peBs Einkäufe (ab 1.14.0).",
@@ -11040,7 +11041,7 @@ class PebsAssistentKarte extends HTMLElement {
       if (/^image\/(png|jpe?g|gif|webp|bmp)$/.test(typ)) {
         v.fertig();
         c.bild = URL.createObjectURL(new Blob([daten], { type: typ }));
-        if (zeile) { c.el.innerHTML = `<img class="bonzeile-bild" src="${c.bild}" alt="Diese Zeile auf dem Kassenzettel">`; return; }
+        if (c.pfad.startsWith(BONZEILE)) { c.el.innerHTML = `<img class="bonzeile-bild" src="${c.bild}" alt="Diese Zeile auf dem Kassenzettel" title="Antippen: groß ansehen" data-pebs-ansehen='{"titel":"Zeile auf dem Kassenzettel"}'>`; return; }
         c.el.innerHTML = `${this._entDokLeiste(c)}${this._druckHtml(c)}<div class="ent-dok-seiten"><img class="ent-dok-bild" src="${c.bild}" alt="Dokument"></div>`;
         this._entDokZoomSetzen(c);
         return;
@@ -11366,45 +11367,9 @@ class PebsAssistentKarte extends HTMLElement {
     return dok ? this._titelVon(dok) : "Dokument";
   }
 
-  /* Eine Seite als A4-Bild: Querformat gedreht, eingepasst, ohne Farbe schon hier in Grau. */
+  /* Eine Seite als A4-Bild – gezeichnet von der gemeinsamen Ansicht (pebs-ansehen.js, ab 1.122.0) */
   async _druckSeite(c, nr, farbe) {
-    let quelle = c.el.querySelector(".ent-dok-bild");
-    let b = quelle?.naturalWidth;
-    let h = quelle?.naturalHeight;
-    const [pb, ph] = [DRUCK.b - 2 * DRUCK.rand, DRUCK.h - 2 * DRUCK.rand];
-    if (c.pdf) {
-      const seite = await c.pdf.getPage(nr);
-      const v1 = seite.getViewport({ scale: 1 });
-      const quer = v1.width > v1.height;
-      const viewport = seite.getViewport({ scale: Math.min(pb / (quer ? v1.height : v1.width), ph / (quer ? v1.width : v1.height)) });
-      quelle = document.createElement("canvas");
-      b = quelle.width = Math.floor(viewport.width);
-      h = quelle.height = Math.floor(viewport.height);
-      await seite.render({ canvas: quelle, viewport, intent: "print" }).promise;
-    }
-    if (!b || !h) throw new Error("Die Seite ist noch nicht geladen.");
-    const blatt = document.createElement("canvas");
-    blatt.width = DRUCK.b;
-    blatt.height = DRUCK.h;
-    const k = blatt.getContext("2d", { willReadFrequently: !farbe });
-    k.fillStyle = "#fff";
-    k.fillRect(0, 0, DRUCK.b, DRUCK.h);
-    const quer = b > h;
-    const m = Math.min(pb / (quer ? h : b), ph / (quer ? b : h));
-    k.save();
-    k.translate(DRUCK.b / 2, DRUCK.h / 2);
-    if (quer) k.rotate(Math.PI / 2);
-    k.drawImage(quelle, -b * m / 2, -h * m / 2, b * m, h * m);
-    k.restore();
-    if (!farbe) {
-      const bild = k.getImageData(0, 0, DRUCK.b, DRUCK.h);
-      const p = bild.data;
-      for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = (p[i] * 299 + p[i + 1] * 587 + p[i + 2] * 114) / 1000;
-      k.putImageData(bild, 0, 0);
-    }
-    const blob = await new Promise((ok) => { blatt.toBlob(ok, "image/jpeg", 0.9); });
-    if (!blob) throw new Error("Die Seite ließ sich nicht zum Drucken vorbereiten.");
-    return blob;
+    return (await ansehenDatei()).druckBlatt(c.pdf ? { pdf: c.pdf, nr } : { bild: c.el.querySelector(".ent-dok-bild") }, farbe);
   }
 
   async _entDokAktion(schl, aktion) {
@@ -12205,6 +12170,7 @@ class PebsAssistentKarte extends HTMLElement {
     const f = this._entFinden(key);
     const pfad = f?.e.datei || f?.e.bild;
     if (!pfad) return;
+    if (pfad.startsWith("/api/") && await window.pebsAssistent.ansehen(this._hass, { pfad, titel: f.e.titel || "Beleg" })) return;
     try {
       const r = await this._hass.callWS({ type: "auth/sign_path", path: pfad, expires: 3600 });
       window.open(r.path, "_blank", "noopener");
@@ -12566,7 +12532,7 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-tab-gitter .unsicher { color: var(--orange); }
       @media (max-width: 520px) { .ent-tab { margin-left: 0; } .ent-tab-gitter { grid-template-columns: minmax(0, 1fr) max-content; } .ent-tab-hinweis { grid-column: 1 / -1; margin: -2px 0 3px; } .ent-tab-hinweis:empty { display: none; } }
       .ent-knoepfe { margin: 6px 0 0; } .ent-knoepfe .klein ha-icon { --mdc-icon-size: 14px; }
-      .bonzeile { margin: 8px 0 4px; } .bonzeile-bild { display: block; width: 100%; border: 1px solid var(--rand); border-radius: 8px; margin-top: 4px; }
+      .bonzeile { margin: 8px 0 4px; } .bonzeile-bild { display: block; cursor: zoom-in; width: 100%; border: 1px solid var(--rand); border-radius: 8px; margin-top: 4px; }
       .beleg { margin: 8px 0 4px; container-type: inline-size; }
       .beleg-spalten { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
       .beleg-bild { min-width: 0; max-height: 60vh; overflow: auto; border: 1px solid var(--rand); border-radius: 10px; padding: 4px 6px; }
@@ -12762,8 +12728,40 @@ class PebsAssistentKarte extends HTMLElement {
  *     zurueckText: "Zurück zu …", herkunft: "Fahrtenbuch › Tanken", dateien: [File, …] })
  * Ergebnis false: Assistent nicht eingerichtet, Karte auf keinem Dashboard oder nicht freigegeben – dann bleibt
  * die aufrufende Karte bei ihrem eigenen Weg. */
+/* Ab 1.122.0: gemeinsame Ansicht für Dateien und Fotos (pebs-ansehen.js) – groß, mit zwei Fingern zoomen, drucken. Andere
+ * peBs-Karten rufen window.pebsAssistent.ansehen(hass, { titel, pfad | paperless_id | dokument | bild | pdf, link, linkText,
+ * drucken }) auf oder geben einem Link, Knopf oder Bild das Merkmal data-pebs-ansehen mit denselben Angaben als JSON
+ * (ein Bild ohne weitere Angabe zeigt sich selbst). Fehlt der Assistent, bleibt ein Link ein gewöhnlicher Link. */
+let ansehenLaedt = null;
+const ansehenDatei = () => {
+  ansehenLaedt ||= import(new URL(`./pebs-ansehen.js?v=${VERSION}`, import.meta.url).href).catch((err) => { ansehenLaedt = null; throw err; });
+  return ansehenLaedt;
+};
+
+if (!window.__pebsAnsehen) {
+  window.__pebsAnsehen = true;
+  document.addEventListener("click", (ev) => {
+    if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+    const el = ev.composedPath().find((x) => x.dataset?.pebsAnsehen !== undefined);
+    const hass = el && document.querySelector("home-assistant")?.hass;
+    if (!hass || !window.pebsAssistent.da(hass)) return;
+    let o;
+    try { o = JSON.parse(el.dataset.pebsAnsehen || "{}"); } catch (_err) { return; }
+    if (!o.pfad && !o.paperless_id && !o.dokument && !o.bild) o.bild = el.currentSrc || el.src || "";
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.pebsAssistent.ansehen(hass, o).then((ok) => { const ziel = el.href || o.link; if (!ok && /^https?:/.test(ziel || "")) window.open(ziel, "_blank", "noopener"); });
+  }, true);
+}
+
 window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
   version: VERSION,
+  async ansehen(hass, angaben = {}) {
+    if (!this.da(hass)) return false;
+    try {
+      return (await ansehenDatei()).ansehen(hass, angaben, { laden: PebsLaden, basis: PDFJS_BASIS, stand: PDFJS_VERSION });
+    } catch (_err) { return false; }
+  },
   da(hass) { return !!(hass && hass.services && hass.services[DOMAIN]); },
   async ort(hass) {
     const c = this._ortCache;

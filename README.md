@@ -66,6 +66,9 @@ German user interface.*
   „Rückgängig“. Jede Dokument-Vorschau lässt sich mit zwei Fingern vergrößern und hat einen Knopf „Drucken“: Die Seiten
   gehen als A4-Bild über IPP an einen Drucker, den die Home-Assistant-Integration „Internet Printing Protocol“ kennt –
   er muss JPEG annehmen (AirPrint). Gespeichert wird nichts.
+- **Ansehen, zoomen und drucken in allen peBs-Karten** (ab 1.122.0): Ein Tipp auf ein Dokument oder Foto öffnet in jeder
+  peBs-Karte dieselbe große Ansicht – Plus/Minus, zwei Finger, „Drucken“, „Öffnen“ und „In Paperless“. Kreuz, Esc oder
+  Zurück-Taste schließen sie. Große PDFs zeichnen nur die Seiten in der Nähe; gespeichert wird beim Drucken nichts.
 - **Dubletten** (ab 1.87.0): Jedes neue Dokument wird nach der Texterkennung, vor der Auswertung, mit allem in Paperless
   verglichen. Dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl = Dublette: Das neue Exemplar wird
   gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive), das ältere bleibt; die Karte meldet es, ohne
@@ -760,6 +763,12 @@ const ok = await window.pebsAssistent.oeffnen(hass, {
 });
 // false: Assistent nicht eingerichtet, Karte auf keinem Dashboard oder nicht freigegeben – eigener Weg
 ```
+
+Ab 1.122.0 zeigt `await window.pebsAssistent.ansehen(hass, {…})` eine Datei in der gemeinsamen Ansicht (zoomen, drucken).
+Angaben: `titel` und eine Quelle – `pfad` (`/api/…`, wird signiert), `paperless_id`, `dokument` (Kennung im Assistenten),
+`bild` (Adresse; fremde Bilder holt Home Assistant) oder `pdf` (geladenes pdf.js-Dokument) –, dazu `link`/`linkText` (Knopf
+daneben) und `drucken: true` (gleich mit den Druckangaben). Ohne Programm genügt das Merkmal `data-pebs-ansehen` mit
+denselben Angaben als JSON an einem Link, Knopf oder Bild; ohne Assistenten bleibt ein Link ein gewöhnlicher Link.
 
 Gesprungen wird zur ersten Karte des Assistenten (Websocket `pebs_assistent/ort`) mit
 `?pebs=hochladen|entscheiden|dokument` und `pebs_ziel`, `pebs_gruppe`, `pebs_dok`, `pebs_titel`, `pebs_zurueck`,

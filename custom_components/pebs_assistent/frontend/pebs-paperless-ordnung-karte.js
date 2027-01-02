@@ -7,7 +7,7 @@
  * Daten: Dienst pebs_assistent.ordnung_daten; Regeln, was Frage ist und was läuft: ordnung_ablauf.py.
  */
 
-const VERSION = "1.121.0";
+const VERSION = "1.122.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "Paperless-Ordnung";
 const ASSISTENT = "pebs_assistent";
@@ -124,6 +124,8 @@ const datum = (iso) => {
 };
 const monat = (ym) => { const [j, m] = String(ym).split("-"); return `${["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"][Number(m) - 1] || m} ${String(j).slice(2)}`; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* Ab 1.122.0: Dokument aus Paperless in der gemeinsamen Ansicht (Ansehen, Zoomen, Drucken) statt im neuen Fenster */
+const ansehenMerkmal = (id, titel, link) => (Number(id) > 0 ? ` data-pebs-ansehen="${esc(JSON.stringify({ paperless_id: Number(id), titel: titel || `Paperless #${id}`, link }))}"` : "");
 // Was du früher zur selben Sache geantwortet hast (lernen.py)
 const wissenHtml = (x) => (x?.wissen?.satz ? `<p class="pebs-wissen"><ha-icon icon="mdi:school-outline"></ha-icon><span>${esc(x.wissen.satz)}</span></p>` : "");
 
@@ -3980,7 +3982,9 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
     try { dok = (await this._ruf(ASSISTENT, "dokument_stand", { paperless_ids: [Number(id)] })).dokumente?.[id]?.dokument || ""; } catch (_err) { /* dann Paperless */ }
     if (dok) { await this._eingangOeffnen({ ansicht: "dokument", dokument: dok }); return; }
     const basis = this._d?.ordnung?.url;
-    if (basis) window.open(`${basis}/documents/${id}/details`, "_blank", "noopener");
+    const link = basis ? `${basis}/documents/${id}/details` : "";
+    if (await window.pebsAssistent?.ansehen?.(this._hass, { paperless_id: Number(id), titel: (this._importe || []).find((x) => String(x.id) === String(id))?.titel || `Paperless #${id}`, link })) return;
+    if (link) window.open(link, "_blank", "noopener");
     else this._meldung("Der Persönliche Assistent kennt dieses Dokument nicht.");
   }
 
@@ -4098,7 +4102,7 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
     if (b.id === "ordnung_posteingang" && alle[0].fehlt) return this._eingangZeilen(b, alle);
     const dokImAssistenten = (x) => this._eingang?.dok?.[String(x.id)]?.dokument;
     const link = (x) => (dokImAssistenten(x) ? `<button class="link" data-aktion="eingang-oeffnen" data-dok="${esc(dokImAssistenten(x))}" title="Im Persönlichen Assistenten öffnen">${esc(x.titel || x.id)}</button>`
-      : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.titel || x.id)}</a>` : esc(x.titel || x.id));
+      : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener"${ansehenMerkmal(x.id, x.titel, x.url)}>${esc(x.titel || x.id)}</a>` : esc(x.titel || x.id));
     const rest = alle.slice(8);
     const fehlt = Math.max(0, (b.anzahl || 0) - alle.length);
     const key = `ordnung-alle-${b.id}`;
@@ -4486,7 +4490,7 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
     const t = titel || d?.titel || `#${id}`;
     const basis = this._d?.ordnung?.url;
     const url = link || d?.url || (basis ? `${basis}/documents/${Number(id)}/details` : "");
-    return url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t);
+    return url ? `<a href="${esc(url)}" target="_blank" rel="noopener"${ansehenMerkmal(id, t, url)}>${esc(t)}</a>` : esc(t);
   }
 
   // ------------------------------------------------------------------ Doppel nebeneinander (ab 1.120.0)
@@ -4858,7 +4862,7 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
       const fertig = st.fertig.get(d.id);
       const url = d.url || (basis ? `${basis}/documents/${Number(d.id)}/details` : "");
       const lass = lassen.has(d.id) ? `<span class="klein pl-hand-grund">Claude: so lassen${lassen.get(d.id) ? ` – ${esc(lassen.get(d.id))}` : ""}</span>` : "";
-      return `<li${fertig !== undefined ? ' class="fertig"' : ""}><label><input type="checkbox" data-pl-hand="dok" data-befund="${esc(b.id)}" value="${esc(String(d.id))}"${st.wahl.has(d.id) && fertig === undefined ? " checked" : ""}${fertig !== undefined ? " disabled" : ""}><span class="pl-hand-titel">${esc(d.titel || `#${d.id}`)}${d.datum ? ` <span class="klein">${esc(datum(d.datum))}</span>` : ""}${fertig !== undefined ? ` <span class="klein gruen">✓ ${esc(fertig)}</span>` : ""}${lass}</span></label>${url ? `<a class="pl-hand-link" href="${esc(url)}" target="_blank" rel="noopener" title="In Paperless öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon></a>` : ""}</li>`;
+      return `<li${fertig !== undefined ? ' class="fertig"' : ""}><label><input type="checkbox" data-pl-hand="dok" data-befund="${esc(b.id)}" value="${esc(String(d.id))}"${st.wahl.has(d.id) && fertig === undefined ? " checked" : ""}${fertig !== undefined ? " disabled" : ""}><span class="pl-hand-titel">${esc(d.titel || `#${d.id}`)}${d.datum ? ` <span class="klein">${esc(datum(d.datum))}</span>` : ""}${fertig !== undefined ? ` <span class="klein gruen">✓ ${esc(fertig)}</span>` : ""}${lass}</span></label>${url ? `<a class="pl-hand-link" href="${esc(url)}" target="_blank" rel="noopener" title="Dokument ansehen"${ansehenMerkmal(d.id, d.titel, url)}><ha-icon icon="mdi:file-eye-outline"></ha-icon></a>` : ""}</li>`;
     }).join("");
   }
 

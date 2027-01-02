@@ -13,6 +13,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
 | Doppel nebeneinander, Finger-Zoom, Drucken über IPP | `Nebeneinander ab 1.120.0` | `aufraeumen.py`, `drucken.py`, beide Karten, `tests/browser_doppel.py` |
 | Dokument-Vorschau: laden, Zeitgrenze, „Neu laden“ (Baustein `PebsLaden`) | `ohne hängen zu bleiben` | Karte, `tests/browser_laden.py` |
+| Gemeinsame Ansicht für alle peBs-Karten (ansehen, zoomen, drucken; `data-pebs-ansehen`) | `Gemeinsame Ansicht ab 1.122.0` | `frontend/pebs-ansehen.js`, `bild.py`, Karte (`window.pebsAssistent.ansehen`), `tests/browser_ansehen.py` |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
 | Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
 | Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
@@ -1745,3 +1746,28 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
   (403 in der App, für alle Geräte im WLAN über Nabu Casa). Deshalb nie kürzer als `expires: 3600`.
 - Die Sperre steht in `/config/ip_bans.yaml` und bleibt über einen Neustart bestehen; aufgehoben ist sie erst, wenn der
   Eintrag dort gelöscht und Home Assistant danach neu gestartet ist.
+
+## Gemeinsame Ansicht ab 1.122.0 (Regel für alle peBs-Karten)
+
+- Wunsch des Nutzers vom 2.1.2027: „Drucken“ und Zoomen mit zwei Fingern in allen Karten, in denen ein Dokument, ein Foto
+  „oder sonst irgendwas“ angezeigt oder geöffnet wird. Deshalb einmal hier statt in jeder Karte: `frontend/pebs-ansehen.js`
+  (erst bei Bedarf geladen, `?v=VERSION`), Aufruf `window.pebsAssistent.ansehen(hass, {…})` oder das Merkmal
+  `data-pebs-ansehen` (JSON) an einem Link, Knopf oder Bild – der Hörer dafür sitzt am `document` in der Karte und stoppt den
+  Tipp (die Karte selbst sieht ihn nicht). Angaben: README „Für andere peBs-Karten“.
+- **Neue Stellen, die eine Datei zeigen oder öffnen, immer so bauen**, nie mit `window.open` auf eine Datei. Ausdrückliche
+  Knöpfe „In Paperless“ und „Öffnen“ bleiben, wie sie sind.
+- Ansicht: `<dialog>` in einem eigenen Element am `body`. PDF: eine leere Zeichenfläche je Seite, gezeichnet wird nur in der
+  Nähe (`IntersectionObserver`, `zeichnen`), Entferntes gibt seinen Speicher frei. Bild bei 100 % ganz zu sehen. Text als
+  gezeichnete Seiten (`textSeiten`), Ton mit Abspieler. Geladen wird mit `PebsLaden` aus der Karte (`hilfen.laden`). Zoom: Baustein `PebsZoom` (gleich wie in den anderen Karten). Die
+  Vorschau in der Karte selbst hat weiter `_fingerZoom`; `_druckSeite` nutzt `druckBlatt` von hier.
+- Zurück-Taste: `history.pushState` mit derselben Adresse, `popstate` schließt. Das `popstate` sehen auch Home Assistant und
+  die Karten (abfangen geht nicht, ihre Hörer waren zuerst da) – sie tun bei gleicher Adresse nichts.
+- Drucken: wie in der Vorschau, dazu „Anhalten“ und die Seitenzahl am Knopf (Handbücher). Schließen während des Druckens lässt
+  ihn zu Ende laufen.
+- Fremde Bilder (peBs News, BVB): `bild.py`, POST `/api/pebs_assistent/bild` – nur https, nur Bilder, jede Station geprüft mit
+  `oeffentliche_adresse`. Geht das nicht, zeigt die Ansicht das Bild direkt, drucken geht dann nicht.
+- `PaperlessAnsicht`: Dokumente, die in der Liste stehen, auch für Nicht-Administratoren (dieselbe Datei gibt ihnen schon
+  `DateiAnsicht`); alle anderen Kennungen weiter nur für Administratoren.
+- Nutzer (Stand 2.1.2027): Geräteverwaltung, Garantieablaufliste, Krankenkassenleistungen, Fahrtenbuch, Hausanalyse,
+  Medikamente, News, BVB-Infos, Einkäufe, Gehaltsabrechnungen, Strom & Wasser, Versicherungen. Ändern sich Angaben, dort
+  mitziehen.
