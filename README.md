@@ -782,8 +782,9 @@ die Rechnung zu einer Buchung.
 
 Ab 1.114.0 springt `ansicht: "entscheiden"` mit `eintrag: "<id des Eintrags>"` (zusammen mit `ziel` und `gruppe`)
 direkt zu diesem einen Eintrag (`pebs_eintrag`): Die Gruppe steht wie bisher da, der Eintrag ist umrandet und rollt
-ins Bild, sobald die Einträge geladen sind; steht er nicht mehr unter den offenen, sagt der Kasten oben „nicht mehr
-offen – schon entschieden oder erledigt“. Regel seit 31.12.2026: Fragen und Entscheidungen der peBs-Karten stehen nur
+ins Bild, sobald die Einträge geladen sind. Ab 1.126.0 gilt das auch für Zurückgestelltes und Erledigtes (`verworfen`): Die
+Liste klappt dafür auf. Der Link zurück (`zurueck`) führt seitdem in denselben Reiter und zu demselben Eintrag der aufrufenden
+Karte, bei einem erledigten zum nächsten – die Karte muss dafür nichts tun (`pebs-rueckweg.js`, Einzelheiten in der CLAUDE.md). Regel seit 31.12.2026: Fragen und Entscheidungen der peBs-Karten stehen nur
 noch hier; in der eigenen Karte bleibt eine Markierung, deren Tipp mit `eintrag` hierher springt, und was hier
 entschieden ist, verschwindet dort (bleiben dürfen Korrekturen und reines Eintragen).
 

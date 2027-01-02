@@ -58,6 +58,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Verarbeitetes korrigieren, Geräte aus Dokumenten | `Korrigieren ab`, `Geräte ab` | `verbund.py`, `verbund_logik.py`, `kern.py`, `logik.py`, Karte |
 | „Verarbeitet und weitergeleitet an“ | `Verteilung ab` | `verbund.py`, `verbund_logik.py`, Karte |
 | Sprung aus anderen Karten | `Zentrale Stelle` | Karte, `posteingang.py` |
+| Sprung genau zum Eintrag und genau dorthin zurück | `Sprung direkt zum Eintrag` | `frontend/pebs-rueckweg.js`, Karte (`_sprungZeigen`, `_kontextEintragText`, `_verworfenHtml`) |
 | Aussehen und Bedienung der Karte | `Überschriften ab`, `Position halten`, `Suchfelder behalten`, `Kein Knopf im Knopf` | Karte |
 | Start, Sensoren | `nach_start.py`, `werte.py` | `nach_start.py`, `werte.py`, `sensor.py` |
 | ✕ zum Leeren in Eingabe- und Suchfeldern (gemeinsamer Baustein) | `✕ zum Leeren` | Karte (`PebsLeeren`) |
@@ -1618,6 +1619,30 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Bestellliste, Ordnerstruktur, Portainer-Updates, YourLoops, Urlaubsmodus, Familienaufgaben, Warmwasser,
   Logs-Auswertung (samt Neustart-Zentrale) und Update-Überwachung bleiben ganz, wie sie sind.
 - In der Karte erklärt unter „Wichtig zu wissen“ („Sprung direkt zur Entscheidung“).
+
+### Auch zu Zurückgestelltem und Erledigtem – und genau dorthin zurück (ab 1.126.0, Regel für alle peBs-Karten)
+
+- Anlass (Nutzer, 2.1.2027, „Im Berater ansehen“ an einem zurückgestellten Hinweis von peBs Kontoauszüge): Der Sprung suchte nur
+  unter den offenen Einträgen, blieb oben stehen und behauptete „nicht mehr offen“; „Zurück“ landete im ersten Reiter. Wunsch:
+  hin genau zum Eintrag, zurück in denselben Reiter zu demselben Eintrag – ist er erledigt, zum nächsten. In allen Karten.
+- **Hin:** `_kontextEintrag` findet auch `verworfen` (`wo`: offen, spaeter, zu); `_sprungZeigen` klappt dafür „Zurückgestellt“
+  bzw. „Erledigt“ auf (`_verworfenHtml`, Schlüssel `<domain>|<gruppe>|spaeter` bzw. `<domain>|<gruppe>`). Zurückgestellt ist ein
+  Eintrag mit `spaeter: true` oder „· später …“ in `unter` (`_istSpaeter`) – neue Integrationen: eines von beiden liefern.
+  Der Bereich des Sprungs wird zuerst geladen und sofort gezeigt; `rueckweg.halten` hält den Eintrag oben im Bild, bis alle
+  Integrationen geantwortet haben und nichts mehr nachrückt (vorher rutschte er durch nachladende Dokumente weg).
+- **Zurück:** `frontend/pebs-rueckweg.js`, geladen mit der Karte auf jedem Dashboard. `oeffnen` ruft `merken`: Aus dem letzten
+  Tipp folgen Karte, Knopf und die gleichartigen Knöpfe davor/danach; dazu die Ansicht der Karte (Felder, auf die `FELDER`
+  passt: Reiter, Person, Filter, Suche, Aufgeklapptes). Die Kennung steht als `?pebs_rueck=…` im Link zurück und in der
+  Adresse der Ausgangsseite (Zurück-Geste). `stand` merkt sich, was inzwischen erledigt ist. Nur im Browser (localStorage).
+- **Die anderen Karten müssen nichts tun**, solange ihr Knopf seine Kennung in einem `data-`Merkmal trägt (`data-aktion="berater|<id>"`
+  oder `data-id`) und dieselbe `eintrag`-Kennung an `oeffnen` geht. Felder mit neuen Namen für Reiter oder Filter: entweder in
+  `FELDER` aufnehmen oder in der Karte `pebsZustand() { return ["_meinFeld"]; }`. Öffnet eine Karte ein Fenster außerhalb von
+  sich, heißt dessen Feld `_dlgHost`.
+- Jede Kennung, zu der eine Karte springt, muss in `assistent_offen` stehen (`eintraege` oder mit `mit_verworfen` in `verworfen`) –
+  sonst endet der Sprung im Leeren. Am 2.1.2027 mit echten Daten für alle 15 Karten geprüft (rund 200 Knöpfe hin und zurück);
+  einzige Ausnahme war peBs Einkäufe, dort mit 1.21.2 behoben.
+- Test: `python tests/browser_rueckweg.py` (Musterkarte; offen, zurückgestellt, erledigt, beantwortet, Zurück-Geste, Neuladen,
+  Fenster). Erklärt unter „Wichtig zu wissen“ („Sprung direkt zum Eintrag – und genau dorthin zurück“).
 
 ## „Claude fragen“ unter „Zu entscheiden“ (ab 1.123.0, gilt für alle Integrationen)
 
