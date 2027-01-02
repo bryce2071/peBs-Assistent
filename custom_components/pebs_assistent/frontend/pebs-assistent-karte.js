@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.123.0";
+const VERSION = "1.124.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 /* Merkmal für die gemeinsame Ansicht (Ansehen, Zoomen, Drucken) an einem Link, Knopf oder Bild */
 const ansehenMerkmal = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
@@ -8436,6 +8436,9 @@ class PebsAssistentKarte extends HTMLElement {
       "<b>Mit zwei Fingern vergrößern (neu in 1.120):</b> In jeder Dokument-Vorschau zwei Finger auseinander = größer, zusammen = kleiner. Ein Finger verschiebt. Die Knöpfe Plus und Minus bleiben; am Rechner geht auch Strg und Mausrad.",
       "<b>Drucken (neu in 1.120):</b> Der Knopf „Drucken“ über jeder Vorschau schickt das Dokument direkt an den Drucker, den Home Assistant kennt (Integration IPP) – auch aus der Handy-App und von unterwegs. Schwarzweiß ist voreingestellt; Farbe, Seiten und Exemplare wählst du vorher. Gespeichert wird nichts.",
       "<b>Ansehen und drucken in allen Karten (neu in 1.122):</b> Auch in den anderen peBs-Karten öffnet ein Tipp auf ein Dokument oder Foto jetzt eine große Ansicht – mit Plus und Minus, zwei Fingern und „Drucken“. Das Kreuz oben rechts oder die Zurück-Taste schließt sie, du bist dann wieder genau an derselben Stelle. Dokumente aus Paperless öffnen dort nicht mehr gleich im neuen Fenster; das geht weiter mit „In Paperless“ in der Ansicht. Beim Drucken mehrerer Seiten hält „Anhalten“ den Rest auf.",
+      "<b>Jedes Bild mit zwei Fingern (neu in 1.124):</b> Vereinslogos, Vorschaubilder von Videos, Fotos von Personen, Kanalbilder: auf allen Dashboards zwei Finger auf dem Bild auseinanderziehen – es öffnet groß, mit Zoom und „Drucken“. Ein einzelner Tipp macht weiter dasselbe wie immer (abspielen, aufklappen). Am Rechner: Strg halten und am Mausrad drehen.",
+      "<b>Word und Excel ansehen (neu in 1.124):</b> Auch .docx, .xlsx, .odt und .ods zeigt die Ansicht jetzt als Seiten, mit Zoom und „Drucken“ – vereinfacht: Text, Tabellen, Bilder, aber keine Diagramme; von sehr langen Tabellen die ersten 3.000 Zeilen. Das Original gibt es mit „Öffnen“. Alte Dateien (.doc, .xls) gehen nur, wenn sie in Paperless liegen.",
+      "<b>Listen drucken (neu in 1.124):</b> Das Drucker-Symbol in Krankenkasse, Versicherungen und Strom &amp; Wasser zeigt die Liste erst als Seiten und druckt dann direkt auf deinem Drucker – jetzt auch aus der App am Handy.",
       "<b>Doppel nebeneinander (neu in 1.120):</b> Unter „Paperless aufräumen“ › „Mögliche Doppel“ öffnet der Doppelpfeil rechts beide Dokumente. „Dieses behalten“ links oder rechts entscheidet sofort, das andere geht in den Papierkorb von Paperless. „Rückgängig“ steht danach in der Meldung und unter „Erledigt“.",
 "<b>Volle Breite (neu in 1.108):</b> Die Karte nutzt die ganze Breite des Geräts – am Tablet und am Rechner ist so mehr Platz, etwa für einen vergrößerten Beleg. Der Knopf mit den zwei Pfeilen oben rechts (neben „Neu laden“) schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück; jedes Gerät merkt sich das für sich. Im Belegformular lässt sich außerdem die Mitte zwischen Beleg und Formular verschieben (Griff dazwischen ziehen, Doppeltipp stellt zurück).",
 "<b>Belegformular (neu in 1.106):</b> Jeder Kassenbeleg (Bon, Quittung, Restaurant, Tanken) ist ein Formular, das du jederzeit von Hand ändern kannst: Belegdatum, Zahlungsvermerk, Absender, Gesamtsumme, MwSt., Netto, Brutto und jede Zeile mit Stück, Einzelpreis, Gesamtpreis, Bezeichnung und „Gehört zu“ (wohin sie in der Einkaufsauswertung zählt – tippen sucht, „… neu anlegen“ legt eine Kategorie an), dazu ein großes Feld für alles, was die Auswertung nicht braucht. Kann Claude alles zuordnen, schließt sich der Beleg von selbst ab. Sonst steht er unter „Zu tun“ › „Zu entscheiden“ › „Einkäufe: Beleg prüfen“ – zugeklappt mit der Liste, was fehlt; aufgeklappt der Beleg links bzw. oben, das Formular daneben, jede Zeile des Belegs an ihrem Platz (neu in 1.109) –, bis nichts mehr offen ist. Abgeschlossene änderst du im Dokument unter „Beleg bearbeiten“. Das Formular gibt es nur hier im Assistenten; die Werte liegen in peBs Einkäufe (ab 1.14.0).",
@@ -11059,8 +11062,8 @@ class PebsAssistentKarte extends HTMLElement {
         c.el.innerHTML = `${this._entDokLeiste(c)}<audio class="ent-dok-ton" controls preload="auto" src="${c.ton}"></audio>`;
         return;
       }
-      if (!istPdf) throw new Error("Diese Datei lässt sich hier nicht anzeigen.");
-      c.pdf = await PebsLaden.pdf(v, PDFJS_BASIS, PDFJS_VERSION, daten);
+      // ab 1.124: Word, Excel, OpenDocument und Textdateien als Seiten (pebs-blaetter.js) – verhalten sich wie ein PDF
+      c.pdf = istPdf ? await PebsLaden.pdf(v, PDFJS_BASIS, PDFJS_VERSION, daten) : await (await ansehenDatei()).alsSeiten(daten, typ);
       v.fertig();
       c.seiten = c.pdf.numPages;
       await this._pdfZeichnen(c, c.el.parentNode);
@@ -11148,6 +11151,7 @@ class PebsAssistentKarte extends HTMLElement {
       <button class="knopf klein flach" data-dok-aktion="drucken" title="Auf dem Drucker zu Hause ausdrucken"><ha-icon icon="mdi:printer-outline"></ha-icon>Drucken</button>
       <button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button>
       ${neu}
+      ${c.pdf?.hinweis ? `<span class="klein">${esc(c.pdf.hinweis)}</span>` : ""}
     </div>`;
   }
 
@@ -12772,7 +12776,7 @@ class PebsAssistentKarte extends HTMLElement {
  * die aufrufende Karte bei ihrem eigenen Weg. */
 /* Ab 1.122.0: gemeinsame Ansicht für Dateien und Fotos (pebs-ansehen.js) – groß, mit zwei Fingern zoomen, drucken. Andere
  * peBs-Karten rufen window.pebsAssistent.ansehen(hass, { titel, pfad | paperless_id | dokument | bild | pdf, link, linkText,
- * drucken }) auf oder geben einem Link, Knopf oder Bild das Merkmal data-pebs-ansehen mit denselben Angaben als JSON
+ * drucken }) auf (ab 1.124.0 auch html für eine Liste, siehe liste()) oder geben einem Link, Knopf oder Bild das Merkmal data-pebs-ansehen mit denselben Angaben als JSON
  * (ein Bild ohne weitere Angabe zeigt sich selbst). Fehlt der Assistent, bleibt ein Link ein gewöhnlicher Link. */
 let ansehenLaedt = null;
 const ansehenDatei = () => {
@@ -12794,6 +12798,64 @@ if (!window.__pebsAnsehen) {
     ev.stopPropagation();
     window.pebsAssistent.ansehen(hass, o).then((ok) => { const ziel = el.href || o.link; if (!ok && /^https?:/.test(ziel || "")) window.open(ziel, "_blank", "noopener"); });
   }, true);
+
+  /* Ab 1.124.0: JEDES Bild auf den Dashboards (Logo, Vorschaubild eines Videos, Foto einer Person) mit zwei Fingern auseinander-
+   * ziehen → große Ansicht mit Zoom und „Drucken“. Ein einzelner Tipp tut weiter, was er immer tat (abspielen, aufklappen).
+   * Am Rechner: Strg + Mausrad auf dem Bild. Ausgenommen sind Landkarten, data-pebs-kein-zoom und alles, was die Geste schon
+   * selbst verarbeitet (preventDefault: PebsZoom, Grundrisse) – deshalb hören wir erst am Ende des Wegs, am window. */
+  const aufDashboard = (x) => /^(hui|pebs)-/.test(x.localName || "");
+  const bildBei = (ev, x, y, spiel) => {
+    const weg = ev.composedPath();
+    if (!weg.some(aufDashboard) || weg.some((x) => x.classList?.contains("pebs-ansehen"))) return null;
+    const wurzel = weg[0].getRootNode?.();
+    let bester = null;
+    for (const b of wurzel?.querySelectorAll?.("img") || []) {
+      const q = b.getBoundingClientRect();
+      if (q.width < 8 || q.height < 8 || !b.naturalWidth) continue;
+      const weit = Math.hypot(Math.max(q.left - x, x - q.right, 0), Math.max(q.top - y, y - q.bottom, 0));
+      if (weit > spiel || (bester && (weit > bester.weit || (weit === bester.weit && q.width * q.height > bester.gross)))) continue;
+      if (b.closest(".leaflet-container, .ent-dok-seiten, [data-pebs-kein-zoom]") || getComputedStyle(b).touchAction === "none" || (wurzel.__pebsZoom || []).some((w) => b.closest(w.wahl))) continue;
+      bester = { b, weit, gross: q.width * q.height };
+    }
+    return bester?.b || null;
+  };
+  const bildAuf = (b) => {
+    const hass = document.querySelector("home-assistant")?.hass;
+    let o = {};
+    try { o = JSON.parse(b.closest("[data-pebs-ansehen]")?.dataset.pebsAnsehen || "{}"); } catch (_err) { /* dann nur das Bild */ }
+    if (!o.pfad && !o.paperless_id && !o.dokument && !o.bild) o.bild = b.currentSrc || b.src;
+    window.pebsAssistent.ansehen(hass, { ...o, titel: o.titel || b.dataset.titel || b.alt || b.title || b.closest("button, a, li, tr")?.querySelector("b, h3, h4")?.textContent.trim().slice(0, 120) || "Bild" });
+  };
+  const kann = () => { const hass = document.querySelector("home-assistant")?.hass; return !!hass && window.pebsAssistent.da(hass); };
+  window.addEventListener("touchstart", (ev) => {
+    if (ev.touches.length !== 2 || ev.defaultPrevented || !kann()) return;
+    const weite = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const [f, g] = ev.touches;
+    const b = bildBei(ev, (f.clientX + g.clientX) / 2, (f.clientY + g.clientY) / 2, 40); // Logos sind klein – die Finger liegen daneben
+    if (!b) return;
+    const anfang = weite(ev.touches);
+    const zug = (e) => {
+      if (e.touches.length !== 2 || e.defaultPrevented) { ende(); return; }
+      const jetzt = weite(e.touches);
+      if (jetzt > anfang * 1.25 && jetzt - anfang > 24) { ende(); bildAuf(b); }
+    };
+    const ende = () => { window.removeEventListener("touchmove", zug); for (const t of ["touchend", "touchcancel"]) window.removeEventListener(t, ende); };
+    window.addEventListener("touchmove", zug, { passive: true });
+    for (const t of ["touchend", "touchcancel"]) window.addEventListener(t, ende);
+  }, { passive: true });
+  // Rechner: auf das Mausrad nur hören, solange Strg gedrückt ist – sonst würde jedes Rollen der Seite darauf warten
+  const rad = (ev) => {
+    if (!ev.ctrlKey || ev.deltaY >= 0 || !kann()) return;
+    const b = bildBei(ev, ev.clientX, ev.clientY, 0);
+    if (!b) return;
+    ev.preventDefault();
+    radAus();
+    bildAuf(b);
+  };
+  const radAus = () => document.removeEventListener("wheel", rad, true);
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Control" && !ev.repeat) document.addEventListener("wheel", rad, { capture: true, passive: false }); }, true);
+  window.addEventListener("keyup", (ev) => { if (ev.key === "Control") radAus(); }, true);
+  window.addEventListener("blur", radAus);
 }
 
 window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
@@ -12804,6 +12866,9 @@ window.pebsAssistent = Object.assign(window.pebsAssistent || {}, {
       return (await ansehenDatei()).ansehen(hass, angaben, { laden: PebsLaden, basis: PDFJS_BASIS, stand: PDFJS_VERSION });
     } catch (_err) { return false; }
   },
+  /* Ab 1.124.0: Liste einer Karte als Seiten zeigen und gleich die Druckangaben öffnen. html: Überschriften, Absätze, ul/ol und
+   * Tabellen (Kopf in <thead> steht auf jeder Seite), ohne eigenes CSS; quer: true = Querformat. */
+  liste(hass, { titel, html, quer }) { return this.ansehen(hass, { titel, html, quer, drucken: true }); },
   da(hass) { return !!(hass && hass.services && hass.services[DOMAIN]); },
   async ort(hass) {
     const c = this._ortCache;

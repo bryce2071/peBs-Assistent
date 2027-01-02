@@ -6,6 +6,8 @@ import io
 import os
 import re
 
+import docx
+from openpyxl import Workbook
 from PIL import Image
 from playwright.async_api import async_playwright
 from reportlab.pdfgen import canvas
@@ -30,7 +32,31 @@ def foto() -> bytes:
     return b.getvalue()
 
 
-SEITE = """<!doctype html><meta charset=utf-8><body style="margin:0;height:3000px"><home-assistant></home-assistant><muster-karte></muster-karte>
+def word() -> bytes:
+    d = docx.Document()
+    d.sections[0].header.paragraphs[0].text = "Musterfirma"
+    d.add_paragraph("Ein Absatz mit ").add_run("fettem Text").bold = True
+    t = d.add_table(rows=0, cols=2)
+    for n in range(80):
+        z = t.add_row().cells
+        z[0].text, z[1].text = f"Zeile {n}", "Inhalt " * 12
+    b = io.BytesIO()
+    d.save(b)
+    return b.getvalue()
+
+
+def excel() -> bytes:
+    w = Workbook()
+    for n in range(120):
+        w.active.append([f"Posten {n}", n * 1.5, "Notiz"])
+    w.create_sheet("Zweites")["A1"] = "Hallo"
+    b = io.BytesIO()
+    w.save(b)
+    return b.getvalue()
+
+
+LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="gold"/></svg>'
+SEITE = """<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width, user-scalable=no, viewport-fit=cover, initial-scale=1"><body style="margin:0;height:3000px"><home-assistant></home-assistant><muster-karte></muster-karte>
 <script>customElements.define("ha-icon", class extends HTMLElement {});
 window.drucke = []; window.fremd = []; window.karteKlick = 0; window.tasten = 0; document.addEventListener("keydown", () => window.tasten++); window.fenster = []; window.open = (u) => { window.fenster.push(u); return null; };
 document.querySelector("home-assistant").hass = { services: { pebs_assistent: {} }, user: {},
@@ -43,7 +69,9 @@ const k = document.querySelector("muster-karte"); const m = (o) => "data-pebs-an
 k.attachShadow({ mode: "open" }).innerHTML = `<a id=pdf href="https://example.org/documents/7/details" ${m({ paperless_id: 7, titel: "Musterhandbuch", link: "https://example.org/documents/7/details" })}>Handbuch</a>
 <a id=weg href="https://example.org/documents/8/details" ${m({ paperless_id: 8, titel: "Gesperrt", link: "https://example.org/documents/8/details" })}>x</a>
 <img id=foto src="/api/foto" width=60 data-pebs-ansehen='{"titel":"Musterfoto"}'><button id=fremd ${m({ bild: "https://bilder.example.org/a.jpg", titel: "Meldung", drucken: true })}>x</button>
-<button id=text ${m({ pfad: "/api/text", titel: "Notiz" })}>x</button>`;
+<button id=text ${m({ pfad: "/api/text", titel: "Notiz" })}>x</button><button id=word ${m({ pfad: "/api/word", titel: "Muster.docx" })}>x</button><button id=excel ${m({ pfad: "/api/excel", titel: "Muster.xlsx" })}>x</button>
+<button id=alt ${m({ pfad: "/api/alt", titel: "Alt.doc" })}>x</button>
+<hui-muster><div style="position:absolute;top:300px;left:150px"><button id=zeile><img id=logo src="/api/logo" width=30 height=30><b>Musterverein</b></button></div><div class=leaflet-container style="position:absolute;top:600px;left:150px"><img src="/api/foto" width=100 height=100></div></hui-muster>`;
 k.shadowRoot.addEventListener("click", () => window.karteKlick++);
 </script><script type=module src="/custom_components/pebs_assistent/frontend/pebs-assistent-karte.js"></script>"""
 W = "document.querySelector('.pebs-ansehen')?.shadowRoot"
@@ -65,7 +93,7 @@ async def main() -> None:
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=os.environ.get("CHROME") or "/usr/bin/google-chrome", args=["--no-sandbox"])
         for name, breite, hoehe in (("tablet", 1200, 800), ("handy", 400, 850)):
-            ctx = await b.new_context(viewport={"width": breite, "height": hoehe}, has_touch=True, device_scale_factor=2)
+            ctx = await b.new_context(viewport={"width": breite, "height": hoehe}, has_touch=True, is_mobile=True, device_scale_factor=2)  # wie Home Assistant: die Seite selbst zoomt nicht
             pg = await ctx.new_page()
             fehler: list[str] = []
             pg.on("pageerror", lambda e: fehler.append(str(e)))
@@ -76,6 +104,14 @@ async def main() -> None:
                     await r.fulfill(status=403, body="Nicht erlaubt")
                 elif "foto" in u:
                     await r.fulfill(body=foto(), content_type="image/png")
+                elif "logo" in u:
+                    await r.fulfill(body=LOGO, content_type="image/svg+xml")
+                elif "word" in u:
+                    await r.fulfill(body=word(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                elif "excel" in u:
+                    await r.fulfill(body=excel(), content_type="application/octet-stream")
+                elif "alt" in u:
+                    await r.fulfill(body=b"\xd0\xcf\x11\xe0" + b"x" * 90, content_type="application/msword")
                 elif "text" in u:
                     await r.fulfill(body="Zeile eins\n" + "lang " * 60 + "\nÄpfel", content_type="text/plain; charset=utf-8")
                 else:
@@ -169,6 +205,50 @@ async def main() -> None:
             await pg.keyboard.press("Escape")
             await pg.wait_for_timeout(500)
             assert await pg.evaluate(LAGE) is None and await pg.evaluate("[location.search, window.tasten]") == ["", 0]
+
+            # Word, Excel und eine Liste als Seiten: zoomen, scharf nachzeichnen, drucken (ab 1.124.0)
+            for was, seiten in (("word", 3), ("excel", 3)):
+                await tipp(was)
+                await pg.wait_for_timeout(1500)
+                o = await pg.evaluate(LAGE)
+                assert o["n"] >= seiten and "Vereinfacht" in o["leiste"] and "Öffnen" in o["leiste"] and o["px"], o
+                await pg.screenshot(path=f"/tmp/ansehen_{name}_{was}.png")
+                await finger(cdp, breite / 2, 400, 80, 200)
+                await pg.wait_for_timeout(700)
+                g = await pg.evaluate(LAGE)
+                assert g["p"] == "250 %" and max(g["px"]) > max(o["px"]), g
+                await knopf("zu")
+                await pg.wait_for_timeout(400)
+            await tipp("alt")
+            await pg.wait_for_timeout(500)
+            assert ".doc, .xls" in (await pg.evaluate(LAGE))["text"]
+            await knopf("zu")
+            await pg.wait_for_timeout(400)
+            await pg.evaluate("""() => window.pebsAssistent.liste(document.querySelector('home-assistant').hass, { titel: 'Musterliste – Stand heute', quer: true,
+              html: `<h1>Musterliste</h1><table><thead><tr><th>Name</th><th>Wert</th></tr></thead><tbody>${Array.from({ length: 90 }, (_x, i) => `<tr><td>Eintrag ${i}</td><td>${'Text '.repeat(i % 30)}</td></tr>`).join('')}</tbody></table>` })""")
+            await pg.wait_for_timeout(1200)
+            li = await pg.evaluate(LAGE)
+            assert li["n"] >= 3 and f"Jetzt drucken ({li['n']} Seiten)" in li["druck"] and "Öffnen" not in li["leiste"] and li["b"] > li["h"], li
+            await pg.screenshot(path=f"/tmp/ansehen_{name}_liste.png")
+            await knopf("druck-los")
+            await pg.wait_for_function(f"() => {W}.querySelector('.druck').textContent.includes('angekommen')", timeout=30000)
+            assert (await pg.evaluate("window.drucke")).pop() == [f"Musterliste – Stand heute – Seite {li['n']}", "0", 2480, 3508]
+            await knopf("zu")
+            await pg.wait_for_timeout(400)
+
+            # jedes Bild: zwei Finger auseinander öffnen es groß, zusammen oder auf einer Landkarte passiert nichts
+            await finger(cdp, 170, 315, 120, 40)
+            await finger(cdp, 200, 650, 40, 160)
+            await pg.wait_for_timeout(300)
+            assert await pg.evaluate(LAGE) is None
+            await finger(cdp, 170, 315, 40, 160)
+            await pg.wait_for_timeout(700)
+            lo = await pg.evaluate(LAGE)
+            assert lo and lo["p"] == "100 %" and lo["b"] > 300 and "Drucken" in lo["leiste"], lo
+            assert await pg.evaluate(f"[{W}.querySelector('.titel').textContent, visualViewport.scale]") == ["Musterverein", 1]
+            await pg.screenshot(path=f"/tmp/ansehen_{name}_logo.png")
+            await knopf("zu")
+            await pg.wait_for_timeout(400)
 
             # „Neu laden“ lädt nur diese Datei neu
             await tipp("pdf")

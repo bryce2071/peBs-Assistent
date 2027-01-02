@@ -12,7 +12,8 @@ import aiohttp
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_WEITER = 4
-TYPEN = {"image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp"}
+TYPEN = {"image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp",
+         "image/svg+xml"}  # SVG (Vereinslogos) zeigt die Ansicht nur als <img> – darin läuft kein Programm und lädt nichts nach
 KOPF = {"User-Agent": "Mozilla/5.0 (compatible; HomeAssistant-peBs-Assistent)", "Accept": "image/*"}
 
 

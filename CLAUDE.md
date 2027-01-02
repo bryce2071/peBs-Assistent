@@ -14,6 +14,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Doppel nebeneinander, Finger-Zoom, Drucken über IPP | `Nebeneinander ab 1.120.0` | `aufraeumen.py`, `drucken.py`, beide Karten, `tests/browser_doppel.py` |
 | Dokument-Vorschau: laden, Zeitgrenze, „Neu laden“ (Baustein `PebsLaden`) | `ohne hängen zu bleiben` | Karte, `tests/browser_laden.py` |
 | Gemeinsame Ansicht für alle peBs-Karten (ansehen, zoomen, drucken; `data-pebs-ansehen`) | `Gemeinsame Ansicht ab 1.122.0` | `frontend/pebs-ansehen.js`, `bild.py`, Karte (`window.pebsAssistent.ansehen`), `tests/browser_ansehen.py` |
+| Word, Excel, Textdateien und Listen als Seiten; jedes Bild mit zwei Fingern öffnen | `Blätter und Bilder ab 1.124.0` | `frontend/pebs-blaetter.js`, `frontend/pebs-ansehen.js`, Karte (`__pebsAnsehen`, `liste`), `tests/browser_ansehen.py` |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
 | Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
 | Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
@@ -1778,7 +1779,7 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
   Knöpfe „In Paperless“ und „Öffnen“ bleiben, wie sie sind.
 - Ansicht: `<dialog>` in einem eigenen Element am `body`. PDF: eine leere Zeichenfläche je Seite, gezeichnet wird nur in der
   Nähe (`IntersectionObserver`, `zeichnen`), Entferntes gibt seinen Speicher frei. Bild bei 100 % ganz zu sehen. Text als
-  gezeichnete Seiten (`textSeiten`), Ton mit Abspieler. Geladen wird mit `PebsLaden` aus der Karte (`hilfen.laden`). Zoom: Baustein `PebsZoom` (gleich wie in den anderen Karten). Die
+  gezeichnete Seiten (ab 1.124.0 `pebs-blaetter.js`), Ton mit Abspieler. Geladen wird mit `PebsLaden` aus der Karte (`hilfen.laden`). Zoom: Baustein `PebsZoom` (gleich wie in den anderen Karten). Die
   Vorschau in der Karte selbst hat weiter `_fingerZoom`; `_druckSeite` nutzt `druckBlatt` von hier.
 - Zurück-Taste: `history.pushState` mit derselben Adresse, `popstate` schließt. Das `popstate` sehen auch Home Assistant und
   die Karten (abfangen geht nicht, ihre Hörer waren zuerst da) – sie tun bei gleicher Adresse nichts.
@@ -1791,3 +1792,29 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Nutzer (Stand 2.1.2027): Geräteverwaltung, Garantieablaufliste, Krankenkassenleistungen, Fahrtenbuch, Hausanalyse,
   Medikamente, News, BVB-Infos, Einkäufe, Gehaltsabrechnungen, Strom & Wasser, Versicherungen. Ändern sich Angaben, dort
   mitziehen.
+
+## Blätter und Bilder ab 1.124.0 (Word, Excel, Listen, Logos, Videos)
+
+- Wunsch des Nutzers vom 2.1.2027: auch Word, Excel, Logos und Videos zoomen und drucken, und die Listen von Krankenkasse,
+  Versicherungen und Strom & Wasser direkt drucken statt über ein Browserfenster (das öffnet die App nicht).
+- `frontend/pebs-blaetter.js` (erst bei Bedarf geladen, `?v=` wie die Ansicht) macht aus HTML, Text, .docx, .xlsx, .odt und .ods
+  gezeichnete Seiten. Das Ergebnis **verhält sich wie ein PDF von pdf.js** (`numPages`, `getPage` → `getViewport`/`render`,
+  `destroy`) – deshalb gelten Vorschau, Zoom, scharfes Nachzeichnen und Drucken unverändert. Nur Browser-Bordmittel (`DOMParser`,
+  `DecompressionStream`), keine fremde Bibliothek; HTML wird nur gelesen, nie in die Seite gesetzt.
+- Aufbau: `Satz` setzt „Streifen“ (Zeile, Bild, Tabellenzeile), `Buch` verteilt sie auf Seiten (Tabellenkopf auf jeder Seite, zu hohe
+  Zeilen werden geteilt), `alsPdf` verpackt sie. Maße in Punkt. Breite Tabellenblätter: quer und `mal` (verkleinert, bis alle Spalten
+  passen). `Luft` gibt zwischendurch ab, `MAX_ZEILEN` je Blatt.
+- Word und Excel sind bewusst vereinfacht (`VEREINFACHT` steht in der Leiste): keine Diagramme, Formen, Spalten; Kopf- und Fußzeile
+  des ersten Abschnitts auf jeder Seite. In Paperless liegende Office-Dateien zeigen weiter dessen PDF (besser) – das hier greift
+  nur, wenn die Datei selbst kommt. Alte .doc/.xls gehen nicht (`istAltesOffice`).
+- Listen anderer Karten: `window.pebsAssistent.liste(hass, { titel, html, quer })` öffnet gleich mit Druckangaben. Dort der Helfer
+  `pebsListe` (false ohne Assistenten → alter Weg). Neue Druck-Knöpfe für Listen nur so bauen, nie mit `window.open` + `print()`.
+- Jedes Bild auf den Dashboards: zwei Finger auseinander (bzw. Strg + Mausrad) → Ansicht. Hörer am `window`, am Ende des Wegs: Was die
+  Geste selbst verarbeitet (`preventDefault`), behält sie; ausgenommen Landkarten (`.leaflet-container`), `touch-action: none` und
+  `data-pebs-kein-zoom`. Logos sind klein – 40 px daneben zählt noch. Ein einzelner Tipp bleibt der Karte. Nicht auf `touchstart`
+  mit `passive: false` umstellen: Dann wartet jedes Rollen der Seite auf die Karte.
+- YouTube-Bilder holt `groesser()` in der größten Fassung. `bild.py` lässt ab 1.124.0 auch SVG zu (Vereinslogos): gezeigt nur als
+  `<img>`, darin läuft kein Programm.
+- Laufende Videos: Baustein `PebsVideoZoom` in peBs BVB-Infos (die einzige Karte, in der Videos laufen).
+- Prüfen: `tests/browser_ansehen.py` baut Word und Excel selbst (python-docx, openpyxl) und braucht die Seitenangabe
+  `user-scalable=no` wie Home Assistant – sonst zoomt der Browser die ganze Seite mit.

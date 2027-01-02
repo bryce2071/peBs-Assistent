@@ -769,6 +769,10 @@ Angaben: `titel` und eine Quelle – `pfad` (`/api/…`, wird signiert), `paperl
 `bild` (Adresse; fremde Bilder holt Home Assistant) oder `pdf` (geladenes pdf.js-Dokument) –, dazu `link`/`linkText` (Knopf
 daneben) und `drucken: true` (gleich mit den Druckangaben). Ohne Programm genügt das Merkmal `data-pebs-ansehen` mit
 denselben Angaben als JSON an einem Link, Knopf oder Bild; ohne Assistenten bleibt ein Link ein gewöhnlicher Link.
+Ab 1.124.0 zeigt sie auch Word, Excel, OpenDocument und Textdateien (vereinfacht, im Browser gesetzt) und Listen:
+`window.pebsAssistent.liste(hass, { titel, html, quer })` macht aus Überschriften, Absätzen, Aufzählungen und Tabellen
+(`<thead>` steht auf jeder Seite) Druckseiten und öffnet gleich die Druckangaben. Jedes Bild auf den Dashboards öffnet sich
+mit zwei Fingern (bzw. Strg + Mausrad); Titel aus `data-titel` oder `alt`, ausnehmen mit `data-pebs-kein-zoom`.
 
 Gesprungen wird zur ersten Karte des Assistenten (Websocket `pebs_assistent/ort`) mit
 `?pebs=hochladen|entscheiden|dokument` und `pebs_ziel`, `pebs_gruppe`, `pebs_dok`, `pebs_titel`, `pebs_zurueck`,

@@ -50,6 +50,14 @@ def test_bild_holen_mit_weiterleitung():
     assert s.geholt[-1] == "https://bilder.example.org/neu.jpg"
 
 
+def test_bild_logo_als_svg():
+    """Ab 1.124.0: Vereinslogos kommen oft als SVG; eine Webseite statt eines Bildes bleibt abgelehnt."""
+    s = _Sitzung((200, {"Content-Type": "image/svg+xml"}, b"<svg/>"), (200, {"Content-Type": "text/html"}, b"<html>"))
+    assert _holen(s, "https://bilder.example.org/logo.svg") == (b"<svg/>", "image/svg+xml")
+    with pytest.raises(bild.BildFehler):
+        _holen(s, "https://bilder.example.org/logo.svg")
+
+
 @pytest.mark.parametrize("url", ["http://bilder.example.org/a.jpg", "https://192.168.1.5/a.jpg", "https://nas.local/a",
                                  "https://a:b@bilder.example.org/a.jpg", "https://bilder.example.org:8443/a.jpg",
                                  "file:///etc/passwd", "https://[kaputt"])

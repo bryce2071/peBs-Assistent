@@ -9,6 +9,8 @@
  *   pdf            schon geladenes PDF (pdf.js)            pfad      Adresse in Home Assistant („/api/…“, wird signiert)
  *   paperless_id   Dokument in Paperless                    dokument  Dokument im Assistenten (Kennung „d…“)
  *   bild           Adresse eines Bildes (blob:, data:, diese Seite oder fremd – Fremdes holt Home Assistant, bild.py)
+ *   html           Liste einer Karte (Überschriften, Absätze, Tabellen) – wird zu Seiten, quer: true = Querformat (ab 1.124.0)
+ * Word, Excel, OpenDocument, Textdateien und Listen macht pebs-blaetter.js zu Seiten, die sich wie ein PDF verhalten.
  * Dazu: titel, link und linkText (Knopf daneben, z. B. „In Paperless“), drucken (gleich mit den Druckangaben öffnen).
  *
  * PDFs zeichnen nur die Seiten in der Nähe des Ausschnitts (Handbücher mit hundert Seiten), nach dem Zoomen scharf neu.
@@ -16,7 +18,8 @@
 const API = "/api/pebs_assistent";
 const ZOOM = [0.5, 0.75, 1, 1.5, 2, 3, 4, 5]; // Stufen der Knöpfe; mit zwei Fingern stufenlos dazwischen
 const BLATT = { b: 2480, h: 3508, rand: 47 }; // Druckseite: A4 mit 300 dpi und rundum 4 mm Rand
-const TEXT = { b: 1654, h: 2339, rand: 120, schrift: 30, zeile: 42 }; // Textdatei als Seiten (A4 mit 200 dpi)
+let blaetterLaedt = null; // pebs-blaetter.js (ab 1.124.0), erst bei Bedarf
+const blaetter = () => (blaetterLaedt ||= import(new URL(`./pebs-blaetter.js${new URL(import.meta.url).search}`, import.meta.url).href).catch((err) => { blaetterLaedt = null; throw err; }));
 const NEU = `<button data-a="neu" title="Nur diese Datei neu laden"><ha-icon icon="mdi:refresh"></ha-icon>Neu laden</button>`;
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (z) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[z]));
 const icon = (name) => `<ha-icon icon="mdi:${name}"></ha-icon>`;
@@ -224,42 +227,22 @@ async function druckRuf(hass, form) {
 
 const zahl = (w, max) => Math.max(1, Math.min(max, Math.round(Number(w)) || 1));
 
-/* Textdatei als gezeichnete A4-Seiten – zum Ansehen und Drucken wie ein PDF */
-function textSeiten(text) {
-  const seiten = [];
-  let k = null;
-  let y = 0;
-  const neu = () => {
-    const c = document.createElement("canvas");
-    c.width = TEXT.b;
-    c.height = TEXT.h;
-    k = c.getContext("2d");
-    k.fillStyle = "#fff";
-    k.fillRect(0, 0, TEXT.b, TEXT.h);
-    k.fillStyle = "#111";
-    k.font = `${TEXT.schrift}px ui-monospace, Menlo, Consolas, monospace`;
-    y = TEXT.rand + TEXT.schrift;
-    seiten.push(c);
-  };
-  neu();
-  const je = Math.max(20, Math.floor((TEXT.b - 2 * TEXT.rand) / k.measureText("M").width));
-  const schreiben = (zeile) => {
-    if (y > TEXT.h - TEXT.rand) neu();
-    k.fillText(zeile, TEXT.rand, y);
-    y += TEXT.zeile;
-  };
-  for (const roh of String(text).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n")) {
-    let rest = roh;
-    while (rest.length > je) {
-      const bis = rest.lastIndexOf(" ", je) > je / 2 ? rest.lastIndexOf(" ", je) : je;
-      schreiben(rest.slice(0, bis));
-      rest = rest.slice(bis).trimStart();
-    }
-    schreiben(rest);
-    if (seiten.length >= 60) break;
-  }
-  return seiten;
+/* Datei, die weder PDF noch Bild ist, als Seiten (auch für die Vorschau in der Karte des Assistenten) – wirft sonst einen Fehler */
+export async function alsSeiten(daten, typ) {
+  const b = await blaetter();
+  return /^text\/(plain|csv|markdown)$/.test(typ) ? b.ausText(daten) : b.ausOffice(daten);
 }
+
+/* Android-App von Home Assistant: Sie öffnet keine neuen Fenster, lädt aber herunter, was sie nicht zeigen kann */
+const androidApp = () => !!window.externalApp || (/Android/i.test(navigator.userAgent) && /Home ?Assistant\//i.test(navigator.userAgent));
+
+/* Vorschaubilder gibt es oft auch größer: YouTube-Videos und -Kanäle. Das Erste, das klappt, gilt. */
+const groesser = (adresse) => {
+  const yt = /^https:\/\/i\.ytimg\.com\/vi\/([\w-]{11})\//.exec(adresse);
+  if (yt) return [`https://i.ytimg.com/vi/${yt[1]}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`, adresse];
+  const kanal = /^https:\/\/yt\d?\.(?:ggpht|googleusercontent)\.com\/.*=s\d+/.test(adresse);
+  return kanal ? [adresse.replace(/=s\d+/, "=s800"), adresse] : [adresse];
+};
 
 // ------------------------------------------------------------------ Ansicht
 
@@ -372,10 +355,14 @@ class Ansicht {
     v.schritt("Abholen");
     const url = new URL(o.bild, location.href);
     const fremd = /^https?:$/.test(url.protocol) && url.origin !== location.origin;
-    const antwort = fremd
-      ? await hass.fetchWithAuth(`${API}/bild`, { method: "POST", signal: v.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.href }) })
-      : await fetch(url.href, { signal: v.signal });
-    v.lebt();
+    let antwort;
+    for (const adresse of fremd ? groesser(url.href) : [url.href]) {
+      antwort = fremd
+        ? await hass.fetchWithAuth(`${API}/bild`, { method: "POST", signal: v.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: adresse }) })
+        : await fetch(adresse, { signal: v.signal });
+      v.lebt();
+      if (antwort.ok) break;
+    }
     if (!antwort.ok) throw new Error((await antwort.text().catch(() => "")).slice(0, 200) || `Fehler ${antwort.status}`);
     const daten = new Uint8Array(await antwort.arrayBuffer());
     v.schritt("Öffnen");
@@ -391,6 +378,13 @@ class Ansicht {
     this.kasten.replaceChildren(el);
     this.lade = { el };
     await L.los(this.lade, async (v) => {
+      if (this.o.html) {
+        v.fertig();
+        this.pdf = await (await blaetter()).ausHtml(this.o.html, { titel: this.o.titel, quer: !!this.o.quer });
+        this.eigenesPdf = true;
+        await this.pdfZeigen();
+        return;
+      }
       const { typ, daten } = this.o.pfad ? await L.holen(v, this.hass, this.o.pfad) : await this.holenBild(v);
       const istPdf = typ === "application/pdf" || (daten[0] === 0x25 && daten[1] === 0x50 && daten[2] === 0x44 && daten[3] === 0x46);
       if (istPdf) {
@@ -404,15 +398,18 @@ class Ansicht {
       v.fertig();
       if (/^image\//.test(typ)) {
         this.adresse = URL.createObjectURL(new Blob([daten], { type: typ }));
+        this.vektor = typ === "image/svg+xml";
         await this.bildZeigen(this.adresse);
-      } else if (typ === "text/plain") {
-        this.textZeigen(new TextDecoder().decode(daten));
       } else if (/^audio\//.test(typ)) {
         this.adresse = URL.createObjectURL(new Blob([daten], { type: typ }));
         this.art = "ton";
         this.kasten.innerHTML = `<audio controls preload="auto" src="${this.adresse}"></audio>`;
         this.leiste();
-      } else throw new Error("Diese Art Datei lässt sich hier nicht anzeigen.");
+      } else {
+        this.pdf = await alsSeiten(daten, typ);
+        this.eigenesPdf = true;
+        await this.pdfZeigen();
+      }
     }, (err) => this.ladeFehler(err), NEU);
   }
 
@@ -430,12 +427,12 @@ class Ansicht {
 
   /* Nur diese Datei noch einmal laden; Zoom und Druckangaben bleiben */
   neu() {
-    if (this.druck?.laeuft || this.o.pdf) return;
+    if (this.druck?.laeuft || this.o.pdf || this.o.html) return;
     this.hilfen.laden.stopp(this.lade);
     this.beobachter?.disconnect();
     try { this.aufgabe?.cancel(); } catch (_err) { /* schon fertig */ }
     this.freigeben();
-    Object.assign(this, { bild: null, blaetter: [], adresse: "", art: "", seiten: 0, fehlerText: "", nurAnsehen: "", eigenesPdf: false });
+    Object.assign(this, { bild: null, blaetter: [], adresse: "", art: "", seiten: 0, fehlerText: "", nurAnsehen: "", eigenesPdf: false, vektor: false });
     this.leiste();
     this.laden();
   }
@@ -447,7 +444,7 @@ class Ansicht {
     this.druck = null;
     this.druckZeigen();
     this.leiste();
-    this.kasten.innerHTML = `<div class="text"><div>${esc(text)}</div><div class="knoepfe">${this.o.pdf ? "" : NEU}${this.knoepfeAussen()}</div></div>`;
+    this.kasten.innerHTML = `<div class="text"><div>${esc(text)}</div><div class="knoepfe">${this.o.pdf || this.o.html ? "" : NEU}${this.knoepfeAussen()}</div></div>`;
   }
 
   bereit(seiten, art) {
@@ -467,13 +464,6 @@ class Ansicht {
     this.kasten.replaceChildren(bild);
     this.kasten.classList.add("mitte");
     this.bereit(1, "bild");
-    this.masse();
-  }
-
-  textZeigen(text) {
-    this.blaetter = textSeiten(text).map((el, i) => ({ el, nr: i + 1, fest: true }));
-    this.kasten.replaceChildren(...this.blaetter.map((s) => s.el));
-    this.bereit(this.blaetter.length, "text");
     this.masse();
   }
 
@@ -503,7 +493,7 @@ class Ansicht {
   masse() {
     const innen = Math.max(160, this.kasten.clientWidth - 16);
     let basis = innen;
-    if (this.bild) basis = Math.max(120, Math.min(innen, (this.kasten.clientHeight - 16) * (this.bild.naturalWidth / (this.bild.naturalHeight || 1)), this.bild.naturalWidth * 3));
+    if (this.bild) basis = Math.max(120, Math.min(innen, (this.kasten.clientHeight - 16) * (this.bild.naturalWidth / (this.bild.naturalHeight || 1)), this.vektor ? Infinity : this.bild.naturalWidth * 3));
     this.basis = basis;
     this.setzen();
   }
@@ -582,12 +572,12 @@ class Ansicht {
   }
 
   leiste() {
-    const zoom = ["pdf", "bild", "text"].includes(this.art);
+    const zoom = ["pdf", "bild"].includes(this.art);
     this.$(".leiste").innerHTML = `${zoom ? `<button data-a="kleiner" title="Kleiner" aria-label="Kleiner" ${this.z <= ZOOM[0] ? "disabled" : ""}>${icon("magnify-minus-outline")}</button>
       <span class="prozent">${Math.round(this.z * 100)} %</span>
       <button data-a="groesser" title="Größer" aria-label="Größer" ${this.z >= ZOOM[ZOOM.length - 1] ? "disabled" : ""}>${icon("magnify-plus-outline")}</button>
       <button data-a="drucken" title="Auf dem Drucker zu Hause ausdrucken">${icon("printer-outline")}Drucken</button>` : ""}
-      ${this.fehlerText ? "" : this.knoepfeAussen()}${this.art && !this.o.pdf ? `<button data-a="neu" title="Neu laden" aria-label="Neu laden">${icon("refresh")}</button>` : ""}${zoom && this.seiten > 1 ? `<span class="klein">${this.seiten} Seiten</span>` : ""}`;
+      ${this.fehlerText ? "" : this.knoepfeAussen()}${this.art && !this.o.pdf && !this.o.html ? `<button data-a="neu" title="Neu laden" aria-label="Neu laden">${icon("refresh")}</button>` : ""}${zoom && this.seiten > 1 ? `<span class="klein">${this.seiten} Seiten</span>` : ""}${this.pdf?.hinweis ? `<span class="klein">${esc(this.pdf.hinweis)}</span>` : ""}`;
   }
 
   async aktion(a) {
@@ -600,7 +590,9 @@ class Ansicht {
       if (!this.o.pfad) { window.open(this.o.bild, "_blank", "noopener,noreferrer"); return; }
       try {
         const s = await this.hass.callWS({ type: "auth/sign_path", path: this.o.pfad, expires: 3600 });
-        window.open(s.path, "_blank", "noopener");
+        // Word und Excel kann der Browser nicht zeigen: in der Android-App lädt die Seite selbst sie herunter und bleibt stehen
+        if (this.pdf?.hinweis && androidApp()) location.assign(new URL(s.path, location.href).href);
+        else window.open(s.path, "_blank", "noopener");
       } catch (err) { this.fehler(`Öffnen nicht möglich: ${err?.message || err}`); }
     } else if (a === "drucken" || a === "druck-zu") {
       if (!this.druck) this.druckAuf();
@@ -675,7 +667,7 @@ class Ansicht {
         form.append("titel", bis > von ? `${titel} – Seite ${nr}` : titel);
         form.append("farbe", d.farbe);
         form.append("exemplare", String(zahl(d.exemplare, 10)));
-        const quelle = this.pdf ? { pdf: this.pdf, nr } : { bild: this.bild || this.blaetter[nr - 1].el };
+        const quelle = this.pdf ? { pdf: this.pdf, nr } : { bild: this.bild };
         form.append("seite", await druckBlatt(quelle, d.farbe === "1"), `seite-${nr}.jpg`);
         await druckRuf(this.hass, form);
       }

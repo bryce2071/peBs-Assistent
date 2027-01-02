@@ -275,3 +275,17 @@ def test_vorschau_haengt_nicht():
     karte = KARTE.read_text(encoding="utf-8")
     assert karte.count("getDocument(") == 1 and karte.count("await fetch(s.path") == 1
     assert "await PebsLaden.los(" in karte and "PebsLaden.stopp(" in karte
+
+
+def test_blaetter_wie_ein_pdf():
+    """Ab 1.124.0: Word, Excel, Text und Listen werden zu Seiten, die sich wie ein PDF verhalten – und nur dort gesetzt."""
+    ordner = KARTE.parent
+    blaetter = (ordner / "pebs-blaetter.js").read_text(encoding="utf-8")
+    ansicht = (ordner / "pebs-ansehen.js").read_text(encoding="utf-8")
+    karte = KARTE.read_text(encoding="utf-8")
+    for teil in ("numPages:", "getPage(nr)", "getViewport:", "render({ canvas", "destroy()"):
+        assert teil in blaetter, teil
+    assert "innerHTML" not in blaetter and "eval(" not in blaetter  # fremde Dateien werden nur gelesen, nie eingesetzt
+    assert "./pebs-blaetter.js${new URL(import.meta.url).search}" in ansicht  # gleiche Nummer wie die Ansicht (Cache)
+    assert "alsSeiten(daten, typ)" in karte and "liste(hass, { titel, html, quer })" in karte
+    assert "data-pebs-kein-zoom" in karte and "}, { passive: true });" in karte
