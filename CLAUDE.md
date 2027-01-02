@@ -1818,3 +1818,22 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Laufende Videos: Baustein `PebsVideoZoom` in peBs BVB-Infos (die einzige Karte, in der Videos laufen).
 - Prüfen: `tests/browser_ansehen.py` baut Word und Excel selbst (python-docx, openpyxl) und braucht die Seitenangabe
   `user-scalable=no` wie Home Assistant – sonst zoomt der Browser die ganze Seite mit.
+
+## Aufklappen statt Springen, Doppelpfeil an jeder Zeile (ab 1.125.0)
+
+- Regeln des Nutzers (2.1.2027) für alle peBs-Karten: (1) „So wenig wie möglich rumspringen“ – was er antippt, öffnet sich
+  genau dort als aufklappender Bereich; springen darf nur der Weg in den Persönlichen Berater. (2) Jede aufklappbare Zeile
+  hat rechts einen Doppelpfeil (kein einfacher Pfeil links – der sieht aus wie ein Haken), reagiert auf ganzer Breite und
+  hat unten eine Zeile „Zuklappen“, ebenfalls auf ganzer Breite.
+- Baustein `PebsKlappen` (Stand 02.01.2027, gleich in allen Karten) kann das auch für Bereiche mit eigenem Verfahren:
+  `${PebsKlappen.kopf(offen)}` in die Zeile oben (`kopf(offen, true)` mit dem Wort „aufklappen“, `kopf(offen, false, true)`,
+  wenn der Inhalt in derselben Zeile steckt), `${PebsKlappen.fuss('data-aktion="…"')}` ans Ende mit denselben data-Angaben,
+  `${PebsKlappen.kopfKlein(offen)}` an kleine Knöpfe. Keine eigenen `mdi:chevron-up/down` mehr in solche Zeilen.
+- Baustein `PebsEinblenden` („An Ort und Stelle aufklappen“, gleich in allen Karten): `PebsEinblenden.fuer(this)` mit `.aktionen` (wer
+  bekommt den Doppelpfeil) und `.orte`; beim Antippen `.umschalten(el, () => html)`, nach jedem Zeichnen und vor dem Anbinden der
+  Klicks `.zeichnen()`, beim Wechsel des Reiters `.leeren()`.
+- Buchungen zeigt `PebsVerbund.buchungen(this, id, filter, text)` als Zeile „Buchungen: …“ an Ort und Stelle (Filter wie im Dienst
+  `pebs_kontoauszuege.buchungen`), nie mehr ein Sprung in die Kontoauszüge.
+- Zeilen mit `.pfeil-a` (Aufgaben, Rückfragen, Zahlungen, Steuer): Ein Klick-Zuhörer im Konstruktor leitet den Tipp in die Zeile an den
+  Doppelpfeil weiter; Knöpfe, Auswahl, Links und markierter Text sind ausgenommen. `_hierZeigen` öffnet Dokument bzw. Mail (Aktion
+  `zeige`) an Ort und Stelle, `_buchungenHtml` die Buchungen; die Aktion `kontoauszug` gibt es nicht mehr.
