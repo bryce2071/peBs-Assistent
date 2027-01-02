@@ -411,10 +411,10 @@ async def test_doppel_bleibt_offen(hass, paperless, webdav):
     kern.daten["dokumente"].update({
         "da": _eintrag("da", 911),
         "db": _eintrag("db", 912, aufgaben=[{"id": "a1", "text": "Anrufen", "erledigt": None}]),
-        "dd": _eintrag("dd", 914)})
+        "dd": _eintrag("dd", 914, auswertung=None)})
     kennung, vs = await _doppel_auftrag(hass, kern, [(911, 912), (913, 914)])
     erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="alle")
-    assert not erg["ok"] and "offene Aufgaben" in erg["fehler"] and "#913 nicht" in erg["fehler"], erg
+    assert not erg["ok"] and "offene Aufgaben" in erg["fehler"] and "noch verarbeitet" in erg["fehler"], erg
     assert not paperless.geloescht and all(v["fehler"] and not v.get("erledigt") for v in vs)
     # Aufgabe abgehakt: derselbe Knopf klappt
     kern.daten["dokumente"]["db"]["aufgaben"][0]["erledigt"] = "2026-12-02T10:00:00+01:00"
@@ -445,3 +445,39 @@ async def test_neuer_tag_wird_von_selbst_angelegt(hass, paperless, webdav):
     assert v["erledigt"] and v["von_selbst"] and "von selbst angelegt" in v["ergebnis"]
     zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung)
     assert zurueck["ok"] and paperless.dokumente[701]["tags"] == []
+
+
+@pytest.mark.asyncio
+async def test_doppel_eintrag_zieht_um_und_wahl(hass, paperless, webdav):
+    """Ab 1.120.0: Kopie im Assistenten, behaltenes Dokument nur in Paperless – der Eintrag zieht mit Aufgaben um.
+    „Dieses behalten“ darf auch das andere wählen; Rückgängig öffnet nur dieses Doppel wieder."""
+    kern = await einrichten(hass, paperless, webdav)
+    paperless.dokumente.update({n: _dok(n, "Beleg") for n in (921, 922, 923, 924)})
+    offen = [{"id": "a1", "text": "Anrufen", "erledigt": None}]
+    kern.daten["dokumente"].update({"db": _eintrag("db", 922, aufgaben=offen)})
+    kennung, vs = await _doppel_auftrag(hass, kern, [(921, 922), (923, 924)])
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="0")
+    assert erg["ok"] and paperless.geloescht == [922], erg
+    assert kern.daten["dokumente"]["db"]["paperless_id"] == 921 and not kern.daten["doppel_entfernt"]
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung, vorschlag="0")
+    assert zurueck["ok"] and 922 in paperless.dokumente and kern.daten["dokumente"]["db"]["paperless_id"] == 922
+    assert not vs[0].get("erledigt") and "geloescht" not in vs[0]
+    # das andere behalten
+    falsch = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="1", behalten="921")
+    assert not falsch["ok"]
+    erg = await dienst(hass, "paperless_auftrag", aktion="uebernehmen", auftrag=kennung, vorschlag="1", behalten="924")
+    assert erg["ok"] and 923 not in paperless.dokumente and vs[1]["behalten"] == 924
+    await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=kennung, vorschlag="1")
+    assert vs[1]["behalten"] == 923 and vs[1]["loeschen"] == [924] and 923 in paperless.dokumente
+
+
+@pytest.mark.asyncio
+async def test_doppel_ohne_vorschlag(hass, paperless, webdav):
+    await einrichten(hass, paperless, webdav)
+    paperless.dokumente.update({n: _dok(n, "Beleg") for n in (931, 932)})
+    werte = dict(NEU, aktion="doppel", was="doppel", schluessel="pl-ordnung_doppelt", gruppen=[[931, 932]])
+    assert not (await dienst(hass, "paperless_auftrag", **werte, behalten="77"))["ok"]
+    erg = await dienst(hass, "paperless_auftrag", **werte, behalten="932")
+    assert erg["ok"] and 931 not in paperless.dokumente, erg
+    zurueck = await dienst(hass, "paperless_auftrag", aktion="rueckgaengig", auftrag=erg["auftrag"])
+    assert zurueck["ok"] and 931 in paperless.dokumente

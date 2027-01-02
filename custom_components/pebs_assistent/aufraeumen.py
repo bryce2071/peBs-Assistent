@@ -63,16 +63,18 @@ class Aufraeumen:
             return self._neu(daten)
         if aktion == "zuordnen":
             return await self._zuordnen(daten)
+        if aktion == "doppel":
+            return await self._doppel_hand(daten)
         a, f = self.kern._auftrag_finden(daten.get("auftrag"))  # noqa: SLF001
         if a is None or f is None or not a.get("paperless"):
             return {"ok": False, "fehler": "Unbekannter Paperless-Auftrag – die Kennung q… aus der Karte nehmen."}
         if aktion == "rueckgaengig":
-            return await self._rueckgaengig(f, a)
+            return await self._rueckgaengig(f, a, daten.get("vorschlag"))
         if aktion == "uebernehmen":
-            return await self._uebernehmen(f, a, daten.get("vorschlag"))
+            return await self._uebernehmen(f, a, daten.get("vorschlag"), daten.get("behalten"))
         if aktion == "verwerfen":
             return self._verwerfen(f, a, daten.get("vorschlag"))
-        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ – neu, zuordnen, rueckgaengig, uebernehmen oder "
+        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“ – neu, zuordnen, doppel, rueckgaengig, uebernehmen oder "
                                        "verwerfen."}
 
     @callback
@@ -381,11 +383,49 @@ class Aufraeumen:
 
     # ------------------------------------------------------------ Rückgängig, Vorschläge
 
-    async def _rueckgaengig(self, f: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
+    async def _doppel_hand(self, daten: dict[str, Any]) -> dict[str, Any]:
+        """Ab 1.120.0: ein mögliches Doppel ohne Vorschlag von Claude entscheiden („Dieses behalten“ im Vergleich) –
+        ``gruppen`` mit genau einer Gruppe und ``behalten``. Gemerkt wie ein übernommener Vorschlag, mit Rückgängig."""
+        gruppen = R.gruppen_sauber(daten.get("gruppen"))
+        behalten = next(iter(R.ids_sauber(daten.get("behalten"))), None)
+        if len(gruppen) != 1 or behalten not in gruppen[0]:
+            return {"ok": False, "fehler": "Eine Gruppe und das Dokument daraus nennen, das bleiben soll."}
+        werte, fehler = self.kern.frage_werte(daten)
+        if fehler:
+            return {"ok": False, "fehler": fehler}
+        pl = self.kern._paperless()  # noqa: SLF001
+        if pl is None:
+            return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
+        v: dict[str, Any] = {"art": "doppel", "behalten": behalten, "loeschen": [n for n in gruppen[0] if n != behalten],
+                             "grund": "von dir gewählt"}
+        async with self._sperre:
+            geschafft, text, weg = await self._doppel_loeschen(pl, v)
+            if not weg:
+                return {"ok": False, "fehler": text}
+            v.update(erledigt=_iso(), ergebnis=text)
+            f = self.kern.frage_holen(werte)
+            a = self.kern.auftrag_neu("Doppel von Hand entschieden", "hand", None)
+            a.update(status="beantwortet", beantwortet=_iso(), gelesen=_iso(), paperless_stand="fertig",
+                     paperless={"was": "doppel", "dokumente": gruppen[0], "gruppen": gruppen, "teil": 1, "teile": 1},
+                     paperless_plan={"dokumente": {}, "vorschlaege": [v], "so_lassen": []})
+            f["auftraege"].append(a)
+            del f["auftraege"][:-MAX_AUFTRAEGE_JE_DOKUMENT]
+            self.kern._fragen_kuerzen()  # noqa: SLF001
+            self.kern._speichern()  # noqa: SLF001
+        self._melden(f, a, weg)
+        return {"ok": True, "vollstaendig": geschafft, "text": text, "anzahl": weg, "auftrag": a["id"], "vorschlag": 0}
+
+    async def _rueckgaengig(self, f: dict[str, Any], a: dict[str, Any], vorschlag: Any = None) -> dict[str, Any]:
+        """Alles zurücknehmen – mit ``vorschlag`` (Nummer, ab 1.120.0) nur dieses eine Doppel; es ist danach wieder offen."""
         erg = a.get("paperless_ergebnis") or {}
-        offen = [e for e in erg.get("geaendert") or [] if not e.get("zurueck")]
-        weg = [n for v in (a.get("paperless_plan") or {}).get("vorschlaege") or []
-               for n in v.get("geloescht") or [] if not v.get("wieder_da")]
+        alle = (a.get("paperless_plan") or {}).get("vorschlaege") or []
+        nur = str(vorschlag if vorschlag is not None else "").strip()
+        if nur:
+            if not nur.isdigit() or int(nur) >= len(alle):
+                return {"ok": False, "fehler": "Unbekannter Vorschlag."}
+            alle = [alle[int(nur)]]
+        offen = [] if nur else [e for e in erg.get("geaendert") or [] if not e.get("zurueck")]
+        weg = [n for v in alle for n in v.get("geloescht") or [] if not v.get("wieder_da")]
         if not offen and not weg:
             return {"ok": False, "fehler": "Nichts mehr zurückzunehmen."}
         pl = self.kern._paperless()  # noqa: SLF001
@@ -397,8 +437,13 @@ class Aufraeumen:
                 try:
                     await pl.papierkorb_zurueck(weg)
                     self._eintraege_zurueck(weg)
-                    for v in a["paperless_plan"]["vorschlaege"]:
-                        if v.get("geloescht"):
+                    for v in alle:
+                        self._umzug_zurueck(v)
+                        if v.get("geloescht") and nur:  # wieder offen, wie Claude es vorgeschlagen hat
+                            v.update(v.pop("urspruenglich", None) or {})
+                            for k in ("erledigt", "ergebnis", "geloescht", "fehler"):
+                                v.pop(k, None)
+                        elif v.get("geloescht"):
                             v["wieder_da"] = _iso()
                     zurueck += len(weg)
                 except QuellenFehler as err:
@@ -419,8 +464,9 @@ class Aufraeumen:
                     zurueck += 1
                 if b["gruende"]:
                     bleibt.append({"paperless_id": e["paperless_id"], "grund": "; ".join(b["gruende"])})
-            erg["rueckgaengig"] = {"zeit": _iso(), "anzahl": zurueck, "bleibt": bleibt, "fehler": fehler}
-            a["paperless_ergebnis"] = erg
+            if not nur:
+                erg["rueckgaengig"] = {"zeit": _iso(), "anzahl": zurueck, "bleibt": bleibt, "fehler": fehler}
+                a["paperless_ergebnis"] = erg
             self.kern._speichern()  # noqa: SLF001
         if zurueck:
             self._melden(f, a, zurueck)
@@ -442,9 +488,11 @@ class Aufraeumen:
         self.kern._speichern()  # noqa: SLF001
         return {"ok": True}
 
-    async def _uebernehmen(self, f: dict[str, Any], a: dict[str, Any], vorschlag: Any) -> dict[str, Any]:
+    async def _uebernehmen(self, f: dict[str, Any], a: dict[str, Any], vorschlag: Any,
+                           behalten: Any = None) -> dict[str, Any]:
         """Vorschlag aus der Karte umsetzen: neuen Tag bzw. Dokumenttyp anlegen und zuordnen oder Doppel löschen
-        (vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument). „alle“ = alle offenen."""
+        (vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument). „alle“ = alle offenen. Ab
+        1.120.0 mit ``behalten``: bei einem einzelnen Doppel das andere Dokument behalten (Tipp auf seine Seite)."""
         vs = (a.get("paperless_plan") or {}).get("vorschlaege") or []
         if str(vorschlag or "").strip().lower() in ("", "alle"):
             nummern = list(range(len(vs)))
@@ -458,6 +506,15 @@ class Aufraeumen:
         nummern = [n for n in nummern if not vs[n].get("erledigt") and not vs[n].get("verworfen")]
         if not nummern:
             return {"ok": False, "fehler": "Schon erledigt."}
+        if behalten not in (None, ""):
+            v = vs[nummern[0]]
+            wahl = next(iter(R.ids_sauber(behalten)), None)
+            gruppe = [v.get("behalten"), *(v.get("loeschen") or [])]
+            if len(nummern) != 1 or v.get("art") != "doppel" or wahl not in gruppe:
+                return {"ok": False, "fehler": "Dieses Dokument gehört nicht zu dem Doppel."}
+            if wahl != v["behalten"]:
+                v.setdefault("urspruenglich", {k: v[k] for k in ("behalten", "loeschen", "grund") if k in v})
+                v.update(behalten=wahl, loeschen=[n for n in gruppe if n != wahl], grund="von dir gewählt")
         pl = self.kern._paperless()  # noqa: SLF001
         if pl is None:
             return {"ok": False, "fehler": "Paperless-ngx ist in Home Assistant nicht eingerichtet."}
@@ -490,6 +547,8 @@ class Aufraeumen:
                     geaendert += weg
                     if not geschafft:  # ab 1.100.2: bleibt offen, statt als übernommen zu gelten
                         v["fehler"] = text
+                        if not weg:
+                            v.update(v.pop("urspruenglich", None) or {})
                         nicht.append(text)
                         continue
                     v.pop("fehler", None)
@@ -507,10 +566,12 @@ class Aufraeumen:
     def _eintraege(self, nr: int) -> list[dict[str, Any]]:
         return [d for d in self.kern.daten["dokumente"].values() if str(d.get("paperless_id") or "") == str(nr)]
 
-    def _haelt_fest(self, d: dict[str, Any]) -> str:
+    def _haelt_fest(self, d: dict[str, Any], zieht_um: bool = False) -> str:
         """Warum eine Kopie, die der Assistent führt, noch nicht weg darf – sonst „“."""
         if d["id"] in self.kern._laufend or not d.get("auswertung") or d.get("warte_auf_neu"):  # noqa: SLF001
             return "wird im peBs Assistenten noch verarbeitet"
+        if zieht_um:
+            return ""
         if any(not x.get("erledigt") and not x.get("geloescht") for x in d.get("aufgaben") or []):
             return "hat noch offene Aufgaben unter „Zu tun“"
         if any(x.get("status") in OFFEN for x in d.get("auftraege") or []):
@@ -529,6 +590,7 @@ class Aufraeumen:
         except QuellenFehler as err:
             return False, f"#{v['behalten']} ist nicht mehr da ({err}) – nichts gelöscht.", 0
         verwaltet = self._verwaltet()
+        umzug = 0  # ab 1.120.0: diese Kopie führt der Assistent, das behaltene Dokument nicht – ihr Eintrag zieht um
         weg: list[dict[str, Any]] = []
         hinweise: list[str] = []
         for n in v.get("loeschen") or []:
@@ -539,15 +601,16 @@ class Aufraeumen:
             except QuellenFehler as err:
                 hinweise.append(f"#{n}: {err}"[:200])
                 continue
-            grund = next((g for x in self._eintraege(int(n)) if (g := self._haelt_fest(x))), "")
+            zieht_um = int(n) in verwaltet and int(v["behalten"]) not in verwaltet and not umzug
+            # Aufgaben, Fragen und Zahlung gehen beim Umzug mit – dann darf nur nichts mehr in Arbeit sein
+            grund = next((g for x in self._eintraege(int(n)) if (g := self._haelt_fest(x, zieht_um))), "")
             if d.get("archive_serial_number"):
                 hinweise.append(f"#{n} hat eine Archivnummer – nicht gelöscht")
-            elif int(n) in verwaltet and int(v["behalten"]) not in verwaltet:
-                hinweise.append(f"#{n} führt der peBs Assistent, #{v['behalten']} nicht – nicht gelöscht")
             elif grund:
                 hinweise.append(f"#{n} {grund} – nicht gelöscht")
             else:
                 weg.append(d)
+                umzug = int(n) if zieht_um else umzug
         geloescht: list[int] = []
         drive = 0
         if weg:
@@ -561,7 +624,10 @@ class Aufraeumen:
                         await pl.notiz(int(v["behalten"]), f"(aus #{nr}) {notiz}"[:2000])
                     await pl.loeschen(nr)
                     geloescht.append(nr)
-                    drive += await self._eintraege_weg(nr)
+                    if nr == umzug:
+                        self._umziehen(v, nr)
+                    else:
+                        drive += await self._eintraege_weg(nr)
             except QuellenFehler as err:
                 hinweise.append(str(err)[:200])
         if geloescht:
@@ -574,6 +640,19 @@ class Aufraeumen:
         if drive:
             text += " – die Datei in Synology Drive bleibt" if drive == 1 else " – die Dateien in Synology Drive bleiben"
         return not hinweise, text + (f" ({'; '.join(hinweise)})." if hinweise else "."), len(geloescht)
+
+    def _umziehen(self, v: dict[str, Any], nr: int) -> None:
+        """Ab 1.120.0: Der Eintrag einer gelöschten Kopie (Auswertung, Aufgaben, Zahlung) zeigt auf das behaltene
+        Dokument, das der Assistent bisher nicht führte."""
+        for d in self._eintraege(nr):
+            d["paperless_id"] = int(v["behalten"])
+            v.setdefault("umgezogen", []).append([d["id"], nr])
+        self.kern._abgleich_planen()  # noqa: SLF001
+
+    def _umzug_zurueck(self, v: dict[str, Any]) -> None:
+        for kennung, nr in v.pop("umgezogen", None) or []:
+            if d := self.kern.daten["dokumente"].get(kennung):
+                d["paperless_id"] = nr
 
     async def _eintraege_weg(self, nr: int) -> int:
         """Einträge einer gelöschten Kopie aus der Liste nehmen; Zahl der Dateien, die in Synology Drive bleiben."""

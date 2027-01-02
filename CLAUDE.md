@@ -11,6 +11,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Import-Ordner beobachten (5 Minuten Ruhezeit, Unterordner = ein Dokument, eigene Kopien) | `Posteingang ab 1.3.0` | `posteingang.py`, `logik.py`, `quellen.py` |
 | Import-Ordner (Umzug beim Wechsel, Ordner mit „_“), doppelte Dateien | `Import-Ordner:`, `Doppelte im Import-Ordner` | `posteingang.py`, `logik.py` |
 | Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
+| Doppel nebeneinander, Finger-Zoom, Drucken über IPP | `Nebeneinander ab 1.120.0` | `aufraeumen.py`, `drucken.py`, beide Karten, `tests/browser_doppel.py` |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
 | Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
 | Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
@@ -769,6 +770,22 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
   `_haelt_fest` nennt, was dagegen spricht. Ein Fehlschlag setzt `v["fehler"]` und lässt den Vorschlag offen, die Antwort
   ist `ok: false` mit `fehler`, wenn gar nichts ging. `fehlgeschlagene_oeffnen` öffnet beim Laden die früher
   fälschlich abgehakten. Tests: `test_doppel_die_der_assistent_fuehrt`, `test_doppel_bleibt_offen`.
+- Nebeneinander ab 1.120.0 (Wünsche des Nutzers vom 2.1.2027; nicht zurückdrehen):
+  - Mögliche Doppel: Doppelpfeil rechts, beide Dokumente, Tipp auf „Dieses behalten“ entscheidet ohne Rückfrage, dafür
+    „Rückgängig“ in der Meldung. Karte Paperless-Ordnung: `_plPaarHtml`, `_plPaareOhne` (Gruppen ohne Vorschlag),
+    `_plBehalten`, `_plPaarZurueck`. Die Vorschau gehört der Karte des Assistenten: `_ploEinsetzen` gibt `vorschau`
+    (stil, pfad, einsetzen) mit, `_entDoksEinsetzen` füllt auch die Plätze in `_plo.shadowRoot`.
+  - Dienst `paperless_auftrag`: `uebernehmen` mit `behalten` (die andere Seite; Claudes Wahl steht in `urspruenglich`),
+    `doppel` (Gruppe ohne Vorschlag), `rueckgaengig` mit `vorschlag` (nur dieses, danach wieder offen).
+  - Führt der Assistent nur die Kopie, zieht ihr Eintrag auf das behaltene Dokument um (`_umziehen`, `umgezogen`); vorher
+    brach „Übernehmen“ mit „führt der peBs Assistent, … nicht“ ab. Offene Aufgaben halten dann nicht mehr auf.
+  - Zoom: `_fingerZoom` (touchstart/-move, Strg + Mausrad), `_zoomUm` hält den Punkt unter den Fingern, `_pdfSchaerfen`
+    tauscht die Seiten an Ort und Stelle; höchstens `DOK_PIXEL_MAX` Pixel je Seite. `c.rollt` merkt die Stelle.
+  - Drucken: Karte zeichnet A4 mit 300 dpi (`_druckSeite`), `POST /api/pebs_assistent/drucken` je Seite, `drucken.py`
+    spricht IPP selbst (Print-Job mit image/jpeg). Der Drucker kommt aus den Einträgen der Integration `ipp`.
+    Schwarzweiß ist Voreinstellung. Ohne Drucker in Home Assistant steht der Grund am Knopf.
+  - Tests: `test_doppel_eintrag_zieht_um_und_wahl`, `test_doppel_ohne_vorschlag`, `tests/test_drucken.py`,
+    `tests/browser_doppel.py`.
 - Neue Tags von selbst ab 1.104.0 (Wunsch des Nutzers vom 29.12.2026, Anlass: Bon mit Bier und Lotto, Claude schrieb nur
   „Einen Tag für Lotto gibt es nicht“): `paperless_regeln.tag_selbst` (nichts Ähnliches vorhanden) → `Aufraeumen._tags_selbst`
   legt an und setzt; Vorschlag dann `erledigt`, `von_selbst`. Bei Ähnlichem bleibt es beim „Übernehmen“. Dokumenttypen

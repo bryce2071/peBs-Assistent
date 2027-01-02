@@ -182,4 +182,6 @@ Jede Integration prüft ihre eigenen Einträge. Dokumente in Paperless und Synol
 - **Unsicher**: ein Eintrag in `gruppen` mit der Frage „Ist das doppelt?“ und dem Feld `paar`: zwei bis vier
   `{titel, text, angaben: [[Name, Wert, anders?]], paperless_id | dokument | datei}`. Die Karte zeigt sie direkt unter der
   Frage nebeneinander, am Handy untereinander; `anders` (wahr) hebt eine abweichende Angabe hervor.
+  Ab Assistent 1.120.0 dazu `behalten` je Seite: Schlüssel der Aktion, die genau diese Seite behält – die Karte zeigt dort
+  „Dieses behalten“.
 - **Kein Doppel**: anderes Datum, anderer Betrag, andere Nummer oder eine andere Person – nicht fragen.

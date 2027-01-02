@@ -248,7 +248,8 @@
         "zuordnen": "Assign by hand",
         "rueckgaengig": "Undo",
         "uebernehmen": "Apply suggestion",
-        "verwerfen": "Dismiss suggestion"
+        "verwerfen": "Dismiss suggestion",
+        "doppel": "Decide duplicate by hand"
       }
     },
     "paperless_was": {
@@ -1329,6 +1330,10 @@
         "anlegen": {
           "name": "Create",
           "description": "For zuordnen: if the name does not exist, create it in Paperless (matching “Auto”)."
+        },
+        "behalten": {
+          "name": "Keep",
+          "description": "For a duplicate: Paperless id of the document to keep."
         }
       }
     },

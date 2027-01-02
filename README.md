@@ -58,6 +58,11 @@ German user interface.*
   `pebs_assistent.beleg_stand` meldet (fehlende Tags werden angelegt) – und verlässt erst dann den Posteingang; bis
   dahin setzt der Assistent Claudes Tags aus der Auswertung nicht, lässt „Paperless aufräumen“ den Beleg aus und
   schließt das Dokument nicht von selbst ab.
+- **Doppel nebeneinander, Finger-Zoom, Drucken** (ab 1.120.0): „Mögliche Doppel“ unter „Paperless aufräumen“ öffnen
+  sich mit dem Doppelpfeil nebeneinander (am Handy untereinander); „Dieses behalten“ entscheidet sofort, mit
+  „Rückgängig“. Jede Dokument-Vorschau lässt sich mit zwei Fingern vergrößern und hat einen Knopf „Drucken“: Die Seiten
+  gehen als A4-Bild über IPP an einen Drucker, den die Home-Assistant-Integration „Internet Printing Protocol“ kennt –
+  er muss JPEG annehmen (AirPrint). Gespeichert wird nichts.
 - **Dubletten** (ab 1.87.0): Jedes neue Dokument wird nach der Texterkennung, vor der Auswertung, mit allem in Paperless
   verglichen. Dieselbe Datei oder derselbe erkannte Text bei gleicher Seitenzahl = Dublette: Das neue Exemplar wird
   gelöscht (Paperless: Papierkorb, dazu die Datei in Synology Drive), das ältere bleibt; die Karte meldet es, ohne
@@ -789,6 +794,9 @@ Ab 1.111.0 darf eine Gruppe `oben: true` tragen: Die Karte zeigt sie dann als Al
 „Hier:“ und allen Hinweisen, mit ihrem eigenen Balken, nicht unter „Zu entscheiden“. Gedacht für Weniges, das sofort
 gesehen werden soll – Nutzer: peBs FRITZ!Box-Infos ab 1.11.0 (Gruppe `ab`, Nachrichten auf dem Anrufbeantworter mit dem
 gesprochenen Text im `hinweis`, `datei` „Nachricht anhören“ und der Aktion „In der FRITZ!Box löschen“ mit `frage`).
+
+Ab 1.120.0 im Feld `paar` je Seite zusätzlich `behalten` (Schlüssel der Aktion, die diese Seite behält) für den Knopf
+„Dieses behalten“.
 
 Ab 1.91.0: `paar` je Eintrag (beide Dokumente direkt unter der Frage „Ist das doppelt?“) und `meldungen` neben `gruppen`
 (von selbst aussortierte Dubletten mit „OK“ und „Zurückholen“) – Aufbau in [docs/verbund.md](docs/verbund.md), „Dubletten“.

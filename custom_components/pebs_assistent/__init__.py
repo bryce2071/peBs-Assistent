@@ -45,13 +45,15 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
 
-from . import dateien, logik
+from . import dateien, drucken, logik
 from .const import (
     CONF_NUR_ADMINS,
     DATEI_URL,
+    DRUCKEN_URL,
     BONZEILE_URL,
     PAPERLESS_DATEI_URL,
     DIENST_ABLEGEN,
@@ -236,6 +238,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_chats_abonnieren)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
+    hass.http.register_view(DruckenAnsicht(hass))
     hass.http.register_view(VorschauAnsicht(hass))
     hass.http.register_view(PaperlessAnsicht(hass))
     hass.http.register_view(BonzeileAnsicht(hass))
@@ -574,6 +577,49 @@ class DateiAnsicht(HomeAssistantView):
             return web.FileResponse(dok["lokal"], headers={**kopf, "Content-Type": dok.get("mime") or
                                                            "application/octet-stream"})
         return web.Response(status=404, text="Datei noch nicht verfügbar")
+
+
+class DruckenAnsicht(HomeAssistantView):
+    """Ab 1.120.0: GET nennt die Drucker (Integration IPP), POST druckt eine Seite (Feld ``seite``, JPEG) – mit
+    ``drucker`` (Kennung), ``titel``, ``farbe`` (1) und ``exemplare``. Gespeichert wird nichts."""
+
+    url = DRUCKEN_URL
+    name = "api:pebs_assistent:drucken"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    def _erlaubt(self, request: web.Request) -> bool:
+        kern = _geladen(self.hass)
+        return kern is not None and _darf(kern, request.get("hass_user"))
+
+    async def get(self, request: web.Request) -> web.Response:
+        if not self._erlaubt(request):
+            return self.json({"ok": False, "fehler": "Nicht erlaubt."}, status_code=403)
+        return self.json({"ok": True, "drucker": [{"id": d["id"], "name": d["name"]} for d in drucken.drucker(self.hass)]})
+
+    async def post(self, request: web.Request) -> web.Response:
+        if not self._erlaubt(request):
+            return self.json({"ok": False, "fehler": "Nicht erlaubt."}, status_code=403)
+        try:
+            daten = await request.post()
+            exemplare = int(str(daten.get("exemplare") or 1))
+        except ValueError:
+            return self.json({"ok": False, "fehler": "Die Seite ist zu groß oder die Angaben stimmen nicht."},
+                             status_code=400)
+        seite = daten.get("seite")
+        ziel = next((d for d in drucken.drucker(self.hass) if d["id"] == str(daten.get("drucker") or "")), None)
+        if ziel is None or not hasattr(seite, "file"):
+            return self.json({"ok": False, "fehler": "Drucker oder Seite fehlt."}, status_code=400)
+        bild = await self.hass.async_add_executor_job(seite.file.read, MAX_DATEI_BYTES)
+        try:
+            erg = await drucken.seite_drucken(
+                async_get_clientsession(self.hass, verify_ssl=ziel["pruefen"]), ziel, bild, exemplare=exemplare,
+                titel=str(daten.get("titel") or ""), farbe=str(daten.get("farbe") or "") == "1")
+        except drucken.DruckFehler as err:
+            return self.json({"ok": False, "fehler": str(err)})
+        return self.json(erg)
 
 
 class VorschauAnsicht(HomeAssistantView):

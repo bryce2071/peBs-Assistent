@@ -7,7 +7,7 @@
  * Daten: Dienst pebs_assistent.ordnung_daten; Regeln, was Frage ist und was läuft: ordnung_ablauf.py.
  */
 
-const VERSION = "1.119.2";
+const VERSION = "1.120.0";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "Paperless-Ordnung";
 const ASSISTENT = "pebs_assistent";
@@ -3420,7 +3420,7 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     }
     const teil = this._nurAufgaben;
     this.shadowRoot.innerHTML = `
-      <style>${this._css()}</style>
+      <style>${this._css()}${teil ? this.vorschau?.stil || "" : ""}</style>
       <ha-card${teil ? ' class="teil"' : ""}>
         ${teil ? "" : `<div class="kopf">
           <div><div class="titel">Paperless-Ordnung</div>
@@ -3436,6 +3436,7 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     if (!teil) PebsLeiste.zeichnen(this, { hilfe: d ? () => [["Allgemein", this._hilfeAllgemein()]] : undefined, neu: () => this._render() });
     this._verdrahten();
     this._meldungZeigen();
+    if (teil) this.vorschau?.einsetzen(); // ab 1.120.0: Dokumente der offenen Vergleiche
   }
 
   pebsEinstellungenPlatz() { return this._nurAufgaben ? null : PebsLeiste.platz(this); }
@@ -3471,6 +3472,7 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     return [
       "<b>Claude zuerst, du nur bei Fragen (neu in 1.105):</b> Kommt ein Dokument nach Paperless, ergänzt Claude von selbst Absender, Dokumenttyp, Tags und Titel. Fehlende Tags legt er selbst an. Hier steht nur, was er nicht klären konnte – oder was du freigeben musst, etwa Kopien löschen, einen neuen Dokumenttyp oder einen Tag, zu dem es schon einen ähnlichen gibt.",
       "<b>Ein Dokument, eine Stelle:</b> Solange es im Posteingang liegt, steht es nur dort – mit allem, was fehlt. Was gerade in Arbeit ist, siehst du im Tab Paperless-Ordnung.",
+      "<b>Mögliche Doppel nebeneinander (neu in 1.120):</b> Die Zeile mit dem Doppelpfeil öffnet beide Dokumente. „Dieses behalten“ entscheidet sofort: Das andere geht in den Papierkorb von Paperless, seine Tags und Notizen gehen vorher mit, und führt der Assistent nur die Kopie, zieht ihr Eintrag mit Aufgaben um. „Beide behalten“ merkt sich, dass es kein Doppel ist. „Rückgängig“ steht danach in der Meldung, später unter „Erledigt“.",
       "<b>Erledigt</b> (unten, zugeklappt): alles, was Claude von selbst gemacht hat, je Auftrag mit den Dokumenten und „Rückgängig“. Dort steht auch, was er bewusst so gelassen hat; „Wieder zeigen“ holt es zurück.",
       "<b>Abhaken:</b> Der Kreis vor einer Frage hakt sie ab, die Auswahl daneben kennt dieselben Zustände wie deine Aufgaben (später, nichts zu tun, ignoriert …). Kommen danach neue Dokumente dazu, geht die Frage wieder auf.",
       "<b>Von Hand zuordnen:</b> Dokumente ankreuzen, Absender oder Dokumenttyp suchen oder neu anlegen, „Zuordnen“. Nichts wird überschrieben.",
@@ -3520,7 +3522,7 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     for (const [bid, st] of Object.entries(this._plHand || {})) if (st.offen) this._plHandAuffrischen(bid);
   }
 
-  async _aktion(el) {
+  async _aktion(el, ev) {
     const a = el.dataset.aktion;
     if (a && a.startsWith("h-")) return this._hAktion(a, el);
     if (a === "aktualisieren") {
@@ -3554,6 +3556,14 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
     if (a === "eingang-tag") return this._eingangTag(el);
     if (a === "pl-claude") return this._plStarten(el);
     if (a === "pl-auftrag") return this._plAuftrag(el);
+    if (a === "pl-paar") {
+      if (ev?.target?.closest?.("a")) return undefined; // Link zum Dokument
+      const k = el.dataset.key;
+      if (this._plPaare.has(k)) this._plPaare.delete(k); else this._plPaare.add(k);
+      return this._render();
+    }
+    if (a === "pl-behalten") return this._plBehalten(el);
+    if (a === "pl-paar-zurueck") return this._plPaarZurueck();
     if (a === "pl-weg") return this._plWeg(el);
     if (a === "pl-so-lassen") return this._plSoLassen(el);
     if (a === "pl-wieder") return this._plWiederZeigen(el);
@@ -4024,7 +4034,7 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
         ${zu && !ruhig ? `<div class="hinweis">Abgehakt – hier wartet aber noch etwas von Claude auf dich. Danach rutscht der Befund nach unten zu „Erledigt“.</div>` : ""}
         ${!ruhig && this._plHandOffen(b) ? "" : this._befundDoks(b)}
         ${!ruhig && (b.gruppen || []).length ? `<ul class="klein gruppen">${b.gruppen.map((g, i) => this._gruppe(b, g, i)).join("")}</ul>` : ""}
-        ${ruhig ? "" : `${(b.eintraege || []).length ? this._plLeer(b) : (b.namen || []).length ? `<div class="klein">${b.namen.map(esc).join(", ")}</div>` : ""}${b.aktion ? this._plKnopf(b) : ""}${this._plHandPanel(b)}${this._plPanel(b)}`}${h ? this._antwortText(h) : ""}${this._bereichWg(`ordnung:${b.titel}`, `Paperless aufräumen: ${b.titel}`, ".befund")}${h ? this._antwortKnoepfe(h) : ""}</div>`;
+        ${ruhig ? "" : `${(b.eintraege || []).length ? this._plLeer(b) : (b.namen || []).length ? `<div class="klein">${b.namen.map(esc).join(", ")}</div>` : ""}${b.aktion ? this._plKnopf(b) : ""}${this._plHandPanel(b)}${this._plPanel(b)}${this._plPaareOhne(b)}`}${h ? this._antwortText(h) : ""}${this._bereichWg(`ordnung:${b.titel}`, `Paperless aufräumen: ${b.titel}`, ".befund")}${h ? this._antwortKnoepfe(h) : ""}</div>`;
   }
 
   // Fast gleiche Einträge: Zeile mit Auswahl „… behalten“ und Knopf „Zusammenführen“ (ab 1.12.0). Vorgeschlagen wird
@@ -4479,6 +4489,81 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
     return url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t);
   }
 
+  // ------------------------------------------------------------------ Doppel nebeneinander (ab 1.120.0)
+  // Wunsch des Nutzers vom 2.1.2027: Doppelpfeil rechts, beide Dokumente laden, Tipp auf links oder rechts entscheidet
+  // gleich – ohne Rückfrage, dafür mit „Rückgängig“. Die Vorschau kommt aus der Karte des Assistenten (this.vorschau).
+
+  get _plPaare() { return (this._plPaarAuf = this._plPaarAuf || new Set()); }
+
+  _plPaarHtml(key, text, ids, daten, rat = 0, grund = "", knoepfe = "") {
+    if (!this.vorschau) return `<li>${text}${knoepfe}</li>`;
+    const auf = this._plPaare.has(key);
+    const wo = Object.entries(daten).map(([k, w]) => ` data-${k}="${esc(w)}"`).join("");
+    const kopf = `<div class="pl-paar-kopf" data-aktion="pl-paar" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${auf}" title="${auf ? "Zuklappen" : "Beide nebeneinander ansehen"}"><span>${text}</span><ha-icon icon="mdi:chevron-double-${auf ? "up" : "down"}"></ha-icon></div>`;
+    if (!auf) return `<li class="pl-paar" data-key="paar-${esc(key)}">${kopf}${knoepfe}</li>`;
+    const seite = (id) => {
+      const d = this._plTitel(id);
+      const pfad = this.vorschau.pfad({ paperless_id: id });
+      const empfohlen = id === rat;
+      return `<div class="dub-seite"><button class="knopf dub-wahl${empfohlen || !rat ? "" : " flach"}" data-aktion="pl-behalten" data-wahl="${id}"${wo}><ha-icon icon="mdi:check"></ha-icon><span>Dieses behalten</span></button>
+        <div><b>${esc(d?.titel || `Dokument ${id}`)}</b></div><div class="klein">Nr. ${id}${d?.datum ? ` · ${esc(datum(d.datum))}` : ""}${empfohlen ? ` · <b>Empfehlung von Claude</b>${grund ? `: ${esc(grund)}` : ""}` : ""}</div>
+        ${pfad ? `<div class="ent-dok" data-ent-dok="${esc(pfad)}" data-ent-dok-key="${esc(`pl-paar:${key}:${id}`)}"></div>` : `<div class="klein">Ansehen dürfen es nur Administratoren.</div>`}</div>`;
+    };
+    return `<li class="pl-paar auf" data-key="paar-${esc(key)}">${kopf}<div class="dub-paar">${ids.map(seite).join("")}</div>
+      <div class="knoepfe"><button class="knopf flach" data-aktion="pl-behalten" data-wahl="beide"${wo}><ha-icon icon="mdi:content-copy"></ha-icon><span>${ids.length > 2 ? "Alle" : "Beide"} behalten</span></button></div>
+      <div class="pl-paar-zu" data-aktion="pl-paar" data-key="${esc(key)}" role="button" tabindex="0"><ha-icon icon="mdi:chevron-double-up"></ha-icon>Zuklappen</div></li>`;
+  }
+
+  // Mögliche Doppel, zu denen Claude (noch) nichts vorgeschlagen hat – ebenso zum Vergleichen und Entscheiden
+  _plPaareOhne(b) {
+    if (!this.vorschau || b.aktion?.was !== "doppel") return "";
+    const belegt = new Set(this._plAuftraege(b).flatMap((x) => (this._plInArbeit(x) ? x.paperless.dokumente || [] 
+      // schon Entschiedenes steht bis zum nächsten Prüfen noch im Befund – nicht noch einmal fragen
+      : ((x.paperless_plan || {}).vorschlaege || []).filter((v) => !v.verworfen && !v.wieder_da).flatMap((v) => [v.behalten, ...(v.loeschen || [])]))));
+    const frei = (b.doppel_gruppen || []).filter((g) => !g.some((id) => belegt.has(id)));
+    if (!frei.length) return "";
+    return `<div class="pl-vorschlaege"><b>Ohne Vorschlag von Claude – du entscheidest</b><ul class="klein">${frei.map((g) => this._plPaarHtml(`g${g.join("-")}`, `Doppel? ${g.map((id) => this._plDok(id)).join(" – ")}`, g, { befund: b.id, gruppe: g.join(",") })).join("")}</ul></div>`;
+  }
+
+  async _plBehalten(el) {
+    const { auftrag, nr, befund, gruppe, wahl } = el.dataset;
+    const b = (this._d.ordnung?.befunde || []).find((x) => x.id === befund);
+    const v = auftrag ? this._plFinden(auftrag)?.paperless_plan?.vorschlaege?.[Number(nr)] : null;
+    const ids = gruppe ? gruppe.split(",").map(Number) : v ? [v.behalten, ...(v.loeschen || [])] : [];
+    return this._sp.speichern(el, async () => {
+      let r;
+      if (wahl === "beide") {
+        // „So lassen“ gilt dauerhaft, sonst kämen sie beim nächsten Prüfen wieder
+        r = await this._ruf(DOMAIN, "paperless_aufraeumen", { aktion: "ausnehmen", befund: "ordnung_doppelt", dokumente: ids });
+        if (!r.ok) return r.fehler || false;
+        if (auftrag) await this._ruf(ASSISTENT, "paperless_auftrag", { aktion: "verwerfen", auftrag, vorschlag: nr });
+        this._plLetztes = { ids };
+        this._meldung("Beide bleiben und gelten nicht mehr als doppelt.", { aktion: "pl-paar-zurueck", text: "Rückgängig" });
+      } else {
+        r = await this._ruf(ASSISTENT, "paperless_auftrag", auftrag
+          ? { aktion: "uebernehmen", auftrag, vorschlag: nr, behalten: wahl }
+          : { aktion: "doppel", was: "doppel", gruppen: [ids], behalten: wahl, herkunft: HERKUNFT, schluessel: `pl-${befund}`, titel: `Paperless aufräumen: ${b?.titel || "Mögliche Doppel"}`, kontext: "Mögliche Doppel", pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300) });
+        if (!r.ok) return r.fehler || false;
+        this._plLetztes = { auftrag: auftrag || r.auftrag, vorschlag: auftrag ? nr : "0" };
+        this._meldung(r.text || "Übernommen.", { aktion: "pl-paar-zurueck", text: "Rückgängig" });
+      }
+      await this._plFragenLaden();
+      if (wahl === "beide") await this._laden();
+      return true;
+    }, { laeuft: "Wird übernommen …", ok: "✓ Entschieden", fehler: "✗ Nicht übernommen" });
+  }
+
+  async _plPaarZurueck() {
+    const l = this._plLetztes;
+    if (!l) return;
+    this._plLetztes = null;
+    const r = l.ids ? await this._ruf(DOMAIN, "paperless_aufraeumen", { aktion: "einbeziehen", befund: "ordnung_doppelt", dokumente: l.ids })
+      : await this._ruf(ASSISTENT, "paperless_auftrag", { aktion: "rueckgaengig", auftrag: l.auftrag, vorschlag: l.vorschlag });
+    this._meldung(r.ok ? "Zurückgenommen – das Doppel ist wieder offen." : r.fehler || (r.text || "Ging nicht."));
+    await this._plFragenLaden();
+    await this._laden();
+  }
+
   _plVorschlag(x, v, i, b) {
     let text = "";
     if (v.art === "tag" || v.art === "dokumenttyp") {
@@ -4491,6 +4576,10 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
     if (v.erledigt) stand = `<div class="klein gruen">✓ ${esc(v.ergebnis || "übernommen")}${v.wieder_da ? " – wieder zurückgeholt" : ""}</div>`;
     else if (v.verworfen) stand = `<div class="klein">verworfen</div>`;
     else stand = `<div class="knoepfe klein"><button class="knopf" data-aktion="pl-auftrag" data-pl="uebernehmen" data-auftrag="${esc(x.id)}" data-nr="${i}" data-befund="${esc(b.id)}"><ha-icon icon="mdi:check"></ha-icon><span>Übernehmen</span></button><button class="knopf flach" data-aktion="pl-auftrag" data-pl="verwerfen" data-auftrag="${esc(x.id)}" data-nr="${i}" data-befund="${esc(b.id)}"><span>Verwerfen</span></button></div>`;
+    if (v.art === "doppel" && !v.erledigt && !v.verworfen) {
+      if (v.fehler) stand = `<div class="klein rot">${esc(v.fehler)}</div>${stand}`;
+      return this._plPaarHtml(`${x.id}-${i}`, text, [v.behalten, ...(v.loeschen || [])], { auftrag: x.id, nr: i, befund: b.id }, v.behalten, v.grund || "", stand);
+    }
     return `<li>${text}${stand}</li>`;
   }
 
@@ -5190,6 +5279,9 @@ if (!o) return `<div class="leer">${this._d.fehler ? esc(this._d.fehler) : "Pape
       .pl-antwort { margin: 6px 0 4px; white-space: pre-wrap; }
       .pl-details { margin: 4px 0; } .pl-details summary { cursor: pointer; font-size: 13px; }
       .pl-details li.zurueck { opacity: .6; } .pl-details li.grau { color: var(--ink2); } .pl-details li.rot, .rot { color: ${STATUS_FARBE.hoch}; }
+      .pl-paar { list-style: none; margin-left: -18px !important; } .pl-paar + .pl-paar { border-top: 1px solid var(--rand); padding-top: 4px; }
+      .pl-paar-kopf { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 2px; min-height: 32px; } .pl-paar-kopf > span { flex: 1; min-width: 0; } .pl-paar-kopf > ha-icon { --mdc-icon-size: 22px; flex: none; color: var(--akzent); }
+      .pl-paar-zu { display: flex; justify-content: center; align-items: center; gap: 6px; cursor: pointer; padding: 6px; margin-top: 6px; border-radius: 8px; background: color-mix(in srgb, var(--akzent) 10%, transparent); --mdc-icon-size: 18px; }
       .pl-vorschlaege { margin: 6px 0; } .pl-vorschlaege li { margin: 4px 0 6px; }
       .gruen { color: ${STATUS_FARBE.gut}; }
       ul.pl-leer { list-style: none; padding: 0; margin: 6px 0; } ul.pl-leer li { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0; border-bottom: 1px dashed var(--rand); }

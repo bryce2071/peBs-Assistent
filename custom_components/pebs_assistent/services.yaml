@@ -974,6 +974,7 @@ paperless_auftrag:
             - "rueckgaengig"
             - "uebernehmen"
             - "verwerfen"
+            - "doppel"
           translation_key: paperless_aktion
     was:
       example: "tags"
@@ -1024,6 +1025,10 @@ paperless_auftrag:
           translation_key: auftrag_wann
     auftrag:
       example: "q1a2b3c4d5"
+      selector:
+        text:
+    behalten:
+      example: "803"
       selector:
         text:
     vorschlag:

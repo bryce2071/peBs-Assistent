@@ -248,7 +248,8 @@
         "zuordnen": "Von Hand zuordnen",
         "rueckgaengig": "Rückgängig",
         "uebernehmen": "Vorschlag übernehmen",
-        "verwerfen": "Vorschlag verwerfen"
+        "verwerfen": "Vorschlag verwerfen",
+        "doppel": "Doppel von Hand entscheiden"
       }
     },
     "paperless_was": {
@@ -1329,6 +1330,10 @@
         "anlegen": {
           "name": "Neu anlegen",
           "description": "Bei zuordnen: Gibt es den Namen nicht, ihn in Paperless anlegen (Zuweisung „Automatisch“)."
+        },
+        "behalten": {
+          "name": "Behalten",
+          "description": "Bei einem Doppel die Paperless-Kennung des Dokuments, das bleibt."
         }
       }
     },
