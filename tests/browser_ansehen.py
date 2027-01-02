@@ -70,7 +70,7 @@ k.attachShadow({ mode: "open" }).innerHTML = `<a id=pdf href="https://example.or
 <a id=weg href="https://example.org/documents/8/details" ${m({ paperless_id: 8, titel: "Gesperrt", link: "https://example.org/documents/8/details" })}>x</a>
 <img id=foto src="/api/foto" width=60 data-pebs-ansehen='{"titel":"Musterfoto"}'><button id=fremd ${m({ bild: "https://bilder.example.org/a.jpg", titel: "Meldung", drucken: true })}>x</button>
 <button id=text ${m({ pfad: "/api/text", titel: "Notiz" })}>x</button><button id=word ${m({ pfad: "/api/word", titel: "Muster.docx" })}>x</button><button id=excel ${m({ pfad: "/api/excel", titel: "Muster.xlsx" })}>x</button>
-<button id=alt ${m({ pfad: "/api/alt", titel: "Alt.doc" })}>x</button>
+<button id=alt ${m({ pfad: "/api/alt", titel: "Alt.doc" })}>x</button><button id=sprung ${m({ dokument: "d1", titel: "Kassenzettel", sprung: { ansicht: "dokument", dokument: "d1" } })}>x</button>
 <hui-muster><div style="position:absolute;top:300px;left:150px"><button id=zeile><img id=logo src="/api/logo" width=30 height=30><b>Musterverein</b></button></div><div class=leaflet-container style="position:absolute;top:600px;left:150px"><img src="/api/foto" width=100 height=100></div></hui-muster>`;
 k.shadowRoot.addEventListener("click", () => window.karteKlick++);
 </script><script type=module src="/custom_components/pebs_assistent/frontend/pebs-assistent-karte.js"></script>"""
@@ -124,6 +124,20 @@ async def main() -> None:
             tipp = lambda i: pg.evaluate("(i) => document.querySelector('muster-karte').shadowRoot.getElementById(i).click()", i)
             knopf = lambda a: pg.evaluate(f"(a) => {W}.querySelector(`[data-a=${{a}}]`).click()", a)
             cdp = await ctx.new_cdp_session(pg)
+
+            # Knopf „Im Assistenten“ (ab 1.127.0): Ansicht zu, eigener Schritt im Verlauf zurück, dann erst der Sprung
+            await pg.evaluate("() => { window.pebsAssistent.oeffnen = async (_h, o) => { window.gesprungen = o; history.pushState({}, '', '?pebs=dokument'); return true; }; }")
+            await tipp("sprung")
+            await pg.wait_for_timeout(1500)
+            a = await pg.evaluate(LAGE)
+            assert a["n"] == 40 and "Im Assistenten" in a["leiste"] and "Drucken" in a["leiste"], a
+            await knopf("sprung")
+            await pg.wait_for_timeout(900)
+            g = await pg.evaluate(f"() => [!!({W}), window.gesprungen, location.search, window.karteKlick]")
+            assert g[0] is False and g[1] == {"ansicht": "dokument", "dokument": "d1"} and g[2] == "?pebs=dokument", g
+            await pg.go_back()
+            await pg.wait_for_timeout(200)
+            assert await pg.evaluate("() => location.search") == ""
 
             # PDF mit 40 Seiten: nur nahe Seiten gezeichnet, Zoom hält die Stelle, scharf nachgezeichnet
             await tipp("pdf")

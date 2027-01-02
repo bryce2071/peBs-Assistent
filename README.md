@@ -767,7 +767,8 @@ const ok = await window.pebsAssistent.oeffnen(hass, {
 Ab 1.122.0 zeigt `await window.pebsAssistent.ansehen(hass, {…})` eine Datei in der gemeinsamen Ansicht (zoomen, drucken).
 Angaben: `titel` und eine Quelle – `pfad` (`/api/…`, wird signiert), `paperless_id`, `dokument` (Kennung im Assistenten),
 `bild` (Adresse; fremde Bilder holt Home Assistant) oder `pdf` (geladenes pdf.js-Dokument) –, dazu `link`/`linkText` (Knopf
-daneben) und `drucken: true` (gleich mit den Druckangaben). Ohne Programm genügt das Merkmal `data-pebs-ansehen` mit
+daneben), `drucken: true` (gleich mit den Druckangaben) und ab 1.127.0 `sprung` (Angaben für `oeffnen`, siehe oben: Knopf
+„Im Assistenten“). Ohne Programm genügt das Merkmal `data-pebs-ansehen` mit
 denselben Angaben als JSON an einem Link, Knopf oder Bild; ohne Assistenten bleibt ein Link ein gewöhnlicher Link.
 Ab 1.124.0 zeigt sie auch Word, Excel, OpenDocument und Textdateien (vereinfacht, im Browser gesetzt) und Listen:
 `window.pebsAssistent.liste(hass, { titel, html, quer })` macht aus Überschriften, Absätzen, Aufzählungen und Tabellen

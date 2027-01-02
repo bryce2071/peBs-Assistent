@@ -1,5 +1,10 @@
 # Hinweise für Claude
 
+**Erster Schritt bei jeder Änderung** (Regel des Nutzers vom 2.1.2027): die Prüfliste durchgehen – `docs/pruefliste.md` im Repo
+peBs-ha-assistent. Sind alle festen Regeln in dieser Karte enthalten und richtig umgesetzt, und stimmen die Hilfetexte hinter dem
+Fragezeichen noch? Was fehlt oder falsch ist, gleich mit ändern und ihm danach sagen. Schnellprüfung (zeigt nur Abweichungen):
+`python werkzeuge/karten_pruefen.py <Repo-Ordner>` im Repo peBs-ha-assistent.
+
 ## Inhaltsverzeichnis: Thema → Datei
 
 Zuerst hier nachsehen, dann unten im Abschnitt „Aufbau“ nach dem Suchwort suchen (`grep -n "<Suchwort>" CLAUDE.md`) und nur
@@ -13,6 +18,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
 | Doppel nebeneinander, Finger-Zoom, Drucken über IPP | `Nebeneinander ab 1.120.0` | `aufraeumen.py`, `drucken.py`, beide Karten, `tests/browser_doppel.py` |
 | Dokument-Vorschau: laden, Zeitgrenze, „Neu laden“ (Baustein `PebsLaden`) | `ohne hängen zu bleiben` | Karte, `tests/browser_laden.py` |
+| Prüfliste vor jeder Änderung (alle festen Regeln), Werkzeug dazu | `Erster Schritt bei jeder` | `docs/pruefliste.md`, `werkzeuge/karten_pruefen.py` |
 | Gemeinsame Ansicht für alle peBs-Karten (ansehen, zoomen, drucken; `data-pebs-ansehen`) | `Gemeinsame Ansicht ab 1.122.0` | `frontend/pebs-ansehen.js`, `bild.py`, Karte (`window.pebsAssistent.ansehen`), `tests/browser_ansehen.py` |
 | Word, Excel, Textdateien und Listen als Seiten; jedes Bild mit zwei Fingern öffnen | `Blätter und Bilder ab 1.124.0` | `frontend/pebs-blaetter.js`, `frontend/pebs-ansehen.js`, Karte (`__pebsAnsehen`, `liste`), `tests/browser_ansehen.py` |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
@@ -1800,6 +1806,9 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
   (erst bei Bedarf geladen, `?v=VERSION`), Aufruf `window.pebsAssistent.ansehen(hass, {…})` oder das Merkmal
   `data-pebs-ansehen` (JSON) an einem Link, Knopf oder Bild – der Hörer dafür sitzt am `document` in der Karte und stoppt den
   Tipp (die Karte selbst sieht ihn nicht). Angaben: README „Für andere peBs-Karten“.
+- Ab 1.127.0 Feld `sprung` (Angaben für `oeffnen`): Knopf „Im Assistenten“ in der Ansicht (`springen`: erst den eigenen Schritt im
+  Verlauf zurücknehmen, dann springen). Damit öffnet „ansehen“ in den anderen Karten an Ort und Stelle, und der Weg zum Eintrag
+  bleibt – Nutzer: Einkäufe, Laborwerte, Kontoauszüge.
 - **Neue Stellen, die eine Datei zeigen oder öffnen, immer so bauen**, nie mit `window.open` auf eine Datei. Ausdrückliche
   Knöpfe „In Paperless“ und „Öffnen“ bleiben, wie sie sind.
 - Ansicht: `<dialog>` in einem eigenen Element am `body`. PDF: eine leere Zeichenfläche je Seite, gezeichnet wird nur in der

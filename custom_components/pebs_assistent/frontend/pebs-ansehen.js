@@ -11,7 +11,8 @@
  *   bild           Adresse eines Bildes (blob:, data:, diese Seite oder fremd – Fremdes holt Home Assistant, bild.py)
  *   html           Liste einer Karte (Überschriften, Absätze, Tabellen) – wird zu Seiten, quer: true = Querformat (ab 1.124.0)
  * Word, Excel, OpenDocument, Textdateien und Listen macht pebs-blaetter.js zu Seiten, die sich wie ein PDF verhalten.
- * Dazu: titel, link und linkText (Knopf daneben, z. B. „In Paperless“), drucken (gleich mit den Druckangaben öffnen).
+ * Dazu: titel, link und linkText (Knopf daneben, z. B. „In Paperless“), drucken (gleich mit den Druckangaben öffnen),
+ * sprung (ab 1.127.0: Angaben für window.pebsAssistent.oeffnen → Knopf „Im Assistenten“, der dorthin springt).
  *
  * PDFs zeichnen nur die Seiten in der Nähe des Ausschnitts (Handbücher mit hundert Seiten), nach dem Zoomen scharf neu.
  * Drucken: jede Seite als A4-Bild an /api/pebs_assistent/drucken (drucken.py) – gespeichert wird nichts. */
@@ -568,7 +569,8 @@ class Ansicht {
     const { o } = this;
     const link = /^https?:/.test(o.link || "") ? `<button data-a="link">${icon("open-in-new")}${esc(o.linkText || "In Paperless")}</button>` : "";
     const fremd = !o.pfad && /^https:/.test(o.bild || "");
-    return `${o.pfad || fremd ? `<button data-a="oeffnen" title="In neuem Fenster öffnen">${icon("open-in-new")}Öffnen</button>` : ""}${link}`;
+    const sprung = o.sprung && window.pebsAssistent?.oeffnen ? `<button data-a="sprung" title="Zu diesem Dokument im peBs Assistenten springen">${icon("arrow-right-bold-box-outline")}Im Assistenten</button>` : "";
+    return `${o.pfad || fremd ? `<button data-a="oeffnen" title="In neuem Fenster öffnen">${icon("open-in-new")}Öffnen</button>` : ""}${link}${sprung}`;
   }
 
   leiste() {
@@ -580,12 +582,24 @@ class Ansicht {
       ${this.fehlerText ? "" : this.knoepfeAussen()}${this.art && !this.o.pdf && !this.o.html ? `<button data-a="neu" title="Neu laden" aria-label="Neu laden">${icon("refresh")}</button>` : ""}${zoom && this.seiten > 1 ? `<span class="klein">${this.seiten} Seiten</span>` : ""}${this.pdf?.hinweis ? `<span class="klein">${esc(this.pdf.hinweis)}</span>` : ""}`;
   }
 
+  /* Zum Eintrag im Assistenten: erst schließen und den eigenen Schritt im Verlauf zurücknehmen, dann springen – sonst nähme
+   * das Zurück gleich wieder den Sprung zurück. */
+  springen() {
+    const { hass, o } = this;
+    let los = false;
+    const weiter = () => { if (!los) { los = true; window.pebsAssistent.oeffnen(hass, o.sprung); } };
+    window.addEventListener("popstate", () => setTimeout(weiter), { once: true });
+    setTimeout(weiter, 500);
+    this.zu();
+  }
+
   async aktion(a) {
     if (a === "zu") this.zu();
     else if (a === "neu") this.neu();
     else if (a === "kleiner") this.zoomAuf([...ZOOM].reverse().find((x) => x < this.z - 0.01) || ZOOM[0]);
     else if (a === "groesser") this.zoomAuf(ZOOM.find((x) => x > this.z + 0.01) || ZOOM[ZOOM.length - 1]);
     else if (a === "link") window.open(this.o.link, "_blank", "noopener");
+    else if (a === "sprung") this.springen();
     else if (a === "oeffnen") {
       if (!this.o.pfad) { window.open(this.o.bild, "_blank", "noopener,noreferrer"); return; }
       try {
