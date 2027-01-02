@@ -267,3 +267,11 @@ def test_gruppe_oben_steht_zuerst():
                                                 'this._entsHtml(null, "rest")'))
     assert oben < hier < rest
     assert 'if (!k && teil && (teil === "oben") !== !!g.oben) continue;' in karte
+
+
+def test_vorschau_haengt_nicht():
+    """Dokumente kommen nur über den Baustein PebsLaden (Zeitgrenze, neuer Versuch, „Neu laden“) – nie mit eigenem fetch,
+    das hängen bleiben kann (Anlass 2.1.2027: „Wird geladen …“ blieb stehen)."""
+    karte = KARTE.read_text(encoding="utf-8")
+    assert karte.count("getDocument(") == 1 and karte.count("await fetch(s.path") == 1
+    assert "await PebsLaden.los(" in karte and "PebsLaden.stopp(" in karte

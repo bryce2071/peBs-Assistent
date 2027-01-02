@@ -58,6 +58,9 @@ German user interface.*
   `pebs_assistent.beleg_stand` meldet (fehlende Tags werden angelegt) – und verlässt erst dann den Posteingang; bis
   dahin setzt der Assistent Claudes Tags aus der Auswertung nicht, lässt „Paperless aufräumen“ den Beleg aus und
   schließt das Dokument nicht von selbst ab.
+- **Dokument neu laden** (ab 1.121.0): Hängt eine Dokument-Vorschau, lädt „Neu laden“ nur dieses eine Dokument neu – alles
+  andere bleibt offen. Kommt 20 Sekunden lang nichts an, versucht die Karte es von selbst noch einmal (bis zu dreimal) und
+  schreibt dazu, woran es hing.
 - **Doppel nebeneinander, Finger-Zoom, Drucken** (ab 1.120.0): „Mögliche Doppel“ unter „Paperless aufräumen“ öffnen
   sich mit dem Doppelpfeil nebeneinander (am Handy untereinander); „Dieses behalten“ entscheidet sofort, mit
   „Rückgängig“. Jede Dokument-Vorschau lässt sich mit zwei Fingern vergrößern und hat einen Knopf „Drucken“: Die Seiten

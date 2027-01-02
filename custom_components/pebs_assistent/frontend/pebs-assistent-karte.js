@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.120.0";
+const VERSION = "1.121.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -1852,6 +1852,181 @@ PebsAuswahl.CSS = `
   button.pebs-aw-zeile[disabled] { opacity:.5; cursor:default; }
   .pebs-aw-gruppe { font-size:.72rem; letter-spacing:.04em; text-transform:uppercase; color:var(--secondary-text-color, #727272); padding:8px 8px 3px; }
 `;
+
+// ------------------------------------------------------------------ Dokument laden, ohne hängen zu bleiben (gemeinsamer Baustein)
+// Gleich in allen peBs-Karten, die Dokumente selbst anzeigen (Wunsch des Nutzers vom 2.1.2027: Ein Dokument blieb öfter bei
+// „Wird geladen …“ stehen, und nur das Neuladen der ganzen Seite half – danach war alles zu, was offen war).
+// Ursache: Der Abruf hatte keine Zeitgrenze, hing er, hing er für immer – auch nach Zu- und Aufklappen, und er hielt eine der
+// wenigen gleichzeitigen Verbindungen des Browsers besetzt. Deshalb:
+//   - „Neu laden“ steht beim Laden daneben und lädt nur dieses Dokument neu; nichts klappt zu, nichts rollt weg.
+//   - Kommt STUFEN[n] Sekunden lang nichts an, bricht der Baustein den Abruf wirklich ab und versucht es von selbst noch einmal.
+//     Solange Daten ankommen, läuft er weiter (große Dateien, langsames Netz). War das Gerät im Schlaf, beginnt er neu.
+//   - Nach dem letzten Versuch steht da, woran es hing (Anmelden, Abholen, Öffnen) – mit „Neu laden“.
+// Einbinden: PebsLaden.los(c, arbeit, fehler, knopf) und beim Entfernen der Vorschau PebsLaden.stopp(c).
+//   c       Objekt der Vorschau mit c.el (das Element bleibt beim Neuzeichnen bestehen); der Baustein merkt sich c.laden
+//   arbeit  async (v) → PebsLaden.holen(v, hass, pfad) → {typ, daten}, PebsLaden.pdf(v, basis, stand, daten) → PDF;
+//           vor dem Zeichnen v.fertig() aufrufen – das Zeichnen selbst hat keine Zeitgrenze
+//   fehler  (err) → Anzeige der Karte; err.haengt ist true, wenn auch der letzte Versuch hing
+//   knopf   HTML des Knopfs „Neu laden“ im Stil der Karte
+const PebsLaden = {
+  STUFEN: [20, 40, 90], // Sekunden ohne Lebenszeichen je Versuch
+  SCHLAF: 10, // so viele Sekunden zwischen zwei Takten: das Gerät war im Schlaf
+  PAUSE: 1500, // Millisekunden bis zum nächsten Versuch, wenn die Verbindung abgerissen ist
+  _bib: null,
+  _bibNr: 0,
+  STIL: `<style>.pebs-laden { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 4px; font-size: 13.5px; color: var(--secondary-text-color); }
+    .pebs-laden > ha-icon { --mdc-icon-size: 20px; flex: none; animation: pebs-laden-dreht 1.1s linear infinite; } .pebs-laden-text { min-width: 9em; }
+    @keyframes pebs-laden-dreht { to { transform: rotate(360deg); } }</style>`,
+
+  async los(c, arbeit, fehler, knopf = "") {
+    PebsLaden.stopp(c);
+    const lauf = { v: null };
+    c.laden = lauf;
+    const hoehe = c.el.offsetHeight; // beim Neuladen die Höhe halten, damit darunter nichts springt
+    if (hoehe > 80) c.el.style.minHeight = `${hoehe}px`;
+    // einmal aufgebaut, danach ändert sich nur der Text – sonst ginge ein Tipp auf den Knopf ins Leere
+    c.el.innerHTML = `${PebsLaden.STIL}<div class="pebs-laden"><ha-icon icon="mdi:loading"></ha-icon><span class="pebs-laden-text">Wird geladen …</span>${knopf}</div>`;
+    let hing = "";
+    for (let nr = 0; ; nr += 1) {
+      const v = PebsLaden._versuch(c, nr, hing);
+      lauf.v = v;
+      try {
+        await Promise.race([arbeit(v), v.haengt]);
+        v.ende(false);
+        if (c.laden === lauf) { c.laden = null; c.el.style.minHeight = ""; }
+        return;
+      } catch (err) {
+        v.ende(true);
+        if (c.laden !== lauf) return; // neu gestartet oder geschlossen
+        // Verbindung abgerissen: „Failed to fetch“ bzw. Websocket von Home Assistant getrennt (Fehlercode 3)
+        const netz = (err instanceof TypeError && v.was === "Abholen") || (err?.error?.code ?? err?.code) === 3;
+        if (err?.geweckt) { nr = -1; hing = ""; continue; }
+        if ((err?.haengt || netz) && nr < PebsLaden.STUFEN.length - 1) {
+          hing = netz ? "Verbindung abgerissen" : `Hing beim ${v.was}`;
+          if (netz) await new Promise((ok) => { setTimeout(ok, PebsLaden.PAUSE); });
+          if (c.laden !== lauf) return;
+          continue;
+        }
+        c.laden = null;
+        c.el.style.minHeight = "";
+        fehler(netz ? new Error(`Die Verbindung ist beim ${v.was} abgerissen.`) : err);
+        return;
+      }
+    }
+  },
+
+  /* Laufenden Versuch wirklich abbrechen (Vorschau geschlossen oder neu gestartet). */
+  stopp(c) {
+    const lauf = c?.laden;
+    if (!lauf) return;
+    c.laden = null;
+    lauf.v?.ende(true);
+  },
+
+  _versuch(c, nr, hing) {
+    const abbruch = new AbortController();
+    const beginn = Date.now();
+    let takt = 0;
+    let letzter = beginn;
+    const v = {
+      nr, signal: abbruch.signal, was: "Anmelden", zeit: beginn, hat: 0, von: 0, tot: false, weg: [],
+      lebt() { if (v.tot) throw new Error("abgebrochen"); v.zeit = Date.now(); },
+      schritt(was) { v.lebt(); v.was = was; },
+      fertig() { v.lebt(); clearInterval(takt); },
+      ende(abbrechen) {
+        clearInterval(takt);
+        if (v.tot) return;
+        v.tot = true;
+        if (!abbrechen) return;
+        try { abbruch.abort(); } catch (_err) { /* schon fertig */ }
+        for (const f of v.weg) { try { f(); } catch (_err) { /* egal */ } }
+      },
+    };
+    v.haengt = new Promise((_ok, nein) => {
+      takt = setInterval(() => {
+        const jetzt = Date.now();
+        const pause = (jetzt - letzter) / 1000;
+        letzter = jetzt;
+        if (document.hidden) { v.zeit = jetzt; return; } // im Hintergrund läuft die Zeit nicht
+        if (pause > PebsLaden.SCHLAF) { nein(Object.assign(new Error("geweckt"), { geweckt: true })); return; }
+        if ((jetzt - v.zeit) / 1000 >= PebsLaden.STUFEN[nr]) {
+          nein(Object.assign(new Error(`Es kam auch beim ${nr + 1}. Versuch nichts mehr an (hing beim ${v.was}).`), { haengt: true }));
+          return;
+        }
+        const el = c.el.querySelector(".pebs-laden-text");
+        if (!el) return;
+        const s = Math.round((jetzt - beginn) / 1000);
+        const mb = (b) => (b / 1048576).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+        const stand = v.hat > 524288 ? ` ${mb(v.hat)}${v.von > v.hat ? ` von ${mb(v.von)}` : ""} MB` : s >= 3 ? ` ${s} s` : "";
+        el.textContent = nr ? `${hing} – ${nr + 1}. Versuch …${stand}` : `Wird geladen …${stand}`;
+      }, 1000);
+    });
+    v.haengt.catch(() => { /* wertet los() aus */ });
+    return v;
+  },
+
+  /* Datei über einen signierten Link holen (gilt eine Stunde – nie kürzer, sonst sperrt Home Assistant die Adresse). */
+  async holen(v, hass, pfad) {
+    v.schritt("Anmelden");
+    const s = await hass.callWS({ type: "auth/sign_path", path: pfad, expires: 3600 });
+    v.schritt("Abholen");
+    const antwort = await fetch(s.path, { signal: v.signal });
+    v.lebt();
+    if (!antwort.ok) {
+      const text = (await antwort.text().catch(() => "")).trim().slice(0, 200);
+      throw new Error(text && !text.startsWith("<") ? text : `Fehler ${antwort.status}`);
+    }
+    const typ = (antwort.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (!antwort.body?.getReader) {
+      const daten = new Uint8Array(await antwort.arrayBuffer());
+      v.schritt("Öffnen");
+      return { typ, daten };
+    }
+    v.von = antwort.headers.get("Content-Encoding") ? 0 : Number(antwort.headers.get("Content-Length")) || 0;
+    const leser = antwort.body.getReader();
+    const teile = [];
+    for (;;) {
+      const { done, value } = await leser.read();
+      v.lebt();
+      if (done) break;
+      teile.push(value);
+      v.hat += value.length;
+    }
+    const daten = new Uint8Array(v.hat);
+    let stelle = 0;
+    for (const t of teile) { daten.set(t, stelle); stelle += t.length; }
+    v.schritt("Öffnen");
+    return { typ, daten };
+  },
+
+  /* PDF mit pdf.js öffnen. Hing schon das Laden von pdf.js, holt der nächste Versuch es unter neuer Adresse – der Browser
+     gäbe für dieselbe sonst denselben hängenden Abruf zurück. */
+  async pdf(v, basis, stand, daten) {
+    if (!PebsLaden._bib) {
+      const neu = PebsLaden._bibNr ? `&n=${PebsLaden._bibNr}` : "";
+      const b = { da: false };
+      b.lib = import(`${basis}pdf.min.js?v=${stand}${neu}`).then((m) => {
+        m.GlobalWorkerOptions.workerSrc = `${basis}pdf.worker.min.js?v=${stand}${neu}`;
+        b.da = true;
+        return m;
+      });
+      b.weg = () => { if (PebsLaden._bib === b && !b.da) { PebsLaden._bib = null; PebsLaden._bibNr += 1; } };
+      b.lib.catch(b.weg);
+      PebsLaden._bib = b;
+    }
+    const b = PebsLaden._bib;
+    v.weg.push(b.weg);
+    const lib = await b.lib;
+    v.schritt("Öffnen");
+    const aufgabe = lib.getDocument({ data: daten, wasmUrl: `${basis}wasm/`, useSystemFonts: true, enableXfa: false });
+    v.weg.push(() => { Promise.resolve(aufgabe.destroy()).catch(() => { /* egal */ }); });
+    const pdf = await aufgabe.promise;
+    v.lebt();
+    v.weg = []; // ab jetzt gehört das PDF der Karte
+    return pdf;
+  },
+};
+// ------------------------------------------------------------------ Ende „Dokument laden, ohne hängen zu bleiben“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -8252,7 +8427,8 @@ class PebsAssistentKarte extends HTMLElement {
 "<b>Kleines Fragezeichen am Kasten (neu in 1.113):</b> Kästen mit eigener Erklärung – „Was steht drauf?“, „Verarbeitet und weitergeleitet an“, „Für“, „Steuer“, „Ablage &amp; Abschluss“, GiroCode, Belegformular, Dubletten, „Paperless aufräumen“, die Bereiche in „Zu entscheiden“, die Sammelaktion bei den Mails und in den Einstellungen „Haushalt“, „PDFs mit Passwort“ und „Dubletten“ – haben rechts in ihrer Überschrift ein kleines grünes <b>Fragezeichen</b>. Tippen öffnet die Erklärung grün umrandet direkt unter der Überschrift, ein zweiter Tipp oder „Zuklappen“ schließt sie. Die Zeilen „… – so geht's“ gibt es dafür nicht mehr. Das Fragezeichen über der Karte erklärt weiter die Karte und den Reiter.",
 "<b>Fragezeichen und Zahnrad (neu in 1.112):</b> „Wichtig zu wissen“ und „So funktioniert's“ stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – zuerst die Erklärung zum gerade offenen Reiter, darunter die allgemeine. Der Reiter „Einstellungen“ ist weg: Die Einstellungen stehen hinter dem <b>Zahnrad</b> daneben im blauen Bereich, zusammen mit den Schaltern „Im Menü mitzählen“. Links und Knöpfe, die früher zum Reiter sprangen, öffnen diesen Bereich. Beide Bereiche schließt du oben oder unten an der farbigen Zeile. Die Erklärung eines einzelnen Kastens steht seit 1.113 hinter dem kleinen Fragezeichen am Kasten. Genauso in „Zu überweisen“, im Chat-Archiv und in der Paperless-Ordnung.",
 "<b>Auf- und Zuklappen (neu in 1.112):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“.",
-"<b>Mit zwei Fingern vergrößern (neu in 1.120):</b> In jeder Dokument-Vorschau zwei Finger auseinander = größer, zusammen = kleiner. Ein Finger verschiebt. Die Knöpfe Plus und Minus bleiben; am Rechner geht auch Strg und Mausrad.",
+"<b>Dokument neu laden (neu in 1.121):</b> Lädt eine Vorschau, steht „Neu laden“ daneben: Das lädt nur dieses eine Dokument neu – alles andere bleibt offen und an seiner Stelle. Ist es schon zu sehen, macht das der Knopf ⟳ rechts in der Leiste darüber. Meist brauchst du ihn nicht: Kommt 20 Sekunden lang nichts an, bricht die Karte den hängenden Abruf ab und versucht es von selbst noch einmal (dann 40, zuletzt 90 Sekunden) und schreibt dazu, woran es hing – „Anmelden“ (Home Assistant), „Abholen“ (Paperless bzw. die Verbindung) oder „Öffnen“ (das PDF auf diesem Gerät). Bei großen Dateien siehst du, wie viel schon da ist.",
+      "<b>Mit zwei Fingern vergrößern (neu in 1.120):</b> In jeder Dokument-Vorschau zwei Finger auseinander = größer, zusammen = kleiner. Ein Finger verschiebt. Die Knöpfe Plus und Minus bleiben; am Rechner geht auch Strg und Mausrad.",
       "<b>Drucken (neu in 1.120):</b> Der Knopf „Drucken“ über jeder Vorschau schickt das Dokument direkt an den Drucker, den Home Assistant kennt (Integration IPP) – auch aus der Handy-App und von unterwegs. Schwarzweiß ist voreingestellt; Farbe, Seiten und Exemplare wählst du vorher. Gespeichert wird nichts.",
       "<b>Doppel nebeneinander (neu in 1.120):</b> Unter „Paperless aufräumen“ › „Mögliche Doppel“ öffnet der Doppelpfeil rechts beide Dokumente. „Dieses behalten“ links oder rechts entscheidet sofort, das andere geht in den Papierkorb von Paperless. „Rückgängig“ steht danach in der Meldung und unter „Erledigt“.",
 "<b>Volle Breite (neu in 1.108):</b> Die Karte nutzt die ganze Breite des Geräts – am Tablet und am Rechner ist so mehr Platz, etwa für einen vergrößerten Beleg. Der Knopf mit den zwei Pfeilen oben rechts (neben „Neu laden“) schaltet auf die schmale Ansicht (höchstens 1100 Pixel) und zurück; jedes Gerät merkt sich das für sich. Im Belegformular lässt sich außerdem die Mitte zwischen Beleg und Formular verschieben (Griff dazwischen ziehen, Doppeltipp stellt zurück).",
@@ -10804,9 +10980,11 @@ class PebsAssistentKarte extends HTMLElement {
       if (rahmen) { rahmen.scrollLeft = c.rollt[0]; rahmen.scrollTop = c.rollt[1]; }
       if (c.pdf && c.breite !== this._entDokBreite(platz)) this._pdfZeichnen(c, platz);
     }
+    const sichtbar = new Set(plaetze.map((x) => x.dataset.entDokKey || x.dataset.entDok));
+    // ab 1.121.0: zugeklappt, was sich nicht laden ließ → beim nächsten Aufklappen ein frischer Versuch statt des alten Fehlers
+    for (const [p, c] of [...this._entDoks]) if (c.fehler && !c.passwort && !sichtbar.has(p)) { this._entDokWeg(c); this._entDoks.delete(p); }
     // höchstens ENT_DOK_MERKEN Dokumente behalten (die zuletzt gezeigten)
     if (this._entDoks.size > ENT_DOK_MERKEN) {
-      const sichtbar = new Set(plaetze.map((x) => x.dataset.entDokKey || x.dataset.entDok));
       const alt = [...this._entDoks.entries()].filter(([p]) => !sichtbar.has(p)).sort((a, b) => a[1].zeit - b[1].zeit);
       for (const [p, c] of alt.slice(0, this._entDoks.size - ENT_DOK_MERKEN)) { this._entDokWeg(c); this._entDoks.delete(p); }
     }
@@ -10815,7 +10993,6 @@ class PebsAssistentKarte extends HTMLElement {
   _entDokNeu(pfad, schl = pfad) {
     const el = document.createElement("div");
     el.className = "ent-dok-inhalt";
-    el.innerHTML = `<div class="klein ent-dok-laedt"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird geladen …</div>`;
     // eigene Klicks (Zoom, Seiten, Öffnen) – das Element bleibt über das Neuzeichnen hinweg bestehen
     el.addEventListener("click", (ev) => {
       const k = ev.target.closest?.("[data-dok-aktion]");
@@ -10834,12 +11011,17 @@ class PebsAssistentKarte extends HTMLElement {
     return c;
   }
 
-  _entDokWeg(c) {
+  _entDokLeeren(c) {
+    PebsLaden.stopp(c); // ein noch laufender Abruf hielte sonst eine Verbindung besetzt
     for (const t of c.aufgaben || []) { try { t.cancel(); } catch (_err) { /* schon fertig */ } }
     if (c.pdf) { try { c.pdf.destroy(); } catch (_err) { /* egal */ } }
     if (c.bild) URL.revokeObjectURL(c.bild);
     if (c.ton) URL.revokeObjectURL(c.ton);
-    c.pdf = null;
+    Object.assign(c, { aufgaben: [], pdf: null, bild: "", ton: "" });
+  }
+
+  _entDokWeg(c) {
+    this._entDokLeeren(c);
     c.el.remove();
   }
 
@@ -10847,51 +11029,50 @@ class PebsAssistentKarte extends HTMLElement {
     return Math.max(240, Math.floor((platz || this.shadowRoot?.querySelector(".ent-dok"))?.clientWidth || 600));
   }
 
-  async _pdfLib() {
-    if (!PebsAssistentKarte._pdfjs) {
-      PebsAssistentKarte._pdfjs = import(`${PDFJS_BASIS}pdf.min.js?v=${PDFJS_VERSION}`).then((m) => {
-        m.GlobalWorkerOptions.workerSrc = `${PDFJS_BASIS}pdf.worker.min.js?v=${PDFJS_VERSION}`;
-        return m;
-      }).catch((err) => { PebsAssistentKarte._pdfjs = null; throw err; });
-    }
-    return PebsAssistentKarte._pdfjs;
-  }
-
+  /* Ab 1.121.0 über den Baustein PebsLaden: mit Zeitgrenze, neuem Versuch von selbst und „Neu laden“ nur für dieses Dokument. */
   async _entDokLaden(c) {
-    try {
-      const s = await this._hass.callWS({ type: "auth/sign_path", path: c.pfad, expires: 3600 });
-      const antwort = await fetch(s.path);
-      if (!antwort.ok) throw new Error((await antwort.text().catch(() => "")).slice(0, 200) || `Fehler ${antwort.status}`);
-      const typ = (antwort.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-      const daten = new Uint8Array(await antwort.arrayBuffer());
+    const zeile = c.pfad.startsWith(BONZEILE);
+    const neu = `<button class="knopf klein flach" data-dok-aktion="neu-laden" title="Nur dieses Dokument neu laden"><ha-icon icon="mdi:refresh"></ha-icon>Neu laden</button>`;
+    c.fehler = "";
+    await PebsLaden.los(c, async (v) => {
+      const { typ, daten } = await PebsLaden.holen(v, this._hass, c.pfad);
       const istPdf = typ === "application/pdf" || (daten[0] === 0x25 && daten[1] === 0x50 && daten[2] === 0x44 && daten[3] === 0x46);
       if (/^image\/(png|jpe?g|gif|webp|bmp)$/.test(typ)) {
+        v.fertig();
         c.bild = URL.createObjectURL(new Blob([daten], { type: typ }));
-        if (c.pfad.startsWith(BONZEILE)) { c.el.innerHTML = `<img class="bonzeile-bild" src="${c.bild}" alt="Diese Zeile auf dem Kassenzettel">`; return; }
+        if (zeile) { c.el.innerHTML = `<img class="bonzeile-bild" src="${c.bild}" alt="Diese Zeile auf dem Kassenzettel">`; return; }
         c.el.innerHTML = `${this._entDokLeiste(c)}${this._druckHtml(c)}<div class="ent-dok-seiten"><img class="ent-dok-bild" src="${c.bild}" alt="Dokument"></div>`;
         this._entDokZoomSetzen(c);
         return;
       }
       if (/^audio\//.test(typ)) {
         // ab 1.52: Sprachnachricht (z. B. Anrufbeantworter aus peBs FRITZ!Box-Infos) gleich hier abspielen
+        v.fertig();
         c.ton = URL.createObjectURL(new Blob([daten], { type: typ }));
         c.el.innerHTML = `${this._entDokLeiste(c)}<audio class="ent-dok-ton" controls preload="auto" src="${c.ton}"></audio>`;
         return;
       }
       if (!istPdf) throw new Error("Diese Datei lässt sich hier nicht anzeigen.");
-      const lib = await this._pdfLib();
-      c.pdf = await lib.getDocument({ data: daten, wasmUrl: `${PDFJS_BASIS}wasm/`, useSystemFonts: true, enableXfa: false }).promise;
+      c.pdf = await PebsLaden.pdf(v, PDFJS_BASIS, PDFJS_VERSION, daten);
+      v.fertig();
       c.seiten = c.pdf.numPages;
-      const platz = c.el.parentNode;
-      await this._pdfZeichnen(c, platz);
-    } catch (err) {
+      await this._pdfZeichnen(c, c.el.parentNode);
+    }, (err) => {
       // ab 1.54: ein PDF mit Passwort (pdf.js meldet nur „No password given“) verständlich erklären – ab 1.57 mit
       // „Entsperren und neu einlesen“ (hinterlegtes Passwort) bzw. „Passwort hinterlegen“
       if (err?.name === "PasswordException") { c.passwort = true; this._entDokPasswortZeigen(c); return; }
       c.fehler = err?.message || String(err);
-      if (c.pfad.startsWith(BONZEILE)) { c.el.innerHTML = `<div class="klein">Kein Bild dieser Zeile: ${esc(c.fehler)} Der ganze Kassenzettel steht unter „Dokument anzeigen“.</div>`; return; }
-      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
-    }
+      if (zeile) { c.el.innerHTML = `<div class="klein">Kein Bild dieser Zeile: ${esc(c.fehler)} Der ganze Kassenzettel steht unter „Dokument anzeigen“.</div>${neu}`; return; }
+      c.el.innerHTML = `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>Dokument lässt sich hier nicht zeigen: ${esc(c.fehler)}<div class="knoepfe">${neu}<button class="knopf klein flach" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div></div></div>`;
+    }, neu);
+  }
+
+  /* „Neu laden“ an einer Vorschau: nur dieses Dokument – Zoom und Zahl der Seiten bleiben, sonst ändert sich nichts. */
+  _entDokNeuLaden(c) {
+    if (c.druck?.laeuft) { this._meldung("Es wird gerade gedruckt – danach geht „Neu laden“ wieder."); return; }
+    this._entDokLeeren(c);
+    Object.assign(c, { druck: null, passwort: false, entsperren: "", entsperrenText: "", lauf: (c.lauf || 0) + 1 });
+    this._entDokLaden(c);
   }
 
   /* ab 1.57: Wozu gehört eine Vorschau? Dokument im Assistenten (…/datei/<id>) oder in Paperless (…/paperless/<Kennung>)
@@ -10950,7 +11131,8 @@ class PebsAssistentKarte extends HTMLElement {
 
   _entDokLeiste(c) {
     const pdf = !!c.pdf;
-    if (c.ton) return `<div class="knoepfe ent-dok-leiste"><button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button></div>`;
+    const neu = `<button class="knopf klein flach" data-dok-aktion="neu-laden" title="Nur dieses Dokument neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button>`;
+    if (c.ton) return `<div class="knoepfe ent-dok-leiste"><button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button>${neu}</div>`;
     return `<div class="knoepfe ent-dok-leiste">
       <button class="knopf klein flach" data-dok-aktion="kleiner" title="Kleiner" ${c.zoom <= ENT_DOK_ZOOM[0] ? "disabled" : ""}><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
       <span class="klein ent-dok-zoom">${Math.round(c.zoom * 100)} %</span>
@@ -10958,6 +11140,7 @@ class PebsAssistentKarte extends HTMLElement {
       ${pdf && c.seiten > 1 ? `<span class="klein">${Math.min(c.bis, c.seiten)} von ${c.seiten} ${c.seiten === 1 ? "Seite" : "Seiten"}</span>` : ""}
       <button class="knopf klein flach" data-dok-aktion="drucken" title="Auf dem Drucker zu Hause ausdrucken"><ha-icon icon="mdi:printer-outline"></ha-icon>Drucken</button>
       <button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button>
+      ${neu}
     </div>`;
   }
 
@@ -11236,6 +11419,7 @@ class PebsAssistentKarte extends HTMLElement {
       }
       return;
     }
+    if (aktion === "neu-laden") { this._entDokNeuLaden(c); return; }
     if (aktion === "drucken" || aktion === "druck-zu") { this._druckAuf(c); return; }
     if (aktion === "druck-los") { this._druckLos(c); return; }
     if (aktion === "mehr") { c.bis = c.seiten; this._pdfZeichnen(c, c.el.parentNode); return; }

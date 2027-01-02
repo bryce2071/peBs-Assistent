@@ -12,6 +12,7 @@ die genannten Dateien öffnen. Pfade unter `custom_components/pebs_assistent/`; 
 | Import-Ordner (Umzug beim Wechsel, Ordner mit „_“), doppelte Dateien | `Import-Ordner:`, `Doppelte im Import-Ordner` | `posteingang.py`, `logik.py` |
 | Dubletten (automatisch löschen, melden, fragen) | `Dubletten ab` | `dubletten_logik.py`, `dubletten.py`, `kern.py`, Karte |
 | Doppel nebeneinander, Finger-Zoom, Drucken über IPP | `Nebeneinander ab 1.120.0` | `aufraeumen.py`, `drucken.py`, beide Karten, `tests/browser_doppel.py` |
+| Dokument-Vorschau: laden, Zeitgrenze, „Neu laden“ (Baustein `PebsLaden`) | `ohne hängen zu bleiben` | Karte, `tests/browser_laden.py` |
 | Dokumente direkt aus Paperless | `Paperless-Eingang ab` | `paperless_eingang.py`, `kern.py` |
 | Altbestand aus Paperless | `Altbestand ab` | `altbestand.py` |
 | Datei zu groß für Paperless, Office-Umwandlung | `Zu groß für Paperless ab` | `zu_gross.py`, `kern.py` |
@@ -1720,6 +1721,22 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 
 - `lernen.py` (gleich in allen Integrationen damit): Die Frage bringt unter `details` die Hinweise mit, bei denen so geantwortet
   wurde – Titel, Tag, Text, Notiz (Regel vom 2.1.2027: Jede Frage bringt alles zum Beantworten mit).
+
+## Dokument laden, ohne hängen zu bleiben (ab 1.121.0, gemeinsamer Baustein `PebsLaden`)
+
+- Wunsch des Nutzers vom 2.1.2027: Ein Dokument blieb öfter bei „Wird geladen …“ stehen, und nur das Neuladen der ganzen Seite
+  half – danach war alles zu, was offen war. Ursache: `fetch` ohne Zeitgrenze; der hängende Abruf blieb auch nach Zu- und
+  Aufklappen gemerkt und hielt eine der wenigen gleichzeitigen Verbindungen des Browsers besetzt.
+- Baustein `PebsLaden` (steht vor „✕ zum Leeren“, Beschreibung in seinem Kopf) – gleich in Assistent, Geräteverwaltung,
+  Garantieablaufliste und Krankenkassenleistungen; Änderungen überall mitziehen, für neue Vorschauen unverändert übernehmen:
+  „Neu laden“ lädt nur dieses Dokument; nach 20, 40 und 90 Sekunden ohne Lebenszeichen wird wirklich abgebrochen
+  (`AbortController`) und von selbst neu versucht; danach steht da, woran es hing (Anmelden, Abholen, Öffnen).
+- Hier: `_entDokLaden` (lädt), `_entDokNeuLaden` (Knopf; Zoom und Seitenzahl bleiben), `_entDokLeeren`/`_entDokWeg` (brechen
+  ab). Was sich nicht laden ließ und zugeklappt wird, vergisst `_entDoksEinsetzen` – Aufklappen versucht es frisch.
+- Nie wieder eine Vorschau mit eigenem `fetch`/`getDocument` bauen – `test_vorschau_haengt_nicht` prüft das.
+- Erklärt zugeklappt unter „Wichtig zu wissen“ (Punkt „Dokument neu laden“). Geprüft im echten Browser mit einem Abruf, der nie
+  antwortet (`tests/browser_laden.py` im Repo peBs-ha-assistent); den ursprünglichen Hänger beim Nutzer hat niemand gemessen –
+  steht bei ihm „hing beim …“, ist das der nächste Anhaltspunkt.
 
 ## Signierte Links gelten mindestens eine Stunde (ab 1.119.2, Regel für alle peBs-Karten)
 
