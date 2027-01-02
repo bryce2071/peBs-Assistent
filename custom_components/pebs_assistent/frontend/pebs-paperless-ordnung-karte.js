@@ -7,7 +7,7 @@
  * Daten: Dienst pebs_assistent.ordnung_daten; Regeln, was Frage ist und was läuft: ordnung_ablauf.py.
  */
 
-const VERSION = "1.122.0";
+const VERSION = "1.122.1";
 const DOMAIN = "pebs_assistent";
 const HERKUNFT = "Paperless-Ordnung";
 const ASSISTENT = "pebs_assistent";
@@ -3486,8 +3486,9 @@ class PebsPaperlessOrdnungKarte extends HTMLElement {
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
       "<b>Fragezeichen (neu in 1.112):</b> Diese Erklärungen stehen jetzt hinter dem Fragezeichen rechts über der Karte. Aufklappbare Zeilen zeigen rechts einen Doppelpfeil und haben unten die Zeile „Zuklappen“.",
-      "<b>Nur ansehen (neu in 1.105):</b> Hier gibt es nichts mehr zu entscheiden. Claude räumt Paperless von selbst auf. Kann er etwas nicht klären, kommt die Frage im Persönlichen Assistenten unter „Zu tun“ › „Paperless aufräumen“.",
-      "<b>Gerade in Arbeit:</b> Dokumente, die eben importiert, ausgewertet oder ergänzt werden. Sind sie fertig, verschwinden sie hier von selbst. Claude bekommt am Tag höchstens 100 Dokumente, der Rest kommt am nächsten Tag dran.",
+      "<b>Nur ansehen (neu in 1.105):</b> Hier gibt es nichts mehr zu entscheiden – du siehst nur Zahlen, was gerade in Arbeit ist und die Liste der Importe. Claude räumt Paperless von selbst auf: Titel, Absender, Dokumenttyp und Tags. Fehlende Tags legt er selbst an. Kann er etwas nicht klären, kommt die Frage im Persönlichen Assistenten unter „Zu tun“ › „Paperless aufräumen“. Alles andere steht dort gleich unter „Erledigt“.",
+      "<b>Gerade in Arbeit</b> (blinkt): Dokumente, die eben importiert, ausgewertet oder ergänzt werden. So lange gibt es zu ihnen keine Frage. Sind sie fertig, verschwinden sie hier von selbst. Claude bekommt am Tag höchstens 100 Dokumente, der Rest kommt am nächsten Tag dran.",
+      "<b>Posteingang:</b> Ein Dokument im Posteingang steht nur dort, mit allem, was noch fehlt – auch dem Titel.",
       "<b>Importiert:</b> alle Dokumente in Paperless mit Tag und Uhrzeit des Imports, neueste zuerst. Suchen geht nach Titel, Absender, Typ und Tag. Antippen öffnet das Dokument im Persönlichen Assistenten.",
       "Gelesen werden dafür nur Titel, Datum, Typ, Absender und Tags. Geprüft wird nach jeder Änderung, sonst alle sechs Stunden.",
       "Dokumente bleiben immer in Paperless. Sind Absender, Typ und ein Tag gesetzt, fällt nur die Markierung „Posteingang“ weg.",

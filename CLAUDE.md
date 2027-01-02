@@ -1576,6 +1576,10 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   zeichnet nur Teile neu und fängt Klicks an der Wurzel ab). Beides steht nicht mehr unter der Liste.
 - Paperless-Ordnung: als eigene Karte Fragezeichen mit „Wichtig zu wissen“; eingebettet im Assistenten (`_nurAufgaben`)
   bleibt „So funktioniert's“ im Kasten (eigener Schattenbaum) und es gibt keine Zeile.
+  Ab 1.122.1 steht in „Wichtig zu wissen“ auch der Inhalt der früheren Dashboard-Erklärung „Neu (29.12.2026): Hier nur noch
+  ansehen“ (Wunsch des Nutzers vom 2.1.2027: zusammenführen, danach dort löschen). Die zweite, „Der Posteingang räumt sich
+  selbst auf“, bleibt eine Karte `custom:pebs-erklaerung` im Dashboard (Text in Feldern änderbar) und erscheint über
+  deren Schalter `im_fragezeichen` als weitere Zeile im Fragezeichen dieser Karte.
 - `pebsEinstellungenPlatz()` = `PebsLeiste.platz(this)` und `pebsVersion` in allen vier Karten („peBs Menü-Zahlen“ hängt
   dort seine Schalter ein).
 - Kleines Fragezeichen am Kasten (ab 1.113.0, Wunsch des Nutzers vom 31.12.2026 – gilt für alle peBs-Karten, wo ein
