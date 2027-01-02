@@ -1698,3 +1698,8 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Dienst `fragen_pruefen` (`logik.fragen_ohne_belege`, `BELEG_FELDER`): nach jedem neuen Fragetyp aufrufen – 0 ohne Belege.
 - Dienst `pebs_medikamente.rezept` bekommt `dokument`/`paperless_id` mit (`_rezepte_melden`); Sensor „In Arbeit“ nennt unter
   `fehler_dokumente` die Dokumente mit Problem und den Grund – gelesen von `pyscript/claude_aufgaben.py` (nur in Home Assistant).
+
+### „Was bedeutet deine Antwort …?“ zeigt die Hinweise dazu (ab 1.119.1)
+
+- `lernen.py` (gleich in allen Integrationen damit): Die Frage bringt unter `details` die Hinweise mit, bei denen so geantwortet
+  wurde – Titel, Tag, Text, Notiz (Regel vom 2.1.2027: Jede Frage bringt alles zum Beantworten mit).
