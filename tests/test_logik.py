@@ -1550,3 +1550,10 @@ def test_aehnlich_vorpruefung_aendert_nichts():
             for grenze in (0.8, 0.88):
                 voll = a == b or (len(a) >= 5 and len(b) >= 5 and SequenceMatcher(None, a, b).ratio() >= grenze)
                 assert logik._aehnlich(a, b, grenze) is voll, (a, b, grenze)
+
+
+def test_fragen_ohne_belege():
+    g = [{"key": "a", "eintraege": [{"id": "1", "paperless_id": 5}, {"id": "2", "hinweis": "nur Text"},
+                                    {"id": "3", "details": []}, {"id": "4", "quellen": [{"url": "https://example.org"}]}]}]
+    assert logik.fragen_ohne_belege(g) == {"fragen": 4, "ohne": ["a|2", "a|3"]}
+    assert logik.fragen_ohne_belege(None) == {"fragen": 0, "ohne": []}

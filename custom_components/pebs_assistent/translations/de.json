@@ -1899,6 +1899,10 @@
           "description": "Felder des Formulars"
         }
       }
+    },
+    "fragen_pruefen": {
+      "name": "Fragen prüfen",
+      "description": "Prüft, ob jede offene Frage aller peBs-Integrationen Dokumente, Buchungen, Messwerte oder Quellen zum Ansehen mitbringt. Antwort: Anzahlen und die Kennungen ohne Belege."
     }
   }
 }

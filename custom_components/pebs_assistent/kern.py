@@ -142,6 +142,7 @@ from .const import (
     DIENST_ABLESEN,
     DIENST_PERSON,
     DIENST_ASSISTENT_OFFEN,
+    DIENST_FRAGEN_PRUEFEN,
     DIENST_ASSISTENT_ENTSCHEIDEN,
     DIENST_STEUER,
     DIENST_STEUER_NACHTRAGEN,
@@ -625,6 +626,11 @@ class Dokumentenimport:
                 continue
             daten = {"id": r["id"], "status": status,
                      **{k: r.get(k) or "" for k in ("medikament", "menge", "fuer", "art", "dosierung")}}
+            if r.get("dokument"):  # ab 1.119.0: das Dokument steht dann in der Frage „Für wen – zu welchem Artikel?“
+                dok = self.daten["dokumente"].get(r["dokument"]) or {}
+                daten["dokument"] = r["dokument"]
+                if dok.get("paperless_id"):
+                    daten["paperless_id"] = dok["paperless_id"]
             self.entry.async_create_background_task(self.hass, self._rezept_an_medikamente(r["id"], daten),
                                                     name=f"{DOMAIN}_rezept_{r['id']}")
 
@@ -1707,6 +1713,8 @@ class Dokumentenimport:
             return await self._labor_nachholen(daten)
         if name == DIENST_ABLESEN:
             return self._ablesen(daten)
+        if name == DIENST_FRAGEN_PRUEFEN:  # ab 1.119.0
+            return await self._fragen_pruefen()
         if name == DIENST_ASSISTENT_OFFEN:  # ab 1.116.0
             return self._eigene_entscheidungen()
         if name == DIENST_ASSISTENT_ENTSCHEIDEN:
@@ -4364,6 +4372,24 @@ class Dokumentenimport:
             z.update(status="fehler" if fehler else "ok", fehler=fehler)
             self._speichern(dok)
 
+    async def _fragen_pruefen(self) -> dict[str, Any]:
+        """Ab 1.119.0 (Regel des Nutzers vom 2.1.2027): Bringt jede offene Frage aller Integrationen ihre Belege mit?
+        Nur Anzahlen und Kennungen – keine Inhalte."""
+        je: dict[str, Any] = {}
+        for domain, dienste in sorted(self.hass.services.async_services().items()):
+            if DIENST_ASSISTENT_OFFEN not in dienste:
+                continue
+            try:
+                r = self._eigene_entscheidungen() if domain == DOMAIN else await self.hass.services.async_call(
+                    domain, DIENST_ASSISTENT_OFFEN, {}, blocking=True, return_response=True)
+            except Exception as err:  # noqa: BLE001 – eine Integration darf die Prüfung nicht abbrechen
+                je[domain] = {"fehler": txt(str(err), 200) or type(err).__name__}
+                continue
+            je[domain] = logik.fragen_ohne_belege((r or {}).get("gruppen"))
+        ohne = sum(len(x.get("ohne") or []) for x in je.values())
+        return {"ok": True, "fragen": sum(x.get("fragen") or 0 for x in je.values()), "ohne_belege": ohne,
+                "integrationen": je}
+
     def _eigene_entscheidungen(self) -> dict[str, Any]:
         """Ab 1.116.0 (Wunsch des Nutzers vom 1.1.2027): eigene Gruppe unter „Zu entscheiden“ – „Für wen ist das
         Dokument?“ bei Gesundheits-Dokumenten ohne Person. Gleiche Form wie assistent_offen der anderen Integrationen;
@@ -6792,6 +6818,17 @@ class Dokumentenimport:
         return {"ok": True, "sofort": self.sofort_status()}
 
     # ------------------------------------------------------------ Anzeige (Karte, Sensoren, To-do-Liste)
+
+    def fehler_dokumente(self) -> list[dict[str, Any]]:
+        """Ab 1.119.0: welche Dokumente hinter „mit Problem“ stehen und warum (Sensor „In Arbeit“, für „Claude-Aufgaben“)."""
+        aus = []
+        for d in self.daten["dokumente"].values():
+            grund = (d.get("fehler") if d.get("status") == "fehler" else "") or d.get("warnung") or \
+                (d.get("ablage") or {}).get("fehler") or ("Fehler" if d.get("status") == "fehler" else "")
+            if grund:
+                aus.append({"id": d["id"], "paperless_id": d.get("paperless_id"), "titel": txt(
+                    (d.get("auswertung") or {}).get("titel") or d.get("titel_eingabe") or d.get("name") or "Dokument", 120), "grund": txt(grund, 300)})
+        return aus[:10]
 
     def zaehler(self) -> dict[str, Any]:
         doks = list(self.daten["dokumente"].values())

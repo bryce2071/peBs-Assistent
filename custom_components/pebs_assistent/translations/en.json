@@ -1899,6 +1899,10 @@
           "description": "Form fields"
         }
       }
+    },
+    "fragen_pruefen": {
+      "name": "Check questions",
+      "description": "Checks whether every open question of all peBs integrations comes with documents, bookings, readings or sources. Returns counts and the ids without evidence."
     }
   }
 }

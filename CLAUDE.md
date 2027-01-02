@@ -1686,3 +1686,15 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 - Karte: `wissenHtml` (blauer Kasten `.pebs-wissen`, Feld `wissen.satz`). Erklärt unter „Wichtig zu wissen“ („Lernt aus deinen
   Antworten“) samt Aufbewahrung. Neue Integrationen mit Hinweisen: `lernen.py` ebenso einbauen.
 - Test: `tests/test_lernen.py`.
+
+## Jede Frage bringt ihre Belege mit (ab 1.119.0, Regel für alle peBs-Integrationen)
+
+- Kritik des Nutzers vom 2.1.2027: „Wie soll ich eine Person zuordnen, wenn du mir nicht mal sagst, um welche Abrechnung es
+  geht?“ und „wenn da der Name drauf steht, warum fragst du mich da und guckst nicht selbst?“. Seitdem: erst selbst
+  nachsehen, dann fragen – und jede Frage bringt Dokumente, Buchungen, Werte und Quellen mit. Ein Problem, das er an einer
+  Stelle aufdeckt, gleich in allen Integrationen beheben.
+- Karte: `_entVerlaufHtml`/`_entVerlaufEinsetzen` (Feld `verlauf`, Verlaufskarte von HA über `loadCardHelpers`, gebaut erst im
+  Bild), `_entQuellenHtml` (Feld `quellen`); `pfadOk` erlaubt 2000 Zeichen (lange Pfade aus Synology Drive).
+- Dienst `fragen_pruefen` (`logik.fragen_ohne_belege`, `BELEG_FELDER`): nach jedem neuen Fragetyp aufrufen – 0 ohne Belege.
+- Dienst `pebs_medikamente.rezept` bekommt `dokument`/`paperless_id` mit (`_rezepte_melden`); Sensor „In Arbeit“ nennt unter
+  `fehler_dokumente` die Dokumente mit Problem und den Grund – gelesen von `pyscript/claude_aufgaben.py` (nur in Home Assistant).

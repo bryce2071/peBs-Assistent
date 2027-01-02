@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_assistent"
 NAME = "peBs Assistent"
-VERSION = "1.118.2"
+VERSION = "1.119.0"
 REPO = "https://github.com/bryce2071/peBs-ha-assistent"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -379,6 +379,7 @@ DIENST_ABLESEN = "ablesen"  # Karte: was auf einem nicht lesbaren Dokument steht
 DIENST_PERSON = "person"  # Karte: für wen ein Dokument ist – von Hand wählen oder zurück auf automatisch (ab 1.47.0)
 # ab 1.116.0: eigene Einträge unter „Zu entscheiden“ – „Für wen ist das Dokument?“ bei Gesundheits-Dokumenten ohne Person
 DIENST_ASSISTENT_OFFEN = "assistent_offen"
+DIENST_FRAGEN_PRUEFEN = "fragen_pruefen"  # ab 1.119.0: welche Fragen haben keine Belege?
 DIENST_ASSISTENT_ENTSCHEIDEN = "assistent_entscheiden"
 # ab 1.66.0: Steuerliste – Karte: Eintrag eines Dokuments bzw. einer Mail von Hand setzen, zurück auf automatisch oder
 # die Liste lesen; Nachtragen: für viele Dokumente auf einmal (Claude im Chat, nie für die Claude-Aufgabe)
@@ -444,7 +445,7 @@ NUR_ANTWORT = (DIENST_OFFENE, DIENST_SCHLUESSEL_VORBEREITEN, DIENST_PRUEFEN, DIE
                DIENST_POSTFACH_LESEN, DIENST_ANWEISUNG, DIENST_NAS_BERICHTE, DIENST_PAPERLESS_LISTE,
                DIENST_KOSTEN_BELEGE, DIENST_EINKAUF_BELEGE, DIENST_LABOR_BELEGE, DIENST_BELEG_SUCHEN,
                DIENST_ZUSAMMENHANG, DIENST_VERTEILUNG, DIENST_DOKUMENT_STAND, DIENST_BONZEILE,
-               DIENST_ORDNUNG_DATEN, DIENST_ASSISTENT_OFFEN)
+               DIENST_ORDNUNG_DATEN, DIENST_ASSISTENT_OFFEN, DIENST_FRAGEN_PRUEFEN)
 ALT_TAGE = 0  # so alt (Datum) muss es sein, um sich ohne Aufgabe selbst abzuschließen; 0 = jedes (bis 1.104: 90 Tage)
 ALT_WARTEN_S = 30 * 60  # so lange nach der Auswertung: Zahlungsabgleich und Weitergabe sind dann durch
 MAX_SAMMEL = 200  # Dokumente je „Alle einsortieren“

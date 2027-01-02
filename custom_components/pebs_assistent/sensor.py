@@ -82,7 +82,7 @@ class InArbeitSensor(_Basis):
     _attr_icon = "mdi:file-document-refresh-outline"
     _attr_native_unit_of_measurement = "Dokumente"
     # ab 1.95.0: wo Fragen an Claude offen sind – nur für peBs Menü-Zahlen, nicht in den Verlauf
-    _unrecorded_attributes = frozenset({"claude_orte", "claude_schluessel", "claude_reiter"})
+    _unrecorded_attributes = frozenset({"claude_orte", "claude_schluessel", "claude_reiter", "fehler_dokumente"})
 
     def __init__(self, kern: Any, entry_id: str) -> None:
         super().__init__(kern, entry_id, "in_arbeit")
@@ -104,7 +104,7 @@ class InArbeitSensor(_Basis):
                 frist = f
         return {
             "uebertragen": z["in_arbeit"], "bei_paperless": z["bei_paperless"], "wartet_auf_auswertung": z["wartet"],
-            "mit_fehler": z["fehler"],
+            "mit_fehler": z["fehler"], "fehler_dokumente": self._kern.fehler_dokumente(),
             "dokumente": z["dokumente"],
             # ab 1.86.0: wie die Zahlen an den Reitern „Dokumente“ und „E-Mails“ – für peBs Menü-Zahlen
             "dokumente_offen": z["dokumente"] - z["abgeschlossen"], "mails_neu": z["mails_neu"],

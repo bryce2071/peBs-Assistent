@@ -829,6 +829,12 @@ und ohne Treffer keine Zeile. Nutzer: Fahrtenbuch ab 1.15.0 (Tankbelege und Tank
 Integration (`PebsWeitergeben.schluessel`); dann zeigt die Zeile auch Aufgaben und Claude-Fragen, die dort daraus
 entstanden sind (peBs FRITZ!Box-Infos ab 1.5.0: der letzte Anruf eines Rückrufs).
 
+Ab 1.119.0 dazu `verlauf` (`{entitaeten: [...], stunden: 72}` – Diagramm der Messwerte im Eintrag) und `quellen`
+(`[{titel, url}]` – zum Antippen, nur http/https). **Regel (2.1.2027): Jede Frage bringt alles mit, was man zum Beantworten
+braucht** – Dokumente, Buchungen, Werte, Quellen; nie nur ein Name oder Dateiname, nie „ansehen in der Karte“. Und: erst
+selbst nachsehen (Name auf dem Dokument, Eingang auf dem Konto), nur bei Unsicherheit fragen. `pebs_assistent.fragen_pruefen`
+nennt alle offenen Fragen ohne Belege.
+
 **Mögliche Zahlungen** (Zahlungsabgleich, ab 1.52.0) zeigen alle Angaben der Buchung (`logik.zahlung_angaben`):
 Empfänger, ganzer Buchungstext (ohne IBAN), Konto, Umsatzart, Kategorie, eigener Name, Vertrag, Notiz. Bucht PayPal bei
 Bank oder Karte ab, ist der Empfänger das PayPal-Konto (Feld `empfaenger`/`paypal_fuer` von peBs Kontoauszüge ab

@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.118.2";
+const VERSION = "1.119.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -301,7 +301,7 @@ const HOCHLADEN_TEXT = {
   strom_wasser: { titel: "Rechnung hochladen", icon: "mdi:lightning-bolt-outline", text: "Strom-, Gas- oder Wasserrechnung, Abschlag oder Bescheid. Nach der Texterkennung liest peBs Strom & Wasser sie gleich ein." },
 };
 // Nur Seiten dieser Home-Assistant-Oberfläche („/dashboard-x/y…“) – keine fremden Adressen
-const pfadOk = (p) => typeof p === "string" && p.length <= 300 && /^\/[^/\\\s<>"'`][^\\\s<>"'`]*$/.test(p);
+const pfadOk = (p) => typeof p === "string" && p.length <= 2000 && /^\/[^/\\\s<>"'`][^\\\s<>"'`]*$/.test(p);
 const navigieren = (pfad) => {
   history.pushState(null, "", pfad);
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
@@ -3687,6 +3687,7 @@ class PebsAssistentKarte extends HTMLElement {
     const dunkel = !!hass.themes?.darkMode;
     if (dunkel !== this._dunkel) { this._dunkel = dunkel; if (this._d) this._render(); }
     if (this._plo?.isConnected) this._plo.hass = hass;
+    for (const c of this._entVerlauf?.values() || []) if (c.karte?.isConnected) c.karte.hass = hass;
     if (erst) { this._laden(); this._abonnieren(); }
   }
 
@@ -8264,6 +8265,7 @@ class PebsAssistentKarte extends HTMLElement {
       `<b>Was links im Menü mitzählt (neu in 1.86):</b> Neben „Zu tun“ zählen jetzt auch „Zahlungen“, „E-Mails“, „Dokumente“ und „Rezepte“ links im Menü und oben am Tab mit. Im Balken über dieser Karte schaltest du das für jeden Reiter ein oder aus; „Alle“ zeigt alle Reiter auf einmal. Orange zählt mit, grau nicht. „Steuer“ hat keine offenen Punkte und zählt deshalb nicht.`,
       `<b>Oben und unten (neu in 1.53):</b> Die Zeile unter „peBs Assistent“ nennt nur noch, was dringend ist oder in keinem Reiter steht – nächste Frist, neue Antworten von Claude, fehlende Buchungen, Rezepte, was gerade verarbeitet wird, nächster Lauf. Wie viel es wo zu tun gibt, steht als Zahl an den <b>Reitern</b> darunter (mit der Maus darüber die Aufteilung); oben im Reiter „Zu tun“ steht, woraus die Zahl besteht – zu entscheiden, Rückfragen, Aufgaben (neu) – zum Hinspringen.`,
       this._anbieter().length && `<b>Beleg suchen (neu in 1.53):</b> Zahlungen ohne Datei unter „Zu entscheiden“ (z. B. bei „Kosten zuordnen“) haben den Knopf „Beleg suchen“: Der Assistent sucht in Paperless nach dem Betrag und Nummern aus dem Buchungstext und zeigt die Treffer zum Ansehen.`,
+      this._anbieter().length && `<b>Alles zum Entscheiden dabei (neu in 1.119):</b> Jeder Eintrag unter „Zu entscheiden“ bringt mit, worauf er beruht: Dokumente zum Öffnen, Buchungen, Vertragsdaten, Messwerte mit Diagramm und Quellen zum Antippen. Steht die Antwort schon auf einem Dokument (z. B. der Name auf der Gehaltsabrechnung), tragen die Integrationen sie selbst ein und fragen nicht.`,
       this._anbieter().length && `<b>Datei beim Entscheiden (neu in 1.52):</b> Gehört zu einem Eintrag unter „Zu entscheiden“ eine Datei – Kassenzettel, Gehaltsabrechnung, Tankbeleg, Sprachnachricht –, zeigt „Dokument anzeigen“ sie gleich im Eintrag (mit offenem Formular steht sie über den Feldern). Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       this._anbieter().length && `<b>„Zu entscheiden“ übersichtlicher (neu in 1.46):</b> Bereiche mit mehr als ${ENT_ZU_AB} Einträgen sind zugeklappt (Kopf antippen), und jeder Eintrag zeigt seine Details – etwa die einzelnen Zahlungen mit Betrag und Verwendungszweck, mit Knöpfen je Zahlung. Einzelheiten im Reiter Zu tun unter „So funktioniert's“.`,
       e.textebene !== false && `<b>Scans ohne Text (neu in 1.49):</b> Hat ein PDF Seiten ohne Text – etwa ein Scan, den die Scan-App verschickt hat, bevor ihre Texterkennung fertig war, oder Fotos, die zu einem PDF zusammengefügt wurden –, ersetzt der Assistent die Datei in Drive durch die Fassung aus Paperless mit dessen Texterkennung. Dann kannst du auch in Drive darin suchen und Text markieren; das Original bleibt in Paperless. Am Dokument steht unter „Ablage &amp; Abschluss“, was daraus wurde. Für Claudes Auswertung braucht es das nicht – die liest ohnehin den Text aus Paperless.`,
@@ -8474,6 +8476,7 @@ class PebsAssistentKarte extends HTMLElement {
   _verdrahten() {
     const r = this.shadowRoot;
     this._entDoksEinsetzen();
+    this._entVerlaufEinsetzen();
     this._ploEinsetzen();
     r.querySelectorAll("[data-aktion]").forEach((el) => el.addEventListener("click", (ev) => {
       // Nur das innerste Element mit data-aktion handelt (ab 1.62.2) – ein Chip im Kopf eines Eintrags springt, ohne
@@ -11127,8 +11130,10 @@ class PebsAssistentKarte extends HTMLElement {
       ${beleg ? this._belegHtml(beleg, dokPfad, `${praefix}beleg:${key}`) : ""}
       ${verworfen ? "" : this._entZeileHtml(praefix, key, e)}
       ${verworfen ? "" : this._entTabelleHtml(e)}
+      ${verworfen ? "" : this._entVerlaufHtml(`${praefix}${key}`, e)}
       ${paar}
       ${verworfen ? "" : this._entDetailsHtml(key, e, busy)}
+      ${verworfen ? "" : this._entQuellenHtml(e)}
       ${verworfen ? "" : this._entVerbundHtml(a, e)}
       <div class="knoepfe ent-knoepfe">${busy ? `<span class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> wird gespeichert …</span>` : knoepfe}${belegKnopf}</div>
       ${offeneFrage ? `<div class="frage"><b>${esc(offeneFrage.frage)}</b><div class="knoepfe"><button class="knopf klein rot-voll" data-aktion="ent-ja" data-key="${esc(key)}" data-ent="${esc(offeneFrage.key)}">${esc(offeneFrage.name)}</button><button class="knopf klein flach" data-aktion="ent-nein">Abbrechen</button></div></div>` : ""}
@@ -11172,6 +11177,55 @@ class PebsAssistentKarte extends HTMLElement {
       return `<span class="ent-tab-name${art}">${r.unsicher ? `<ha-icon icon="mdi:alert-outline" title="genau prüfen"></ha-icon>` : ""}${esc(r.name)}</span><span class="ent-tab-wert${art}">${esc(wert(r))}</span><span class="ent-tab-hinweis${art}">${esc(r.hinweis || "")}</span>`;
     }).join("");
     return `<div class="ent-tab">${e.tabelle_titel ? `<div class="ent-tab-titel">${esc(e.tabelle_titel)}</div>` : ""}<div class="ent-tab-gitter">${html}</div></div>`;
+  }
+
+  /* ab 1.119.0: Messwerte als Diagramm direkt im Eintrag (Feld verlauf: entitaeten, stunden) – die Verlaufskarte von
+     Home Assistant, erst gebaut, wenn der Eintrag ins Bild kommt; bleibt beim Neuzeichnen erhalten. */
+  _entVerlaufHtml(key, e) {
+    const ids = (Array.isArray(e.verlauf?.entitaeten) ? e.verlauf.entitaeten : []).filter((x) => /^[a-z0-9_]+\.[a-z0-9_]+$/.test(String(x)));
+    if (!ids.length) return "";
+    const stunden = Math.min(720, Math.max(1, Number(e.verlauf.stunden) || 72));
+    return `<div class="ent-verlauf" data-ent-verlauf="${esc(key)}" data-ids="${esc(ids.slice(0, 8).join(","))}" data-stunden="${stunden}"></div>`;
+  }
+
+  _entVerlaufEinsetzen() {
+    const plaetze = [...(this.shadowRoot?.querySelectorAll("[data-ent-verlauf]") || [])];
+    if (!this._entVerlauf) this._entVerlauf = new Map();
+    for (const platz of plaetze) {
+      const schl = `${platz.dataset.entVerlauf}|${platz.dataset.ids}|${platz.dataset.stunden}`;
+      let c = this._entVerlauf.get(schl);
+      if (!c) { c = { el: document.createElement("div"), karte: null, laeuft: false }; this._entVerlauf.set(schl, c); }
+      platz.dataset.schl = schl;
+      if (c.el.parentNode !== platz) platz.appendChild(c.el);
+      if (c.karte) { c.karte.hass = this._hass; continue; }
+      if (!this._entVerlaufSicht) {
+        this._entVerlaufSicht = new IntersectionObserver((liste) => {
+          for (const x of liste) if (x.isIntersecting) { this._entVerlaufSicht.unobserve(x.target); this._entVerlaufBauen(x.target); }
+        }, { rootMargin: "200px" });
+      }
+      this._entVerlaufSicht.observe(platz);
+    }
+  }
+
+  async _entVerlaufBauen(platz) {
+    const c = this._entVerlauf?.get(platz.dataset.schl);
+    if (!c || c.karte || c.laeuft) return;
+    c.laeuft = true;
+    try {
+      const h = await window.loadCardHelpers();
+      c.karte = h.createCardElement({ type: "history-graph", hours_to_show: Number(platz.dataset.stunden) || 72, entities: platz.dataset.ids.split(",") });
+      c.karte.hass = this._hass;
+      c.el.replaceChildren(c.karte);
+    } catch (err) {
+      c.el.innerHTML = `<div class="klein">Verlauf lässt sich hier nicht zeigen: ${esc(err?.message || String(err))}</div>`;
+    }
+    c.laeuft = false;
+  }
+
+  /* ab 1.119.0: Quellen zum Antippen (Feld quellen: titel, url) statt ausgeschriebener Adressen im Text. */
+  _entQuellenHtml(e) {
+    const q = (Array.isArray(e.quellen) ? e.quellen : []).filter((x) => x && /^https?:\/\/[^\s<>"']+$/.test(String(x.url || "")));
+    return q.length ? `<div class="ent-quellen klein"><span>Nachlesen:</span>${q.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.titel || x.url)}</a>`).join("")}</div>` : "";
   }
 
   /* ab 1.101: die nicht lesbare Zeile eines Kassenzettels als Bild direkt am Eintrag (Feld ausschnitt: paperless_id, nr,
@@ -12061,6 +12115,10 @@ class PebsAssistentKarte extends HTMLElement {
       .ent-datum { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; font-size: 13px; } .ent-datum span { font-size: 11px; color: var(--ink2); }
       .ent-text { flex: 1; min-width: 0; } .ent-titel { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; } .ent-hinweis { color: var(--gruen); white-space: pre-line; }
       .ent-betrag { font-weight: 600; white-space: nowrap; font-size: 14px; }
+      .ent-verlauf { margin: 6px 0 4px 54px; }
+      .ent-quellen { margin: 6px 0 4px 54px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+      .ent-quellen a { color: var(--primary-color, #0288d1); }
+      @media (max-width: 520px) { .ent-verlauf, .ent-quellen { margin-left: 0; } }
       .ent-tab { margin: 6px 0 4px 54px; border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; background: var(--wash); }
       .ent-tab-titel { font-size: 12px; font-weight: 600; color: var(--ink2); margin-bottom: 4px; }
       .ent-tab-gitter { display: grid; grid-template-columns: minmax(0, max-content) max-content minmax(0, 1fr); gap: 3px 14px; font-size: 13px; align-items: baseline; }

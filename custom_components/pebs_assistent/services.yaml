@@ -1516,6 +1516,7 @@ paperless_zusammenfuehren:
     probelauf:
       selector:
         boolean:
+fragen_pruefen:
 assistent_offen:
   fields:
     mit_verworfen:

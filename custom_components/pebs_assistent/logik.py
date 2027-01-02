@@ -414,6 +414,20 @@ def gesundheit_dokument(dok: dict[str, Any]) -> bool:
     return any(t in text for t in _GESUND_TEILE)
 
 
+BELEG_FELDER = ("dokument", "paperless_id", "datei", "details", "paar", "tabelle", "beleg", "verlauf", "quellen", "bild")
+
+
+def fragen_ohne_belege(gruppen: Any) -> dict[str, Any]:
+    """Ab 1.119.0: offene Einträge zählen und die nennen, die nichts zum Ansehen mitbringen (``BELEG_FELDER``)."""
+    fragen, ohne = 0, []
+    for g in gruppen or []:
+        for e in g.get("eintraege") or []:
+            fragen += 1
+            if not any(e.get(f) for f in BELEG_FELDER):
+                ohne.append(f"{g.get('key')}|{e.get('id')}")
+    return {"fragen": fragen, "ohne": ohne}
+
+
 def person_frage_eintraege(dokumente: Any, haushalt: list[str], ohne_ziele: set[str] | None = None,
                            labor_da: bool = False) -> list[dict[str, Any]]:
     """Einträge der Gruppe „Für wen ist das Dokument?“: ausgewertete Gesundheits-Dokumente, die seit
