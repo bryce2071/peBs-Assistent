@@ -1703,3 +1703,11 @@ Assistenten selbst nur für Gesundheits-Dokumente (die meisten Briefe sind für 
 
 - `lernen.py` (gleich in allen Integrationen damit): Die Frage bringt unter `details` die Hinweise mit, bei denen so geantwortet
   wurde – Titel, Tag, Text, Notiz (Regel vom 2.1.2027: Jede Frage bringt alles zum Beantworten mit).
+
+## Signierte Links gelten mindestens eine Stunde (ab 1.119.2, Regel für alle peBs-Karten)
+
+- Anlass 2.1.2027: Vorschauen luden mit `auth/sign_path` und `expires: 120`; die Abrufe kamen erst nach Ablauf an. Home
+  Assistant zählt jeden abgelaufenen Link als falsche Anmeldung (`http.ban`) und sperrte die Internet-Adresse des Hauses
+  (403 in der App, für alle Geräte im WLAN über Nabu Casa). Deshalb nie kürzer als `expires: 3600`.
+- Die Sperre steht in `/config/ip_bans.yaml` und bleibt über einen Neustart bestehen; aufgehoben ist sie erst, wenn der
+  Eintrag dort gelöscht und Home Assistant danach neu gestartet ist.

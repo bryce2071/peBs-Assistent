@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.119.1";
+const VERSION = "1.119.2";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 const BONZEILE = "/api/pebs_assistent/bonzeile/"; // ab 1.101: Bild einer Zeile eines Kassenzettels
 /* Paperless-Kennungen eines Eintrags in „Zu entscheiden“: sein Dokument und (ab 1.76) weitere im Feld dokumente. */
@@ -8857,7 +8857,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   async _oeffnen(id) {
     try {
-      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${id}`, expires: 300 });
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${id}`, expires: 3600 });
       window.open(r.path, "_blank", "noopener");
     } catch (err) {
       this._meldung(`Öffnen nicht möglich: ${err?.message || err}`, true);
@@ -10816,7 +10816,7 @@ class PebsAssistentKarte extends HTMLElement {
 
   async _entDokLaden(c) {
     try {
-      const s = await this._hass.callWS({ type: "auth/sign_path", path: c.pfad, expires: 120 });
+      const s = await this._hass.callWS({ type: "auth/sign_path", path: c.pfad, expires: 3600 });
       const antwort = await fetch(s.path);
       if (!antwort.ok) throw new Error((await antwort.text().catch(() => "")).slice(0, 200) || `Fehler ${antwort.status}`);
       const typ = (antwort.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
@@ -10969,7 +10969,7 @@ class PebsAssistentKarte extends HTMLElement {
     if (!c) return;
     if (aktion === "oeffnen") {
       try {
-        const s = await this._hass.callWS({ type: "auth/sign_path", path: c.pfad, expires: 300 });
+        const s = await this._hass.callWS({ type: "auth/sign_path", path: c.pfad, expires: 3600 });
         window.open(s.path, "_blank", "noopener");
       } catch (err) {
         this._meldung(`Öffnen nicht möglich: ${err?.message || err}`, true);
@@ -11763,7 +11763,7 @@ class PebsAssistentKarte extends HTMLElement {
     const pfad = f?.e.datei || f?.e.bild;
     if (!pfad) return;
     try {
-      const r = await this._hass.callWS({ type: "auth/sign_path", path: pfad, expires: 300 });
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: pfad, expires: 3600 });
       window.open(r.path, "_blank", "noopener");
     } catch (err) {
       this._meldung(`Öffnen nicht möglich: ${err?.message || err}`, true);
