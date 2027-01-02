@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.122.1";
+const VERSION = "1.122.2";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 /* Merkmal für die gemeinsame Ansicht (Ansehen, Zoomen, Drucken) an einem Link, Knopf oder Bild */
 const ansehenMerkmal = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;

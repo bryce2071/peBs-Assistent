@@ -328,6 +328,8 @@ class Ansicht {
     // Zurück-Taste am Handy schließt die Ansicht, statt das Dashboard zu verlassen: ein eigener Schritt im Verlauf mit
     // derselben Adresse. Home Assistant und die Karten tun bei gleicher Adresse nichts (_sprungLesen, _kontextLesen).
     this.zurueck = () => { this.imVerlauf = false; this.zu(); };
+    // Tasten gehören der Ansicht: Esc schlösse sonst auch ein Fenster der Karte darunter (Fahrtenbuch, CGM-Sensoren)
+    this.wirt.addEventListener("keydown", (ev) => ev.stopPropagation());
     document.body.appendChild(this.wirt);
     this.dialog.showModal();
     if (!erbt) history.pushState(history.state, "", location.href); // sonst gilt der Schritt der vorigen Ansicht weiter

@@ -32,7 +32,7 @@ def foto() -> bytes:
 
 SEITE = """<!doctype html><meta charset=utf-8><body style="margin:0;height:3000px"><home-assistant></home-assistant><muster-karte></muster-karte>
 <script>customElements.define("ha-icon", class extends HTMLElement {});
-window.drucke = []; window.fremd = []; window.karteKlick = 0; window.fenster = []; window.open = (u) => { window.fenster.push(u); return null; };
+window.drucke = []; window.fremd = []; window.karteKlick = 0; window.tasten = 0; document.addEventListener("keydown", () => window.tasten++); window.fenster = []; window.open = (u) => { window.fenster.push(u); return null; };
 document.querySelector("home-assistant").hass = { services: { pebs_assistent: {} }, user: {},
   async callWS(m) { return { path: m.path }; },
   async fetchWithAuth(u, o) { const j = (x) => ({ status: 200, json: async () => x });
@@ -168,7 +168,7 @@ async def main() -> None:
             await pg.screenshot(path=f"/tmp/ansehen_{name}_text.png")
             await pg.keyboard.press("Escape")
             await pg.wait_for_timeout(500)
-            assert await pg.evaluate(LAGE) is None and await pg.evaluate("location.search") == ""
+            assert await pg.evaluate(LAGE) is None and await pg.evaluate("[location.search, window.tasten]") == ["", 0]
 
             # „Neu laden“ lädt nur diese Datei neu
             await tipp("pdf")
