@@ -72,7 +72,7 @@
  * - Ab 1.58.2: „… zuklappen“ zusätzlich am Ende jedes offenen Bereichs (_fussKnopf) – Zu entscheiden, Erledigt,
  *   Beantwortete Rückfragen, zugeklappte Gruppen in Zahlungen, Eingelöst bei den Rezepten.
  */
-const VERSION = "1.122.2";
+const VERSION = "1.123.0";
 const ABLESEN_ZAEHLER = { strom: ["Strom (Bezug, 1.8.0)", "kWh"], einspeisung: ["Einspeisung (2.8.0)", "kWh"], wasser: ["Wasser", "m³"], gas: ["Gas", "m³"] };
 /* Merkmal für die gemeinsame Ansicht (Ansehen, Zoomen, Drucken) an einem Link, Knopf oder Bild */
 const ansehenMerkmal = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
@@ -107,6 +107,11 @@ const DOK_STIL = `
       .dub-wahl { width: 100%; justify-content: center; min-height: 42px; margin: 0 0 6px; }
 `;
 const HERKUNFT = "peBs Assistent";
+// ab 1.123.0 („Claude fragen“ unter „Zu entscheiden“): Kennung im Baustein „Weitergeben“ wie in der Karte, aus der der
+// Eintrag kommt – so stehen Fragen und Antworten an beiden Stellen. Alle anderen Bereiche: <Gruppe>:<Kennung>.
+const ENT_FRAGE_ART = { "pebs_kontoauszuege|hinweise": "hinweis", "pebs_kk_leistungen|hinweise": "hinweis",
+  "pebs_strom_wasser|hinweise": "hinweis", "pebs_google_play|hinweise": "hinweis", "pebs_strom_wasser|vorsorge": "vorsorge",
+  "pebs_versicherungen|pruefung": "befund" };
 const TABS = [
   ["zu_tun", "Zu tun", "mdi:clipboard-check-outline"],
   ["zahlungen", "Zahlungen", "mdi:bank-transfer-out"],
@@ -8495,6 +8500,7 @@ class PebsAssistentKarte extends HTMLElement {
       `Der Dokumenttext geht zur Auswertung an Claude. Konto-, Steuer-, Versicherten- und Ausweisnummern bleiben aus den Eckdaten heraus, IBANs werden unkenntlich gemacht.`,
       `<b>Weitergeben:</b> Unter der Auswertung jedes Dokuments und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail – in der Android-App von Home Assistant erscheint „Teilen mit …“, dort „Nur einmal“ wählen) und <b>Als Aufgabe</b> (Formular „Neue Aufgabe“ von peBs Familienaufgaben, vorausgefüllt über dieser Seite, Tag #Dokumente). Einzelheiten unter „So funktioniert's“ im Reiter Dokumente.`,
       `<b>Claude fragen</b> in den anderen peBs-Karten (unter Buchungen, Hinweisen, Fristen …): Die Frage kommt samt Text des Eintrags hierher und wird von derselben Claude-Aufgabe beantwortet – mit Token sofort, sonst beim nächsten Lauf. Claude kann dabei in peBs Kontoauszüge, Paperless und deinen Google-Kalendern nachsehen (nur lesen – Termine verschiebt Claude nur, wenn du darum bittest). Die Antwort steht dort unter dem Eintrag und hier unter „Zu tun“.`,
+      `<b>Claude fragen unter „Zu entscheiden“ (neu in 1.123):</b> Unter jedem Eintrag, den du hier entscheidest, stehen <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b> – so wie vorher in den einzelnen Karten. Claude bekommt den ganzen Eintrag mit, auch die Buchungen oder Werte darunter. Die Antwort steht direkt darunter, dort kannst du auch antworten; die Frage siehst du außerdem oben bei „Rückfragen an Claude“. Schreibst du bei einem Hinweis, dass er falsch oder für dich erledigt ist, hakt Claude ihn ab. Die <b>Notiz</b> unter „Anders beantworten …“ wird nur gespeichert – eine Frage darin beantwortet niemand.`,
       `<b>Antworten und abhaken lassen</b> (neu in 1.68): In den anderen peBs-Karten steht unter der letzten Antwort von Claude <b>Antworten</b> – das Feld öffnet sich gleich dort, die Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort. Schreibst du bei einem Eintrag, den man abhaken kann (z. B. einem offenen Hinweis in peBs Kontoauszüge), dass er für dich erledigt oder in Ordnung ist, hakt Claude ihn dort ab – du drückst nichts mehr, weder dort noch hier. Unter der Antwort steht dann „Von Claude abgehakt: …“ mit <b>Rückgängig</b>, und die Rückfrage gilt als gelesen (unter „Zu tun“ bleibt nichts). Bei einer Frage oder Zweifeln hakt Claude nichts ab. Die Karte muss das können (peBs Kontoauszüge ab 1.33.0); sonst steht dort, warum nicht.`,
       `<b>Doppel wirklich löschen (neu in 1.100.2):</b> „Übernehmen“ bei möglichen Doppeln in der Paperless-Ordnung löscht jetzt auch Kopien, die hier in der Liste stehen (seit dem Durchsehen des Altbestands fast alle): Die Kopie kommt in den Papierkorb von Paperless, ihr Eintrag hier geht mit, die Datei in Synology Drive bleibt liegen. „Rückgängig“ holt beides zurück. Kopien mit offenen Aufgaben, offener Rückfrage, von dir markierter Zahlung oder Archivnummer bleiben – der Vorschlag bleibt dann offen und nennt den Grund, statt mit ✓ zu verschwinden.`,
       `<b>Neu in 1.39 – Paperless aufräumen lassen:</b> In der Karte <b>Paperless-Ordnung</b> (peBs Strom &amp; Wasser) hat jeder passende Befund einen Knopf, mit dem Claude die Arbeit erledigt – Tags vergeben, Korrespondenten oder Dokumenttypen zuordnen, sprechende Titel, Datum prüfen, Posteingang abarbeiten, mögliche Doppel prüfen. Das kommt als Auftrag hierher (je 20 Dokumente ein Teil, unter „Zu tun“ › „Rückfragen an Claude“) und wird von derselben Claude-Aufgabe erledigt. Claude entscheidet nur; eintragen tut der Assistent selbst und geprüft: nur Dokumente des Auftrags, vorhandene Namen (neue Korrespondenten mit „Automatisch“), Tags nur dazu, nichts überschreiben, Posteingangs- und Sondertags nie. Neue Tags oder Dokumenttypen und das Löschen von Doppeln schlägt Claude nur vor – umgesetzt wird erst mit „Übernehmen“ in der Paperless-Ordnung (Doppel kommen in den Papierkorb von Paperless, vorher gehen Tags, Notizen und fehlende Angaben ans behaltene Dokument; mit Archivnummer oder vom Assistenten geführte Dokumente werden nie gelöscht). „Rückgängig“ nimmt alles zurück, was seitdem niemand von Hand geändert hat, und holt gelöschte Doppel aus dem Papierkorb.`,
@@ -11548,7 +11554,40 @@ class PebsAssistentKarte extends HTMLElement {
       ${dokAuf ? `<div class="ent-dok" data-ent-dok="${esc(dokPfad)}" data-ent-dok-key="${esc(praefix + key)}" data-anker="${praefix}entdok:${esc(key)}"></div>` : ""}
       ${suche?.liste || ""}
       ${auf ? this._entFormHtml(key, e) : ""}
+      ${verworfen || praefix ? "" : this._entWg(a, g, e)}
     </div>`;
+  }
+
+  /* ab 1.123.0: Kopieren, Teilen, Als Aufgabe und „Claude fragen“ unter jedem Eintrag in „Zu entscheiden“. Anlass: Seit
+     die Hinweise hier statt in den Karten beantwortet werden (ab 1.114.0), fehlte „Claude fragen“ – eine Frage ging nur
+     noch als Notiz, und Notizen beantwortet niemand. Claude bekommt alles mit, was am Eintrag steht, auch die
+     Einzelheiten (Buchungen, Werte). Hinweise, die ihre Integration abhaken lässt, darf Claude wie bisher abhaken. */
+  _entWg(a, g, e) {
+    if (!a || !g || !e || !e.id) return "";
+    const art = ENT_FRAGE_ART[`${a.domain}|${g.key}`];
+    const erledigen = art === "hinweis" && this._hass?.services?.[a.domain]?.eintrag_erledigt
+      ? { domain: a.domain, ziel: `hinweis:${e.id}`, was: `Hinweis „${e.titel || ""}“` } : null;
+    return PebsWeitergeben.knoepfe(this, {
+      id: `${art || g.key}:${e.id}`, titel: String(e.titel || g.titel || ""), text: this._entFrageText(e),
+      quelle: a.name || HERKUNFT, ...(erledigen ? { erledigen } : {}),
+    }, { kompakt: true });
+  }
+
+  /* Der ganze Eintrag als Text – was zu sehen ist, samt Tabelle und Einzelheiten. */
+  _entFrageText(e) {
+    const betrag = (x) => (x !== null && x !== undefined && x !== "" && Number.isFinite(Number(x)) ? euro(x) : "");
+    const reihen = (x) => (Array.isArray(x) ? x : []).filter((r) => r && typeof r === "object");
+    const tabelle = reihen(e.tabelle).filter((r) => r.name).map((r) => `${r.name}: ${r.wert ?? "–"}${r.einheit ? ` ${r.einheit}` : ""}${r.hinweis ? ` (${r.hinweis})` : ""}`);
+    const details = reihen(e.details).slice(0, 15).map((r) => [
+      [r.datum ? datum(String(r.datum)) : "", r.titel, betrag(r.betrag)].filter(Boolean).join(" · "), r.text,
+      (Array.isArray(r.angaben) ? r.angaben : []).filter((x) => Array.isArray(x) && String(x[1] ?? "").trim()).map(([k, v]) => `${k}: ${v}`).join(" · "),
+    ].filter(Boolean).join("\n"));
+    return PebsWeitergeben.text(
+      [e.datum ? datum(String(e.datum)) : "", e.unter, betrag(e.betrag)].filter(Boolean).join(" · "), e.hinweis,
+      tabelle.length ? `\n${e.tabelle_titel || "Werte"}:` : "", tabelle,
+      details.length ? `\n${e.details_titel || "Einzelheiten"}:` : "", details,
+      e.paperless_id ? `Dokument: Paperless #${e.paperless_id}` : "",
+    );
   }
 
   /* ab 1.73: „Dazu in anderen Integrationen“ (peBs-Verbund) unter jedem Eintrag in „Zu entscheiden“ – mit den Bezügen
@@ -12092,7 +12131,10 @@ class PebsAssistentKarte extends HTMLElement {
 
   _entFormHtml(key, e) {
     const w = this._form[key] || {};
-    const felder = (e.felder || []).map((f) => {
+    // ab 1.123.0: Eine Frage in der Notiz beantwortet niemand – dafür gibt es „Claude fragen“ unter dem Eintrag
+    const notizHinweis = this._hass?.services?.pebs_assistent?.frage ? "Wird nur gespeichert. Eine Frage stellst du unten mit „Claude fragen“." : "";
+    const felder = (e.felder || []).map((f0) => {
+      const f = f0.key === "notiz" && notizHinweis ? { ...f0, hinweis: [f0.hinweis, notizHinweis].filter(Boolean).join(" ") } : f0;
       const wert = f.key in w ? w[f.key] : f.wert;
       if (f.typ === "ja_nein") return `<label class="schalter ent-ja-nein"><input type="checkbox" data-feld="${esc(f.key)}" data-key="${esc(key)}" ${wert ? "checked" : ""}><span>${esc(f.name)}</span></label>`;
       if (f.typ === "auswahl") return `<label class="ent-feld"><span>${esc(f.name)}${f.pflicht ? " *" : ""}</span><select class="feld" data-feld="${esc(f.key)}" data-key="${esc(key)}">${(f.optionen || []).map((o) => `<option value="${esc(o.wert)}" ${String(o.wert) === String(wert ?? "") ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${f.hinweis ? `<small>${esc(f.hinweis)}</small>` : ""}</label>`;

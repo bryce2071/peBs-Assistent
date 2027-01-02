@@ -1618,6 +1618,22 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Logs-Auswertung (samt Neustart-Zentrale) und Update-Überwachung bleiben ganz, wie sie sind.
 - In der Karte erklärt unter „Wichtig zu wissen“ („Sprung direkt zur Entscheidung“).
 
+## „Claude fragen“ unter „Zu entscheiden“ (ab 1.123.0, gilt für alle Integrationen)
+
+- Anlass (Nutzer, 2.1.2027: „kann ich hier nicht mehr Claude fragen“): Seit die Hinweise hier statt in den Karten beantwortet
+  werden (1.114.0), fehlte an ihnen die Leiste „Weitergeben“. Er schrieb seine Frage in die Notiz – die liest niemand.
+- `_entWg(a, g, e)` hängt die Leiste (Kopieren, Teilen, Als Aufgabe, Claude fragen) unter jeden offenen Eintrag aus
+  `assistent_offen` – nicht an abgeschlossene und nicht an den Eintrag im aufgeklappten Dokument. Die Integrationen müssen
+  dafür nichts tun. Text = `_entFrageText(e)`: alles Sichtbare samt Tabelle und Einzelheiten (höchstens 15 Zeilen).
+- Kennung = `<Art>:<id>` mit `quelle` = Name der Integration. `ENT_FRAGE_ART` nennt die Bereiche, deren Karte dieselbe
+  Kennung nutzt (`hinweis:`, `vorsorge:`, `befund:`) – Fragen, Antworten und die orange Zahl stehen dann an beiden Stellen.
+  Zieht ein weiterer Bereich aus einer Karte hierher um, dort die bisherige Kennung eintragen.
+- `hinweis:`-Einträge tragen `erledigen`, wenn die Integration `eintrag_erledigt` hat. `ERLEDIGT_ANLEITUNG` erlaubt das
+  Abhaken seit 1.123.0 auch, wenn er einen Hinweis für falsch erklärt und Claude das nach dem Nachsehen genauso sieht.
+- Feld `notiz` im Formular: überall der Zusatz „Wird nur gespeichert …“ (`_entFormHtml`).
+- Regel: Zieht etwas aus einer Karte in den Assistenten um, vorher alle Knöpfe des Eintrags auflisten und mitnehmen.
+- Test im Browser: `tests/browser_claude_fragen.py`. Erklärt unter „Wichtig zu wissen“ (Claude fragen unter „Zu entscheiden“).
+
 ## Zustand als helles Feld mit Liste (ab 1.115.0, gemeinsamer Baustein `PebsAuswahl`)
 
 - Wunsch des Nutzers (1.1.2027): Auswahlfelder sollen überall aussehen wie „Gerätekategorie“ in peBs Geräteverwaltung –

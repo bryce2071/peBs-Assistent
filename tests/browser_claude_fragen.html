@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;background:#fafafa} ha-icon{display:inline-block;width:16px;height:16px;background:#bbb;border-radius:3px;vertical-align:middle}</style></head><body>
+<div id="platz"></div>
+<script>
+customElements.define("ha-card", class extends HTMLElement {});
+customElements.define("ha-icon", class extends HTMLElement {});
+window.aufrufe = [];
+window.fragen = [];
+window.fehler = [];
+window.addEventListener("error", (e) => window.fehler.push(String(e.message)));
+window.addEventListener("unhandledrejection", (e) => window.fehler.push("rej: " + String(e.reason && e.reason.stack || e.reason).slice(0, 400)));
+const hass = {
+  user: { is_admin: true, id: "u1", name: "Test" }, language: "de", locale: { language: "de" }, states: {}, themes: { darkMode: false },
+  services: { pebs_assistent: { daten: {}, frage: {}, auftrag: {}, assistent_offen: {} }, pebs_kontoauszuege: { assistent_offen: {}, assistent_entscheiden: {}, eintrag_erledigt: {} }, familienaufgaben: { aufgabe_anlegen: {}, verweise: {} } },
+  connection: { subscribeMessage: async () => () => {}, subscribeEvents: async () => () => {} },
+  async callService() { return {}; },
+  async callWS(m) {
+    window.aufrufe.push(m);
+    if (m.type === "pebs_assistent/daten") return { zaehler: {}, dokumente: [], einstellungen: {}, zahlungen: {}, ziele: [], rezepte: [], steuer: {}, dubletten: [], anzeige: {}, version: "1.123.0" };
+    if (m.type === "pebs_assistent/fragen") return { fragen: m.herkunft === "peBs Kontoauszüge" ? window.fragen : [], sofort: true };
+    if (m.type === "call_service" && m.service === "frage") {
+      const d = m.service_data;
+      window.fragen = [{ schluessel: d.schluessel, auftraege: [{ id: "q1", text: d.text, wann: "sofort", status: "beantwortet", erstellt: "2027-01-02T15:00:00+01:00", beantwortet: "2027-01-02T15:02:00+01:00", antwort: "Das sind zwei Monatsabschläge, keine doppelte Abbuchung." }] }];
+      return { response: { ok: true, hinweis: "Gesendet." } };
+    }
+    if (m.type === "call_service" && m.service === "assistent_offen") return { response: m.domain !== "pebs_kontoauszuege" ? { ok: true, name: "x", gruppen: [] } : { ok: true, name: "peBs Kontoauszüge", meldungen: [], gruppen: [{ key: "hinweise", titel: "Kontoauszüge: Hinweise", icon: "mdi:bank-outline", text: "Muster", leer: "", verworfen: [{ id: "zu:1", titel: "Abgeschlossen", aktionen: [] }], eintraege: [
+      { id: "doppelt:1", datum: "2026-12-28", titel: "Doppelt abgebucht? Musterstrom", unter: "Wichtig · Prüfung", hinweis: "340,00 € wurde zweimal abgebucht.", betrag: 340,
+        details_titel: "2 Buchungen", details: [{ id: "a", datum: "2026-12-28", titel: "Musterstrom", text: "Kundennummer 11112222", betrag: -340, angaben: [["Konto", "Muster"]] }, { id: "b", datum: "2026-11-25", titel: "Musterstrom", text: "Kundennummer 11112222", betrag: -340, angaben: [["Konto", "Muster"]] }],
+        aktionen: [{ key: "erledigt", name: "Erledigt", icon: "mdi:check", haupt: true }, { key: "hat_sich_erledigt", name: "Nichts zu tun", icon: "mdi:check" }, { key: "anders", name: "Anders beantworten …", icon: "mdi:dots-horizontal", formular: true }],
+        felder: [{ key: "notiz", name: "Notiz", typ: "text", wert: "" }] },
+      { id: "weg:2", datum: "2026-12-20", titel: "Abbuchung ausgeblieben: Musterfunk", unter: "Prüfen", hinweis: "Erwartet um den 20.12.", betrag: 34, aktionen: [{ key: "erledigt", name: "Erledigt", icon: "mdi:check", haupt: true }] }] }] } };
+    return {};
+  },
+};
+</script>
+<script type="module" src="/custom_components/pebs_assistent/frontend/pebs-assistent-karte.js"></script>
+<script type="module">
+await customElements.whenDefined("pebs-assistent-karte");
+const el = document.createElement("pebs-assistent-karte");
+el.setConfig({});
+document.getElementById("platz").appendChild(el);
+el.hass = hass;
+window.karte = el;
+</script></body></html>
